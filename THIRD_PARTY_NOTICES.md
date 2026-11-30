@@ -105,3 +105,10 @@ SOFTWARE.
   Hunyuan, Yi, StepFun, Ollama, Cohere), with `<title>` removed and gradient ids renamed.
   The logos are trademarks of their respective owners and are shown only to identify the
   model family in use.
+
+### 3.4 SunCalc 1.9.0
+- **Repository**: <https://github.com/mourner/suncalc>
+- **Copyright**: Copyright (c) 2011-2015, Vladimir Agafonkin
+- **License**: BSD-2-Clause
+- **Used in**: `app/ui/vendor/prism/suncalc.js` (unmodified) — sun/moon position and
+  twilight-phase math driving the 家園 (Garden) view's real-time sky.

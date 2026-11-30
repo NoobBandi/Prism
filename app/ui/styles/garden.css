@@ -1,0 +1,43 @@
+/* Back-garden scene (GPL-3.0-only). Styles for js/garden/scene.js.
+   The scene paints itself on canvas; CSS only frames it and exposes the
+   ambient light (--gd-ambient + data-phase) that the pet rig can reuse. */
+
+.gd-host {
+  overflow: hidden;
+  /* Fallback ambient until the first frame sets the live value. */
+  --gd-ambient: rgb(255, 246, 222);
+}
+
+.gd-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  image-rendering: crisp-edges;
+  pointer-events: none; /* pointer events are handled on the host container */
+}
+
+/* Quiet vignette so UI chrome floats above the garden; tinted by the live
+   ambient light. Static gradient, rasterised once — cheap in WKWebView. */
+.gd-host::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(120% 90% at 50% 42%, transparent 62%, color-mix(in srgb, var(--gd-ambient) 12%, rgba(4, 6, 14, 0.28)) 100%);
+}
+
+.gd-host[data-phase="night"]::after {
+  background: radial-gradient(120% 90% at 50% 42%, transparent 55%, rgba(3, 5, 14, 0.4) 100%);
+}
+
+.gd-host[data-phase="dawn"]::after,
+.gd-host[data-phase="dusk"]::after {
+  background: radial-gradient(120% 90% at 50% 42%, transparent 60%, color-mix(in srgb, var(--gd-ambient) 22%, rgba(20, 8, 10, 0.24)) 100%);
+}
+
+/* Reduced motion: the canvas is already static; nothing else animates. */
+@media (prefers-reduced-motion: reduce) {
+  .gd-host::after { transition: none; }
+}

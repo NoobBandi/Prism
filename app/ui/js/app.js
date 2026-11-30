@@ -22,6 +22,7 @@ import { loadProjects, folderLabel } from './projects.js';
 import { initGlide } from './motion.js';
 import { initContextMenu } from './contextmenu.js';
 import { initImages, openImageSession, newImageSession, loadImageSessions, currentImageTitle } from './images.js';
+import { initGarden, refreshGarden } from './garden.js';
 
 const stage = document.getElementById('stage');
 if (transport.kind === 'tauri') document.documentElement.dataset.shell = 'tauri';
@@ -73,8 +74,9 @@ document.addEventListener('auxclick', (e) => {
 const main = $('.ag-v2-main', stage);
 initComposer($('#composer-dock'), { onSend: send, onStop: stop });
 initChat({ scroll: $('#conversation'), stream: $('#stream'), planDock: $('#plan-dock') });
-initSidebar($('#sidebar'), { newChat, openThread, deleteThread, openSettings, newImage, openImage, deleteImage });
+initSidebar($('#sidebar'), { newChat, openThread, deleteThread, openSettings, newImage, openImage, deleteImage, newGarden });
 initImages($('#view-images'));
+initGarden($('#view-garden'));
 initSettings($('#view-settings'), { reloadConfig });
 initInspector($('#inspector'));
 initApproval(stage);
@@ -130,7 +132,7 @@ titlebar.addEventListener('click', (e) => {
 
 function renderTitlebar() {
   const v = activeView();
-  const title = state.view === 'settings' ? t('settings.title') : state.view === 'images' ? currentImageTitle() : v ? v.title || state.threads.find((x) => x.id === v.id)?.title || t('sidebar.untitled') : t('sidebar.new');
+  const title = state.view === 'settings' ? t('settings.title') : state.view === 'images' ? currentImageTitle() : state.view === 'garden' ? t('garden.title') : v ? v.title || state.threads.find((x) => x.id === v.id)?.title || t('sidebar.untitled') : t('sidebar.new');
   const cwd = v?.session?.cwd || state.cwd;
   const conn = transport.status;
   morph(
@@ -257,6 +259,13 @@ function newImage() {
   emit('active');
   newImageSession();
   setView('images');
+}
+
+function newGarden() {
+  state.activeId = null;
+  emit('active');
+  setView('garden');
+  refreshGarden();
 }
 
 function openImage(id) {

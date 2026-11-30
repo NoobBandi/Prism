@@ -44,6 +44,7 @@ export const state = {
     theme: lsGet('theme', 'obsidian-dark'),
     motion: lsGet('motion', 'ultra'),
     mascot: lsGet('mascot', true),
+    petPresence: lsGet('petPresence', 'roam'),
     ripple: lsGet('ripple', true),
     serif: lsGet('serif', true),
     sidebarCollapsed: lsGet('sidebarCollapsed', false),

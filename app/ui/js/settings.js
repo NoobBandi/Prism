@@ -11,7 +11,7 @@ import { THEMES, MOTION_TIERS, applyTheme, applyMotion, applySerif } from './the
 import { confirmDialog } from './dialogs.js';
 import { loadModels } from './picker.js';
 import { EFFORTS } from './effort.js';
-import { setEnabled as setMascot } from './mascot.js';
+import { setEnabled as setMascot, setPresence } from './mascot.js';
 import { rippleInvalidate } from './ripple.js';
 
 const KINDS = ['openai_compat', 'anthropic', 'gemini', 'openai_responses'];
@@ -143,6 +143,10 @@ async function onClick(e, reloadConfig) {
     case 'toggle-mascot':
       setMascot(!state.prefs.mascot);
       lsSet('mascot', state.prefs.mascot);
+      render();
+      break;
+    case 'presence':
+      setPresence(a.dataset.value);
       render();
       break;
     case 'toggle-ripple':
@@ -444,6 +448,7 @@ function appearanceHtml() {
       <div class="pr-set-card-title">${icon('sparkle', 14)}<span>${t('app.motion')}</span><span class="pr-set-card-sub">${t('app.motionDesc')}</span></div>
       <div class="pr-seg is-wide">${MOTION_TIERS.map((m) => html`<button type="button" data-action="motion" data-value="${m}" data-active="${p.motion === m}">${t(`motion.${m}`)}</button>`)}</div>
       ${row(t('app.mascot'), t('app.mascotDesc'), toggle('toggle-mascot', p.mascot))}
+      ${p.mascot ? row(t('garden.presence'), t('garden.presenceDesc'), html`<div class="pr-seg is-wide">${['garden', 'composer', 'roam'].map((m) => html`<button type="button" data-action="presence" data-value="${m}" data-active="${p.petPresence === m}">${t(`garden.presence.${m}`)}</button>`)}</div>`) : ''}
       ${row(t('app.ripple'), '', toggle('toggle-ripple', p.ripple))}
       ${row(t('app.serif'), '', toggle('toggle-serif', p.serif))}
     </section>`;

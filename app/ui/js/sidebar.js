@@ -40,6 +40,9 @@ export function initSidebar(el, acts) {
       case 'new-image':
         actions.newImage();
         break;
+      case 'new-garden':
+        actions.newGarden();
+        break;
       case 'open-image':
         if (e.target.closest('[data-action="delete-image"]')) return;
         actions.openImage(a.dataset.id);
@@ -356,6 +359,9 @@ function render() {
           </button>
           <button type="button" class="ag-v2-new-chat-btn pr-nav-images" data-testid="new-image-button" data-action="new-image" data-active="${state.view === 'images'}">
             <span class="ag-v2-new-chat-lead">${icon('image', 14)}<span>${t('ig.nav')}</span></span>
+          </button>
+          <button type="button" class="ag-v2-new-chat-btn pr-nav-garden" data-testid="garden-button" data-action="new-garden" data-active="${state.view === 'garden'}">
+            <span class="ag-v2-new-chat-lead">${icon('sprout', 14)}<span>${t('garden.nav')}</span></span>
           </button>
           <div class="ag-v2-sidebar-search-collapse" data-open="${searchOpen}">
             <div class="ag-v2-sidebar-search-inner">

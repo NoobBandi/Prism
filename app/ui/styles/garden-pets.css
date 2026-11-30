@@ -1,0 +1,70 @@
+/* Garden pets HUD (GPL-3.0-only). Quiet glass care panel for the two pixel
+   mascots — same chip/menu language as images.css (.ig-chip / .ig-menu).
+   Only transform/opacity animate; static surfaces rasterise once. */
+
+.gp-panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; max-width: 560px; }
+
+.gp-card { box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 11px; border-radius: 14px;
+  background: color-mix(in srgb, var(--surface-2) 82%, transparent);
+  box-shadow: inset 0 0 0 1px var(--border-etched), 0 10px 26px -18px rgba(0, 0, 0, .5);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+
+/* ── head: species dot + editable name + mood bubble ──────────────────────── */
+.gp-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.gp-dot { flex: none; width: 10px; height: 10px; border-radius: 3px; image-rendering: pixelated;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .25); }
+.gp-dot[data-pet="clawd"] { background: #d97757; }
+.gp-dot[data-pet="cat"] { background: #947fd6; }
+
+.gp-name { all: unset; box-sizing: border-box; flex: 1 1 auto; min-width: 0; padding: 2px 4px; border-radius: 6px; cursor: text;
+  font: 600 13px/1.3 var(--ag-v2-font-sans); color: var(--foreground);
+  border-bottom: 1px dashed transparent; transition: background 120ms ease, border-color 120ms ease; }
+.gp-name:hover { background: var(--hover-wash); border-bottom-color: var(--border); }
+.gp-name:focus { background: var(--hover-wash); border-bottom-color: var(--primary); }
+
+.gp-mood { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px;
+  font: 500 11px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground);
+  background: color-mix(in srgb, var(--foreground) 6%, transparent); transition: color 200ms ease, background 200ms ease; }
+.gp-mood-ico { font-size: 11px; line-height: 1; }
+.gp-mood[data-mood="happy"] { color: #d9a441; background: color-mix(in srgb, #d9a441 12%, transparent); }
+.gp-mood[data-mood="playful"] { color: #d678a8; background: color-mix(in srgb, #d678a8 12%, transparent); }
+.gp-mood[data-mood="hungry"] { color: #d97757; background: color-mix(in srgb, #d97757 13%, transparent); }
+.gp-mood[data-mood="sleepy"] { color: #947fd6; background: color-mix(in srgb, #947fd6 13%, transparent); }
+.gp-mood[data-mood="sad"] { color: #6a8fd6; background: color-mix(in srgb, #6a8fd6 13%, transparent); }
+
+/* ── slim stat bars ───────────────────────────────────────────────────────── */
+.gp-stats { display: flex; flex-direction: column; gap: 6px; }
+.gp-stat { display: flex; align-items: center; gap: 7px; }
+.gp-stat-ico { flex: none; width: 14px; font-size: 10px; line-height: 1; text-align: center; opacity: .8; }
+.gp-bar { position: relative; flex: 1 1 auto; height: 3px; border-radius: 2px; overflow: hidden;
+  background: color-mix(in srgb, var(--foreground) 7%, transparent); }
+.gp-bar i { position: absolute; inset: 0; transform-origin: left; transform: scaleX(var(--v, 0));
+  transition: transform 400ms linear; border-radius: 2px; background: var(--gp-fill, var(--primary)); }
+.gp-stat[data-stat="hunger"] { --gp-fill: #d9a441; }
+.gp-stat[data-stat="energy"] { --gp-fill: #7fb069; }
+.gp-stat[data-stat="happiness"] { --gp-fill: #d678a8; }
+.gp-stat[data-low="true"] .gp-bar i { background: #d97757; }
+.gp-stat[data-low="true"] .gp-stat-num { color: #d97757; }
+.gp-stat-num { flex: none; width: 22px; text-align: right; font: 500 10.5px/1 var(--ag-v2-font-sans);
+  color: var(--placeholder); font-variant-numeric: tabular-nums; }
+
+/* ── care actions: same chip language as .ig-chip ─────────────────────────── */
+.gp-actions { display: flex; flex-wrap: wrap; gap: 3px; }
+.gp-btn { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 7px;
+  border-radius: 8px; cursor: pointer; font: 600 12px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground);
+  transition: background 120ms ease, color 120ms ease; }
+.gp-btn:hover { background: var(--hover-wash); color: var(--foreground); }
+.gp-btn:focus-visible { box-shadow: 0 0 0 1.5px var(--primary); }
+.gp-btn:active { transform: translateY(1px); }
+.gp-btn-ico { font-size: 12px; line-height: 1; }
+.gp-btn[data-flash="true"] { animation: gp-flash 600ms ease-out both; }
+@keyframes gp-flash {
+  0% { background: color-mix(in srgb, var(--primary) 22%, transparent); }
+  100% { background: transparent; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gp-bar i, .gp-mood, .gp-btn, .gp-name { transition: none; }
+  .gp-btn[data-flash="true"] { animation: none; background: var(--hover-wash); }
+  .gp-btn:active { transform: none; }
+}
