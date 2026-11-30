@@ -1,0 +1,91 @@
+//! Projects: a named working folder with optional instructions that are added
+//! to the system prompt of every conversation in that folder. Stored as JSON in
+//! `$PRISM_HOME/projects.json` (UI state, not part of `config.toml`).
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::prism_home;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    /// Absolute folder path; conversations whose `cwd` equals it belong here.
+    pub cwd: String,
+    #[serde(default)]
+    pub instructions: String,
+    #[serde(default)]
+    pub created_at: String,
+}
+
+pub fn projects_path() -> PathBuf {
+    prism_home().join("projects.json")
+}
+
+pub fn load_projects_from(path: &Path) -> Vec<Project> {
+    std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+pub fn save_projects_to(path: &Path, projects: &[Project]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_string_pretty(projects).map_err(std::io::Error::other)?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, json)?;
+    std::fs::rename(tmp, path)
+}
+
+pub fn load_projects() -> Vec<Project> {
+    load_projects_from(&projects_path())
+}
+
+pub fn save_projects(projects: &[Project]) -> std::io::Result<()> {
+    save_projects_to(&projects_path(), projects)
+}
+
+fn norm(p: &str) -> &str {
+    let t = p.trim_end_matches(['/', '\\']);
+    if t.is_empty() { p } else { t }
+}
+
+/// The project whose folder is exactly `cwd` (trailing separators ignored).
+pub fn project_for_cwd<'a>(projects: &'a [Project], cwd: &str) -> Option<&'a Project> {
+    let c = norm(cwd);
+    projects.iter().find(|p| norm(&p.cwd) == c)
+}
+
+/// Non-empty instructions of the project for `cwd`, if any.
+pub fn project_instructions(cwd: &Path) -> Option<(String, String)> {
+    let projects = load_projects();
+    let p = project_for_cwd(&projects, &cwd.to_string_lossy())?;
+    let ins = p.instructions.trim();
+    (!ins.is_empty()).then(|| (p.name.clone(), ins.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn proj(id: &str, cwd: &str, ins: &str) -> Project {
+        Project { id: id.into(), name: id.into(), cwd: cwd.into(), instructions: ins.into(), created_at: String::new() }
+    }
+
+    #[test]
+    fn roundtrip_and_lookup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("projects.json");
+        assert!(load_projects_from(&path).is_empty(), "missing file -> empty");
+        let list = vec![proj("a", "/work/app/", "Use pnpm."), proj("b", "/work/lib", "")];
+        save_projects_to(&path, &list).unwrap();
+        let back = load_projects_from(&path);
+        assert_eq!(back, list);
+        assert_eq!(project_for_cwd(&back, "/work/app").unwrap().id, "a");
+        assert_eq!(project_for_cwd(&back, "/work/lib/").unwrap().id, "b");
+        assert!(project_for_cwd(&back, "/work").is_none());
+        std::fs::write(&path, "not json").unwrap();
+        assert!(load_projects_from(&path).is_empty(), "corrupt file -> empty");
+    }
+}

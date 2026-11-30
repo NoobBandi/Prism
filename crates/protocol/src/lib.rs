@@ -1,0 +1,22 @@
+//! Prism protocol: the shared, serializable vocabulary between the engine and
+//! any front-end (CLI, Tauri app, future stdio/WebSocket clients).
+//!
+//! Groups of types:
+//! - **Model-neutral conversation format** (`Message`, `Part`, `ModelRequest`,
+//!   `StreamEvent`, `Usage`, `ModelInfo`) used by the provider adapter layer.
+//! - **Ops** (front-end -> engine) wrapped in `Submission`.
+//! - **Events** (engine -> front-end).
+//! - **Thread records** (persisted conversations).
+//!
+//! Enums use `#[serde(tag = "type", rename_all = "snake_case")]` so the JSON form
+//! is stable and easy to consume from JavaScript.
+
+pub mod events;
+pub mod message;
+pub mod ops;
+pub mod thread;
+
+pub use events::*;
+pub use message::*;
+pub use ops::*;
+pub use thread::*;

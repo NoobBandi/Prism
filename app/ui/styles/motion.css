@@ -1,0 +1,257 @@
+/* Prism motion language (GPL-3.0-only).
+   Learned from beautifului.dev and open-source AI kits (ai-elements, prompt-kit,
+   assistant-ui, motion-primitives, magicui, animate-ui, sonner), re-expressed in
+   Prism's own idiom: light refracting through a prism. The four spectral stops
+   below are the brand rim's colours; motion uses one set of curves and
+   "exits are about half as long as entrances".
+   Only transform / opacity / small @property gradients animate in loops. */
+
+@property --prism-a { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+
+.ag-v2-stage {
+  --p1: #4c8df6; --p2: #9b72cb; --p3: #d96570; --p4: #f2b84b;
+  --pr-spectrum: var(--p1), var(--p2), var(--p3), var(--p4);
+  --pr-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --pr-ease-soft: cubic-bezier(0.215, 0.61, 0.355, 1);
+  --pr-ease-io: cubic-bezier(0.77, 0, 0.175, 1);
+  --pr-ease-resize: cubic-bezier(0.4, 0, 0.1, 1);
+  --pr-ease-link: cubic-bezier(0.16, 1, 0.3, 1);
+  --pr-t-hover: 120ms; --pr-t-in: 220ms; --pr-t-out: 130ms; --pr-t-expand: 320ms;
+}
+.ag-v2-stage[data-theme="light"] {
+  /* darker stops so spectral text stays readable on white */
+  --p1: #2f6fe0; --p2: #7c4fc0; --p3: #c2475a; --p4: #c98a14;
+}
+
+/* ── 1. Glide: one highlight that travels between rows ───────────────────── */
+/* zero specificity: popovers that are already absolutely positioned keep it */
+:where([data-glide-host]) { position: relative; }
+.pr-glide {
+  position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 0; pointer-events: none;
+  border-radius: 7px; opacity: 0;
+  background: color-mix(in srgb, var(--foreground) 6.5%, transparent);
+  box-shadow: inset 0 1px 0 var(--specular-color);
+  transition:
+    transform 220ms var(--pr-ease-out), width 220ms var(--pr-ease-out), height 220ms var(--pr-ease-out),
+    opacity 150ms ease;
+}
+.pr-glide[data-on="true"] { opacity: 1; }
+.ag-v2-stage[data-theme="light"] .pr-glide { background: rgba(20, 22, 30, 0.055); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7); }
+[data-glide-host] [data-glide-row] { position: relative; z-index: 1; }
+/* rows stop painting their own hover: the glide does it */
+[data-glide-host] [data-glide-row]:hover,
+.ag-v2-stage [data-glide-host] [data-testid="conversation-row-sidebar"]:hover,
+.ag-v2-stage [data-glide-host] .pr-proj-row:hover,
+.ag-v2-stage [data-glide-host] .pr-fm-item:hover,
+.ag-v2-stage [data-glide-host] .pr-proj-menu button:hover,
+.ag-v2-stage [data-glide-host] .pr-menu-item:hover { background: transparent !important; }
+/* the selected row's own fill dims while the pointer is in the list */
+[data-glide-host][data-glide-on="true"] .ag-v2-glide-bg { opacity: 0.35; }
+.ag-v2-glide-bg { transition: opacity 150ms ease; }
+
+/* Active conversation: a spectral edge instead of the plain blue bar */
+.ag-v2-stage [data-testid="conversation-row-sidebar"][data-active="true"]::after {
+  background: linear-gradient(180deg, var(--p1), var(--p2) 45%, var(--p3) 75%, var(--p4));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--p2) 45%, transparent);
+  animation: prEdgeIn 320ms var(--pr-ease-out) both;
+}
+@keyframes prEdgeIn { from { transform: scaleY(0.2); opacity: 0; } }
+
+/* ── 2. Spectral thinking shimmer ────────────────────────────────────────── */
+.pr-shimmer, .pr-run-label {
+  background:
+    linear-gradient(90deg, transparent 0%, transparent 38%, var(--p1) 44%, var(--p2) 49%, var(--p3) 54%, var(--p4) 59%, transparent 65%, transparent 100%) no-repeat,
+    linear-gradient(var(--muted-foreground), var(--muted-foreground));
+  background-size: 260% 100%, auto;
+  -webkit-background-clip: text; background-clip: text; color: transparent !important;
+  animation: prShimmer 1.9s linear infinite;
+}
+@keyframes prShimmer { from { background-position: 100% 0, 0 0; } to { background-position: 0% 0, 0 0; } }
+
+/* ── 3. Refraction beam around live surfaces ─────────────────────────────── */
+/* composer while the agent works: same beam, slower and fainter */
+#stage[data-running="true"] [data-testid="agent-input-box"]::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none; z-index: 9; opacity: 0.75;
+  background: conic-gradient(from var(--prism-a), transparent 0deg 220deg, var(--p1) 260deg, var(--p2) 295deg, var(--p3) 325deg, var(--p4) 348deg, transparent 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude;
+  animation: prBeam 4s linear infinite;
+}
+/* running tool: its label shimmers like the thinking label */
+.pr-tool[data-status="running"] .pr-tool-label {
+  background-image: linear-gradient(90deg, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%);
+  background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: prShimmerInk 1.4s linear infinite;
+}
+
+/* ── 4. Streaming text: blur-to-focus tail + spectral caret ──────────────── */
+.pr-stream-tail { filter: blur(1px); opacity: 0.6; transition: filter 160ms ease, opacity 160ms ease; }
+.ag-v2-stage .ag-v2-stream-caret {
+  width: 2px; height: 1.05em; margin-left: 2px; border-radius: 2px;
+  background: linear-gradient(180deg, var(--p1), var(--p2) 40%, var(--p3) 75%, var(--p4));
+  box-shadow: 0 0 6px color-mix(in srgb, var(--p2) 55%, transparent);
+  animation: prCaret 1.1s ease-in-out infinite;
+}
+@keyframes prCaret { 50% { opacity: 0.35; } }
+
+/* ── 5. Message enter (only for blocks created after the view is shown) ──── */
+.pr-enter-user { animation: prRise 300ms var(--pr-ease-out) both; }
+.pr-enter-ai { animation: prRise 420ms var(--pr-ease-out) both; }
+@keyframes prRise { from { opacity: 0; transform: translateY(8px); } }
+.pr-stream-swap { animation: prSwap 260ms var(--pr-ease-out) both; }
+@keyframes prSwap { from { opacity: 0; transform: translateY(6px); } }
+/* AI action row appears after the answer settles */
+.pr-msg-actions.is-ai { animation: prFade 400ms ease both; }
+@keyframes prFade { from { opacity: 0; } }
+
+/* ── 6. Scroll-to-bottom pill ────────────────────────────────────────────── */
+.pr-jump {
+  position: absolute; left: 50%; bottom: calc(100% + 12px); z-index: 25;
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px 0 10px; border-radius: 999px; border: 0; cursor: pointer;
+  font: 500 12px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground);
+  background: var(--surface-2); box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.5), inset 0 0 0 1px var(--border), inset 0 1px 0 var(--specular-color);
+  transform: translate(-50%, 8px) scale(0.95); opacity: 0; pointer-events: none;
+  transition: transform 150ms var(--pr-ease-out), opacity 150ms ease, color var(--pr-t-hover) ease;
+}
+.pr-jump[data-show="true"] { transform: translate(-50%, 0) scale(1); opacity: 1; pointer-events: auto; }
+.pr-jump:hover { color: var(--foreground); }
+.pr-jump[data-fresh="true"]::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
+  background: conic-gradient(from var(--prism-a), transparent 0deg 200deg, var(--pr-spectrum), transparent 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude;
+  animation: prBeam 1.6s linear infinite;
+}
+.ag-v2-stage[data-theme="light"] .pr-jump { background: #fff; box-shadow: 0 8px 22px -10px rgba(15, 23, 42, 0.25), inset 0 0 0 1px rgba(15, 23, 42, 0.1); }
+
+/* ── 7. Send ⇄ stop: one button, icons cross-fade ────────────────────────── */
+.pr-send { overflow: hidden; }
+.pr-send .pr-send-ico, .pr-send .pr-stop-ico {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  transition: opacity 200ms var(--pr-ease-out), transform 260ms var(--pr-ease-out), filter 200ms ease;
+}
+.pr-send .pr-stop-ico { opacity: 0; transform: scale(0.6); filter: blur(2px); }
+.pr-send.is-running .pr-send-ico { opacity: 0; transform: scale(0.6) translateY(-4px); filter: blur(2px); }
+.pr-send.is-running .pr-stop-ico { opacity: 1; transform: none; filter: none; }
+.pr-send:not(:disabled):active { transform: scale(0.94); }
+.pr-send.is-running::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; pointer-events: none;
+  background: conic-gradient(from var(--prism-a), transparent 0deg 160deg, var(--pr-spectrum), transparent 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude;
+  animation: prBeam 1.2s linear infinite;
+}
+
+/* ── 8. Popovers: origin-aware pop-in, quicker exit, spectral hairline ───── */
+.pr-fm-card, .pr-proj-menu { overflow: hidden; }
+.pr-fm::before, .pr-fm-card::before, .pr-proj-menu::before, .ag-v2-stage .pr-menu-inner::before {
+  content: ""; position: absolute; left: 14px; right: 14px; top: 0; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--p1), var(--p2), var(--p3), var(--p4), transparent);
+  opacity: 0; animation: prHair 420ms 80ms var(--pr-ease-out) forwards;
+}
+@keyframes prHair { from { opacity: 0; transform: scaleX(0.3); } to { opacity: 0.55; transform: none; } }
+.ag-v2-stage .pr-menu-inner { position: relative; }
+@keyframes prPop { from { opacity: 0; transform: translateY(-4px) scale(0.96); } }
+@keyframes prPopUp { from { opacity: 0; transform: translateY(4px) scale(0.96); } }
+.pr-fm, .pr-fm-card { animation-duration: 200ms; animation-timing-function: var(--pr-ease-out); }
+.pr-proj-menu { animation-duration: 200ms; animation-timing-function: var(--pr-ease-out); }
+.pr-fm[data-leaving], .pr-fm-card[data-leaving], .pr-proj-menu[data-leaving] { animation-duration: var(--pr-t-out); }
+
+/* ── 9. Copy feedback: icon swap with blur + one spectral glint ──────────── */
+.pr-msg-act svg { transition: opacity 180ms var(--pr-ease-out), transform 220ms var(--pr-ease-out), filter 180ms ease; }
+.pr-msg-act .pr-ok { display: block !important; position: absolute; opacity: 0; transform: translateY(-8px); filter: blur(3px); }
+.pr-msg-act[data-copied="true"] svg:not(.pr-ok) { display: block !important; opacity: 0; transform: translateY(8px); filter: blur(3px); }
+.pr-msg-act[data-copied="true"] .pr-ok { opacity: 1; transform: none; filter: none; }
+.pr-msg-act[data-copied="true"] { background: color-mix(in srgb, var(--success) 12%, transparent); }
+
+/* ── 10. Model switch: a band of spectrum sweeps across the input box ────── */
+.pr-sweep {
+  position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 7; overflow: hidden;
+}
+.pr-sweep::before {
+  content: ""; position: absolute; top: 0; bottom: 0; left: -40%; width: 40%;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--p1) 22%, transparent), color-mix(in srgb, var(--p2) 26%, transparent), color-mix(in srgb, var(--p3) 22%, transparent), color-mix(in srgb, var(--p4) 18%, transparent), transparent);
+  filter: blur(8px);
+  animation: prSweep 640ms var(--pr-ease-link) forwards;
+}
+@keyframes prSweep { to { transform: translateX(350%); } }
+
+/* ── 11. Toasts: spectral type bar + lifetime line ───────────────────────── */
+.pr-toast { position: relative; overflow: hidden; border-radius: 12px; padding-left: 16px; }
+.pr-toast::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--p1); }
+.pr-toast[data-level="success"]::before { background: linear-gradient(180deg, var(--p4), var(--success)); }
+.pr-toast[data-level="error"]::before { background: var(--p3); }
+.pr-toast::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1.5px; transform-origin: left;
+  background: linear-gradient(90deg, var(--pr-spectrum)); opacity: 0.5;
+  animation: prLife var(--toast-life, 2600ms) linear forwards;
+}
+@keyframes prLife { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+
+/* ── 12. Expand / collapse curves ────────────────────────────────────────── */
+.pr-proj-body { transition-duration: var(--pr-t-expand) !important; transition-timing-function: var(--pr-ease-resize) !important; }
+.pr-proj-chev, .pr-fc-chev { transition-timing-function: var(--pr-ease-out) !important; }
+.pr-proj[data-open="true"] .pr-proj-chats > * { animation: prRowIn 260ms var(--pr-ease-out) both; }
+.pr-proj[data-open="true"] .pr-proj-chats > *:nth-child(2) { animation-delay: 30ms; }
+.pr-proj[data-open="true"] .pr-proj-chats > *:nth-child(3) { animation-delay: 60ms; }
+.pr-proj[data-open="true"] .pr-proj-chats > *:nth-child(4) { animation-delay: 90ms; }
+.pr-proj[data-open="true"] .pr-proj-chats > *:nth-child(n+5) { animation-delay: 120ms; }
+@keyframes prRowIn { from { opacity: 0; transform: translateY(-3px); } }
+
+/* Press feedback on common buttons */
+.pr-icon-btn:active, .pr-folder-chip:active, .pr-proj-row:active, .pr-msg-act:active { transform: scale(0.96); }
+
+/* ── Theme switch: one clean repaint instead of hundreds of colour fades ─── */
+.pr-theme-switching, .pr-theme-switching *, .pr-theme-switching *::before, .pr-theme-switching *::after { transition: none !important; }
+
+/* ── Reduced motion / motion off: keep state, drop movement and loops ────── */
+@media (prefers-reduced-motion: reduce) {
+  .ag-v2-stage * { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
+  #stage[data-running="true"] [data-testid="agent-input-box"]::after, .pr-send.is-running::before { animation: none !important; --prism-a: 300deg; }
+  .pr-shimmer, .pr-run-label { animation: none !important; background-position: 50% 0, 0 0; }
+}
+#stage[data-motion="off"] * { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
+
+/* Send ⇄ stop overrides for the vendor running-button styles */
+.ag-v2-stage .pr-send > .pr-send-ico, .ag-v2-stage .pr-send > .pr-stop-ico,
+.ag-v2-stage .pr-send.is-running > .pr-send-ico, .ag-v2-stage .pr-send.is-running > .pr-stop-ico {
+  position: absolute; inset: 0; width: auto; height: auto; background: none; box-shadow: none; border-radius: 0; z-index: 2; transform-origin: center;
+}
+.ag-v2-stage .pr-send .ag-v2-stop-square {
+  display: block; width: 9px; height: 9px; border-radius: 2.5px; background: var(--foreground);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--p2) 45%, transparent);
+}
+.ag-v2-stage [data-testid="input-box-bottom-toolbar"] .pr-send.is-running { background: var(--surface-3); color: var(--foreground); }
+.ag-v2-stage .pr-send.is-running::after { display: none; }
+.ag-v2-stage .pr-send.is-running:hover .ag-v2-stop-square { transform: scale(1.1); }
+
+/* Glide rows sit at z-index 1; overlays that live beside them must stay above */
+.pr-proj-actions { z-index: 2; }
+.pr-proj-menu { z-index: 40; }
+
+/* ── Prism context menu (replaces the WebView's native one) ──────────────── */
+.pr-ctx {
+  position: fixed; z-index: 200; min-width: 200px; max-width: 280px; padding: 4px; border-radius: 10px; overflow: hidden;
+  background: var(--surface-2); box-shadow: 0 14px 36px -10px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--border), inset 0 1px 0 var(--specular-color);
+  animation: prCtxIn 160ms var(--pr-ease-out) both;
+}
+.pr-ctx::before {
+  content: ""; position: absolute; left: 12px; right: 12px; top: 0; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--p1), var(--p2), var(--p3), var(--p4), transparent);
+  opacity: 0; animation: prHair 420ms 60ms var(--pr-ease-out) forwards;
+}
+.pr-ctx[data-leaving] { animation: prCtxOut 120ms ease-in forwards; pointer-events: none; }
+@keyframes prCtxIn { from { opacity: 0; transform: scale(0.96); } }
+@keyframes prCtxOut { to { opacity: 0; transform: scale(0.98); } }
+.pr-ctx-item {
+  all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 8px; border-radius: 6px;
+  cursor: pointer; font: 400 13px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground);
+}
+.pr-ctx-item:focus-visible { outline: none; background: var(--hover-wash); color: var(--foreground); }
+.pr-ctx-item:hover { color: var(--foreground); }
+.pr-ctx-item[disabled] { opacity: 0.38; cursor: default; }
+.pr-ctx-ico { display: inline-flex; flex: none; color: var(--muted-foreground); }
+.pr-ctx-label { flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pr-ctx-hint { flex: none; font: 11px/1 var(--ag-v2-font-mono); color: var(--placeholder); }
+.pr-ctx-sep { height: 1px; margin: 4px 6px; background: var(--border-etched); }
+.ag-v2-stage[data-theme="light"] .pr-ctx { background: #fff; box-shadow: 0 14px 36px -12px rgba(15, 23, 42, 0.25), 0 0 0 1px rgba(15, 23, 42, 0.08); }

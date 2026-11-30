@@ -1,0 +1,18 @@
+data: {"model":"qwen4-max","id":"chatcmpl-0bcbc353-c781-9629-8102-6df53dacc0f0","created":1795861492,"object":"chat.completion.chunk","usage":null,"choices":[{"logprobs":null,"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_54e128ff8d87466b860999d0","type":"function","function":{"name":"get_weather","arguments":""}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-0bcbc353-c781-9629-8102-6df53dacc0f0","object":"chat.completion.chunk","created":1795861492,"model":"qwen4-max","choices":[{"index":0,"delta":{"tool_calls":[{"type":"function","index":0,"function":{"arguments":""}}]},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-0bcbc353-c781-9629-8102-6df53dacc0f0","object":"chat.completion.chunk","created":1795861492,"model":"qwen4-max","choices":[{"index":0,"delta":{"tool_calls":[{"type":"function","index":0,"function":{"arguments":"{\"city\": "}}]},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-0bcbc353-c781-9629-8102-6df53dacc0f0","object":"chat.completion.chunk","created":1795861492,"model":"qwen4-max","choices":[{"index":0,"delta":{"tool_calls":[{"type":"function","index":0,"function":{"arguments":"\"Taipei"}}]},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-0bcbc353-c781-9629-8102-6df53dacc0f0","object":"chat.completion.chunk","created":1795861492,"model":"qwen4-max","choices":[{"index":0,"delta":{"tool_calls":[{"type":"function","index":0,"function":{"arguments":"\"}"}}]},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-0bcbc353-c781-9629-8102-6df53dacc0f0","object":"chat.completion.chunk","created":1795861492,"model":"qwen4-max","choices":[{"index":0,"delta":{"tool_calls":[{"type":"function","index":0,"function":{"arguments":""}}]},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-0bcbc353-c781-9629-8102-6df53dacc0f0","object":"chat.completion.chunk","created":1795861492,"model":"qwen4-max","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls","logprobs":null}],"usage":null}
+
+data: {"id":"chatcmpl-0bcbc353-c781-9629-8102-6df53dacc0f0","object":"chat.completion.chunk","created":1795861492,"model":"qwen4-max","choices":[],"usage":{"prompt_tokens":178,"total_tokens":205,"completion_tokens":27,"prompt_tokens_details":{"cached_tokens":0,"text_tokens":178},"completion_tokens_details":{}}}
+
+data: [DONE]
+

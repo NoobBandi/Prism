@@ -1,0 +1,88 @@
+//! Tool system: `Tool` trait, registry and dispatch, built-in tools.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use prism_protocol::{ApprovalKind, Event, ToolSpec};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ToolError {
+    #[error("invalid arguments: {0}")]
+    InvalidArgs(String),
+    #[error("path outside workspace: {0}")]
+    OutsideWorkspace(String),
+    #[error("{0}")]
+    Failed(String),
+    #[error("cancelled")]
+    Cancelled,
+}
+
+/// Sink tools can use to emit UI events (e.g. `PlanUpdate`).
+pub type EventSink = tokio::sync::mpsc::UnboundedSender<Event>;
+
+/// Everything a tool needs at run time.
+#[derive(Clone)]
+pub struct ToolContext {
+    /// Workspace root; file tools must stay inside it.
+    pub cwd: PathBuf,
+    pub shell_rules: prism_config::ShellRules,
+    pub cancel: CancellationToken,
+    pub events: EventSink,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolOutput {
+    pub content: String,
+    pub is_error: bool,
+}
+
+impl ToolOutput {
+    pub fn ok(content: impl Into<String>) -> Self {
+        Self { content: content.into(), is_error: false }
+    }
+    pub fn err(content: impl Into<String>) -> Self {
+        Self { content: content.into(), is_error: true }
+    }
+}
+
+#[async_trait]
+pub trait Tool: Send + Sync {
+    fn name(&self) -> &str;
+    fn description(&self) -> &str;
+    /// JSON Schema of the arguments object.
+    fn parameters(&self) -> serde_json::Value;
+    /// Read-only tools never need approval, may run in parallel and are the
+    /// only tools exposed in `AgentMode::Plan`.
+    fn is_read_only(&self) -> bool;
+    /// Describe the effect of this call for an approval dialog (diff preview,
+    /// command line ...). Called only for non-read-only tools.
+    async fn describe(&self, args: &serde_json::Value, ctx: &ToolContext) -> Result<ApprovalKind, ToolError>;
+    async fn run(&self, args: serde_json::Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError>;
+
+    fn spec(&self) -> ToolSpec {
+        ToolSpec { name: self.name().to_string(), description: self.description().to_string(), parameters: self.parameters() }
+    }
+}
+
+pub type DynTool = Arc<dyn Tool>;
+
+pub mod apply_patch;
+pub mod grep;
+pub mod list_dir;
+pub mod read_file;
+pub mod registry;
+pub mod shell;
+pub mod update_plan;
+pub mod util;
+pub mod write_file;
+
+pub use apply_patch::ApplyPatch;
+pub use grep::Grep;
+pub use list_dir::ListDir;
+pub use read_file::ReadFile;
+pub use registry::ToolRegistry;
+pub use shell::Shell;
+pub use update_plan::UpdatePlan;
+pub use write_file::WriteFile;

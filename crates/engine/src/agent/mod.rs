@@ -1,0 +1,570 @@
+//! Agent loop. One [`Thread`] per conversation runs in its own tokio task;
+//! ops come in through a channel, events go out through another
+//! (see [`crate::ThreadHandle`]).
+//!
+//! Layout:
+//! - `mod.rs`    — thread state, task main loop, op handling, cancellation-aware `drive`.
+//! - `turn.rs`   — one turn: model streaming, message assembly, tool execution & approvals.
+//! - `compact.rs`— driving context compaction (summary model call).
+//! - `prompt.rs` — system prompt.
+
+use std::collections::{HashMap, VecDeque};
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use futures::StreamExt;
+use prism_config::Config;
+use prism_protocol::{
+    AgentMode, ApprovalDecision, ApprovalPolicy, CheckpointInfo, Effort, Event, Message, ModelInfo, ModelRequest, Op,
+    Part, StreamEvent, Submission, ThreadRecord, Usage,
+};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+use crate::context;
+use crate::engine::ThreadHandle;
+use crate::policy::SessionApprovals;
+use crate::provider::{Provider, ProviderError};
+use crate::store::checkpoint::CheckpointStore;
+use crate::store::ThreadStore;
+use crate::tools::ToolRegistry;
+
+mod compact;
+pub mod prompt;
+mod turn;
+
+/// Workspace snapshotting used before mutating tool calls.
+pub trait Checkpointer: Send + Sync {
+    /// Blocking.
+    fn snapshot(&self, label: &str, turn: u32) -> anyhow::Result<CheckpointInfo>;
+    /// Blocking.
+    fn restore(&self, checkpoint_id: &str) -> anyhow::Result<()>;
+}
+
+impl Checkpointer for CheckpointStore {
+    fn snapshot(&self, label: &str, turn: u32) -> anyhow::Result<CheckpointInfo> {
+        CheckpointStore::snapshot(self, label, turn)
+    }
+    fn restore(&self, checkpoint_id: &str) -> anyhow::Result<()> {
+        CheckpointStore::restore(self, checkpoint_id)
+    }
+}
+
+/// Opens the checkpointer for a workspace (blocking; called via `spawn_blocking`).
+pub type CheckpointOpener = Arc<dyn Fn(&Path) -> anyhow::Result<Arc<dyn Checkpointer>> + Send + Sync>;
+
+/// The real hidden-git checkpoint store.
+pub fn default_checkpoint_opener() -> CheckpointOpener {
+    Arc::new(|p: &Path| Ok(Arc::new(CheckpointStore::open(p)?) as Arc<dyn Checkpointer>))
+}
+
+/// Services a thread needs from its host (the [`crate::Engine`], or mocks in tests).
+#[async_trait]
+pub trait Services: Send + Sync {
+    /// Build (or fetch a cached) provider adapter for a provider id from config.
+    fn provider(&self, provider_id: &str) -> anyhow::Result<Arc<dyn Provider>>;
+    /// Model metadata (context window, prices).
+    async fn model_info(&self, provider_id: &str, model: &str) -> Option<ModelInfo>;
+}
+
+/// Everything a thread task is constructed with.
+pub struct ThreadEnv {
+    /// Config snapshot (max_steps, limits, shell rules ...).
+    pub config: Config,
+    pub services: Arc<dyn Services>,
+    pub tools: ToolRegistry,
+    /// Where to persist the thread (None = in-memory only).
+    pub store: Option<ThreadStore>,
+    /// None disables checkpoints.
+    pub checkpoints: Option<CheckpointOpener>,
+}
+
+/// A fresh, empty thread record.
+pub fn new_record(
+    id: String,
+    cwd: &Path,
+    provider: String,
+    model: String,
+    effort: Effort,
+    mode: AgentMode,
+    approval_policy: ApprovalPolicy,
+) -> ThreadRecord {
+    let now = now_rfc3339();
+    ThreadRecord {
+        id,
+        title: String::new(),
+        cwd: cwd.display().to_string(),
+        provider,
+        model,
+        effort,
+        mode,
+        approval_policy,
+        created_at: now.clone(),
+        updated_at: now,
+        messages: vec![],
+        plan: vec![],
+        checkpoints: vec![],
+        total_usage: Usage::default(),
+        context_tokens: 0,
+    }
+}
+
+pub(crate) fn now_rfc3339() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+pub(crate) fn new_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+/// Spawn a thread task for `record` (new or resumed). The first event is `SessionConfigured`.
+pub fn spawn_thread(env: ThreadEnv, record: ThreadRecord) -> ThreadHandle {
+    let (op_tx, op_rx) = mpsc::unbounded_channel::<Submission>();
+    let (ev_tx, ev_rx) = mpsc::unbounded_channel::<Event>();
+    let id = record.id.clone();
+    let thread = Thread::new(env, record, op_rx, ev_tx);
+    tokio::spawn(thread.run());
+    ThreadHandle { id, ops: op_tx, events: ev_rx }
+}
+
+/// Run a plain (tool-less) request and collect the visible text.
+pub async fn collect_text(provider: Arc<dyn Provider>, req: ModelRequest) -> Result<(String, Option<Usage>), ProviderError> {
+    let mut stream = provider.stream(req).await?;
+    let mut text = String::new();
+    let mut usage = None;
+    while let Some(ev) = stream.next().await {
+        match ev? {
+            StreamEvent::TextDelta { text: t } => text.push_str(&t),
+            StreamEvent::Usage { usage: u } => context::merge_usage(&mut usage, &u),
+            _ => {}
+        }
+    }
+    Ok((text, usage))
+}
+
+/// Marker error: the running turn was cancelled.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Cancelled;
+
+enum DriveEv<T> {
+    Done(T),
+    Op(Option<Submission>),
+    Cancelled,
+}
+
+pub(crate) struct Thread {
+    config: Config,
+    services: Arc<dyn Services>,
+    tools: ToolRegistry,
+    store: Option<ThreadStore>,
+    checkpoint_opener: Option<CheckpointOpener>,
+    checkpointer: Option<Arc<dyn Checkpointer>>,
+    checkpoints_disabled: bool,
+
+    rec: ThreadRecord,
+    cwd: PathBuf,
+    provider: Option<Arc<dyn Provider>>,
+    model_info: Option<ModelInfo>,
+    session: SessionApprovals,
+    cost: Option<f64>,
+    last_usage: Usage,
+    /// Number of messages already accounted for in `rec.context_tokens`.
+    msgs_at_usage: usize,
+
+    events: mpsc::UnboundedSender<Event>,
+    ops: mpsc::UnboundedReceiver<Submission>,
+    ops_closed: bool,
+    tool_events_tx: mpsc::UnboundedSender<Event>,
+    tool_events_rx: mpsc::UnboundedReceiver<Event>,
+
+    // Turn state.
+    cancel: CancellationToken,
+    in_turn: bool,
+    turn_index: u32,
+    pending_user: Vec<Message>,
+    approvals: HashMap<String, ApprovalDecision>,
+    deferred: VecDeque<Op>,
+    shutdown: bool,
+}
+
+impl Thread {
+    fn new(env: ThreadEnv, rec: ThreadRecord, ops: mpsc::UnboundedReceiver<Submission>, events: mpsc::UnboundedSender<Event>) -> Self {
+        let (tool_events_tx, tool_events_rx) = mpsc::unbounded_channel();
+        let cwd = PathBuf::from(&rec.cwd);
+        // Without a recorded context size, estimate the whole history.
+        let msgs_at_usage = if rec.context_tokens > 0 { rec.messages.len() } else { 0 };
+        let last_usage = Usage::default();
+        // Count user turns in a resumed history so checkpoint turn indices keep increasing.
+        let turn_index = rec.messages.iter().filter(|m| m.role == prism_protocol::Role::User).count() as u32;
+        Self {
+            config: env.config,
+            services: env.services,
+            tools: env.tools,
+            store: env.store,
+            checkpoint_opener: env.checkpoints,
+            checkpointer: None,
+            checkpoints_disabled: false,
+            rec,
+            cwd,
+            provider: None,
+            model_info: None,
+            session: SessionApprovals::default(),
+            cost: None,
+            last_usage,
+            msgs_at_usage,
+            events,
+            ops,
+            ops_closed: false,
+            tool_events_tx,
+            tool_events_rx,
+            cancel: CancellationToken::new(),
+            in_turn: false,
+            turn_index,
+            pending_user: vec![],
+            approvals: HashMap::new(),
+            deferred: VecDeque::new(),
+            shutdown: false,
+        }
+    }
+
+    pub(crate) fn emit(&self, ev: Event) {
+        let _ = self.events.send(ev);
+    }
+
+    fn warn(&self, message: impl Into<String>) {
+        self.emit(Event::Warning { message: message.into() });
+    }
+
+    fn context_window(&self) -> u64 {
+        self.model_info.as_ref().and_then(|m| m.context_window).unwrap_or(context::DEFAULT_CONTEXT_WINDOW)
+    }
+
+    fn emit_session_configured(&self) {
+        self.emit(Event::SessionConfigured {
+            thread_id: self.rec.id.clone(),
+            provider: self.rec.provider.clone(),
+            model: self.rec.model.clone(),
+            cwd: self.rec.cwd.clone(),
+            effort: self.rec.effort,
+            mode: self.rec.mode,
+            approval_policy: self.rec.approval_policy,
+            context_window: Some(self.context_window()),
+        });
+    }
+
+    fn emit_token_usage(&self) {
+        self.emit(Event::TokenUsage {
+            last: self.last_usage,
+            total: self.rec.total_usage,
+            context_tokens: self.rec.context_tokens,
+            context_window: Some(self.context_window()),
+            cost_usd: self.cost,
+        });
+    }
+
+    /// Persist the record (only once it has messages).
+    fn save(&mut self) {
+        if self.rec.messages.is_empty() {
+            return;
+        }
+        self.rec.updated_at = now_rfc3339();
+        if let Some(store) = &self.store {
+            if let Err(e) = store.save(&self.rec) {
+                self.warn(format!("failed to save thread: {e:#}"));
+            }
+        }
+    }
+
+    fn ensure_provider(&mut self) -> anyhow::Result<Arc<dyn Provider>> {
+        if let Some(p) = &self.provider {
+            return Ok(p.clone());
+        }
+        let p = self.services.provider(&self.rec.provider)?;
+        self.provider = Some(p.clone());
+        Ok(p)
+    }
+
+    async fn run(mut self) {
+        self.model_info = self.services.model_info(&self.rec.provider, &self.rec.model).await;
+        if self.rec.total_usage.total() > 0 {
+            self.cost = context::cost_usd(&self.rec.total_usage, self.model_info.as_ref());
+        }
+        if let Err(e) = self.ensure_provider() {
+            self.warn(format!("provider '{}' unavailable: {e:#}", self.rec.provider));
+        }
+        self.emit_session_configured();
+        if !self.rec.plan.is_empty() {
+            self.emit(Event::PlanUpdate { items: self.rec.plan.clone() });
+        }
+        if self.rec.context_tokens > 0 {
+            self.emit_token_usage();
+        }
+
+        while !self.shutdown {
+            let op = if let Some(op) = self.deferred.pop_front() {
+                op
+            } else {
+                match self.ops.recv().await {
+                    Some(s) => s.op,
+                    None => break,
+                }
+            };
+            self.handle_idle_op(op).await;
+        }
+        self.save();
+        self.emit(Event::ShutdownComplete);
+    }
+
+    async fn handle_idle_op(&mut self, op: Op) {
+        match op {
+            Op::UserMessage { text, images } => {
+                let msg = user_message(text, images);
+                self.run_turn(msg).await;
+            }
+            Op::Interrupt => {}
+            Op::Approval { request_id, .. } => {
+                tracing::debug!("ignoring stale approval {request_id}");
+            }
+            Op::Compact => {
+                self.cancel = CancellationToken::new();
+                self.in_turn = true;
+                let _ = self.compact(true).await;
+                self.in_turn = false;
+                // Interjections received while compacting become a new turn.
+                if !self.pending_user.is_empty() {
+                    let mut msgs = std::mem::take(&mut self.pending_user);
+                    let last = msgs.pop().unwrap();
+                    self.rec.messages.extend(msgs);
+                    self.run_turn(last).await;
+                }
+                self.save();
+            }
+            Op::RestoreCheckpoint { checkpoint_id } => self.restore_checkpoint(checkpoint_id).await,
+            Op::EditUserMessage { from_end, original, text } => self.edit_user_message(from_end, &original, text).await,
+            Op::Shutdown => self.shutdown = true,
+            other => self.apply_setting(other).await,
+        }
+    }
+
+    /// Op received while a turn (or compaction) is running.
+    async fn handle_turn_op(&mut self, op: Option<Submission>) {
+        let Some(sub) = op else {
+            // Front-end went away: stop the turn and the thread.
+            self.ops_closed = true;
+            self.shutdown = true;
+            self.cancel.cancel();
+            return;
+        };
+        match sub.op {
+            Op::UserMessage { text, images } => self.pending_user.push(user_message(text, images)),
+            Op::Interrupt => self.cancel.cancel(),
+            Op::Approval { request_id, decision } => {
+                self.approvals.insert(request_id, decision);
+            }
+            Op::Shutdown => {
+                self.shutdown = true;
+                self.cancel.cancel();
+            }
+            op @ (Op::Compact | Op::RestoreCheckpoint { .. }) => self.deferred.push_back(op),
+            Op::EditUserMessage { .. } => {
+                self.emit(Event::Error { message: "cannot edit a message while a turn is running".into() });
+            }
+            other => self.apply_setting(other).await,
+        }
+    }
+
+    /// SetModel / SetEffort / SetMode / SetApprovalPolicy.
+    async fn apply_setting(&mut self, op: Op) {
+        match op {
+            Op::SetModel { provider, model } => {
+                if provider != self.rec.provider || self.provider.is_none() {
+                    match self.services.provider(&provider) {
+                        Ok(p) => self.provider = Some(p),
+                        Err(e) => {
+                            self.emit(Event::Error { message: format!("cannot switch to provider '{provider}': {e:#}") });
+                            return;
+                        }
+                    }
+                }
+                self.rec.provider = provider;
+                self.rec.model = model;
+                self.model_info = self.services.model_info(&self.rec.provider, &self.rec.model).await;
+            }
+            Op::SetEffort { effort } => self.rec.effort = effort,
+            Op::SetMode { mode } => self.rec.mode = mode,
+            Op::SetApprovalPolicy { policy } => self.rec.approval_policy = policy,
+            _ => return,
+        }
+        self.emit_session_configured();
+        self.save();
+    }
+
+    /// Rewrite a past user prompt: truncate history before it, then run a new
+    /// turn with the edited text (images from the original are kept).
+    async fn edit_user_message(&mut self, from_end: usize, original: &str, text: String) {
+        let Some(idx) = user_prompt_index(&self.rec.messages, from_end) else {
+            self.emit(Event::Error { message: "that message is no longer in the conversation history (it may have been compacted)".into() });
+            return;
+        };
+        if self.rec.messages[idx].text().trim() != original.trim() {
+            self.emit(Event::Error { message: "the message to edit does not match the conversation history".into() });
+            return;
+        }
+        let images = self.rec.messages[idx]
+            .parts
+            .iter()
+            .filter_map(|p| match p {
+                Part::Image { mime, data } => Some(prism_protocol::ImageInput { mime: mime.clone(), data: data.clone() }),
+                _ => None,
+            })
+            .collect();
+        self.rec.messages.truncate(idx);
+        self.save();
+        self.run_turn(user_message(text, images)).await;
+    }
+
+    async fn restore_checkpoint(&mut self, checkpoint_id: String) {
+        let cp = match self.open_checkpointer().await {
+            Some(cp) => cp,
+            None => {
+                self.emit(Event::Error { message: "checkpoints are not available for this workspace".into() });
+                return;
+            }
+        };
+        // Snapshot the current state first so the restore itself can be undone.
+        {
+            let cp = cp.clone();
+            let label = format!("before restore {}", &checkpoint_id[..checkpoint_id.len().min(12)]);
+            let turn = self.turn_index;
+            match tokio::task::spawn_blocking(move || cp.snapshot(&label, turn)).await {
+                Ok(Ok(info)) => {
+                    self.rec.checkpoints.push(info.clone());
+                    self.emit(Event::CheckpointCreated { checkpoint: info });
+                }
+                Ok(Err(e)) => self.warn(format!("pre-restore checkpoint failed: {e:#}")),
+                Err(e) => self.warn(format!("pre-restore checkpoint failed: {e}")),
+            }
+        }
+        let id = checkpoint_id.clone();
+        match tokio::task::spawn_blocking(move || cp.restore(&id)).await {
+            Ok(Ok(())) => {
+                self.emit(Event::CheckpointRestored { checkpoint_id });
+                self.save();
+            }
+            Ok(Err(e)) => self.emit(Event::Error { message: format!("restore checkpoint failed: {e:#}") }),
+            Err(e) => self.emit(Event::Error { message: format!("restore checkpoint failed: {e}") }),
+        }
+    }
+
+    /// Lazily open the checkpointer. `None` if disabled or opening failed (warned once).
+    async fn open_checkpointer(&mut self) -> Option<Arc<dyn Checkpointer>> {
+        if let Some(c) = &self.checkpointer {
+            return Some(c.clone());
+        }
+        if self.checkpoints_disabled {
+            return None;
+        }
+        let opener = self.checkpoint_opener.clone()?;
+        let cwd = self.cwd.clone();
+        match tokio::task::spawn_blocking(move || opener(&cwd)).await {
+            Ok(Ok(c)) => {
+                self.checkpointer = Some(c.clone());
+                Some(c)
+            }
+            Ok(Err(e)) => {
+                self.checkpoints_disabled = true;
+                self.warn(format!("checkpoints disabled: {e:#}"));
+                None
+            }
+            Err(e) => {
+                self.checkpoints_disabled = true;
+                self.warn(format!("checkpoints disabled: {e}"));
+                None
+            }
+        }
+    }
+
+    /// Await `fut` while still handling incoming ops. Returns `Err(Cancelled)` as
+    /// soon as the turn's cancellation token fires (the future is dropped).
+    pub(crate) async fn drive<F: Future>(&mut self, fut: F) -> Result<F::Output, Cancelled> {
+        tokio::pin!(fut);
+        loop {
+            if self.cancel.is_cancelled() {
+                return Err(Cancelled);
+            }
+            let cancel = self.cancel.clone();
+            let ops_closed = self.ops_closed;
+            let ev = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => DriveEv::Cancelled,
+                op = self.ops.recv(), if !ops_closed => DriveEv::Op(op),
+                out = &mut fut => DriveEv::Done(out),
+            };
+            match ev {
+                DriveEv::Done(out) => return Ok(out),
+                DriveEv::Cancelled => return Err(Cancelled),
+                DriveEv::Op(op) => self.handle_turn_op(op).await,
+            }
+        }
+    }
+
+    /// Wait for the answer to approval `request_id`, handling other ops meanwhile.
+    pub(crate) async fn wait_approval(&mut self, request_id: &str) -> Result<ApprovalDecision, Cancelled> {
+        loop {
+            if let Some(d) = self.approvals.remove(request_id) {
+                return Ok(d);
+            }
+            if self.cancel.is_cancelled() || self.ops_closed {
+                return Err(Cancelled);
+            }
+            // Block until the next op (or cancellation).
+            let cancel = self.cancel.clone();
+            let ev: DriveEv<()> = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => DriveEv::Cancelled,
+                op = self.ops.recv() => DriveEv::Op(op),
+            };
+            match ev {
+                DriveEv::Op(op) => self.handle_turn_op(op).await,
+                _ => return Err(Cancelled),
+            }
+        }
+    }
+
+    /// Forward events emitted by tools (capturing plan updates).
+    pub(crate) fn drain_tool_events(&mut self) {
+        while let Ok(ev) = self.tool_events_rx.try_recv() {
+            if let Event::PlanUpdate { items } = &ev {
+                self.rec.plan = items.clone();
+            }
+            self.emit(ev);
+        }
+    }
+}
+
+/// Index in `messages` of the user prompt `from_end` positions before the
+/// latest one. Compaction summaries are not prompts and are skipped.
+fn user_prompt_index(messages: &[Message], from_end: usize) -> Option<usize> {
+    let prompts: Vec<usize> = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| {
+            m.role == prism_protocol::Role::User
+                && m.parts.iter().any(|p| matches!(p, Part::Text { .. }))
+                && !context::compact::is_summary(m)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    prompts.len().checked_sub(from_end + 1).map(|k| prompts[k])
+}
+
+fn user_message(text: String, images: Vec<prism_protocol::ImageInput>) -> Message {
+    let mut parts = Vec::with_capacity(1 + images.len());
+    for img in images {
+        parts.push(Part::Image { mime: img.mime, data: img.data });
+    }
+    parts.insert(0, Part::Text { text });
+    Message { role: prism_protocol::Role::User, parts }
+}

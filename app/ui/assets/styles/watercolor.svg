@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="7"/></filter>
+    <filter id="grain">
+      <feTurbulence type="fractalNoise" baseFrequency=".8" numOctaves="2"/>
+      <feColorMatrix type="saturate" values="0"/>
+      <feComponentTransfer><feFuncA type="linear" slope=".07"/></feComponentTransfer>
+      <feComposite operator="in" in2="SourceGraphic"/>
+    </filter>
+  </defs>
+  <rect width="256" height="256" fill="#f6f1e7"/>
+  <g filter="url(#soft)" style="mix-blend-mode:multiply">
+    <path d="M64 78C88 48 132 52 142 84 152 116 118 138 88 130 58 122 44 104 64 78Z" fill="#9ad0ec" opacity=".8"/>
+    <path d="M142 128C176 108 210 128 206 162 202 196 164 206 142 188 120 170 116 146 142 128Z" fill="#f4b6c2" opacity=".8"/>
+    <path d="M96 160C120 148 146 162 144 186 142 210 112 220 94 206 76 192 76 172 96 160Z" fill="#fbe3a1" opacity=".85"/>
+    <path d="M150 66C168 54 190 62 192 80 194 98 176 108 160 100 144 92 138 76 150 66Z" fill="#b8e0c2" opacity=".7"/>
+  </g>
+  <g style="mix-blend-mode:multiply">
+    <circle cx="52" cy="140" r="3.5" fill="#7fb6d9" opacity=".55"/>
+    <circle cx="64" cy="152" r="2" fill="#7fb6d9" opacity=".45"/>
+    <circle cx="216" cy="112" r="3" fill="#e79aab" opacity=".5"/>
+    <circle cx="206" cy="98" r="1.8" fill="#e79aab" opacity=".4"/>
+    <circle cx="120" cy="228" r="2.6" fill="#d9b96a" opacity=".5"/>
+    <path d="M40 210C70 196 96 232 132 222" stroke="#7fb6d9" stroke-width="3" fill="none" opacity=".4" stroke-linecap="round"/>
+  </g>
+  <rect width="256" height="256" fill="#000" filter="url(#grain)"/>
+</svg>

@@ -1,0 +1,93 @@
+// Reasoning-effort slider: mounts Prism's vendored effort slider
+// (vendor/prism/effort-slider.js, originally LLYSH-HANNARI, MIT, absorbed into
+// Obsidian Prism) with a "seat" adapter wired to Op::SetEffort.
+// Falls back to a segmented control if the slider module is unavailable.
+
+import { html, setHtml } from './util.js';
+import { t } from './i18n.js';
+import { ALL_LEVELS, GENERIC_LEVELS, isToggle } from './reasoning.js';
+
+/** Every level (settings' default-effort select). */
+export const EFFORTS = ALL_LEVELS;
+
+/** Label for a level; a plain toggle reads Off / On. */
+export function effortLabel(level, levels) {
+  if (isToggle(levels) && level !== 'off') return t('effort.on');
+  return t(`effort.${level}`);
+}
+
+/**
+ * @param {HTMLElement} container
+ * @param {{ get: () => string, set: (e: string) => void, brand: () => string, name: () => string, levels?: () => string[] }} api
+ */
+export function mountEffortSlider(container, api) {
+  const LEVELS = (api.levels && api.levels()) || GENERIC_LEVELS;
+  const mod = globalThis.AntigravityCodexEffortSlider;
+  const listeners = new Set();
+  const valueEl = container.parentElement?.querySelector('.ces-ag-effort-value') || null;
+  if (mod && typeof mod.mountCodexEffortSlider === 'function') {
+    const seat = {
+      get effortLevels() {
+        return LEVELS.map((e) => ({ effort: e, label: effortLabel(e, LEVELS) }));
+      },
+      get currentEffort() {
+        return api.get();
+      },
+      get locked() {
+        return false;
+      },
+      get baseName() {
+        return api.name();
+      },
+      get isClaude() {
+        return api.brand() === 'claude';
+      },
+      get theme() {
+        return api.brand() === 'claude' ? 'claude' : 'codex';
+      },
+      selectEffort(item) {
+        const key = (item && (item.effort || (item.raw && item.raw.effort))) || '';
+        if (!LEVELS.includes(key) || key === api.get()) return;
+        api.set(key);
+        if (valueEl) valueEl.textContent = effortLabel(key, LEVELS);
+        listeners.forEach((fn) => { try { fn(); } catch {} });
+      },
+      subscribe(fn) {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+    };
+    try {
+      const inst = mod.mountCodexEffortSlider({ container, seat, row: container.parentElement, valueElement: valueEl, document, window });
+      return {
+        refresh() {
+          listeners.forEach((fn) => { try { fn(); } catch {} });
+          inst?.refresh?.();
+          if (valueEl) valueEl.textContent = effortLabel(api.get(), LEVELS);
+        },
+        unmount() { inst?.unmount?.(); },
+      };
+    } catch (e) {
+      console.warn('[prism] effort slider failed, using fallback', e);
+    }
+  }
+  // Fallback segmented control.
+  const draw = () => {
+    const cur = api.get();
+    setHtml(
+      container,
+      html`<div class="pr-seg pr-effort-seg">${LEVELS.map(
+        (e) => html`<button type="button" data-effort="${e}" data-active="${e === cur}">${effortLabel(e, LEVELS)}</button>`,
+      )}</div>`,
+    );
+  };
+  container.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-effort]');
+    if (b) {
+      api.set(b.dataset.effort);
+      draw();
+    }
+  });
+  draw();
+  return { refresh: draw, unmount() { container.replaceChildren(); } };
+}

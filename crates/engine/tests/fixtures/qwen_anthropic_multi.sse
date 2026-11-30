@@ -1,0 +1,36 @@
+event:ping
+data:{"type": "ping"}
+
+event:message_start
+data:{"type": "message_start", "message": {"id": "msg_cf1b768c-b990-4814-bb40-c2c940244591", "type": "message", "role": "assistant", "model": "qwen4-max", "content": [], "stop_reason": null, "stop_sequence": null, "usage": {"input_tokens": 44, "output_tokens": 0}}}
+
+event:content_block_start
+data:{"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}
+
+event:content_block_delta
+data:{"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "The"}}
+
+event:content_block_delta
+data:{"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " current weather in Taipei is **"}}
+
+event:content_block_delta
+data:{"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "24°C** with **"}}
+
+event:content_block_delta
+data:{"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "light rain**. You might"}}
+
+event:content_block_delta
+data:{"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " want to bring an umbrella if"}}
+
+event:content_block_delta
+data:{"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " you're heading out! ☔"}}
+
+event:content_block_stop
+data:{"type": "content_block_stop", "index": 0}
+
+event:message_delta
+data:{"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": null}, "usage": {"input_tokens": 229, "output_tokens": 32, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "prompt_tokens_details": {"cached_tokens": 0}}}
+
+event:message_stop
+data:{"type": "message_stop"}
+

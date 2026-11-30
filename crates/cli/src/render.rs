@@ -1,0 +1,291 @@
+//! Terminal rendering of engine events (plain ANSI).
+
+use std::collections::HashMap;
+use std::io::{IsTerminal, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use prism_protocol::{ApprovalKind, Event, PlanStatus, Usage};
+
+pub const DIM: &str = "\x1b[2m";
+pub const BOLD: &str = "\x1b[1m";
+pub const RED: &str = "\x1b[31m";
+pub const GREEN: &str = "\x1b[32m";
+pub const YELLOW: &str = "\x1b[33m";
+pub const CYAN: &str = "\x1b[36m";
+pub const RESET: &str = "\x1b[0m";
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Stream {
+    None,
+    Text,
+    Reasoning,
+}
+
+/// (last, total, context_tokens, context_window, cost_usd)
+pub type UsageSnapshot = (Usage, Usage, u64, Option<u64>, Option<f64>);
+
+pub struct Renderer {
+    stream: Stream,
+    /// Whether the cursor is at the start of a line.
+    at_line_start: bool,
+    calls: HashMap<String, String>,
+    pub last_usage: Option<UsageSnapshot>,
+    pub show_reasoning: bool,
+}
+
+impl Default for Renderer {
+    fn default() -> Self {
+        Self { stream: Stream::None, at_line_start: true, calls: HashMap::new(), last_usage: None, show_reasoning: true }
+    }
+}
+
+static COLOR: AtomicBool = AtomicBool::new(true);
+
+/// Enable/disable ANSI styling (disabled when stdout is not a TTY or `NO_COLOR` is set).
+pub fn init_color() {
+    let on = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    COLOR.store(on, Ordering::Relaxed);
+}
+
+/// Remove ANSI SGR sequences when colors are disabled.
+pub fn paint(s: &str) -> String {
+    if COLOR.load(Ordering::Relaxed) {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            for d in chars.by_ref() {
+                if d.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn out(s: &str) {
+    let s = paint(s);
+    let mut o = std::io::stdout().lock();
+    let _ = o.write_all(s.as_bytes());
+    let _ = o.flush();
+}
+
+pub fn fmt_tokens(n: u64) -> String {
+    if n >= 1_000_000 {
+        format!("{:.1}M", n as f64 / 1e6)
+    } else if n >= 1_000 {
+        format!("{:.1}k", n as f64 / 1e3)
+    } else {
+        n.to_string()
+    }
+}
+
+/// One-line summary of tool arguments.
+pub fn args_summary(name: &str, args: &serde_json::Value) -> String {
+    let pick = ["command", "path", "pattern", "file", "query"];
+    let mut s = None;
+    if let Some(obj) = args.as_object() {
+        for k in pick {
+            if let Some(v) = obj.get(k).and_then(|v| v.as_str()) {
+                s = Some(v.to_string());
+                break;
+            }
+        }
+        if s.is_none() && name == "update_plan" {
+            s = Some(String::new());
+        }
+    }
+    let s = s.unwrap_or_else(|| args.to_string());
+    let s = s.replace('\n', " ⏎ ");
+    if s.chars().count() > 100 {
+        format!("{}…", s.chars().take(100).collect::<String>())
+    } else {
+        s
+    }
+}
+
+impl Renderer {
+    fn newline_if_needed(&mut self) {
+        if !self.at_line_start {
+            out("\n");
+            self.at_line_start = true;
+        }
+    }
+
+    fn end_stream(&mut self) {
+        if self.stream != Stream::None {
+            self.newline_if_needed();
+            self.stream = Stream::None;
+        }
+    }
+
+    pub fn line(&mut self, s: &str) {
+        self.end_stream();
+        self.newline_if_needed();
+        out(s);
+        out("\n");
+        self.at_line_start = true;
+    }
+
+    fn write_stream(&mut self, kind: Stream, delta: &str) {
+        if delta.is_empty() {
+            return;
+        }
+        if self.stream != kind {
+            self.end_stream();
+            self.stream = kind;
+        }
+        if kind == Stream::Reasoning {
+            out(&format!("{DIM}{delta}{RESET}"));
+        } else {
+            out(delta);
+        }
+        self.at_line_start = delta.ends_with('\n');
+    }
+
+    pub fn usage_line(&mut self) {
+        if let Some((last, total, ctx, window, cost)) = self.last_usage {
+            let mut s = format!(
+                "{DIM}tokens: last {} in / {} out · total {} · context {}",
+                fmt_tokens(last.input_tokens),
+                fmt_tokens(last.output_tokens),
+                fmt_tokens(total.total()),
+                fmt_tokens(ctx)
+            );
+            if let Some(w) = window {
+                s.push_str(&format!("/{} ({:.0}%)", fmt_tokens(w), ctx as f64 * 100.0 / w.max(1) as f64));
+            }
+            if let Some(c) = cost {
+                s.push_str(&format!(" · ${c:.4}"));
+            }
+            s.push_str(RESET);
+            self.line(&s);
+        }
+    }
+
+    pub fn approval(&mut self, tool: &str, kind: &ApprovalKind) {
+        self.end_stream();
+        self.line(&format!("{YELLOW}{BOLD}Approval needed{RESET} {YELLOW}for {tool}{RESET}"));
+        match kind {
+            ApprovalKind::Command { command, cwd } => {
+                self.line(&format!("  {DIM}in {cwd}{RESET}"));
+                for l in command.lines() {
+                    self.line(&format!("  {BOLD}$ {l}{RESET}"));
+                }
+            }
+            ApprovalKind::FileChange { path, diff } => {
+                self.line(&format!("  {BOLD}{path}{RESET}"));
+                let lines: Vec<&str> = diff.lines().collect();
+                let max = 120;
+                for l in lines.iter().take(max) {
+                    let color = if l.starts_with("+++") || l.starts_with("---") {
+                        BOLD
+                    } else if l.starts_with('+') {
+                        GREEN
+                    } else if l.starts_with('-') {
+                        RED
+                    } else if l.starts_with("@@") {
+                        CYAN
+                    } else {
+                        ""
+                    };
+                    self.line(&format!("  {color}{l}{RESET}"));
+                }
+                if lines.len() > max {
+                    self.line(&format!("  {DIM}… {} more lines{RESET}", lines.len() - max));
+                }
+            }
+            ApprovalKind::Other { description } => self.line(&format!("  {description}")),
+        }
+    }
+
+    pub fn approval_prompt(&mut self) {
+        self.end_stream();
+        out(&format!("{YELLOW}Allow? [y]es / [a]lways this session / [n]o: {RESET}"));
+        self.at_line_start = false;
+    }
+
+    /// Render an event. Approval requests are rendered by the caller.
+    pub fn event(&mut self, ev: &Event) {
+        match ev {
+            Event::SessionConfigured { provider, model, effort, mode, approval_policy, .. } => {
+                self.line(&format!(
+                    "{DIM}session: {provider}/{model} · effort {effort:?} · mode {mode:?} · approvals {approval_policy:?}{RESET}"
+                ));
+            }
+            Event::TurnStarted { .. } => {}
+            Event::TextDelta { delta } => self.write_stream(Stream::Text, delta),
+            Event::ReasoningDelta { delta } => {
+                if self.show_reasoning {
+                    self.write_stream(Stream::Reasoning, delta)
+                }
+            }
+            Event::AssistantMessageComplete { .. } => self.end_stream(),
+            Event::ToolCallBegin { call_id, name, arguments, .. } => {
+                let summary = args_summary(name, arguments);
+                self.calls.insert(call_id.clone(), name.clone());
+                self.line(&format!("{CYAN}⏺ {name}{RESET} {summary}"));
+            }
+            Event::ToolCallEnd { call_id, output, is_error, truncated, duration_ms } => {
+                let name = self.calls.remove(call_id).unwrap_or_default();
+                if *is_error {
+                    let first = output.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+                    let first: String = first.chars().take(160).collect();
+                    self.line(&format!("  {RED}⎿ {name} failed: {first}{RESET}"));
+                } else {
+                    let lines = output.lines().count();
+                    let t = if *truncated { " (truncated)" } else { "" };
+                    self.line(&format!("  {DIM}⎿ {name} ok · {lines} lines{t} · {duration_ms} ms{RESET}"));
+                }
+            }
+            Event::ApprovalRequest { .. } => {}
+            Event::PlanUpdate { items } => {
+                self.line(&format!("{BOLD}Plan{RESET}"));
+                for it in items {
+                    let mark = match it.status {
+                        PlanStatus::Completed => format!("{GREEN}[x]{RESET}"),
+                        PlanStatus::InProgress => format!("{YELLOW}[~]{RESET}"),
+                        PlanStatus::Pending => "[ ]".to_string(),
+                    };
+                    self.line(&format!("  {mark} {}", it.step));
+                }
+            }
+            Event::TokenUsage { last, total, context_tokens, context_window, cost_usd } => {
+                self.last_usage = Some((*last, *total, *context_tokens, *context_window, *cost_usd));
+            }
+            Event::Compacted { tokens_before, tokens_after } => self.line(&format!(
+                "{DIM}context compacted: {} → {} tokens{RESET}",
+                fmt_tokens(*tokens_before),
+                fmt_tokens(*tokens_after)
+            )),
+            Event::CheckpointCreated { checkpoint } => {
+                self.line(&format!("  {DIM}checkpoint {} ({}){RESET}", short_id(&checkpoint.id), checkpoint.label))
+            }
+            Event::CheckpointRestored { checkpoint_id } => self.line(&format!("{GREEN}restored checkpoint {checkpoint_id}{RESET}")),
+            Event::TurnComplete { reason, .. } => {
+                self.end_stream();
+                match reason {
+                    prism_protocol::TurnEndReason::Completed => {}
+                    prism_protocol::TurnEndReason::Interrupted => self.line(&format!("{YELLOW}⏹ interrupted{RESET}")),
+                    prism_protocol::TurnEndReason::MaxSteps => self.line(&format!("{YELLOW}⏹ step limit reached{RESET}")),
+                    prism_protocol::TurnEndReason::Error => self.line(&format!("{RED}⏹ turn failed{RESET}")),
+                }
+                self.usage_line();
+            }
+            Event::TitleChanged { .. } => {}
+            Event::Warning { message } => self.line(&format!("{YELLOW}warning: {message}{RESET}")),
+            Event::Error { message } => self.line(&format!("{RED}error: {message}{RESET}")),
+            Event::ShutdownComplete => {}
+        }
+    }
+}
+
+fn short_id(id: &str) -> &str {
+    &id[..id.len().min(10)]
+}

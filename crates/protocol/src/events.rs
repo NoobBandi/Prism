@@ -1,0 +1,120 @@
+//! Events emitted by a thread to front-ends.
+
+use serde::{Deserialize, Serialize};
+
+use crate::message::{Effort, Usage};
+use crate::ops::{AgentMode, ApprovalPolicy};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnEndReason {
+    /// Model finished without further tool calls.
+    Completed,
+    Interrupted,
+    /// Step limit reached.
+    MaxSteps,
+    Error,
+}
+
+/// What the user is asked to approve.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ApprovalKind {
+    /// Shell command.
+    Command { command: String, cwd: String },
+    /// File creation / modification. `diff` is a unified diff (may be empty for binary).
+    FileChange { path: String, diff: String },
+    /// Any other tool.
+    Other { description: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanStatus {
+    Pending,
+    InProgress,
+    Completed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlanItem {
+    pub step: String,
+    pub status: PlanStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CheckpointInfo {
+    pub id: String,
+    /// Human label, e.g. "before write_file src/main.rs".
+    pub label: String,
+    /// RFC3339 timestamp.
+    pub created_at: String,
+    /// Turn index this checkpoint was taken in.
+    pub turn: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    /// First event of every thread (and re-sent after config changes).
+    SessionConfigured {
+        thread_id: String,
+        provider: String,
+        model: String,
+        cwd: String,
+        effort: Effort,
+        mode: AgentMode,
+        approval_policy: ApprovalPolicy,
+        /// Model context window if known.
+        context_window: Option<u64>,
+    },
+    TurnStarted { turn_id: String },
+    /// Assistant visible text.
+    TextDelta { delta: String },
+    /// Assistant reasoning/thinking text.
+    ReasoningDelta { delta: String },
+    /// A whole assistant message has finished streaming (one model step).
+    AssistantMessageComplete { text: String },
+    ToolCallBegin {
+        call_id: String,
+        name: String,
+        arguments: serde_json::Value,
+        read_only: bool,
+    },
+    ToolCallEnd {
+        call_id: String,
+        /// Possibly truncated output as given to the model.
+        output: String,
+        is_error: bool,
+        truncated: bool,
+        duration_ms: u64,
+    },
+    ApprovalRequest {
+        request_id: String,
+        call_id: String,
+        tool: String,
+        approval: ApprovalKind,
+    },
+    PlanUpdate { items: Vec<PlanItem> },
+    TokenUsage {
+        /// Usage of the last model request.
+        last: Usage,
+        /// Cumulative usage of this thread.
+        total: Usage,
+        /// Estimated tokens currently occupying the context window.
+        context_tokens: u64,
+        context_window: Option<u64>,
+        /// Cumulative cost in USD if prices are known.
+        cost_usd: Option<f64>,
+    },
+    /// Context was compacted.
+    Compacted { tokens_before: u64, tokens_after: u64 },
+    CheckpointCreated { checkpoint: CheckpointInfo },
+    CheckpointRestored { checkpoint_id: String },
+    TurnComplete { turn_id: String, reason: TurnEndReason },
+    /// Thread title (auto-generated from first message).
+    TitleChanged { title: String },
+    Warning { message: String },
+    Error { message: String },
+    ShutdownComplete,
+}

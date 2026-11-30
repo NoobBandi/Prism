@@ -1,0 +1,36 @@
+[package]
+name = "prism-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Front-end bridge for Prism: one call function + one event channel (Tauri IPC and dev WebSocket server)."
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "prism-devserver"
+path = "src/bin/devserver.rs"
+
+[features]
+default = ["engine"]
+# Real engine bridge. Disable (`--no-default-features`) for a mock-only dev server.
+engine = ["dep:prism-engine"]
+
+[dependencies]
+prism-engine = { workspace = true, optional = true }
+prism-protocol.workspace = true
+prism-config.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+dirs.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+futures.workspace = true
+axum = { version = "0.8", features = ["ws"] }
+tower-http = { version = "0.6", features = ["fs", "set-header"] }

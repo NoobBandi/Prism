@@ -1,0 +1,31 @@
+[package]
+name = "prism-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Prism desktop app (Tauri 2 shell over prism-bridge)"
+
+[lib]
+name = "prism_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "prism-app"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[features]
+default = ["engine"]
+# Real engine. Without it the app runs the scripted mock bridge (UI development).
+engine = ["prism-bridge/engine"]
+
+[dependencies]
+prism-bridge = { path = "../../crates/bridge", default-features = false }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tokio.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true

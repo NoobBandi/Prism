@@ -1,0 +1,154 @@
+// Icons: Prism's animated icon set (vendor/prism/animated-icons.js) where it has
+// the glyph, plus a few extra line icons in the same 24px / 1.8 stroke style.
+
+import { raw, modelBrand } from './util.js';
+import { LOGOS } from './logos.js';
+
+const EXTRA = {
+  download: '<path d="M12 4v11"/><path d="m7 10.5 5 5 5-5"/><path d="M5 19.5h14"/>',
+  // Prism refraction: one beam in, three spectral beams out (light → image).
+  'prism-ray': '<path d="M10.4 4.8 17.4 18.2H3.4Z"/><path d="M1.4 13.4 6.9 11.9"/><path d="M14.2 11 21.6 8.4" stroke="var(--p1,#4c8df6)"/><path d="M15.1 12.8 21.6 12.6" stroke="var(--p3,#d96570)"/><path d="M16 14.6 21.6 16.8" stroke="var(--p4,#f2b84b)"/>',
+  // Magic wand with three glints.
+  wand: '<path d="m4 20 11.2-11.2"/><path d="m13.6 7.2 1.6-1.6a1.5 1.5 0 0 1 2.1 0l1.1 1.1a1.5 1.5 0 0 1 0 2.1l-1.6 1.6"/><path d="M6 3.5v3M4.5 5h3"/><path d="M18.5 14v3M17 15.5h3"/><path d="M11 3v2M10 4h2"/>',
+  // Filled smooth four-point sparkle (single star, no outline).
+  'spark-fill': '<path fill="currentColor" stroke="none" d="M12 2.5c.3 0 .5.2.6.5.9 4.3 3.4 6.8 7.9 7.9.3.1.5.3.5.6s-.2.5-.5.6c-4.5 1.1-7 3.6-7.9 7.9-.1.3-.3.5-.6.5s-.5-.2-.6-.5c-.9-4.3-3.4-6.8-7.9-7.9-.3-.1-.5-.3-.5-.6s.2-.5.5-.6c4.5-1.1 7-3.6 7.9-7.9.1-.3.3-.5.6-.5Z"/>',
+  'folder-plus': '<path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2.2h7.4a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/><path d="M12 11v5M9.5 13.5h5"/>',
+  code: '<path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/><path d="m13.5 5-3 14"/>',
+  scissors: '<circle cx="6" cy="6" r="2.6"/><circle cx="6" cy="18" r="2.6"/><path d="M8.2 7.6 20 18M8.2 16.4 20 6"/>',
+  clipboard: '<rect x="6" y="4.5" width="12" height="16" rx="2.2"/><path d="M9.5 4.5V4a1.5 1.5 0 0 1 1.5-1.5h2A1.5 1.5 0 0 1 14.5 4v.5"/>',
+  'select-all': '<path d="M4 7V5.5A1.5 1.5 0 0 1 5.5 4H7M17 4h1.5A1.5 1.5 0 0 1 20 5.5V7M20 17v1.5a1.5 1.5 0 0 1-1.5 1.5H17M7 20H5.5A1.5 1.5 0 0 1 4 18.5V17"/><path d="M8.5 9.5h7M8.5 14.5h5"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
+  image: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="9.5" r="1.6"/><path d="m4 17 4.6-4.6a1.5 1.5 0 0 1 2.1 0L15 16.7"/><path d="m13.5 15.2 1.8-1.8a1.5 1.5 0 0 1 2.1 0L20.5 16.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  more: '<circle cx="5.5" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.3" fill="currentColor" stroke="none"/>',
+  copy: '<rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/>',
+  pencil: '<path d="M4 20h4L19.3 8.7a2.1 2.1 0 0 0-3-3L5 17v3Z"/><path d="m14.5 7.5 3 3"/>',
+  folder: '<path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2.2h7.4a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/>',
+  file: '<path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5Z"/><path d="M14 3.5v5h5"/>',
+  'file-edit': '<path d="M13 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h4"/><path d="M13 3.5v5h5"/><path d="m14.5 19.5 5.2-5.2a1.6 1.6 0 0 0-2.3-2.3l-5.2 5.2-.6 2.9Z"/>',
+  terminal: '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="m7.5 9.5 3 2.5-3 2.5"/><path d="M12.5 15h4"/>',
+  list: '<path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.8" cy="6.5" r=".9"/><circle cx="4.8" cy="12" r=".9"/><circle cx="4.8" cy="17.5" r=".9"/>',
+  'list-checks': '<path d="m3.8 6.6 1.6 1.6 2.8-3"/><path d="m3.8 15.6 1.6 1.6 2.8-3"/><path d="M11.5 7h8.5M11.5 16h8.5"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  'check-circle': '<circle cx="12" cy="12" r="8.5"/><path d="m8.4 12.3 2.5 2.5 4.8-5"/>',
+  'x-circle': '<circle cx="12" cy="12" r="8.5"/><path d="m9.2 9.2 5.6 5.6M14.8 9.2l-5.6 5.6"/>',
+  ban: '<circle cx="12" cy="12" r="8.5"/><path d="m6 6 12 12"/>',
+  circle: '<circle cx="12" cy="12" r="7.5"/>',
+  'circle-dot': '<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none"/>',
+  search: '<circle cx="10.8" cy="10.8" r="6.3"/><path d="m15.6 15.6 4.4 4.4"/>',
+  'git-branch': '<circle cx="6.5" cy="5.5" r="2"/><circle cx="6.5" cy="18.5" r="2"/><circle cx="17.5" cy="7.5" r="2"/><path d="M6.5 7.5v9M17.5 9.5c0 4-5 3.5-9.6 7.4"/>',
+  undo: '<path d="M9 14 4.5 9.5 9 5"/><path d="M4.5 9.5h9.8a5.2 5.2 0 0 1 0 10.4H11"/>',
+  history: '<path d="M3.4 11a8.8 8.8 0 1 1 2 6.2"/><path d="M3.2 6.8V11h4.2"/><path d="M12 7.4V12l3.1 1.9"/>',
+  shield: '<path d="M12 3.2 5 6v5.6c0 4.3 3 8 7 9.2 4-1.2 7-4.9 7-9.2V6Z"/>',
+  'shield-check': '<path d="M12 3.2 5 6v5.6c0 4.3 3 8 7 9.2 4-1.2 7-4.9 7-9.2V6Z"/><path d="m9 12 2.2 2.2 4-4.2"/>',
+  'shield-alert': '<path d="M12 3.2 5 6v5.6c0 4.3 3 8 7 9.2 4-1.2 7-4.9 7-9.2V6Z"/><path d="M12 8.5v4M12 15.8h.01"/>',
+  hammer: '<path d="m14.5 12.5-8 8a1.8 1.8 0 0 1-2.5-2.5l8-8"/><path d="m17.6 15.1 3.4-3.4-1.6-1.6-.9.9-2.6-2.6.9-.9L13.4 4H10l3.6 3.6-2.8 2.8 2.8 2.8Z"/>',
+  compass: '<circle cx="12" cy="12" r="8.5"/><path d="m15.6 8.4-2.2 5-5 2.2 2.2-5Z"/>',
+  languages: '<path d="M4 5.5h8M8 3.5v2M10.5 5.5c-.7 3.6-3 6.6-6.5 8.5"/><path d="M6 9.5c1 1.8 2.6 3.2 4.5 4"/><path d="m12.5 20.5 4-9 4 9M13.9 17.5h5.2"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="m10.9 12.1 8.6-8.6M16.5 6.5l2 2M14.5 8.5l1.5 1.5"/>',
+  plug: '<path d="M9 3.5v4M15 3.5v4"/><path d="M6.5 7.5h11v3.2a5.5 5.5 0 0 1-11 0Z"/><path d="M12 16.2v4.3"/>',
+  refresh: '<path d="M20 11a8 8 0 0 0-14.6-4.4L3.5 9"/><path d="M3.5 4.5V9H8"/><path d="M4 13a8 8 0 0 0 14.6 4.4l1.9-2.4"/><path d="M20.5 19.5V15H16"/>',
+  trash: '<path d="M4.5 7h15"/><path d="M9.5 7V4.8h5V7"/><path d="M6.5 7l.9 12a1.8 1.8 0 0 0 1.8 1.6h5.6a1.8 1.8 0 0 0 1.8-1.6l.9-12"/>',
+  edit: '<path d="M4 20h4.2L19 9.2a2.1 2.1 0 0 0-3-3L5.2 17 4 20Z"/>',
+  pin: '<path d="M9 3.5h6M10 3.5v5.2L7 12.5h10l-3-3.8V3.5M12 12.5v8"/>',
+  star: '<path d="m12 3.8 2.5 5.2 5.6.8-4 4 1 5.6-5.1-2.7-5.1 2.7 1-5.6-4-4 5.6-.8Z"/>',
+  palette: '<path d="M12 3.5a8.5 8.5 0 0 0 0 17c1.3 0 1.8-1 1.4-2-.5-1.3.3-2.5 1.7-2.5h1.9a3.5 3.5 0 0 0 3.5-3.5c0-5-3.8-9-8.5-9Z"/><circle cx="7.6" cy="11" r="1.1"/><circle cx="10.4" cy="7.4" r="1.1"/><circle cx="14.8" cy="7.6" r="1.1"/>',
+  info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.2M12 7.8h.01"/>',
+  bolt: '<path d="M13.2 2.8 4.8 13.4h6.3L10.3 21.2l8.9-10.6h-6.3l.3-7.8Z"/>',
+  sparkle: '<path d="M12 3.5c.5 3.9 2.6 6 6.5 6.5-3.9.5-6 2.6-6.5 6.5-.5-3.9-2.6-6-6.5-6.5 3.9-.5 6-2.6 6.5-6.5Z"/><path d="M18.5 15.5c.2 1.6 1 2.4 2.5 2.5-1.6.2-2.4 1-2.5 2.5-.2-1.6-1-2.4-2.5-2.5 1.6-.1 2.4-.9 2.5-2.5Z"/>',
+  'arrow-left': '<path d="M19 12H5"/><path d="m11 6-6 6 6 6"/>',
+  globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.4 3.5 5.2 3.5 8.5s-1.1 6.1-3.5 8.5c-2.4-2.4-3.5-5.2-3.5-8.5s1.1-6.1 3.5-8.5Z"/>',
+  cpu: '<rect x="6.5" y="6.5" width="11" height="11" rx="2"/><path d="M9.5 3.5v3M14.5 3.5v3M9.5 17.5v3M14.5 17.5v3M3.5 9.5h3M3.5 14.5h3M17.5 9.5h3M17.5 14.5h3"/>',
+  coins: '<ellipse cx="9" cy="7" rx="5.5" ry="2.5"/><path d="M3.5 7v4c0 1.4 2.5 2.5 5.5 2.5S14.5 12.4 14.5 11V7"/><path d="M9.5 15.4c.9.4 2.2.6 3.5.6 3 0 5.5-1.1 5.5-2.5v-4c0-1-.9-1.8-2.4-2.2"/><path d="M3.5 11v4c0 1.4 2.5 2.5 5.5 2.5"/>',
+  gauge: '<path d="M4.2 16.5a8.5 8.5 0 1 1 15.6 0"/><path d="m12 13 3.8-4.2"/><circle cx="12" cy="13.5" r="1.3"/>',
+  'chevron-up': '<path d="m6 15 6-6 6 6"/>',
+  'chevron-down': '<path d="m6 9 6 6 6-6"/>',
+  'chevron-right': '<path d="m9 6 6 6-6 6"/>',
+  stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2.2" fill="currentColor" stroke="none"/>',
+  'panel-right': '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M14.8 4v16"/>',
+  'external': '<path d="M14 4.5h5.5V10"/><path d="m19.5 4.5-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
+};
+
+/** Returns an html raw() SVG string. */
+export function icon(name, size = 14, cls = '') {
+  const lib = globalThis.__agAnimatedIcons;
+  if (!EXTRA[name] && lib && typeof lib.renderIcon === 'function') {
+    try {
+      const svg = lib.renderIcon(name, { size, className: cls });
+      if (svg) return raw(svg.includes('data-anim-icon=') ? svg : svg.replace('<svg', `<svg data-anim-icon="${name}"`));
+    } catch {}
+  }
+  const body = EXTRA[name] || EXTRA.circle;
+  return raw(
+    `<svg class="pr-ico ${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`,
+  );
+}
+
+/** Prism brand mark (the logo, simplified to the prism triangle). */
+export function brandMark(size = 18) {
+  return raw(
+    `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="pr-bm-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4c8df6"/><stop offset=".45" stop-color="#9b72cb"/><stop offset=".75" stop-color="#d96570"/><stop offset="1" stop-color="#f2b84b"/></linearGradient></defs><rect width="24" height="24" rx="6.5" fill="#12151e"/><path d="M12 4.6c.9 0 1.4.7 1.9 1.5l5.4 9.4c.6 1 .9 1.6.5 2.5-.4.8-1.1 1.1-2.2 1.1H6.4c-1.1 0-1.8-.3-2.2-1.1-.4-.9-.1-1.5.5-2.5l5.4-9.4c.5-.8 1-1.5 1.9-1.5Z" fill="url(#pr-bm-g)"/><path d="M12 4.6 9.6 15.2 12 19 14.4 15.2Z" fill="#fff" fill-opacity=".28"/></svg>`,
+  );
+}
+
+/** Small brand glyph for a model family (used on the model pill / tiles). */
+export function modelGlyph(brand, size = 14) {
+  const colors = {
+    claude: '#e07d5b',
+    gemini: '#669df6',
+    openai: '#74aa9c',
+    deepseek: '#4d6bfe',
+    qwen: '#8b6cf6',
+    local: '#a3a3ad',
+    other: '#78a9ff',
+  };
+  const c = colors[brand] || colors.other;
+  return raw(
+    `<svg class="pr-glyph" data-brand="${brand}" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><path fill="${c}" d="M12 1.2c.25 0 .47.17.53.41c.21.79.48 1.56.8 2.31c1.23 2.86 3.39 5.02 6.25 6.25c.75.32 1.52.59 2.31.8c.24.06.41.28.41.53s-.17.47-.41.53a16 16 0 0 0-2.31.8c-2.86 1.23-5.02 3.39-6.25 6.25c-.32.75-.59 1.52-.8 2.31a.55.55 0 0 1-.53.41a.55.55 0 0 1-.53-.41a16 16 0 0 0-.8-2.31c-1.23-2.86-3.39-5.02-6.25-6.25a16 16 0 0 0-2.31-.8A.55.55 0 0 1 1.2 12c0-.25.17-.47.41-.53c.79-.21 1.56-.48 2.31-.8c2.86-1.23 5.02-3.39 6.25-6.25c.32-.75.59-1.52.8-2.31c.06-.24.28-.41.53-.41Z"/></svg>`,
+  );
+}
+
+// ── Model family logos ──────────────────────────────────────────────────────
+
+const FAMILY_RULES = [
+  ['qwen', /qwen|qwq|qvq/],
+  ['deepseek', /deepseek/],
+  ['zhipu', /glm|zhipu/],
+  ['alibaba', /(^|\/)wan[\d.x-]|wanx|tongyi/],
+  ['claude', /claude/],
+  ['gemini', /gemini|gemma/],
+  ['openai', /gpt|chatgpt|codex|(^|\/)o\d(-|$)/],
+  ['grok', /grok/],
+  ['mistral', /mistral|codestral|devstral|magistral|ministral|pixtral/],
+  ['meta', /llama/],
+  ['kimi', /kimi|moonshot/],
+  ['minimax', /minimax|abab/],
+  ['doubao', /doubao/],
+  ['hunyuan', /hunyuan/],
+  ['yi', /(^|\/)yi-/],
+  ['stepfun', /(^|\/)step-/],
+  ['cohere', /command-|cohere/],
+];
+
+export const FAMILY_NAME = {
+  qwen: 'Qwen', deepseek: 'DeepSeek', zhipu: 'GLM', alibaba: 'Wan', claude: 'Claude', gemini: 'Gemini', openai: 'OpenAI',
+  grok: 'Grok', mistral: 'Mistral', meta: 'Llama', kimi: 'Kimi', minimax: 'MiniMax', doubao: 'Doubao', hunyuan: 'Hunyuan',
+  yi: 'Yi', stepfun: 'Step', cohere: 'Cohere', other: 'Other',
+};
+
+/** Model family key from a model id (e.g. "qwen4-max" → "qwen"), or "other". */
+export function modelFamily(modelId) {
+  const id = String(modelId || '').toLowerCase();
+  for (const [fam, re] of FAMILY_RULES) if (re.test(id)) return fam;
+  return 'other';
+}
+
+/** The family's logo as inline SVG; Prism's sparkle when the family is unknown. */
+export function modelLogo(provider, modelId, size = 14) {
+  const fam = modelFamily(modelId);
+  const l = LOGOS[fam];
+  if (!l) return modelGlyph(modelBrand(provider, modelId), size);
+  return raw(
+    `<svg class="pr-logo" data-family="${fam}" data-mono="${l.mono}" width="${size}" height="${size}" viewBox="${l.vb}"${l.mono ? ` fill="currentColor"${l.fr}` : ''} aria-hidden="true">${l.body}</svg>`,
+  );
+}

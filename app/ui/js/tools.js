@@ -1,0 +1,162 @@
+// Tool-call cards: name, argument summary, status, duration, collapsible
+// arguments + output.
+
+import { html, raw, fmtDuration } from './util.js';
+import { icon } from './icons.js';
+import { t } from './i18n.js';
+
+const TOOL_ICON = {
+  read_file: 'file',
+  write_file: 'file-edit',
+  apply_patch: 'file-edit',
+  edit_file: 'file-edit',
+  list_dir: 'folder',
+  grep: 'search',
+  glob: 'search',
+  shell: 'terminal',
+  update_plan: 'list-checks',
+};
+
+const TOOL_VERB = {
+  read_file: 'READ',
+  write_file: 'WRITE',
+  apply_patch: 'PATCH',
+  edit_file: 'EDIT',
+  list_dir: 'LIST',
+  grep: 'GREP',
+  glob: 'GLOB',
+  shell: 'RUN',
+  update_plan: 'PLAN',
+};
+
+export function toolIcon(name) {
+  return TOOL_ICON[name] || 'bolt';
+}
+
+/** Localised short verb ("讀取", "Read"); falls back to the raw tool name. */
+export function toolVerb(name) {
+  const k = `verb.${name}`;
+  const v = t(k);
+  return v && v !== k ? v : TOOL_VERB[name] || name;
+}
+
+/** Path-like summary: dim directory, bright basename. */
+function pathHtml(text) {
+  const m = /^(.*[\\/])([^\\/]+)$/.exec(text);
+  if (!m) return html`<span class="pr-tool-base">${text}</span>`;
+  return html`<span class="pr-tool-dir">${m[1]}</span><span class="pr-tool-base">${m[2]}</span>`;
+}
+
+const PATHY = new Set(['read_file', 'write_file', 'edit_file', 'list_dir', 'apply_patch']);
+
+function str(v) {
+  return typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v);
+}
+
+/** One-line human summary of the arguments. */
+export function argsSummary(name, args) {
+  const a = args && typeof args === 'object' ? args : {};
+  if (a._raw) return str(a._raw).slice(0, 120);
+  switch (name) {
+    case 'read_file': {
+      const range = a.start_line || a.offset ? ` #L${a.start_line ?? a.offset}${a.end_line ? `-${a.end_line}` : a.limit ? `+${a.limit}` : ''}` : '';
+      return `${str(a.path || a.file)}${range}`;
+    }
+    case 'write_file':
+    case 'edit_file':
+      return str(a.path || a.file);
+    case 'list_dir':
+      return str(a.path || '.');
+    case 'grep':
+      return `${str(a.pattern || a.query)}${a.path ? `  in ${str(a.path)}` : ''}`;
+    case 'shell':
+      return `$ ${Array.isArray(a.command) ? a.command.join(' ') : str(a.command || a.cmd)}`;
+    case 'apply_patch': {
+      const patch = str(a.patch || a.input || '');
+      const files = [...patch.matchAll(/^\*\*\* (?:Update|Add|Delete) File: (.+)$/gm)].map((m) => m[1]);
+      if (files.length) return files.join(', ');
+      const diffFiles = [...patch.matchAll(/^\+\+\+ (?:b\/)?(.+)$/gm)].map((m) => m[1]);
+      return diffFiles.join(', ') || 'patch';
+    }
+    case 'update_plan': {
+      const n = Array.isArray(a.plan) ? a.plan.length : Array.isArray(a.items) ? a.items.length : 0;
+      return n ? `${n} steps` : '';
+    }
+    default: {
+      const vals = Object.values(a)
+        .filter((v) => typeof v === 'string' || typeof v === 'number')
+        .map(String);
+      return vals.join('  ').slice(0, 140);
+    }
+  }
+}
+
+function statusLabel(s) {
+  return t(`tool.${s}`) || s;
+}
+
+function prettyArgs(args) {
+  try {
+    const a = { ...(args || {}) };
+    // Long contents are noise in the args view; show size instead.
+    for (const k of ['content', 'patch', 'input']) {
+      if (typeof a[k] === 'string' && a[k].length > 600) a[k] = `${a[k].slice(0, 600)}… (${a[k].length} chars)`;
+    }
+    return JSON.stringify(a, null, 2);
+  } catch {
+    return String(args);
+  }
+}
+
+/** Leading glyph of a row: the tool's icon, or the state when it matters. */
+function slotIcon(b) {
+  if (b.status === 'running') return raw('<span class="pr-spin is-sm" aria-hidden="true"></span>');
+  if (b.status === 'awaiting') return icon('shield-alert', 13);
+  if (b.status === 'error') return icon('x-circle', 13);
+  if (b.status === 'denied') return icon('ban', 13);
+  return icon(toolIcon(b.name), 13);
+}
+
+/** One tool call as a compact row (beautifului ToolChips): glyph slot that
+ *  turns into a chevron on hover, verb, the target as a chip; the arguments
+ *  and output fold out underneath on a thin rail. No card around it. */
+export function toolCardHtml(b) {
+  const summary = argsSummary(b.name, b.args);
+  const dur = b.duration_ms != null ? fmtDuration(b.duration_ms) : '';
+  const out = b.output || '';
+  const mono = b.name !== 'update_plan';
+  const sumHtml = PATHY.has(b.name) ? pathHtml(summary) : summary;
+  return html`
+    <div class="pr-tool" data-tool="${b.name}" data-status="${b.status}" data-open="${!!b.open}" data-block="${b.id}">
+      <button type="button" class="pr-tool-head" data-action="toggle-tool" aria-expanded="${!!b.open}" title="${statusLabel(b.status)}">
+        <span class="pr-tool-slot">
+          <span class="pr-tool-glyph">${slotIcon(b)}</span>
+          ${icon('chevron-down', 12, 'pr-tool-chev')}
+        </span>
+        <span class="pr-tool-label">${toolVerb(b.name)}</span>
+        ${summary ? html`<span class="pr-tool-chip ${mono ? 'is-mono' : ''} ${b.name === 'shell' ? 'is-cmd' : ''}">${sumHtml}</span>` : ''}
+        <span class="pr-tool-meta">
+          ${b.status === 'awaiting' ? html`<span class="pr-tool-badge is-warn">${t('tool.awaiting')}</span>` : ''}
+          ${b.status === 'denied' ? html`<span class="pr-tool-badge is-muted">${t('tool.denied')}</span>` : ''}
+          ${b.status === 'error' ? html`<span class="pr-tool-badge is-bad">${t('tool.error')}</span>` : ''}
+          ${dur ? html`<span class="pr-tool-dur">${dur}</span>` : ''}
+        </span>
+      </button>
+      <div class="pr-tool-body" ${b.open ? '' : raw('inert')}>
+        <div class="pr-tool-clip">
+          <div class="pr-tool-detail">
+            <div class="pr-tool-sec">
+              <div class="pr-tool-sec-label">${t('tool.args')} · <span class="pr-mono">${b.name}</span></div>
+              <pre class="pr-tool-pre is-args">${prettyArgs(b.args)}</pre>
+            </div>
+            ${b.status !== 'running' && b.status !== 'awaiting'
+              ? html`<div class="pr-tool-sec">
+                  <div class="pr-tool-sec-label">${t('tool.output')} ${b.truncated ? html`<span class="pr-tool-badge is-warn">${t('tool.truncated')}</span>` : ''}</div>
+                  <pre class="pr-tool-pre ${b.status === 'error' ? 'is-error' : ''}">${out || t('tool.noOutput')}</pre>
+                </div>`
+              : ''}
+          </div>
+        </div>
+      </div>
+    </div>`;
+}

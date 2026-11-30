@@ -1,0 +1,56 @@
+<!doctype html>
+<!--
+  Prism desktop app UI (GPL-3.0-only).
+  Visual language and several components are derived from Obsidian Prism
+  (https://github.com/RMvdesi/obsidian-prism, Copyright (C) 2026 RMvdesi, GPL-3.0).
+  See THIRD_PARTY_NOTICES.md.
+-->
+<html lang="zh-TW">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prism</title>
+  <link rel="icon" href="assets/logo.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="styles/prism/v2-tokens.css" />
+  <link rel="stylesheet" href="styles/prism/v2-components.css" />
+  <link rel="stylesheet" href="styles/app.css" />
+  <link rel="stylesheet" href="styles/chat.css" />
+  <link rel="stylesheet" href="styles/motion.css" />
+  <link rel="stylesheet" href="styles/images.css" />
+  <script src="js/boot-flags.js"></script>
+  <script src="vendor/prism/motion-engine.js" defer></script>
+  <script src="vendor/prism/animated-icons.js" defer></script>
+  <script src="vendor/prism/ripple-core.js" defer></script>
+  <script src="vendor/prism/vial-core.js" defer></script>
+  <script src="vendor/prism/dual-mascot-rig.js" defer></script>
+  <script src="vendor/prism/effort-slider.js" defer></script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <div class="ag-v2-stage prism-app" id="stage" data-palette="obsidian" data-theme="dark" data-light-preset="crystal" data-serif="on" data-view="home" data-inspector="closed">
+    <aside data-testid="sidebar-split" id="sidebar"></aside>
+
+    <div class="ag-v2-main">
+      <div class="ag-v2-ripple-backdrop" id="ripple-backdrop" data-dormant="false">
+        <canvas class="ag-cs-brand-glow ag-v2-brand-glow" aria-hidden="true"></canvas>
+        <canvas class="ag-cs-ripple-canvas" aria-hidden="true"></canvas>
+      </div>
+      <div class="pr-aura" aria-hidden="true"><i></i><i></i></div>
+
+      <header class="ag-v2-titlebar pr-titlebar" id="titlebar" data-tauri-drag-region></header>
+
+      <section class="pr-view pr-view-chat" id="view-chat">
+        <div class="ag-v2-scroll pr-conversation" data-testid="conversation-view" id="conversation">
+          <div class="ag-v2-stream-inner pr-stream" id="stream"></div>
+        </div>
+        <div class="ag-v2-composer-dock" id="composer-dock"></div>
+      </section>
+
+      <section class="pr-view pr-view-settings" id="view-settings"></section>
+      <section class="pr-view pr-view-images" id="view-images"></section>
+    </div>
+
+    <aside class="pr-inspector" id="inspector" aria-label="Inspector"></aside>
+  </div>
+</body>
+</html>

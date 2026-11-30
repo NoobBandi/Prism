@@ -1,0 +1,355 @@
+// Application state + a tiny pub/sub bus. Thread views are built from engine
+// events (live) or from persisted ThreadRecords (resume).
+
+import { lsGet } from './util.js';
+
+const bus = new Map();
+
+export function on(type, fn) {
+  if (!bus.has(type)) bus.set(type, new Set());
+  bus.get(type).add(fn);
+  return () => bus.get(type).delete(fn);
+}
+
+export function emit(type, data) {
+  const set = bus.get(type);
+  if (!set) return;
+  for (const fn of set) {
+    try { fn(data); } catch (e) { console.error(`[prism] '${type}' handler failed`, e); }
+  }
+}
+
+export const state = {
+  config: null,
+  mock: false,
+  threads: [],
+  /** Image-generation sessions (sidebar rows mixed with chats). */
+  imageSessions: [],
+  /** Open image session id (null = a new one) while view === 'images'. */
+  activeImage: null,
+  /** Generations in flight: tmp id → { sessionId, prompt, started, … }. */
+  imagePending: new Map(),
+  /** Projects from projects.json: { id, name, cwd, instructions } */
+  projects: [],
+  activeId: null,
+  /** thread_id -> ThreadView */
+  views: new Map(),
+  view: 'home', // 'home' | 'chat' | 'settings'
+  cwd: '',
+  /** provider_id -> { models: ModelInfo[], error, loading } */
+  models: new Map(),
+  /** Settings for the next new thread. */
+  draft: { provider: null, model: null, effort: 'medium', mode: 'build', approval_policy: 'always_ask' },
+  prefs: {
+    theme: lsGet('theme', 'obsidian-dark'),
+    motion: lsGet('motion', 'ultra'),
+    mascot: lsGet('mascot', true),
+    ripple: lsGet('ripple', true),
+    serif: lsGet('serif', true),
+    sidebarCollapsed: lsGet('sidebarCollapsed', false),
+    inspectorOpen: lsGet('inspectorOpen', false),
+    inspectorTab: lsGet('inspectorTab', 'plan'),
+  },
+};
+
+let blockSeq = 1;
+
+export function newView(id) {
+  return {
+    id,
+    title: '',
+    session: null,
+    blocks: [],
+    running: false,
+    turnStartedAt: 0,
+    usage: null,
+    plan: [],
+    checkpoints: [],
+    approvals: [],
+    loaded: false,
+    /** output-token throughput estimate */
+    rate: null,
+    streamChars: 0,
+  };
+}
+
+export function getView(id) {
+  if (!id) return null;
+  let v = state.views.get(id);
+  if (!v) {
+    v = newView(id);
+    state.views.set(id, v);
+  }
+  return v;
+}
+
+export function activeView() {
+  return state.activeId ? getView(state.activeId) : null;
+}
+
+function block(kind, props) {
+  return { id: blockSeq++, rev: 1, kind, ...props };
+}
+
+function touch(b) {
+  b.rev++;
+}
+
+function lastOpen(view, kind) {
+  const b = view.blocks[view.blocks.length - 1];
+  return b && b.kind === kind && !b.done ? b : null;
+}
+
+function closeStreaming(view) {
+  for (let i = view.blocks.length - 1; i >= 0 && i >= view.blocks.length - 4; i--) {
+    const b = view.blocks[i];
+    if ((b.kind === 'text' || b.kind === 'reasoning') && !b.done) {
+      b.done = true;
+      if (b.kind === 'reasoning') b.endedAt = Date.now();
+      touch(b);
+    }
+  }
+}
+
+function findTool(view, callId) {
+  for (let i = view.blocks.length - 1; i >= 0; i--) {
+    const b = view.blocks[i];
+    if (b.kind === 'tool' && b.call_id === callId) return b;
+  }
+  return null;
+}
+
+/** Apply one engine event to a view. Returns a hint object for renderers. */
+export function applyEvent(view, ev) {
+  const hint = { blocks: true };
+  switch (ev.type) {
+    case 'session_configured':
+      view.session = {
+        provider: ev.provider,
+        model: ev.model,
+        cwd: ev.cwd,
+        effort: ev.effort,
+        mode: ev.mode,
+        approval_policy: ev.approval_policy,
+        context_window: ev.context_window,
+      };
+      if (ev.context_window && view.usage) view.usage.context_window ??= ev.context_window;
+      hint.session = true;
+      hint.blocks = false;
+      break;
+    case 'turn_started':
+      view.running = true;
+      view.turnStartedAt = Date.now();
+      view.streamChars = 0;
+      view.rate = null;
+      hint.running = true;
+      hint.blocks = false;
+      break;
+    case 'text_delta': {
+      let b = lastOpen(view, 'text');
+      if (!b) {
+        closeStreaming(view);
+        b = block('text', { text: '', done: false });
+        view.blocks.push(b);
+      }
+      b.text += ev.delta;
+      view.streamChars += ev.delta.length;
+      view.stepStart ||= Date.now();
+      touch(b);
+      break;
+    }
+    case 'reasoning_delta': {
+      let b = lastOpen(view, 'reasoning');
+      if (!b) {
+        closeStreaming(view);
+        b = block('reasoning', { text: '', done: false, open: true, startedAt: Date.now(), endedAt: 0 });
+        view.blocks.push(b);
+      }
+      b.text += ev.delta;
+      view.streamChars += ev.delta.length;
+      view.stepStart ||= Date.now();
+      touch(b);
+      break;
+    }
+    case 'assistant_message_complete':
+      closeStreaming(view);
+      break;
+    case 'tool_call_begin': {
+      closeStreaming(view);
+      const existing = findTool(view, ev.call_id);
+      if (existing) {
+        Object.assign(existing, { name: ev.name, args: ev.arguments, read_only: ev.read_only });
+        touch(existing);
+      } else {
+        view.blocks.push(
+          block('tool', {
+            call_id: ev.call_id,
+            name: ev.name,
+            args: ev.arguments,
+            read_only: ev.read_only,
+            status: 'running',
+            output: '',
+            open: false,
+            startedAt: Date.now(),
+          }),
+        );
+      }
+      break;
+    }
+    case 'tool_call_end': {
+      const b = findTool(view, ev.call_id);
+      if (b) {
+        const denied = ev.is_error && /denied|拒絕/i.test(ev.output || '');
+        b.status = denied ? 'denied' : ev.is_error ? 'error' : 'ok';
+        b.output = ev.output;
+        b.truncated = ev.truncated;
+        b.duration_ms = ev.duration_ms;
+        if (ev.is_error && !denied) b.open = true;
+        touch(b);
+      }
+      break;
+    }
+    case 'approval_request': {
+      view.approvals.push(ev);
+      const b = findTool(view, ev.call_id);
+      if (b) {
+        b.status = 'awaiting';
+        b.approval = ev.approval;
+        touch(b);
+      }
+      hint.approval = true;
+      break;
+    }
+    case 'plan_update':
+      view.plan = ev.items || [];
+      hint.plan = true;
+      hint.blocks = false;
+      break;
+    case 'token_usage': {
+      // Throughput of the last model step: output tokens / time since its first streamed delta.
+      const since = view.stepStart || view.turnStartedAt;
+      const elapsed = (Date.now() - since) / 1000;
+      if (ev.last && since && elapsed > 0.3 && ev.last.output_tokens > 0) view.rate = ev.last.output_tokens / elapsed;
+      view.stepStart = 0;
+      view.usage = {
+        last: ev.last,
+        total: ev.total,
+        context_tokens: ev.context_tokens,
+        context_window: ev.context_window ?? view.session?.context_window ?? null,
+        cost_usd: ev.cost_usd,
+      };
+      hint.usage = true;
+      hint.blocks = false;
+      break;
+    }
+    case 'compacted':
+      view.blocks.push(block('notice', { level: 'info', key: 'notice.compacted', vars: { before: ev.tokens_before, after: ev.tokens_after } }));
+      if (view.usage) view.usage.context_tokens = ev.tokens_after;
+      hint.usage = true;
+      break;
+    case 'checkpoint_created':
+      view.checkpoints.push(ev.checkpoint);
+      view.blocks.push(block('checkpoint', { checkpoint: ev.checkpoint }));
+      hint.checkpoints = true;
+      break;
+    case 'checkpoint_restored':
+      view.blocks.push(block('notice', { level: 'success', key: 'notice.restored', vars: {}, detail: ev.checkpoint_id }));
+      hint.checkpoints = true;
+      break;
+    case 'turn_complete': {
+      closeStreaming(view);
+      view.running = false;
+      for (const b of view.blocks) {
+        if (b.kind === 'tool' && (b.status === 'running' || b.status === 'awaiting')) {
+          b.status = ev.reason === 'interrupted' ? 'denied' : 'error';
+          touch(b);
+        }
+      }
+      view.approvals = [];
+      if (ev.reason && ev.reason !== 'completed') {
+        view.blocks.push(block('notice', { level: ev.reason === 'error' ? 'error' : 'warning', key: `turn.${ev.reason}`, vars: {} }));
+      }
+      hint.running = true;
+      hint.approval = true;
+      hint.turnComplete = ev.reason;
+      break;
+    }
+    case 'title_changed':
+      view.title = ev.title;
+      hint.title = true;
+      hint.blocks = false;
+      break;
+    case 'warning':
+      view.blocks.push(block('notice', { level: 'warning', text: ev.message }));
+      break;
+    case 'error':
+      view.blocks.push(block('notice', { level: 'error', text: ev.message }));
+      break;
+    case 'shutdown_complete':
+      view.running = false;
+      hint.running = true;
+      break;
+    default:
+      hint.blocks = false;
+  }
+  return hint;
+}
+
+export function addUserBlock(view, text) {
+  closeStreaming(view);
+  view.blocks.push(block('user', { text }));
+}
+
+/** Rebuild a view from a persisted ThreadRecord. */
+export function loadRecord(view, rec) {
+  view.title = rec.title;
+  view.session = {
+    provider: rec.provider,
+    model: rec.model,
+    cwd: rec.cwd,
+    effort: rec.effort,
+    mode: rec.mode,
+    approval_policy: rec.approval_policy,
+    context_window: view.session?.context_window ?? null,
+  };
+  view.plan = rec.plan || [];
+  view.checkpoints = rec.checkpoints || [];
+  view.usage = {
+    last: null,
+    total: rec.total_usage,
+    context_tokens: rec.context_tokens,
+    context_window: view.session.context_window,
+    cost_usd: null,
+  };
+  const blocks = [];
+  const tools = new Map();
+  for (const msg of rec.messages || []) {
+    if (msg.role === 'system') continue;
+    for (const p of msg.parts || []) {
+      if (msg.role === 'user' && p.type === 'text' && p.text.startsWith('[Conversation summary]')) {
+        blocks.push(block('notice', { level: 'info', key: 'msg.summary' }));
+      } else if (msg.role === 'user' && p.type === 'text') {
+        blocks.push(block('user', { text: p.text }));
+      } else if (p.type === 'reasoning' && p.text) {
+        blocks.push(block('reasoning', { text: p.text, done: true, open: false, startedAt: 0, endedAt: 0 }));
+      } else if (p.type === 'text' && msg.role === 'assistant' && p.text && p.text !== 'Understood. I will continue from this summary.') {
+        blocks.push(block('text', { text: p.text, done: true }));
+      } else if (p.type === 'tool_call') {
+        const b = block('tool', { call_id: p.id, name: p.name, args: p.arguments, read_only: false, status: 'ok', output: '', open: false });
+        tools.set(p.id, b);
+        blocks.push(b);
+      } else if (p.type === 'tool_result') {
+        const b = tools.get(p.call_id);
+        if (b) {
+          b.output = p.content;
+          const denied = p.is_error && /denied|拒絕/i.test(p.content || '');
+          b.status = denied ? 'denied' : p.is_error ? 'error' : 'ok';
+        }
+      } else if (p.type === 'text' && msg.role === 'user') {
+        blocks.push(block('user', { text: p.text }));
+      }
+    }
+  }
+  view.blocks = blocks;
+  view.loaded = true;
+}

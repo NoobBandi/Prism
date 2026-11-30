@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="ph" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e8d5b0"/>
+      <stop offset=".6" stop-color="#a8896a"/>
+      <stop offset="1" stop-color="#3d3129"/>
+    </linearGradient>
+    <radialGradient id="vig" cx=".5" cy=".45" r=".75">
+      <stop offset=".55" stop-color="#140c06" stop-opacity="0"/>
+      <stop offset="1" stop-color="#140c06" stop-opacity=".5"/>
+    </radialGradient>
+    <filter id="grain">
+      <feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2"/>
+      <feColorMatrix type="saturate" values="0"/>
+      <feComponentTransfer><feFuncA type="linear" slope=".1"/></feComponentTransfer>
+      <feComposite operator="in" in2="SourceGraphic"/>
+    </filter>
+  </defs>
+  <rect width="256" height="256" fill="#241c14"/>
+  <g fill="#0d0a07">
+    <rect x="9" y="16" width="14" height="18" rx="3"/><rect x="9" y="50" width="14" height="18" rx="3"/><rect x="9" y="84" width="14" height="18" rx="3"/><rect x="9" y="118" width="14" height="18" rx="3"/><rect x="9" y="152" width="14" height="18" rx="3"/><rect x="9" y="186" width="14" height="18" rx="3"/><rect x="9" y="220" width="14" height="18" rx="3"/>
+    <rect x="233" y="16" width="14" height="18" rx="3"/><rect x="233" y="50" width="14" height="18" rx="3"/><rect x="233" y="84" width="14" height="18" rx="3"/><rect x="233" y="118" width="14" height="18" rx="3"/><rect x="233" y="152" width="14" height="18" rx="3"/><rect x="233" y="186" width="14" height="18" rx="3"/><rect x="233" y="220" width="14" height="18" rx="3"/>
+  </g>
+  <rect x="36" y="12" width="184" height="232" fill="url(#ph)"/>
+  <circle cx="128" cy="92" r="24" fill="#f4e3c0" opacity=".9"/>
+  <path d="M36 168 84 128 132 172 176 142 220 176V244H36Z" fill="#6b543f" opacity=".85"/>
+  <path d="M36 200 96 168 150 208 200 182 220 196V244H36Z" fill="#3d3129"/>
+  <rect x="36" y="12" width="184" height="232" fill="url(#vig)"/>
+  <rect x="36" y="12" width="184" height="232" fill="#000" filter="url(#grain)"/>
+  <rect x="36" y="12" width="184" height="232" fill="none" stroke="#0d0a07" stroke-width="2"/>
+</svg>

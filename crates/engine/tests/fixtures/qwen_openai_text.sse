@@ -1,0 +1,14 @@
+data: {"model":"qwen4-max","id":"chatcmpl-612bd6de-d9db-9a27-93a7-8fe6d65ee6f6","created":1795861490,"object":"chat.completion.chunk","usage":null,"choices":[{"logprobs":null,"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-612bd6de-d9db-9a27-93a7-8fe6d65ee6f6","object":"chat.completion.chunk","created":1795861490,"model":"qwen4-max","choices":[{"index":0,"delta":{"content":"Hello"},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-612bd6de-d9db-9a27-93a7-8fe6d65ee6f6","object":"chat.completion.chunk","created":1795861490,"model":"qwen4-max","choices":[{"index":0,"delta":{"content":", nice"},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-612bd6de-d9db-9a27-93a7-8fe6d65ee6f6","object":"chat.completion.chunk","created":1795861490,"model":"qwen4-max","choices":[{"index":0,"delta":{"content":" to meet you."},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-612bd6de-d9db-9a27-93a7-8fe6d65ee6f6","object":"chat.completion.chunk","created":1795861490,"model":"qwen4-max","choices":[{"index":0,"delta":{"content":""},"finish_reason":"stop","logprobs":null}],"usage":null}
+
+data: {"id":"chatcmpl-612bd6de-d9db-9a27-93a7-8fe6d65ee6f6","object":"chat.completion.chunk","created":1795861490,"model":"qwen4-max","choices":[],"usage":{"prompt_tokens":39,"total_tokens":47,"completion_tokens":8,"prompt_tokens_details":{"cached_tokens":0,"text_tokens":39},"completion_tokens_details":{}}}
+
+data: [DONE]
+

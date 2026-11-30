@@ -1,0 +1,156 @@
+// Home-screen ASCII glyph ripple + brand horizon glow.
+// Adapted from Obsidian Prism workbench/app.js `mountRipples` (GPL-3.0),
+// trimmed to a single stage and self-driven animation loop.
+
+import { state } from './state.js';
+import { prefersReducedMotion } from './util.js';
+
+let ctrl = null;
+
+function palette(stageEl, aura) {
+  const core = globalThis.__agCsRippleCore;
+  const cs = getComputedStyle(stageEl);
+  const dark = stageEl.getAttribute('data-theme') !== 'light';
+  const ink = core.parseCssColorToRgb(cs.getPropertyValue('--ag-v2-ripple-ink')) || (dark ? [146, 148, 156] : [120, 122, 132]);
+  const wave = core.parseCssColorToRgb(cs.getPropertyValue('--ag-v2-ripple-wave')) || (dark ? [214, 218, 228] : [74, 80, 96]);
+  const fontFamily = cs.getPropertyValue('--ag-v2-font-mono').trim() || 'monospace';
+  return {
+    dark,
+    ink,
+    wave,
+    fontFamily,
+    aura: aura.active ? { x: aura.x, y: aura.y, radius: 230, strength: 1, active: true } : { x: 0, y: 0, radius: 230, strength: 0, active: false },
+  };
+}
+
+export function initRipple(backdropEl, listenEl) {
+  const core = globalThis.__agCsRippleCore;
+  if (!core) return;
+  const canvas = backdropEl.querySelector('.ag-cs-ripple-canvas');
+  const glowCanvas = backdropEl.querySelector('.ag-cs-brand-glow');
+  const stageEl = document.getElementById('stage');
+  const { RIPPLE, createWaveField, createGlyphField } = core;
+  const glow = glowCanvas && core.mountBrandHorizonGlow ? core.mountBrandHorizonGlow(glowCanvas) : null;
+  let waves = null;
+  let field = null;
+  let columns = 0;
+  let rows = 0;
+  let raf = 0;
+  let lastStep = performance.now();
+  let drawnStatic = false;
+  let mountedAt = performance.now();
+  const aura = { x: 0, y: 0, active: false };
+
+  const dormant = () => backdropEl.dataset.dormant === 'true' || !state.prefs.ripple;
+
+  const calm = () => {
+    if (!field || typeof field.setCalmZones !== 'function') return;
+    const greet = document.querySelector('[data-testid="home-greeting"]');
+    if (!greet) return field.setCalmZones([]);
+    const c = canvas.getBoundingClientRect();
+    const g = greet.getBoundingClientRect();
+    field.setCalmZones([{ x: g.left - c.left - 28, y: g.top - c.top - 14, w: g.width + 56, h: g.height + 28 }]);
+  };
+
+  const setup = () => {
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    columns = Math.max(16, Math.floor(rect.width / RIPPLE.cellWidth));
+    rows = Math.max(8, Math.floor(rect.height / RIPPLE.cellHeight));
+    canvas.width = Math.round(columns * RIPPLE.cellWidth);
+    canvas.height = Math.round(rows * RIPPLE.cellHeight);
+    if (glow) glow.resize(rect.width, rect.height, Math.min(window.devicePixelRatio || 1, 1.5));
+    if (field) field.dispose(true);
+    waves = createWaveField(columns, rows);
+    field = createGlyphField(canvas, columns, rows, waves);
+    waves.disturb(Math.floor(columns * 0.24), Math.floor(rows * 0.34));
+    waves.disturb(Math.floor(columns * 0.78), Math.floor(rows * 0.66));
+    drawnStatic = false;
+    mountedAt = performance.now();
+    calm();
+    wake();
+  };
+
+  const sleeping = (now) => {
+    if (!waves || !field || dormant()) return true;
+    if (prefersReducedMotion() || state.prefs.motion === 'off') return drawnStatic;
+    if (!drawnStatic || now - mountedAt < 1600 || aura.active) return false;
+    return typeof field.busy === 'function' ? !field.busy() : !waves.active();
+  };
+
+  const step = (now) => {
+    raf = 0;
+    if (sleeping(now)) return;
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastStep) / 1000));
+    lastStep = now;
+    const dark = stageEl.getAttribute('data-theme') !== 'light';
+    if (glow) glow.draw(now, { dark, still: prefersReducedMotion(), prismStrength: 1 });
+    if (waves.active()) waves.advance(dt);
+    if (!drawnStatic || field.needsDraw(now, false)) {
+      field.draw(now, palette(stageEl, aura), false);
+      drawnStatic = true;
+    }
+    raf = requestAnimationFrame(step);
+  };
+
+  function wake() {
+    if (!raf) {
+      lastStep = performance.now();
+      raf = requestAnimationFrame(step);
+    }
+  }
+
+  listenEl.addEventListener('pointermove', (e) => {
+    if (!field || dormant()) return;
+    const r = canvas.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    aura.active = x >= 0 && y >= 0 && x <= r.width && y <= r.height;
+    aura.x = x;
+    aura.y = y;
+    field.invalidate();
+    wake();
+  }, { passive: true });
+  listenEl.addEventListener('pointerleave', () => {
+    aura.active = false;
+    field?.invalidate();
+    wake();
+  }, { passive: true });
+  listenEl.addEventListener('pointerdown', (e) => {
+    if (!waves || dormant()) return;
+    const r = canvas.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    if (x < 0 || y < 0 || x > r.width || y > r.height) return;
+    waves.disturb(Math.floor(x / RIPPLE.cellWidth), Math.floor(y / RIPPLE.cellHeight));
+    field?.invalidate();
+    wake();
+  }, { passive: true });
+
+  new ResizeObserver(setup).observe(canvas);
+  setup();
+
+  ctrl = {
+    invalidate() {
+      drawnStatic = false;
+      field?.invalidate();
+      glow?.invalidate?.();
+      requestAnimationFrame(calm);
+      wake();
+    },
+    burst() {
+      if (field?.triggerLiftoffBurst) field.triggerLiftoffBurst(0.5, 0.62);
+      else waves?.disturb(Math.round(columns * 0.5), Math.round(rows * 0.62));
+      drawnStatic = false;
+      wake();
+    },
+  };
+}
+
+export function rippleInvalidate() {
+  ctrl?.invalidate();
+}
+
+export function rippleBurst() {
+  ctrl?.burst();
+}

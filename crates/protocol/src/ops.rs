@@ -1,0 +1,84 @@
+//! Operations sent from a front-end to a running thread.
+
+use serde::{Deserialize, Serialize};
+
+use crate::message::Effort;
+
+/// Agent mode. `Plan` exposes only read-only tools.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentMode {
+    #[default]
+    Build,
+    Plan,
+}
+
+/// Approval policy (three levels from the plan).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalPolicy {
+    /// Ask for every tool call that is not read-only.
+    #[default]
+    AlwaysAsk,
+    /// Ask only for dangerous operations (writes outside allow rules, non-whitelisted shell).
+    DangerousOnly,
+    /// Never ask (still subject to workspace limits + command blacklist).
+    FullAuto,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalDecision {
+    /// Allow this single call.
+    Approve,
+    /// Allow this call and similar calls for the rest of the session
+    /// (same tool; for shell, same command prefix).
+    ApproveForSession,
+    Deny,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImageInput {
+    pub mime: String,
+    /// base64 without data: prefix
+    pub data: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Op {
+    /// Start a new turn (or, if a turn is running, queue as mid-turn interjection:
+    /// it is appended to history before the next model request).
+    UserMessage {
+        text: String,
+        #[serde(default)]
+        images: Vec<ImageInput>,
+    },
+    /// Cancel the running turn.
+    Interrupt,
+    /// Answer an `Event::ApprovalRequest`.
+    Approval { request_id: String, decision: ApprovalDecision },
+    /// Switch model for subsequent requests. `provider` is a provider id from config.
+    SetModel { provider: String, model: String },
+    SetEffort { effort: Effort },
+    SetMode { mode: AgentMode },
+    SetApprovalPolicy { policy: ApprovalPolicy },
+    /// Force a context compaction now.
+    Compact,
+    /// Replace an earlier user prompt and rerun from there; everything after it
+    /// is dropped from history. `from_end` counts user prompts backwards from
+    /// the most recent one (0 = last); `original` must match its text so a
+    /// stale UI cannot rewrite the wrong message. Only valid while idle.
+    EditUserMessage { from_end: usize, original: String, text: String },
+    /// Restore workspace files to a checkpoint.
+    RestoreCheckpoint { checkpoint_id: String },
+    /// Stop the thread task.
+    Shutdown,
+}
+
+/// An `Op` with a client-chosen id, echoed in related events where useful.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Submission {
+    pub id: String,
+    pub op: Op,
+}

@@ -1,0 +1,20 @@
+data: {"model":"qwen4-max","id":"chatcmpl-a8769e7a-d772-98c2-90d5-543c0b3a29a4","created":1795861503,"object":"chat.completion.chunk","usage":null,"choices":[{"logprobs":null,"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-a8769e7a-d772-98c2-90d5-543c0b3a29a4","object":"chat.completion.chunk","created":1795861503,"model":"qwen4-max","choices":[{"index":0,"delta":{"content":"The"},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-a8769e7a-d772-98c2-90d5-543c0b3a29a4","object":"chat.completion.chunk","created":1795861503,"model":"qwen4-max","choices":[{"index":0,"delta":{"content":" current weather in Taipei is "},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-a8769e7a-d772-98c2-90d5-543c0b3a29a4","object":"chat.completion.chunk","created":1795861503,"model":"qwen4-max","choices":[{"index":0,"delta":{"content":"24°C with light rain"},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-a8769e7a-d772-98c2-90d5-543c0b3a29a4","object":"chat.completion.chunk","created":1795861503,"model":"qwen4-max","choices":[{"index":0,"delta":{"content":". You might want to bring"},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-a8769e7a-d772-98c2-90d5-543c0b3a29a4","object":"chat.completion.chunk","created":1795861503,"model":"qwen4-max","choices":[{"index":0,"delta":{"content":" an umbrella if"},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-a8769e7a-d772-98c2-90d5-543c0b3a29a4","object":"chat.completion.chunk","created":1795861503,"model":"qwen4-max","choices":[{"index":0,"delta":{"content":" you're heading out!"},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-a8769e7a-d772-98c2-90d5-543c0b3a29a4","object":"chat.completion.chunk","created":1795861503,"model":"qwen4-max","choices":[{"index":0,"delta":{"content":""},"finish_reason":"stop","logprobs":null}],"usage":null}
+
+data: {"id":"chatcmpl-a8769e7a-d772-98c2-90d5-543c0b3a29a4","object":"chat.completion.chunk","created":1795861503,"model":"qwen4-max","choices":[],"usage":{"prompt_tokens":229,"total_tokens":257,"completion_tokens":28,"prompt_tokens_details":{"cached_tokens":0,"text_tokens":229},"completion_tokens_details":{}}}
+
+data: [DONE]
+

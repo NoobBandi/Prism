@@ -1,0 +1,215 @@
+//! Context management: token estimation, usage/cost accounting, tool-output
+//! truncation, `AGENTS.md` loading and history compaction helpers.
+//!
+//! The actual model call used for summarization lives in the agent loop; this
+//! module only contains pure (easily testable) functions.
+
+use std::path::Path;
+
+use prism_protocol::{Message, ModelInfo, Part, Role, ToolSpec, Usage};
+
+pub mod compact;
+
+/// Default context window when neither Models.dev nor config know the model.
+pub const DEFAULT_CONTEXT_WINDOW: u64 = 128_000;
+
+/// Rough token estimate for a piece of text: ~4 ASCII chars per token, ~1 token
+/// per non-ASCII char (CJK is roughly one token per character).
+pub fn estimate_text_tokens(text: &str) -> u64 {
+    let mut ascii = 0u64;
+    let mut other = 0u64;
+    for c in text.chars() {
+        if c.is_ascii() {
+            ascii += 1;
+        } else {
+            other += 1;
+        }
+    }
+    ascii.div_ceil(4) + other
+}
+
+/// Rough token estimate for a single message (includes a small per-message overhead).
+pub fn estimate_message_tokens(m: &Message) -> u64 {
+    let mut n = 4u64;
+    for p in &m.parts {
+        n += match p {
+            Part::Text { text } => estimate_text_tokens(text),
+            Part::Image { .. } => 1_000,
+            Part::Reasoning { text, signature } => {
+                estimate_text_tokens(text) + signature.as_ref().map(|s| (s.len() / 4) as u64).unwrap_or(0)
+            }
+            Part::ToolCall { name, arguments, .. } => {
+                8 + estimate_text_tokens(name) + estimate_text_tokens(&arguments.to_string())
+            }
+            Part::ToolResult { content, .. } => 8 + estimate_text_tokens(content),
+        };
+    }
+    n
+}
+
+pub fn estimate_messages_tokens(msgs: &[Message]) -> u64 {
+    msgs.iter().map(estimate_message_tokens).sum()
+}
+
+/// Estimate of a full request: system prompt + tools + messages.
+pub fn estimate_request_tokens(system: Option<&str>, tools: &[ToolSpec], msgs: &[Message]) -> u64 {
+    let sys = system.map(estimate_text_tokens).unwrap_or(0);
+    let tools: u64 = tools
+        .iter()
+        .map(|t| 10 + estimate_text_tokens(&t.name) + estimate_text_tokens(&t.description) + estimate_text_tokens(&t.parameters.to_string()))
+        .sum();
+    sys + tools + estimate_messages_tokens(msgs)
+}
+
+/// Merge several `Usage` reports of one request. Adapters may report usage once
+/// (cumulative), or split (input at start, output at end); a field-wise max
+/// handles both.
+pub fn merge_usage(acc: &mut Option<Usage>, u: &Usage) {
+    let a = acc.get_or_insert_with(Usage::default);
+    a.input_tokens = a.input_tokens.max(u.input_tokens);
+    a.output_tokens = a.output_tokens.max(u.output_tokens);
+    a.cached_input_tokens = a.cached_input_tokens.max(u.cached_input_tokens);
+    a.reasoning_tokens = a.reasoning_tokens.max(u.reasoning_tokens);
+}
+
+/// Cost in USD of `usage` given per-million-token prices, if both prices are known
+/// (a missing output price is treated as unknown).
+pub fn cost_usd(usage: &Usage, info: Option<&ModelInfo>) -> Option<f64> {
+    let info = info?;
+    let pin = info.input_price_per_mtok?;
+    let pout = info.output_price_per_mtok.unwrap_or(pin);
+    Some(usage.input_tokens as f64 * pin / 1e6 + usage.output_tokens as f64 * pout / 1e6)
+}
+
+/// Truncate tool output to at most `limit` bytes, keeping head and tail and
+/// inserting a marker in the middle. Returns `(text, truncated)`.
+pub fn truncate_output(s: &str, limit: usize) -> (String, bool) {
+    if s.len() <= limit || limit == 0 {
+        return (s.to_string(), false);
+    }
+    let marker_reserve = 80.min(limit / 2);
+    let budget = limit.saturating_sub(marker_reserve);
+    let head_len = budget * 6 / 10;
+    let tail_len = budget - head_len;
+    let head_end = floor_char_boundary(s, head_len);
+    let tail_start = ceil_char_boundary(s, s.len() - tail_len);
+    let omitted = tail_start - head_end;
+    let omitted_lines = s[head_end..tail_start].matches('\n').count();
+    let mut out = String::with_capacity(limit + 16);
+    out.push_str(&s[..head_end]);
+    out.push_str(&format!("\n\n[... output truncated: {omitted} bytes, {omitted_lines} lines omitted ...]\n\n"));
+    out.push_str(&s[tail_start..]);
+    (out, true)
+}
+
+fn floor_char_boundary(s: &str, mut i: usize) -> usize {
+    if i >= s.len() {
+        return s.len();
+    }
+    while !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
+fn ceil_char_boundary(s: &str, mut i: usize) -> usize {
+    if i >= s.len() {
+        return s.len();
+    }
+    while !s.is_char_boundary(i) {
+        i += 1;
+    }
+    i
+}
+
+/// Maximum bytes of `AGENTS.md` included in the system prompt.
+pub const AGENTS_MD_LIMIT: usize = 32 * 1024;
+
+/// Read `AGENTS.md` from `cwd` (if present), truncated to [`AGENTS_MD_LIMIT`].
+pub fn load_agents_md(cwd: &Path) -> Option<String> {
+    for name in ["AGENTS.md", "agents.md"] {
+        let p = cwd.join(name);
+        if let Ok(s) = std::fs::read_to_string(&p) {
+            let s = s.trim();
+            if s.is_empty() {
+                return None;
+            }
+            return Some(truncate_output(s, AGENTS_MD_LIMIT).0);
+        }
+    }
+    None
+}
+
+/// Title derived from the first user message: first non-empty line, at most 60 chars.
+pub fn title_from_message(text: &str) -> String {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    let mut title: String = line.chars().take(60).collect();
+    if line.chars().count() > 60 {
+        title = title.trim_end().to_string();
+        title.push('…');
+    }
+    if title.is_empty() {
+        "New thread".into()
+    } else {
+        title
+    }
+}
+
+/// Whether `m` is a real user message (as opposed to tool results).
+pub fn is_user(m: &Message) -> bool {
+    m.role == Role::User
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn estimate_basic() {
+        assert_eq!(estimate_text_tokens(""), 0);
+        assert_eq!(estimate_text_tokens("abcd"), 1);
+        assert_eq!(estimate_text_tokens("abcde"), 2);
+        assert_eq!(estimate_text_tokens("中文"), 2);
+    }
+
+    #[test]
+    fn truncate_keeps_head_and_tail() {
+        let s: String = (0..1000).map(|i| format!("line {i}\n")).collect();
+        let (t, tr) = truncate_output(&s, 500);
+        assert!(tr);
+        assert!(t.len() <= 600, "len {}", t.len());
+        assert!(t.starts_with("line 0\n"));
+        assert!(t.trim_end().ends_with("line 999"));
+        assert!(t.contains("output truncated"));
+        let (t2, tr2) = truncate_output("short", 500);
+        assert_eq!((t2.as_str(), tr2), ("short", false));
+    }
+
+    #[test]
+    fn truncate_utf8_safe() {
+        let s = "中".repeat(1000);
+        let (t, tr) = truncate_output(&s, 301);
+        assert!(tr);
+        assert!(t.contains("truncated"));
+    }
+
+    #[test]
+    fn title() {
+        assert_eq!(title_from_message("\n  fix the bug\nmore"), "fix the bug");
+        let long = "x".repeat(100);
+        assert_eq!(title_from_message(&long).chars().count(), 61);
+    }
+
+    #[test]
+    fn usage_merge_and_cost() {
+        let mut acc = None;
+        merge_usage(&mut acc, &Usage { input_tokens: 100, ..Default::default() });
+        merge_usage(&mut acc, &Usage { output_tokens: 20, ..Default::default() });
+        let u = acc.unwrap();
+        assert_eq!((u.input_tokens, u.output_tokens), (100, 20));
+        let info = ModelInfo { input_price_per_mtok: Some(1.0), output_price_per_mtok: Some(2.0), ..Default::default() };
+        let c = cost_usd(&u, Some(&info)).unwrap();
+        assert!((c - (100.0 + 40.0) / 1e6).abs() < 1e-12);
+        assert!(cost_usd(&u, None).is_none());
+    }
+}

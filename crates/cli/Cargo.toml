@@ -1,0 +1,20 @@
+[package]
+name = "prism-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "prism"
+path = "src/main.rs"
+
+[dependencies]
+prism-engine.workspace = true
+prism-protocol.workspace = true
+prism-config.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+clap = { version = "4", features = ["derive"] }
+tracing-subscriber.workspace = true
+futures.workspace = true

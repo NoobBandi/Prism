@@ -1,0 +1,418 @@
+// Prism desktop UI bootstrap: wires transport events into state and renderers.
+
+import { transport } from './transport.js';
+import { state, on, emit, getView, activeView, applyEvent, addUserBlock, loadRecord } from './state.js';
+import { html, setHtml, morph, $, basename, fmtUsd, debounce } from './util.js';
+import { icon } from './icons.js';
+import { t, setLang, onLang } from './i18n.js';
+import { applyTheme, applyMotion, applySerif } from './theme.js';
+import { initChat, scrollToBottom, renderPlanDock } from './chat.js';
+import { initComposer, focusComposer, setComposerText } from './composer.js';
+import { initSidebar } from './sidebar.js';
+import { initSettings, render as renderSettings, openSettingsTab } from './settings.js';
+import { initInspector, setInspectorOpen } from './inspector.js';
+import { initApproval, syncApproval } from './approval.js';
+import { initMascot } from './mascot.js';
+import { initRipple, rippleInvalidate, rippleBurst } from './ripple.js';
+import { promptDialog, toast } from './dialogs.js';
+import { resetDraftFromConfig, normalizeEffort } from './session.js';
+import { closePicker } from './picker.js';
+import { closeVial } from './vial.js';
+import { loadProjects, folderLabel } from './projects.js';
+import { initGlide } from './motion.js';
+import { initContextMenu } from './contextmenu.js';
+import { initImages, openImageSession, newImageSession, loadImageSessions, currentImageTitle } from './images.js';
+
+const stage = document.getElementById('stage');
+if (transport.kind === 'tauri') document.documentElement.dataset.shell = 'tauri';
+
+// Input-only prism rim follows the pointer (Prism's tier-1 spectral edge).
+document.addEventListener('pointermove', (e) => {
+  for (const rim of document.querySelectorAll('.ag-prism-rim')) {
+    const r = rim.getBoundingClientRect();
+    if (!r.width) continue;
+    rim.style.setProperty('--px', `${e.clientX - r.left}px`);
+    rim.style.setProperty('--py', `${e.clientY - r.top}px`);
+  }
+}, { passive: true });
+
+initGlide();
+initContextMenu();
+applyTheme();
+applyMotion();
+applySerif();
+
+// ── External links → the system browser ─────────────────────────────────────
+// Inside the Tauri window a plain <a target=_blank> goes nowhere, so every
+// http(s)/mailto link anywhere in the UI is handed to the OS (tauri-plugin-opener).
+async function openExternal(url) {
+  try {
+    if (window.__TAURI__?.opener?.openUrl) await window.__TAURI__.opener.openUrl(url);
+    else window.open(url, '_blank', 'noopener,noreferrer');
+  } catch (err) {
+    toast({ level: 'error', text: t('err.openLink', { e: err?.message || String(err) }) });
+  }
+}
+document.addEventListener('click', (e) => {
+  const a = e.target.closest?.('a[href]');
+  if (!a) return;
+  const url = a.getAttribute('href') || '';
+  if (!/^(https?:|mailto:)/i.test(url)) return;
+  e.preventDefault();
+  openExternal(url);
+});
+document.addEventListener('auxclick', (e) => {
+  const a = e.button === 1 && e.target.closest?.('a[href]');
+  if (a && /^(https?:|mailto:)/i.test(a.getAttribute('href') || '')) {
+    e.preventDefault();
+    openExternal(a.getAttribute('href'));
+  }
+});
+
+// ── Layout ──────────────────────────────────────────────────────────────────
+const main = $('.ag-v2-main', stage);
+initComposer($('#composer-dock'), { onSend: send, onStop: stop });
+initChat({ scroll: $('#conversation'), stream: $('#stream'), planDock: $('#plan-dock') });
+initSidebar($('#sidebar'), { newChat, openThread, deleteThread, openSettings, newImage, openImage, deleteImage });
+initImages($('#view-images'));
+initSettings($('#view-settings'), { reloadConfig });
+initInspector($('#inspector'));
+initApproval(stage);
+initMascot($('#mascot-stage'));
+initRipple($('#ripple-backdrop'), main);
+
+on('toast', toast);
+on('models', () => normalizeEffort());
+on('active', () => normalizeEffort());
+on('pick-folder', pickFolder);
+on('set-folder', setFolder);
+on('suggest', (text) => setComposerText(text));
+on('close-settings', () => setView(state.activeId ? 'chat' : 'home'));
+
+// The image studio's empty state shares the home backdrop; generating lights the aura.
+let imagesEmpty = true;
+on('image-empty', (empty) => {
+  imagesEmpty = empty;
+  if (state.view === 'images') {
+    $('#ripple-backdrop').dataset.dormant = String(!empty || !state.prefs.ripple);
+    if (empty) rippleInvalidate();
+  }
+});
+on('image-busy', (busy) => (stage.dataset.igBusy = String(busy)));
+
+function setView(v) {
+  state.view = v;
+  stage.dataset.view = v;
+  const lit = v === 'home' || (v === 'images' && imagesEmpty);
+  $('#ripple-backdrop').dataset.dormant = String(!lit || !state.prefs.ripple);
+  if (lit) rippleInvalidate();
+  closePicker();
+  closeVial();
+  emit('view', v);
+  renderSettings();
+  renderTitlebar();
+  renderPlanDock();
+  syncApproval();
+}
+
+// ── Titlebar ────────────────────────────────────────────────────────────────
+const titlebar = $('#titlebar');
+titlebar.addEventListener('click', (e) => {
+  const a = e.target.closest('[data-action]');
+  if (!a) return;
+  if (a.dataset.action === 'inspector') setInspectorOpen(!state.prefs.inspectorOpen);
+  if (a.dataset.action === 'usage') {
+    state.prefs.inspectorTab = 'usage';
+    setInspectorOpen(true);
+  }
+  if (a.dataset.action === 'folder') pickFolder();
+});
+
+function renderTitlebar() {
+  const v = activeView();
+  const title = state.view === 'settings' ? t('settings.title') : state.view === 'images' ? currentImageTitle() : v ? v.title || state.threads.find((x) => x.id === v.id)?.title || t('sidebar.untitled') : t('sidebar.new');
+  const cwd = v?.session?.cwd || state.cwd;
+  const conn = transport.status;
+  morph(
+    titlebar,
+    html`
+      <div class="ag-v2-titlebar-left" data-tauri-drag-region>
+        <button type="button" class="ag-v2-crumb-tag pr-crumb" data-action="folder" title="${cwd}">${icon('folder', 11)}<span>${folderLabel(cwd)}</span></button>
+        <span class="ag-v2-session-title" data-tauri-drag-region>${title}</span>
+        ${v?.running ? html`<span class="pr-run-chip"><span class="ag-v2-live-dot" data-tone="live"></span>RUNNING</span>` : ''}
+      </div>
+      <div class="ag-v2-titlebar-actions">
+        ${state.mock ? html`<span class="pr-pill is-warn" title="prism-devserver --mock">${t('conn.mock')}</span>` : ''}
+        ${conn !== 'open' ? html`<span class="pr-pill is-danger">${conn === 'closed' ? t('conn.closed') : t('conn.connecting')}</span>` : ''}
+        ${v?.usage ? html`<button type="button" class="ag-v2-icon-btn" data-action="usage">${icon('coins', 12)}<span>${fmtUsd(v.usage.cost_usd)}</span></button>` : ''}
+        <button type="button" class="ag-v2-icon-btn" data-action="inspector" data-active="${state.prefs.inspectorOpen}" title="${t('inspector.toggle')}">${icon('panel-right', 12)}<span>${t('inspector.toggle')}</span></button>
+      </div>`,
+  );
+}
+on('active', renderTitlebar);
+on('image-active', renderTitlebar);
+on('inspector', renderTitlebar);
+on('threads', renderTitlebar);
+on('projects', renderTitlebar);
+on('cwd', renderTitlebar);
+onLang(renderTitlebar);
+transport.onStatus((s) => {
+  renderTitlebar();
+  if (s === 'open') boot();
+});
+
+// ── Engine events ───────────────────────────────────────────────────────────
+const refreshThreads = debounce(loadThreads, 300);
+
+transport.on((payload) => {
+  if (!payload || !payload.thread_id || !payload.event) return;
+  const id = payload.thread_id;
+  const ev = payload.event;
+  const view = getView(id);
+  const hint = applyEvent(view, ev);
+  const isActive = id === state.activeId;
+  if (hint.blocks) emit('blocks', id);
+  if (hint.session) emit('session', id);
+  if (hint.plan) emit('plan', id);
+  if (hint.usage) emit('usage', id);
+  if (hint.checkpoints) emit('checkpoints', id);
+  if (hint.running) {
+    emit('running', id);
+    if (isActive) {
+      stage.dataset.running = String(view.running);
+      renderTitlebar();
+    }
+  }
+  if (hint.approval && isActive) syncApproval();
+  if (hint.title) {
+    const th = state.threads.find((x) => x.id === id);
+    if (th) th.title = ev.title;
+    emit('threads');
+  }
+  if (ev.type === 'turn_started' && isActive) emit('mascot', { event: 'send' });
+  if (hint.turnComplete) {
+    emit('turn-complete', { id, reason: hint.turnComplete });
+    refreshThreads();
+  }
+  if (ev.type === 'tool_call_end' && !ev.is_error && isActive) {
+    const b = view.blocks.find((x) => x.kind === 'tool' && x.call_id === ev.call_id);
+    if (b && /write|patch|edit/.test(b.name)) emit('files-changed');
+  }
+  if (ev.type === 'session_configured' && !ev.context_window) fillContextWindow(view);
+});
+
+async function fillContextWindow(view) {
+  const s = view.session;
+  if (!s || s.context_window) return;
+  try {
+    const info = await transport.call('model_info', { provider_id: s.provider, model: s.model });
+    if (info?.context_window && view.session === s) {
+      s.context_window = info.context_window;
+      if (view.usage && !view.usage.context_window) view.usage.context_window = info.context_window;
+      emit('usage', view.id);
+    }
+  } catch {}
+}
+
+// ── Boot ────────────────────────────────────────────────────────────────────
+let booted = false;
+async function boot() {
+  try {
+    const ping = await transport.call('ping').catch(() => ({}));
+    state.mock = !!ping?.mock;
+    await reloadConfig();
+    if (!booted) {
+      state.cwd = await transport.call('default_cwd').catch(() => '');
+      emit('cwd');
+      resetDraftFromConfig();
+      emit('session');
+      setView(state.activeId ? 'chat' : 'home');
+    }
+    await Promise.all([loadThreads(), loadProjects(), loadImageSessions()]);
+    booted = true;
+    renderTitlebar();
+  } catch (e) {
+    toast({ level: 'error', text: t('err.generic', { e: e.message }) });
+  }
+}
+
+async function reloadConfig() {
+  state.config = await transport.call('get_config');
+  if (state.config?.language) setLang(state.config.language);
+  emit('config');
+}
+
+async function loadThreads() {
+  try {
+    state.threads = (await transport.call('list_threads')) || [];
+  } catch (e) {
+    state.threads = [];
+  }
+  emit('threads');
+}
+
+// ── Actions ─────────────────────────────────────────────────────────────────
+function newImage() {
+  state.activeId = null;
+  emit('active');
+  newImageSession();
+  setView('images');
+}
+
+function openImage(id) {
+  state.activeId = null;
+  emit('active');
+  openImageSession(id);
+  setView('images');
+}
+
+async function deleteImage(id) {
+  try {
+    await transport.call('delete_image_session', { id });
+    if (state.view === 'images' && state.activeImage === id) newImage();
+    await loadImageSessions();
+  } catch (e) {
+    toast({ level: 'error', text: t('err.generic', { e: e.message }) });
+  }
+}
+
+function newChat() {
+  state.activeId = null;
+  resetDraftFromConfig();
+  emit('active');
+  emit('session');
+  stage.dataset.running = 'false';
+  setView('home');
+  rippleBurst();
+  focusComposer();
+}
+
+async function openThread(id) {
+  state.activeId = id;
+  const view = getView(id);
+  stage.dataset.running = String(view.running);
+  setView('chat');
+  emit('active');
+  if (!view.loaded) {
+    try {
+      const rec = await transport.call('get_thread', { thread_id: id });
+      // Live events may already have arrived for a running thread; keep them.
+      if (!view.blocks.length) loadRecord(view, rec);
+      else view.loaded = true;
+      emit('active');
+      emit('session', id);
+      fillContextWindow(view);
+    } catch (e) {
+      // A brand-new thread is only persisted after its first message.
+      view.loaded = true;
+      if (!view.blocks.length && !view.session) toast({ level: 'error', text: t('err.generic', { e: e.message }) });
+    }
+  }
+  scrollToBottom();
+  focusComposer();
+}
+
+async function deleteThread(id) {
+  try {
+    await transport.call('delete_thread', { thread_id: id });
+    state.views.delete(id);
+    if (state.activeId === id) newChat();
+    await loadThreads();
+  } catch (e) {
+    toast({ level: 'error', text: t('err.generic', { e: e.message }) });
+  }
+}
+
+function openSettings(tab) {
+  if (tab) openSettingsTab(tab);
+  setView('settings');
+}
+
+async function pickFolder() {
+  let path = null;
+  if (transport.pickFolder) {
+    path = await transport.pickFolder().catch(() => null);
+  } else {
+    path = await promptDialog({ title: t('folder.title'), body: t('folder.browserHint'), value: state.cwd, placeholder: t('folder.placeholder'), confirm: t('folder.apply') });
+  }
+  if (!path) return;
+  setFolder(path);
+}
+
+function setFolder(path) {
+  if (!path) return;
+  state.cwd = path;
+  emit('cwd');
+  if (state.activeId) newChat();
+  else setView('home');
+}
+
+async function send(text) {
+  try {
+    if (!state.activeId) {
+      const d = state.draft;
+      if (!d.provider) {
+        toast({ level: 'error', text: t('err.noProvider') });
+        openSettings('providers');
+        return;
+      }
+      const res = await transport.call('create_thread', {
+        cwd: state.cwd,
+        provider: d.provider,
+        model: d.model,
+        effort: d.effort,
+        mode: d.mode,
+        approval_policy: d.approval_policy,
+      });
+      const id = res.thread_id;
+      const view = getView(id);
+      view.loaded = true;
+      view.title = text.slice(0, 48);
+      state.activeId = id;
+      stage.dataset.running = 'false';
+      setView('chat');
+      emit('active');
+      state.threads.unshift({ id, title: view.title, cwd: state.cwd, provider: d.provider, model: d.model, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), message_count: 0 });
+      emit('threads');
+    }
+    const view = activeView();
+    addUserBlock(view, text);
+    emit('blocks', view.id);
+    scrollToBottom();
+    await transport.call('submit', { thread_id: view.id, op: { type: 'user_message', text, images: [] } });
+  } catch (e) {
+    toast({ level: 'error', text: t('err.generic', { e: e.message }) });
+  }
+}
+
+async function stop() {
+  const v = activeView();
+  if (!v) return;
+  try {
+    await transport.call('submit', { thread_id: v.id, op: { type: 'interrupt' } });
+  } catch (e) {
+    toast({ level: 'error', text: t('err.generic', { e: e.message }) });
+  }
+}
+
+// ── Keyboard shortcuts ──────────────────────────────────────────────────────
+document.addEventListener('keydown', (e) => {
+  const mod = e.metaKey || e.ctrlKey;
+  if (!mod) return;
+  if (e.key === 'n') {
+    e.preventDefault();
+    newChat();
+  } else if (e.key === ',') {
+    e.preventDefault();
+    openSettings();
+  } else if (e.key === 'i') {
+    e.preventDefault();
+    setInspectorOpen(!state.prefs.inspectorOpen);
+  } else if (e.key === '.') {
+    e.preventDefault();
+    stop();
+  }
+});
+
+// Debug / test hook.
+window.__prismApp = { state, newChat, openThread, openSettings, send, setView };

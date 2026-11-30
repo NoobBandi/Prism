@@ -1,0 +1,636 @@
+//! One turn of the agent loop: model request -> stream -> tool calls -> repeat.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use futures::stream::FuturesUnordered;
+use futures::StreamExt;
+use prism_protocol::{
+    AgentMode, ApprovalDecision, ApprovalKind, Event, Message, ModelRequest, Part, Role, StreamEvent, TurnEndReason, Usage,
+};
+use tokio_util::sync::CancellationToken;
+
+use super::{new_id, prompt, Cancelled, Thread};
+use crate::context;
+use crate::policy::{self, Decision};
+use crate::provider::{Provider, ProviderError};
+use crate::tools::{DynTool, ToolContext, ToolError, ToolOutput};
+
+/// Result content given to the model for calls that never ran because of an interrupt.
+pub(crate) const CANCELLED_RESULT: &str = "Tool call cancelled: the user interrupted the turn.";
+pub(crate) const DENIED_RESULT: &str = "The user denied this tool call. Do not retry it unchanged; adjust your approach or ask the user.";
+
+/// Outcome of one streamed model step.
+enum StepOutcome {
+    Done { message: Message, usage: Option<Usage> },
+    Cancelled { partial: Option<Message> },
+    Failed { error: ProviderError, partial: Option<Message> },
+}
+
+/// A tool call taken from the assistant message.
+#[derive(Debug, Clone)]
+struct Call {
+    id: String,
+    name: String,
+    args: serde_json::Value,
+    /// Set when the model produced invalid JSON arguments.
+    invalid: Option<String>,
+}
+
+/// Builds the assistant message from stream events, keeping part order.
+#[derive(Default)]
+struct Assembler {
+    parts: Vec<APart>,
+}
+
+enum APart {
+    Text(String),
+    Reasoning { text: String, signature: Option<String> },
+    Call { id: String, name: String, args: String },
+}
+
+impl Assembler {
+    fn text(&mut self, t: &str) {
+        if let Some(APart::Text(s)) = self.parts.last_mut() {
+            s.push_str(t);
+        } else {
+            self.parts.push(APart::Text(t.to_string()));
+        }
+    }
+    fn reasoning(&mut self, t: &str) {
+        if let Some(APart::Reasoning { text, signature: None }) = self.parts.last_mut() {
+            text.push_str(t);
+        } else {
+            self.parts.push(APart::Reasoning { text: t.to_string(), signature: None });
+        }
+    }
+    /// Attach a signature to the open (last, unsigned) reasoning part, or start
+    /// an empty-text reasoning part carrying it (redacted thinking etc.).
+    fn signature(&mut self, sig: String) {
+        if let Some(APart::Reasoning { signature: s @ None, .. }) = self.parts.last_mut() {
+            *s = Some(sig);
+        } else {
+            self.parts.push(APart::Reasoning { text: String::new(), signature: Some(sig) });
+        }
+    }
+    fn call_start(&mut self, id: String, name: String) {
+        self.parts.push(APart::Call { id, name, args: String::new() });
+    }
+    fn call_args(&mut self, id: &str, delta: &str) {
+        let found = self.parts.iter_mut().rev().find_map(|p| match p {
+            APart::Call { id: cid, args, .. } if cid == id => Some(args),
+            _ => None,
+        });
+        match found {
+            Some(args) => args.push_str(delta),
+            None => self.parts.push(APart::Call { id: id.to_string(), name: String::new(), args: delta.to_string() }),
+        }
+    }
+
+    /// Complete message (tool-call arguments parsed; invalid JSON stored as `{"_raw": ...}`).
+    fn finish(self) -> Message {
+        let mut parts = Vec::with_capacity(self.parts.len());
+        for p in self.parts {
+            match p {
+                APart::Text(t) => {
+                    if !t.is_empty() {
+                        parts.push(Part::Text { text: t });
+                    }
+                }
+                APart::Reasoning { text, signature } => {
+                    if !text.is_empty() || signature.is_some() {
+                        parts.push(Part::Reasoning { text, signature });
+                    }
+                }
+                APart::Call { id, name, args } => {
+                    let arguments = parse_args(&args);
+                    parts.push(Part::ToolCall { id, name, arguments });
+                }
+            }
+        }
+        Message { role: Role::Assistant, parts }
+    }
+
+    /// What is kept after an interrupt/error mid-stream: visible text only
+    /// (unsigned reasoning and incomplete tool calls would make history invalid).
+    fn partial(self) -> Option<Message> {
+        let text: String = self
+            .parts
+            .into_iter()
+            .filter_map(|p| match p {
+                APart::Text(t) => Some(t),
+                _ => None,
+            })
+            .collect();
+        if text.trim().is_empty() {
+            None
+        } else {
+            Some(Message::assistant_text(text))
+        }
+    }
+}
+
+fn parse_args(raw: &str) -> serde_json::Value {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return serde_json::json!({});
+    }
+    match serde_json::from_str::<serde_json::Value>(trimmed) {
+        // Some models send the arguments object as a JSON-encoded string.
+        Ok(serde_json::Value::String(inner)) => match serde_json::from_str::<serde_json::Value>(&inner) {
+            Ok(v @ serde_json::Value::Object(_)) => v,
+            _ => serde_json::Value::String(inner),
+        },
+        Ok(v) => v,
+        Err(_) => serde_json::json!({ "_raw": raw }),
+    }
+}
+
+fn invalid_args_reason(args: &serde_json::Value) -> Option<String> {
+    match args {
+        serde_json::Value::Object(m) => {
+            if let Some(raw) = m.get("_raw") {
+                let raw_s = raw.as_str().unwrap_or_default();
+                let err = serde_json::from_str::<serde_json::Value>(raw_s).err().map(|e| e.to_string()).unwrap_or_default();
+                Some(format!("Invalid JSON in tool arguments ({err}). Retry the call with a valid JSON object."))
+            } else {
+                None
+            }
+        }
+        _ => Some("Tool arguments must be a JSON object. Retry the call with a valid JSON object.".into()),
+    }
+}
+
+fn checkpoint_label(tool: &str, kind: &ApprovalKind) -> String {
+    let short = |s: &str| {
+        let s = s.lines().next().unwrap_or("");
+        if s.chars().count() > 60 {
+            format!("{}…", s.chars().take(60).collect::<String>())
+        } else {
+            s.to_string()
+        }
+    };
+    match kind {
+        ApprovalKind::Command { command, .. } => format!("before {tool}: {}", short(command)),
+        ApprovalKind::FileChange { path, .. } => format!("before {tool} {path}"),
+        ApprovalKind::Other { description } => format!("before {tool}: {}", short(description)),
+    }
+}
+
+impl Thread {
+    /// Run one full turn for a new user message.
+    pub(crate) async fn run_turn(&mut self, msg: Message) {
+        self.turn_index += 1;
+        self.cancel = CancellationToken::new();
+        self.in_turn = true;
+        let turn_id = new_id();
+        self.emit(Event::TurnStarted { turn_id: turn_id.clone() });
+
+        if self.rec.title.is_empty() {
+            self.rec.title = context::title_from_message(&msg.text());
+            self.emit(Event::TitleChanged { title: self.rec.title.clone() });
+        }
+        // Interjections queued while idle-compacting etc. go first.
+        let pending: Vec<Message> = std::mem::take(&mut self.pending_user);
+        self.rec.messages.extend(pending);
+        self.rec.messages.push(msg);
+        self.save();
+
+        let reason = self.turn_loop().await;
+
+        self.in_turn = false;
+        self.approvals.clear();
+        self.drain_tool_events();
+        self.emit(Event::TurnComplete { turn_id, reason });
+        self.save();
+    }
+
+    fn build_request(&self) -> ModelRequest {
+        let agents_md = context::load_agents_md(&self.cwd);
+        let mut system = prompt::system_prompt(&self.cwd, self.rec.mode, agents_md.as_deref());
+        if let Some((name, ins)) = prism_config::projects::project_instructions(&self.cwd) {
+            prompt::push_project_instructions(&mut system, &name, &ins);
+        }
+        ModelRequest {
+            model: self.rec.model.clone(),
+            system: Some(system),
+            messages: self.rec.messages.clone(),
+            tools: self.tools.specs(self.rec.mode),
+            effort: self.effective_effort(),
+            max_output_tokens: self.max_output_tokens(),
+            temperature: None,
+            reasoning: self.model_info.as_ref().and_then(|m| m.reasoning.clone()),
+        }
+    }
+
+    /// The chosen effort snapped to a level this model supports. `None` when the
+    /// model is known to have no reasoning controls at all.
+    fn effective_effort(&self) -> Option<prism_protocol::Effort> {
+        match self.model_info.as_ref().and_then(|m| m.reasoning.as_ref()) {
+            Some(caps) if !caps.levels.is_empty() => self.rec.effort.nearest(&caps.levels),
+            Some(_) => None,
+            None => Some(self.rec.effort),
+        }
+    }
+
+    /// Output budget from the catalog, capped (adapters use their own default when None).
+    fn max_output_tokens(&self) -> Option<u32> {
+        const CAP: u64 = 32_768;
+        self.model_info.as_ref().and_then(|m| m.max_output_tokens).filter(|&n| n > 0).map(|n| n.min(CAP) as u32)
+    }
+
+    /// Estimated tokens currently in context (last reported usage + messages added since).
+    pub(crate) fn current_context_estimate(&self) -> u64 {
+        let from = self.msgs_at_usage.min(self.rec.messages.len());
+        self.rec.context_tokens + context::estimate_messages_tokens(&self.rec.messages[from..])
+    }
+
+    fn needs_compaction(&self) -> bool {
+        let window = self.context_window() as f64;
+        let threshold = self.config.auto_compact_threshold.clamp(0.1, 1.0);
+        self.current_context_estimate() as f64 > threshold * window
+    }
+
+    async fn turn_loop(&mut self) -> TurnEndReason {
+        let max_steps = self.config.max_steps.max(1);
+        let mut steps = 0u32;
+        let mut retried_overflow = false;
+        loop {
+            if self.cancel.is_cancelled() {
+                return TurnEndReason::Interrupted;
+            }
+            // Mid-turn interjections are appended before the next model request.
+            let pending: Vec<Message> = std::mem::take(&mut self.pending_user);
+            self.rec.messages.extend(pending);
+
+            if steps >= max_steps {
+                self.warn(format!("step limit reached ({max_steps} model requests in this turn)"));
+                return TurnEndReason::MaxSteps;
+            }
+            steps += 1;
+
+            if self.needs_compaction() && self.compact(false).await.is_err() {
+                return TurnEndReason::Interrupted;
+            }
+
+            let provider = match self.ensure_provider() {
+                Ok(p) => p,
+                Err(e) => {
+                    self.emit(Event::Error { message: format!("provider '{}' unavailable: {e:#}", self.rec.provider) });
+                    return TurnEndReason::Error;
+                }
+            };
+            let req = self.build_request();
+            let req_estimate = context::estimate_request_tokens(req.system.as_deref(), &req.tools, &req.messages);
+
+            let (message, usage) = match self.stream_step(provider, req).await {
+                StepOutcome::Done { message, usage } => (message, usage),
+                StepOutcome::Cancelled { partial } => {
+                    self.push_partial(partial);
+                    return TurnEndReason::Interrupted;
+                }
+                StepOutcome::Failed { error, partial } => {
+                    if matches!(error, ProviderError::ContextLengthExceeded(_)) && !retried_overflow && partial.is_none() {
+                        retried_overflow = true;
+                        steps -= 1;
+                        self.warn("context length exceeded; compacting and retrying");
+                        if self.compact(true).await.is_err() {
+                            return TurnEndReason::Interrupted;
+                        }
+                        continue;
+                    }
+                    self.push_partial(partial);
+                    self.emit(Event::Error { message: error.to_string() });
+                    return TurnEndReason::Error;
+                }
+            };
+
+            let text = message.text();
+            let calls: Vec<Call> = message
+                .tool_calls()
+                .map(|(id, name, args)| Call {
+                    id: id.to_string(),
+                    name: name.to_string(),
+                    args: args.clone(),
+                    invalid: invalid_args_reason(args),
+                })
+                .collect();
+            let output_estimate = context::estimate_message_tokens(&message);
+            self.rec.messages.push(message);
+            self.emit(Event::AssistantMessageComplete { text });
+            self.account_usage(usage, req_estimate, output_estimate);
+
+            if calls.is_empty() {
+                if !self.pending_user.is_empty() {
+                    continue;
+                }
+                return TurnEndReason::Completed;
+            }
+
+            let (results, cancelled) = self.run_tools(calls).await;
+            self.rec.messages.push(Message { role: Role::Tool, parts: results });
+            self.save();
+            if cancelled {
+                return TurnEndReason::Interrupted;
+            }
+        }
+    }
+
+    fn push_partial(&mut self, partial: Option<Message>) {
+        if let Some(m) = partial {
+            let text = m.text();
+            self.rec.messages.push(m);
+            self.emit(Event::AssistantMessageComplete { text });
+        }
+    }
+
+    pub(crate) fn account_usage(&mut self, usage: Option<Usage>, input_estimate: u64, output_estimate: u64) {
+        let mut last = usage.unwrap_or_default();
+        if last.input_tokens == 0 {
+            last.input_tokens = input_estimate;
+        }
+        if last.output_tokens == 0 {
+            last.output_tokens = output_estimate;
+        }
+        self.rec.total_usage.add(&last);
+        if let Some(c) = context::cost_usd(&last, self.model_info.as_ref()) {
+            self.cost = Some(self.cost.unwrap_or(0.0) + c);
+        }
+        self.last_usage = last;
+        self.rec.context_tokens = last.input_tokens + last.output_tokens;
+        self.msgs_at_usage = self.rec.messages.len();
+        self.emit_token_usage();
+    }
+
+    async fn stream_step(&mut self, provider: Arc<dyn Provider>, req: ModelRequest) -> StepOutcome {
+        let mut stream = match self.drive(provider.stream(req)).await {
+            Err(Cancelled) => return StepOutcome::Cancelled { partial: None },
+            Ok(Err(error)) => return StepOutcome::Failed { error, partial: None },
+            Ok(Ok(s)) => s,
+        };
+        let mut asm = Assembler::default();
+        let mut usage: Option<Usage> = None;
+        loop {
+            let next = match self.drive(stream.next()).await {
+                Err(Cancelled) => return StepOutcome::Cancelled { partial: asm.partial() },
+                Ok(n) => n,
+            };
+            match next {
+                None => break,
+                Some(Err(error)) => return StepOutcome::Failed { error, partial: asm.partial() },
+                Some(Ok(ev)) => match ev {
+                    StreamEvent::TextDelta { text } => {
+                        asm.text(&text);
+                        self.emit(Event::TextDelta { delta: text });
+                    }
+                    StreamEvent::ReasoningDelta { text } => {
+                        asm.reasoning(&text);
+                        self.emit(Event::ReasoningDelta { delta: text });
+                    }
+                    StreamEvent::ReasoningSignature { signature } => asm.signature(signature),
+                    StreamEvent::ToolCallStart { id, name } => asm.call_start(id, name),
+                    StreamEvent::ToolCallArgsDelta { id, delta } => asm.call_args(&id, &delta),
+                    StreamEvent::ToolCallEnd { .. } => {}
+                    StreamEvent::Usage { usage: u } => context::merge_usage(&mut usage, &u),
+                    StreamEvent::Done { .. } => {}
+                },
+            }
+        }
+        StepOutcome::Done { message: asm.finish(), usage }
+    }
+
+    fn tool_context(&self) -> ToolContext {
+        ToolContext {
+            cwd: self.cwd.clone(),
+            shell_rules: self.config.shell.clone(),
+            cancel: self.cancel.child_token(),
+            events: self.tool_events_tx.clone(),
+        }
+    }
+
+    /// Record a finished call: truncate output, emit `ToolCallEnd`.
+    fn finish_call(&mut self, call: &Call, out: Result<ToolOutput, ToolError>, duration_ms: u64) -> Part {
+        let (content, is_error) = match out {
+            Ok(o) => (o.content, o.is_error),
+            Err(ToolError::Cancelled) => (CANCELLED_RESULT.to_string(), true),
+            Err(e) => (format!("Error: {e}"), true),
+        };
+        let (output, truncated) = context::truncate_output(&content, self.config.tool_output_limit);
+        self.drain_tool_events();
+        self.emit(Event::ToolCallEnd { call_id: call.id.clone(), output: output.clone(), is_error, truncated, duration_ms });
+        Part::ToolResult { call_id: call.id.clone(), content: output, is_error }
+    }
+
+    /// Execute all tool calls of one assistant message. Returns results in call
+    /// order (every call gets a result) and whether the turn was interrupted.
+    async fn run_tools(&mut self, calls: Vec<Call>) -> (Vec<Part>, bool) {
+        let n = calls.len();
+        let mut results: Vec<Option<Part>> = vec![None; n];
+        let mut cancelled = false;
+        let mut i = 0;
+        while i < n && !cancelled {
+            let call = calls[i].clone();
+            // Validation errors are answered immediately.
+            let tool = self.tools.get(&call.name);
+            let read_only = tool.as_ref().map(|t| t.is_read_only()).unwrap_or(false);
+            let early_error = if let Some(reason) = &call.invalid {
+                Some(reason.clone())
+            } else if let Some(t) = &tool {
+                if self.rec.mode == AgentMode::Plan && !t.is_read_only() {
+                    Some(format!("Tool '{}' is not available in plan mode (read-only). Propose the change in your plan instead.", call.name))
+                } else {
+                    None
+                }
+            } else {
+                Some(format!("Unknown tool '{}'.", call.name))
+            };
+            if let Some(err) = early_error {
+                self.emit(Event::ToolCallBegin { call_id: call.id.clone(), name: call.name.clone(), arguments: call.args.clone(), read_only });
+                results[i] = Some(self.finish_call(&call, Ok(ToolOutput::err(err)), 0));
+                i += 1;
+                continue;
+            }
+            let tool = tool.expect("checked above");
+
+            if read_only {
+                // Batch consecutive valid read-only calls and run them in parallel.
+                let mut j = i;
+                let mut batch: Vec<(usize, DynTool)> = vec![];
+                while j < n {
+                    let c = &calls[j];
+                    match self.tools.get(&c.name) {
+                        Some(t) if t.is_read_only() && c.invalid.is_none() => batch.push((j, t)),
+                        _ => break,
+                    }
+                    j += 1;
+                }
+                cancelled = self.run_parallel(&calls, batch, &mut results).await;
+                i = j;
+            } else {
+                match self.run_mutating(&call, tool).await {
+                    Ok(part) => results[i] = Some(part),
+                    Err(Cancelled) => cancelled = true,
+                }
+                i += 1;
+            }
+        }
+        let parts = results
+            .into_iter()
+            .zip(calls.iter())
+            .map(|(r, c)| {
+                r.unwrap_or_else(|| {
+                    // Never ran (interrupted): close it in history and in the UI.
+                    self.emit(Event::ToolCallEnd {
+                        call_id: c.id.clone(),
+                        output: CANCELLED_RESULT.into(),
+                        is_error: true,
+                        truncated: false,
+                        duration_ms: 0,
+                    });
+                    Part::ToolResult { call_id: c.id.clone(), content: CANCELLED_RESULT.into(), is_error: true }
+                })
+            })
+            .collect();
+        (parts, cancelled)
+    }
+
+    /// Returns true if cancelled.
+    async fn run_parallel(&mut self, calls: &[Call], batch: Vec<(usize, DynTool)>, results: &mut [Option<Part>]) -> bool {
+        let ctx = self.tool_context();
+        let mut set = FuturesUnordered::new();
+        for (idx, tool) in batch {
+            let call = &calls[idx];
+            self.emit(Event::ToolCallBegin { call_id: call.id.clone(), name: call.name.clone(), arguments: call.args.clone(), read_only: true });
+            let args = call.args.clone();
+            let ctx = ctx.clone();
+            set.push(async move {
+                let start = Instant::now();
+                let out = tool.run(args, &ctx).await;
+                (idx, out, start.elapsed().as_millis() as u64)
+            });
+        }
+        loop {
+            match self.drive(set.next()).await {
+                Err(Cancelled) => return true,
+                Ok(None) => return false,
+                Ok(Some((idx, out, ms))) => {
+                    let part = self.finish_call(&calls[idx], out, ms);
+                    results[idx] = Some(part);
+                }
+            }
+        }
+    }
+
+    /// Approval flow + checkpoint + run for a non-read-only call.
+    async fn run_mutating(&mut self, call: &Call, tool: DynTool) -> Result<Part, Cancelled> {
+        self.emit(Event::ToolCallBegin { call_id: call.id.clone(), name: call.name.clone(), arguments: call.args.clone(), read_only: false });
+        let ctx = self.tool_context();
+
+        let kind = {
+            let t = tool.clone();
+            let args = call.args.clone();
+            let c = ctx.clone();
+            match self.drive(async move { t.describe(&args, &c).await }).await? {
+                Ok(k) => k,
+                Err(e) => return Ok(self.finish_call(call, Err(e), 0)),
+            }
+        };
+
+        let decision = policy::evaluate(&call.name, &kind, self.rec.approval_policy, &self.session, &self.config.shell);
+        match decision {
+            Decision::Allow => {}
+            Decision::Reject(reason) => {
+                return Ok(self.finish_call(call, Ok(ToolOutput::err(format!("Rejected by policy: {reason}"))), 0));
+            }
+            Decision::Ask => {
+                let request_id = new_id();
+                self.emit(Event::ApprovalRequest {
+                    request_id: request_id.clone(),
+                    call_id: call.id.clone(),
+                    tool: call.name.clone(),
+                    approval: kind.clone(),
+                });
+                match self.wait_approval(&request_id).await? {
+                    ApprovalDecision::Approve => {}
+                    ApprovalDecision::ApproveForSession => self.session.record(&call.name, &kind),
+                    ApprovalDecision::Deny => {
+                        return Ok(self.finish_call(call, Ok(ToolOutput::err(DENIED_RESULT)), 0));
+                    }
+                }
+            }
+        }
+
+        // Allow-listed shell commands (ls, git status ...) don't change files: no snapshot.
+        let harmless = matches!(&kind, ApprovalKind::Command { command, .. } if policy::is_allow_listed(command, &self.config.shell));
+        if !harmless {
+            self.checkpoint(&checkpoint_label(&call.name, &kind)).await?;
+        }
+
+        let start = Instant::now();
+        let args = call.args.clone();
+        let out = self.drive(async move { tool.run(args, &ctx).await }).await?;
+        Ok(self.finish_call(call, out, start.elapsed().as_millis() as u64))
+    }
+
+    /// Snapshot the workspace before a mutation. Failures only warn.
+    pub(crate) async fn checkpoint(&mut self, label: &str) -> Result<(), Cancelled> {
+        let Some(cp) = self.open_checkpointer().await else { return Ok(()) };
+        let label = label.to_string();
+        let turn = self.turn_index;
+        match self.drive(tokio::task::spawn_blocking(move || cp.snapshot(&label, turn))).await? {
+            Ok(Ok(info)) => {
+                self.rec.checkpoints.push(info.clone());
+                self.emit(Event::CheckpointCreated { checkpoint: info });
+            }
+            Ok(Err(e)) => self.warn(format!("checkpoint failed: {e:#}")),
+            Err(e) => self.warn(format!("checkpoint failed: {e}")),
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assembler_orders_parts_and_parses_args() {
+        let mut a = Assembler::default();
+        a.reasoning("think");
+        a.reasoning("ing");
+        a.signature("sig".into());
+        a.signature("redacted".into());
+        a.text("hello ");
+        a.text("world");
+        a.call_start("c1".into(), "read_file".into());
+        a.call_args("c1", "{\"path\":");
+        a.call_args("c1", "\"a.txt\"}");
+        a.call_start("c2".into(), "x".into());
+        a.call_args("c2", "{bad");
+        a.call_start("c3".into(), "y".into());
+        a.call_start("c4".into(), "z".into());
+        a.call_args("c4", r#""{\"a\":1}""#);
+        let m = a.finish();
+        assert_eq!(m.parts.len(), 7);
+        assert_eq!(m.parts[0], Part::Reasoning { text: "thinking".into(), signature: Some("sig".into()) });
+        assert_eq!(m.parts[1], Part::Reasoning { text: String::new(), signature: Some("redacted".into()) });
+        assert_eq!(m.text(), "hello world");
+        let calls: Vec<_> = m.tool_calls().collect();
+        assert_eq!(calls[0].2, &serde_json::json!({"path": "a.txt"}));
+        assert!(invalid_args_reason(calls[1].2).is_some());
+        assert_eq!(calls[2].2, &serde_json::json!({}));
+        assert!(invalid_args_reason(calls[2].2).is_none());
+        assert_eq!(calls[3].2, &serde_json::json!({"a": 1}), "JSON-string args are unwrapped");
+    }
+
+    #[test]
+    fn partial_keeps_text_only() {
+        let mut a = Assembler::default();
+        a.reasoning("hmm");
+        a.text("partial");
+        a.call_start("c1".into(), "t".into());
+        let m = a.partial().unwrap();
+        assert_eq!(m.parts, vec![Part::Text { text: "partial".into() }]);
+        assert!(Assembler::default().partial().is_none());
+    }
+}

@@ -1,0 +1,18 @@
+data: {"model":"qwen4-max","id":"chatcmpl-780f5770-be5c-9280-992d-54f46784c138","created":1795861494,"object":"chat.completion.chunk","usage":null,"choices":[{"logprobs":null,"index":0,"delta":{"role":"assistant","content":"","reasoning_content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-780f5770-be5c-9280-992d-54f46784c138","object":"chat.completion.chunk","created":1795861494,"model":"qwen4-max","choices":[{"index":0,"delta":{"reasoning_content":"1","content":""},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-780f5770-be5c-9280-992d-54f46784c138","object":"chat.completion.chunk","created":1795861494,"model":"qwen4-max","choices":[{"index":0,"delta":{"reasoning_content":"7*23 = ","content":""},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-780f5770-be5c-9280-992d-54f46784c138","object":"chat.completion.chunk","created":1795861494,"model":"qwen4-max","choices":[{"index":0,"delta":{"reasoning_content":"3","content":""},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-780f5770-be5c-9280-992d-54f46784c138","object":"chat.completion.chunk","created":1795861494,"model":"qwen4-max","choices":[{"index":0,"delta":{"content":"39","reasoning_content":"91."},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-780f5770-be5c-9280-992d-54f46784c138","object":"chat.completion.chunk","created":1795861494,"model":"qwen4-max","choices":[{"index":0,"delta":{"content":"1","reasoning_content":""},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-780f5770-be5c-9280-992d-54f46784c138","object":"chat.completion.chunk","created":1795861494,"model":"qwen4-max","choices":[{"index":0,"delta":{"content":"","reasoning_content":""},"finish_reason":"stop","logprobs":null}],"usage":null}
+
+data: {"id":"chatcmpl-780f5770-be5c-9280-992d-54f46784c138","object":"chat.completion.chunk","created":1795861494,"model":"qwen4-max","choices":[],"usage":{"prompt_tokens":37,"total_tokens":53,"completion_tokens":16,"prompt_tokens_details":{"cached_tokens":0,"text_tokens":37},"completion_tokens_details":{"reasoning_tokens":11}}}
+
+data: [DONE]
+

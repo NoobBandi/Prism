@@ -1,0 +1,126 @@
+//! Prism desktop shell: a thin Tauri 2 wrapper around `prism-bridge`.
+//!
+//! - one command `prism_call(cmd, args)` -> `Handler::call`
+//! - events emitted on `prism://event` as `{thread_id, event}`
+//! - `pick_folder` native dialog (tauri-plugin-dialog); external links via tauri-plugin-opener
+//!
+//! Set `PRISM_MOCK=1` to run the scripted mock bridge instead of the engine.
+
+use std::sync::Arc;
+
+use prism_bridge::{mock::MockBridge, EventSink, Handler};
+use serde_json::Value;
+use tauri::{Emitter, Manager};
+use tauri_plugin_dialog::DialogExt;
+
+struct BridgeState(Arc<dyn Handler>);
+
+#[tauri::command]
+async fn prism_call(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, BridgeState>,
+    cmd: String,
+    args: Option<Value>,
+) -> Result<Value, String> {
+    if cmd == "__selftest_report" {
+        if let Ok(out) = std::env::var("PRISM_SELFTEST_OUT") {
+            let _ = std::fs::write(out, serde_json::to_vec_pretty(&args.unwrap_or(Value::Null)).unwrap_or_default());
+            app.exit(0);
+            return Ok(Value::Null);
+        }
+        return Err("self-test not enabled".into());
+    }
+    let handler = state.0.clone();
+    handler.call(&cmd, args.unwrap_or(Value::Null)).await
+}
+
+#[tauri::command]
+async fn pick_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    // Async commands run off the main thread, so the blocking dialog is fine here.
+    let picked = app.dialog().file().set_title("Prism").blocking_pick_folder();
+    Ok(picked.and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()))
+}
+
+#[cfg(feature = "engine")]
+fn real_handler(sink: EventSink) -> anyhow::Result<Arc<dyn Handler>> {
+    Ok(Arc::new(prism_bridge::Bridge::from_disk(sink)?))
+}
+
+#[cfg(not(feature = "engine"))]
+fn real_handler(sink: EventSink) -> anyhow::Result<Arc<dyn Handler>> {
+    Ok(Arc::new(MockBridge::new(sink)))
+}
+
+/// IPC self-test: `PRISM_SELFTEST=<workspace dir> PRISM_SELFTEST_OUT=<json file>` makes the
+/// app drive one real agent turn through the Tauri IPC path (invoke + `prism://event`),
+/// auto-approve, write a JSON report and exit. Used to verify the desktop shell headlessly.
+mod selftest {
+    use tauri::Manager;
+
+    const SCRIPT: &str = r#"(async () => {
+  const T = window.__TAURI__;
+  const out = { booted: document.body.children.length > 0, transport: (window.prism && window.prism.kind) || null, events: [] };
+  try {
+    let done; const fin = new Promise((r) => (done = r));
+    await T.event.listen('prism://event', (e) => {
+      const ev = e.payload.event;
+      out.events.push(ev.type);
+      if (ev.type === 'approval_request') {
+        T.core.invoke('prism_call', { cmd: 'submit', args: { thread_id: e.payload.thread_id, op: { type: 'approval', request_id: ev.request_id, decision: 'approve' } } });
+      }
+      if (ev.type === 'text_delta') out.text = (out.text || '') + ev.delta;
+      if (ev.type === 'turn_complete') done(ev);
+    });
+    out.test_provider = await T.core.invoke('prism_call', { cmd: 'test_provider', args: { provider_id: 'qwen' } });
+    const t = await T.core.invoke('prism_call', { cmd: 'create_thread', args: { cwd: __CWD__, provider: 'qwen', model: 'qwen4-max', effort: 'low' } });
+    out.thread_id = t.thread_id;
+    await T.core.invoke('prism_call', { cmd: 'submit', args: { thread_id: t.thread_id, op: { type: 'user_message', text: '用 write_file 建立 hello.txt，內容是「你好 Prism」，完成後用一句繁體中文回報。', images: [] } } });
+    out.end = await fin;
+  } catch (e) { out.error = String(e); }
+  await T.core.invoke('prism_call', { cmd: '__selftest_report', args: out });
+})();"#;
+
+    pub fn maybe_start(app: tauri::AppHandle) {
+        let Ok(cwd) = std::env::var("PRISM_SELFTEST") else { return };
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+            if let Some(w) = app.get_webview_window("main") {
+                let js = SCRIPT.replace("__CWD__", &serde_json::to_string(&cwd).unwrap_or_default());
+                if let Err(e) = w.eval(&js) {
+                    eprintln!("selftest eval failed: {e}");
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(240)).await;
+            eprintln!("selftest timed out");
+            app.exit(2);
+        });
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let sink: EventSink = Arc::new(move |payload| {
+                let _ = handle.emit("prism://event", payload);
+            });
+            let mock = std::env::var("PRISM_MOCK").map(|v| v == "1").unwrap_or(false);
+            // Engine::new may spawn tasks, so build it inside the Tauri async runtime.
+            let handler: Arc<dyn Handler> = tauri::async_runtime::block_on(async move {
+                if mock {
+                    Ok::<_, anyhow::Error>(Arc::new(MockBridge::new(sink)) as Arc<dyn Handler>)
+                } else {
+                    real_handler(sink)
+                }
+            })?;
+            app.manage(BridgeState(handler));
+            selftest::maybe_start(app.handle().clone());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![prism_call, pick_folder])
+        .run(tauri::generate_context!())
+        .expect("error while running Prism");
+}

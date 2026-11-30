@@ -1,0 +1,229 @@
+/* Image studio (GPL-3.0-only).
+   Pending cards: a slow spectral light leak under frosted grain, an occasional
+   glint, honest stage words + elapsed time; results "develop" into focus.
+   Only transform/opacity animate in loops; the static blur is on a child so it
+   rasterises once (cheap in WKWebView). */
+
+#stage[data-view="images"] .pr-view-images { display: flex; }
+.pr-view-images { flex-direction: column; }
+.ig-feed { flex: 1 1 auto; min-height: 0; padding: 24px 24px 12px; }
+.ig-inner { max-width: 880px; margin: 0 auto; display: flex; flex-direction: column; gap: 34px; padding-bottom: 12px; }
+.ig-dock { padding: 0 24px 18px; }
+.ig-dock-inner { max-width: 880px; margin: 0 auto; }
+
+/* ── Empty state ─────────────────────────────────────────────────────────── */
+.ig-empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; padding: 12vh 0 4vh; animation: prRise 420ms var(--pr-ease-out) both; }
+.ig-empty-mark { width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; color: #fff;
+  background: linear-gradient(135deg, var(--p1), var(--p2) 45%, var(--p3) 75%, var(--p4));
+  box-shadow: 0 10px 30px -10px color-mix(in srgb, var(--p2) 70%, transparent), inset 0 1px 0 rgba(255,255,255,.35); }
+.ig-empty h2 { margin: 6px 0 0; font: 600 22px/1.3 var(--ag-v2-font-sans); color: var(--foreground); letter-spacing: -.01em; }
+.ig-empty p { margin: 0; max-width: 460px; font: 13.5px/1.6 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.ig-suggest { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; max-width: 720px; }
+
+/* ── Batch ───────────────────────────────────────────────────────────────── */
+.ig-batch { display: flex; flex-direction: column; gap: 12px; animation: prRise 320ms var(--pr-ease-out) both; }
+.ig-head { display: flex; flex-direction: column; gap: 10px; }
+/* The prompt is the user's turn: the same quiet right-aligned bubble as chat,
+   with reuse / copy appearing beneath it on hover. */
+.ig-user { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.ig-prompt { margin: 0; max-width: min(78%, 620px); padding: 9px 15px 10px; border-radius: 16px; box-sizing: border-box;
+  background: color-mix(in srgb, var(--foreground) 7.5%, transparent); font: 14.5px/1.6 var(--ag-v2-font-sans); color: var(--foreground);
+  white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.ag-v2-stage[data-theme="light"] .ig-prompt { background: rgba(15, 23, 42, .055); }
+.ig-ref-badge { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; padding: 1px 7px; border-radius: 6px; vertical-align: 1px;
+  font: 500 11px/18px var(--ag-v2-font-sans); color: var(--secondary-foreground); background: color-mix(in srgb, var(--foreground) 6%, transparent); }
+.ig-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; font: 12px/1.4 var(--ag-v2-font-sans); color: var(--placeholder); font-variant-numeric: tabular-nums; }
+.ig-model { display: inline-flex; align-items: center; gap: 6px; color: var(--muted-foreground); }
+.ig-head-acts { display: inline-flex; gap: 2px; opacity: 0; transition: opacity 150ms ease; }
+.ig-head-acts .pr-icon-btn { color: var(--placeholder); }
+.ig-head-acts .pr-icon-btn:hover { color: var(--foreground); }
+.ig-batch:hover .ig-head-acts, .ig-head-acts:focus-within { opacity: 1; }
+.ig-bar { position: relative; height: 2px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, var(--foreground) 7%, transparent); margin-top: 2px; }
+.ig-bar i { position: absolute; inset: 0; transform-origin: left; transform: scaleX(var(--p, 0)); transition: transform 400ms linear;
+  background: linear-gradient(90deg, var(--p1), var(--p2), var(--p3), var(--p4)); }
+.ig-bar[data-long="true"] i::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255,255,255,.7), transparent); animation: ig-barglint 2.4s ease-in-out infinite; }
+@keyframes ig-barglint { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+
+.ig-grid { display: grid; gap: 10px; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); }
+.ig-grid[data-n="1"] { --cols: 1; max-width: 520px; }
+.ig-grid[data-n="1"][data-wide="true"] { max-width: 680px; }
+.ig-grid[data-n="2"] { --cols: 2; }
+.ig-grid[data-n="3"] { --cols: 3; }
+.ig-grid[data-n="4"] { --cols: 2; }
+.ig-grid[data-n="4"][data-wide="false"] { --cols: 4; }
+
+/* ── Card ────────────────────────────────────────────────────────────────── */
+.ig-card { position: relative; margin: 0; aspect-ratio: var(--ar); border-radius: 14px; overflow: hidden; isolation: isolate;
+  background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border-etched); animation: ig-in 320ms var(--pr-ease-out) both; animation-delay: calc(var(--i) * 60ms); }
+@keyframes ig-in { from { opacity: 0; transform: scale(.98); } }
+.ig-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; cursor: zoom-in; }
+.ig-card[data-state="broken"]::after { content: "⚠"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--placeholder); }
+
+/* pending layers */
+.ig-leak { position: absolute; inset: -35%; animation: ig-drift 16s var(--pr-ease-io) infinite alternate; animation-delay: calc(var(--i) * -3.7s); }
+.ig-leak i { position: absolute; inset: 0; filter: blur(30px); opacity: var(--leak-a, .62); animation: ig-breathe 5.2s ease-in-out infinite alternate;
+  background:
+    radial-gradient(40% 35% at 30% 35%, color-mix(in srgb, var(--p1) 92%, transparent), transparent 72%),
+    radial-gradient(35% 40% at 70% 40%, color-mix(in srgb, var(--p2) 85%, transparent), transparent 72%),
+    radial-gradient(45% 35% at 55% 75%, color-mix(in srgb, var(--p3) 75%, transparent), transparent 72%),
+    radial-gradient(30% 30% at 25% 80%, color-mix(in srgb, var(--p4) 70%, transparent), transparent 72%); }
+@keyframes ig-drift { 0% { transform: translate(-6%, -4%) rotate(0) scale(1); } 50% { transform: translate(5%, 3%) rotate(25deg) scale(1.08); } 100% { transform: translate(-3%, 6%) rotate(-15deg); } }
+@keyframes ig-breathe { from { opacity: calc(var(--leak-a, .62) * .65); } to { opacity: var(--leak-a, .62); } }
+.ig-frost { position: absolute; inset: 0; background: color-mix(in srgb, var(--surface-2) 22%, transparent); }
+.ig-grain { position: absolute; inset: -50%; opacity: .16; mix-blend-mode: overlay; animation: ig-grain .9s steps(1) infinite;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E") 0 0 / 160px; }
+@keyframes ig-grain { 0% { transform: translate(0, 0); } 20% { transform: translate(-8%, 4%); } 40% { transform: translate(6%, -6%); } 60% { transform: translate(-4%, 8%); } 80% { transform: translate(8%, 2%); } }
+.ig-spec { position: absolute; inset: 0; transform: translateX(-100%); animation: ig-glint 4.8s var(--pr-ease-io) infinite; animation-delay: calc(1.2s + var(--i) * .4s);
+  background: linear-gradient(105deg, transparent 40%, rgba(255, 255, 255, .10) 50%, transparent 60%); }
+@keyframes ig-glint { 0% { transform: translateX(-100%); } 35%, 100% { transform: translateX(100%); } }
+.ig-hud { position: absolute; inset: auto 12px 10px; z-index: 2; display: flex; justify-content: space-between; align-items: baseline;
+  font: 500 12px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); }
+.ig-stage { display: inline-block; background: linear-gradient(90deg, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%);
+  background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: prShimmerInk 1.6s linear infinite; }
+.ig-time { font: 11.5px var(--ag-v2-font-mono); font-variant-numeric: tabular-nums; color: var(--placeholder); opacity: 0; transition: opacity .4s; }
+.ig-time.on { opacity: .9; }
+.ig-card[data-state="done"] > :is(.ig-leak, .ig-frost, .ig-grain, .ig-spec, .ig-hud) { display: none; }
+
+/* reveal sheen */
+.ig-sheen { position: absolute; inset: 0; z-index: 2; pointer-events: none; mix-blend-mode: screen; opacity: .55;
+  background: linear-gradient(105deg, transparent 35%, var(--p1) 45%, var(--p2) 50%, var(--p3) 55%, var(--p4) 60%, transparent 70%); }
+
+/* hover actions */
+.ig-acts { position: absolute; top: 8px; right: 8px; z-index: 3; display: flex; gap: 4px; opacity: 0; transform: translateY(-2px);
+  transition: opacity 160ms ease, transform 200ms var(--pr-ease-out); }
+.ig-card[data-state="done"]::before { content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none; opacity: 0; transition: opacity 160ms ease;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, .45), transparent 32%); }
+.ig-card[data-state="done"]:hover::before, .ig-card[data-state="done"]:focus-within::before { opacity: 1; }
+.ig-card[data-state="done"]:hover .ig-acts, .ig-card[data-state="done"]:focus-within .ig-acts { opacity: 1; transform: none; }
+.ig-acts button { all: unset; width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; cursor: pointer; color: #fff;
+  background: rgba(20, 20, 26, .5); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14);
+  transition: background 120ms ease, transform 160ms var(--pr-ease-out); }
+.ig-acts button:hover { background: rgba(20, 20, 26, .72); }
+.ig-acts button:active { transform: scale(.92); }
+
+.ig-error { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 12px; font: 13px/1.5 var(--ag-v2-font-sans);
+  color: var(--secondary-foreground); background: color-mix(in srgb, var(--danger) 7%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 25%, transparent); }
+.ig-error > svg { color: var(--danger); flex: none; }
+.ig-error > span { flex: 1; }
+
+/* ── Composer ────────────────────────────────────────────────────────────── */
+.ig-composer { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px 8px; border-radius: 20px; background: var(--composer-bg);
+  backdrop-filter: blur(20px) saturate(135%); -webkit-backdrop-filter: blur(20px) saturate(135%);
+  box-shadow: 0 10px 30px -14px rgba(0, 0, 0, .55), inset 0 0 0 1px var(--border), inset 0 1px 0 var(--specular-color); transition: box-shadow var(--ag-dur-2) ease; }
+.ig-composer:focus-within { box-shadow: 0 10px 30px -14px rgba(0, 0, 0, .55), inset 0 0 0 1px color-mix(in srgb, var(--primary) 45%, var(--border)), 0 0 0 4px color-mix(in srgb, var(--primary) 10%, transparent); }
+.ig-input { display: block; width: 100%; box-sizing: border-box; resize: none; border: 0; outline: none; background: transparent; padding: 10px 8px 6px; min-height: 48px; max-height: 180px;
+  font: 15px/1.6 var(--ag-v2-font-sans); color: var(--foreground); caret-color: var(--primary); }
+.prism-app .ig-input:focus-visible { outline: none; }
+.ig-input::placeholder { color: var(--placeholder); }
+.ig-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ig-chip { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 9px; border-radius: 9px; cursor: pointer;
+  font: 600 12.5px/1 var(--ag-v2-font-sans); color: var(--foreground); transition: background 120ms ease; }
+.ig-chip:hover { background: var(--hover-wash); }
+.ig-chip svg:last-child { color: var(--placeholder); }
+.ig-chip[disabled] { opacity: .5; cursor: default; }
+.ig-model-wrap { position: relative; }
+.ig-menu { position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 30; min-width: 220px; padding: 4px; border-radius: 10px; background: var(--surface-2);
+  box-shadow: 0 14px 36px -10px rgba(0, 0, 0, .6), 0 0 0 1px var(--border); animation: prPopUp 180ms var(--pr-ease-out) both; transform-origin: bottom left; }
+.ig-menu button { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 9px; border-radius: 7px; cursor: pointer;
+  font: 13px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); }
+.ig-menu button span { flex: 1; }
+.ig-menu button[data-on="true"] { color: var(--foreground); }
+.ig-menu button svg:last-child { color: var(--primary); }
+/* Count dropdown: same chip language as model / ratio */
+.ig-count-btn { color: var(--secondary-foreground); font-variant-numeric: tabular-nums; }
+.ig-count-btn:hover { color: var(--foreground); }
+.ig-count-btn > svg:first-child { color: var(--muted-foreground); }
+.ig-count-menu { min-width: 150px; }
+.ig-ratio-glyph { display: inline-block; width: calc(12px * var(--rw) / max(var(--rw), var(--rh))); height: calc(12px * var(--rh) / max(var(--rw), var(--rh)));
+  border-radius: 2px; box-shadow: inset 0 0 0 1.4px currentColor; }
+.ig-hint { margin-left: auto; font: 11.5px var(--ag-v2-font-sans); color: var(--placeholder); }
+/* Generate: a solid ink pill with a label — calm, no glow. The only colour is
+   the prism glyph's three refracted beams. Generating: muted well + thin arc. */
+.ig-go { all: unset; box-sizing: border-box; position: relative; flex: none; display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 16px 0 12px; border-radius: 11px; cursor: pointer;
+  font: 600 13.5px/1 var(--ag-v2-font-sans); letter-spacing: .04em; color: var(--background); background: var(--foreground);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 1px 2px rgba(0, 0, 0, .22);
+  transition: background 160ms ease, transform 160ms var(--pr-ease-out), color 160ms ease; }
+.ig-go-ico { display: grid; place-items: center; transition: transform 320ms var(--pr-ease-out), opacity 200ms ease; }
+.ig-go-ico svg { overflow: visible; }
+.ig-go:not([disabled]):hover { background: color-mix(in srgb, var(--foreground) 88%, var(--background)); }
+.ig-go:not([disabled]):hover .ig-go-ico { transform: translateX(-1px) rotate(-6deg); }
+.ig-go:not([disabled]):active { transform: scale(.96); }
+.ig-go:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 2px; }
+.ig-go[disabled]:not(.is-running) { background: var(--surface-3); color: var(--placeholder); box-shadow: none; cursor: default; }
+.ig-go[disabled] .ig-go-ico path[stroke^="var"] { stroke: currentColor; }
+.ig-go.is-running { background: var(--surface-3); color: var(--muted-foreground); box-shadow: none; cursor: progress; }
+.ig-go.is-running .ig-go-ico { opacity: .6; }
+.ig-go.is-running::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; pointer-events: none;
+  background: conic-gradient(from var(--prism-a), transparent 0deg 220deg, color-mix(in srgb, var(--foreground) 70%, transparent) 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude;
+  animation: prBeam 1.4s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .ig-go, .ig-go-ico { transition: none; } .ig-go.is-running::before { animation: none; } }
+
+/* Aspect-ratio dropdown */
+.ig-ratio-btn { font-variant-numeric: tabular-nums; color: var(--secondary-foreground); }
+.ig-ratio-btn:hover { color: var(--foreground); }
+.ig-ratio-btn .ig-ratio-glyph { color: var(--muted-foreground); }
+.ig-ratio-menu { min-width: 300px; padding: 5px; }
+.ig-menu-label { padding: 7px 9px 5px; font: 600 11px/1 var(--ag-v2-font-sans); letter-spacing: .02em; color: var(--placeholder); }
+.ig-ratio-menu button { height: 44px; gap: 11px; }
+.ig-ratio-menu .ig-ratio-box { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px;
+  background: color-mix(in srgb, var(--foreground) 5%, transparent); color: var(--muted-foreground); transition: color 160ms ease, background 160ms ease; }
+.ig-ratio-box .ig-ratio-glyph { width: calc(18px * var(--rw) / max(var(--rw), var(--rh))); height: calc(18px * var(--rh) / max(var(--rw), var(--rh))); border-radius: 3px; box-shadow: inset 0 0 0 1.5px currentColor; }
+.ig-ratio-menu .ig-ratio-text { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ig-ratio-text b { font: 600 13px/1 var(--ag-v2-font-sans); color: var(--foreground); font-variant-numeric: tabular-nums; }
+.ig-ratio-text small { font: 11.5px/1.1 var(--ag-v2-font-sans); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ig-ratio-menu em { font: 500 11px/1 var(--ag-v2-font-mono, ui-monospace, monospace); font-style: normal; color: var(--placeholder); font-variant-numeric: tabular-nums; }
+.ig-ratio-menu .ig-check-gap { display: inline-block; width: 13px; }
+.ig-ratio-menu button[data-on="true"] .ig-ratio-box { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 12%, transparent); }
+.ig-ratio-menu button:hover .ig-ratio-box { color: var(--foreground); }
+.ig-refchip { display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; margin: 4px 4px 0; padding: 3px 4px 3px 3px; border-radius: 9px;
+  font: 500 12px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); background: color-mix(in srgb, var(--foreground) 6%, transparent); animation: ig-in 220ms var(--pr-ease-out) both; }
+.ig-refchip img { width: 28px; height: 28px; border-radius: 6px; object-fit: cover; background: var(--surface-3); }
+
+/* ── Lightbox ────────────────────────────────────────────────────────────── */
+.ig-lightbox { position: fixed; inset: 0; z-index: 300; display: grid; place-items: center; padding: 48px; background: rgba(0, 0, 0, 0); cursor: zoom-out; }
+.ig-lightbox img { max-width: 100%; max-height: 100%; border-radius: 10px; box-shadow: 0 30px 80px -20px rgba(0, 0, 0, .8); cursor: default; }
+.ig-lb-x { all: unset; position: absolute; top: 18px; right: 18px; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; cursor: pointer; color: #fff; background: rgba(255, 255, 255, .1); }
+
+/* ── Sidebar rows ────────────────────────────────────────────────────────── */
+.pr-nav-images[data-active="true"] { background: var(--hover-wash); color: var(--foreground); }
+.ag-v2-stage .pr-img-row { gap: 8px; }
+.pr-img-thumb { position: relative; z-index: 1; width: 20px; height: 20px; flex: none; border-radius: 5px; overflow: hidden; display: grid; place-items: center;
+  color: var(--placeholder); background: color-mix(in srgb, var(--foreground) 7%, transparent); }
+.pr-img-thumb img { width: 100%; height: 100%; object-fit: cover; animation: ig-thumb 500ms var(--pr-ease-out) both; }
+@keyframes ig-thumb { from { filter: blur(4px) saturate(0); opacity: .4; } }
+.pr-img-thumb[data-pending="true"]::before { content: ""; position: absolute; inset: -6px; filter: blur(5px); opacity: .8;
+  background: conic-gradient(from var(--prism-a), var(--p1), var(--p2), var(--p3), var(--p4), var(--p1)); animation: prBeam 6s linear infinite; }
+.pr-img-thumb[data-pending="true"] > * { opacity: 0; }
+
+/* ── Light theme + reduced motion ────────────────────────────────────────── */
+.ag-v2-stage[data-theme="light"] .ig-card { --leak-a: .4; }
+.ag-v2-stage[data-theme="light"] .ig-grain { opacity: .1; mix-blend-mode: soft-light; }
+.ag-v2-stage[data-theme="light"] .ig-sheen { mix-blend-mode: soft-light; opacity: .7; }
+.ag-v2-stage[data-theme="light"] .ig-menu { background: #fff; }
+@media (prefers-reduced-motion: reduce) {
+  .ig-leak, .ig-leak i, .ig-grain, .ig-spec, .pr-img-thumb::before { animation: none !important; }
+}
+#stage[data-motion="off"] :is(.ig-leak, .ig-leak i, .ig-grain, .ig-spec) { animation: none !important; }
+
+/* ── Home-style empty state (shares the chat home's language) ────────────── */
+.pr-view-images[data-empty="true"] .ig-feed { display: flex; }
+.pr-view-images[data-empty="true"] .ig-inner { flex: 1; justify-content: center; }
+.ig-home { padding: 4vh 0 2vh; }
+.ig-styles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; width: min(640px, 100%); margin-top: 18px; }
+.ig-style { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 7px; cursor: pointer; animation: prRise 420ms var(--pr-ease-out) both; animation-delay: calc(120ms + var(--i) * 45ms); }
+.ig-style-art { display: block; aspect-ratio: 1; border-radius: 12px; background: var(--art); background-size: cover;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08), 0 6px 16px -10px rgba(0, 0, 0, .6);
+  transition: transform 240ms var(--pr-ease-out), box-shadow 240ms var(--pr-ease-out); }
+.ig-style-name { font: 500 12px/1.2 var(--ag-v2-font-sans); color: var(--muted-foreground); text-align: center; transition: color 160ms ease; }
+.ig-style:hover .ig-style-art { transform: translateY(-3px) scale(1.03); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16), 0 12px 26px -12px rgba(0, 0, 0, .7), 0 0 0 3px color-mix(in srgb, var(--primary) 22%, transparent); }
+.ig-style:hover .ig-style-name { color: var(--foreground); }
+.ig-style:focus-visible .ig-style-art { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent); outline-offset: 2px; }
+.ig-home .pr-home-suggest { margin-top: 14px; }
+@media (max-width: 720px) { .ig-styles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* Composer: same glass + pointer-following prism rim as the chat input */
+.ig-composer.ag-prism-rim { position: relative; }
+/* Generating: the soft aura the chat shows while the agent works */
+#stage[data-view="images"][data-ig-busy="true"] .pr-aura { opacity: 1; }
