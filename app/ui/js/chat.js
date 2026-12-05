@@ -1,5 +1,8 @@
 // Conversation stream: user bubbles, streaming markdown, collapsible reasoning
 // (with thought translation), tool cards, notices, checkpoint markers, plan dock.
+// DOM structure and class names derived from Obsidian Prism workbench/app.js
+// (https://github.com/RMvdesi/obsidian-prism, Copyright (C) 2026 RMvdesi, GPL-3.0);
+// modified for the Prism desktop app, 2026-11-28 to 2026-12-05.
 
 import { state, activeView, emit, on, addUserBlock } from './state.js';
 import { transport } from './transport.js';
@@ -10,6 +13,7 @@ import { renderMarkdown } from './markdown.js';
 import { toolCardHtml, toolVerb, argsSummary } from './tools.js';
 import { restoreCheckpoint } from './inspector.js';
 import { modelLabel } from './picker.js';
+import { parseFences } from './editor.js';
 
 let scrollEl;
 let streamEl;
@@ -48,9 +52,12 @@ export function initChat(els) {
     ta.style.height = 'auto';
     ta.style.height = `${Math.min(320, ta.scrollHeight)}px`;
   });
+  // Leaving the finished dock lets it sink back into the composer.
+  planDock.addEventListener('pointerleave', () => planDock.dataset.state === 'done' && setTimeout(renderPlanDock, 600));
   planDock.addEventListener('click', (e) => {
     if (e.target.closest('[data-action="toggle-plan"]')) {
       planDock.dataset.open = planDock.dataset.open === 'true' ? 'false' : 'true';
+      planDock.querySelector('.pr-pd-head')?.setAttribute('aria-expanded', planDock.dataset.open);
     }
   });
 
@@ -388,6 +395,21 @@ function scheduleFold(b) {
   }, 1000);
 }
 
+// User text with fenced code blocks rendered as compact code cards (the
+// composer serialises code blocks / long pastes as ``` fences).
+function userBody(text) {
+  if (!text.includes('```')) return html`<div class="pr-user-text">${text}</div>`;
+  return html`${parseFences(text).map((p) => {
+    if (p.kind === 'text') return p.text.trim() ? html`<div class="pr-user-text">${p.text.replace(/^\n+|\n+$/g, '')}</div>` : '';
+    const lines = p.text.split('\n').length;
+    const body = html`<pre class="pr-user-code"><code>${p.text}</code></pre>`;
+    const label = p.lang === 'text' ? t('ed.pasted') : p.lang || 'code';
+    return lines > 14
+      ? html`<details class="pr-user-codeblk"><summary><span class="pr-mono">${label}</span><span>${t('ed.pastedMeta', { l: lines, c: p.text.length })}</span></summary>${body}</details>`
+      : html`<div class="pr-user-codeblk is-open"><div class="pr-user-codehead pr-mono">${label}</div>${body}</div>`;
+  })}`;
+}
+
 function userHtml(b) {
   if (b.editing) {
     return html`
@@ -406,7 +428,7 @@ function userHtml(b) {
   }
   return html`
     <div class="ag-v2-turn-user" data-block="${b.id}">
-      <div data-testid="user-message-bubble"><div class="pr-user-text">${b.text}</div></div>
+      <div data-testid="user-message-bubble">${userBody(b.text)}</div>
       <div class="pr-msg-actions is-user">
         <button type="button" class="pr-msg-act" data-action="copy-text" data-tip="${t('msg.copy')}" aria-label="${t('msg.copy')}">${icon('copy', 14)}${icon('check', 14, 'pr-ok')}</button>
         <button type="button" class="pr-msg-act pr-edit-btn" data-action="edit-user" data-tip="${t('msg.edit')}" aria-label="${t('msg.edit')}">${icon('pencil', 14)}</button>
@@ -839,37 +861,101 @@ export function planListHtml(items) {
   )}</ol>`;
 }
 
+// The dock is a sheet tucked behind the composer's top edge: when the agent
+// starts a plan it rises out of the input box (Claude Desktop style), the
+// header follows the live step, and once every step is done it shows a short
+// "all done" beat and sinks back in. Older plans live in the inspector.
+const DONE_LINGER = 3200;
+const planSeen = new Map(); // viewId -> { sig, done, doneAt }
+let planTimer = 0;
+
+function planVisible(view, items) {
+  const sig = items.map((i) => i.step).join('\n');
+  const allDone = items.every((i) => i.status === 'completed');
+  let rec = planSeen.get(view.id);
+  if (!rec || rec.sig !== sig) {
+    // A plan that is already finished when we first see it (reloaded thread,
+    // switching chats) stays tucked away; one finishing live gets its beat.
+    rec = { sig, done: allDone, doneAt: allDone && !view.running ? -Infinity : allDone ? Date.now() : 0 };
+    planSeen.set(view.id, rec);
+  } else if (allDone && !rec.done) {
+    rec.done = true;
+    rec.doneAt = Date.now();
+  } else if (!allDone) {
+    rec.done = false;
+    rec.doneAt = 0;
+  }
+  if (!allDone) return true;
+  const left = DONE_LINGER - (Date.now() - rec.doneAt);
+  if (left > 0) {
+    clearTimeout(planTimer);
+    planTimer = setTimeout(renderPlanDock, left + 20);
+    return true;
+  }
+  return planDock.matches(':hover');
+}
+
+function showDock(on) {
+  const shown = !planDock.hidden && planDock.dataset.leaving !== 'true';
+  if (on && !shown) {
+    planDock.hidden = false;
+    delete planDock.dataset.leaving;
+    planDock.dataset.anim = 'rise';
+    planDock.addEventListener('animationend', () => delete planDock.dataset.anim, { once: true });
+  } else if (!on && shown) {
+    planDock.dataset.leaving = 'true';
+    const done = () => {
+      if (planDock.dataset.leaving === 'true') {
+        planDock.hidden = true;
+        delete planDock.dataset.leaving;
+      }
+    };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) done();
+    else setTimeout(done, 300);
+  }
+}
+
 function renderPlanDock() {
   const view = activeView();
   const items = view?.plan || [];
   if (!items.length || state.view !== 'chat') {
     planDock.hidden = true;
+    delete planDock.dataset.leaving;
     return;
   }
+  const visible = planVisible(view, items);
+  if (!visible) return showDock(false);
   const done = items.filter((i) => i.status === 'completed').length;
   const allDone = done === items.length;
   // Auto-open while working, auto-collapse once when the turn finishes; user toggles win otherwise.
-  const phase = view.running && !allDone ? 'live' : 'done';
+  const phase = view.running && !allDone ? 'live' : allDone ? 'done' : 'paused';
   if (planDock.dataset.phase !== `${view.id}:${phase}`) {
     planDock.dataset.phase = `${view.id}:${phase}`;
-    planDock.dataset.open = String(phase === 'live');
+    planDock.dataset.open = String(phase === 'live' && items.length <= 6);
   }
-  planDock.hidden = false;
-  planDock.dataset.done = String(allDone);
-  const current = items.find((i) => i.status === 'in_progress');
-  setHtml(
+  planDock.dataset.state = phase;
+  const current = items.find((i) => i.status === 'in_progress') || (!allDone && items.find((i) => i.status !== 'completed'));
+  const lead = allDone
+    ? html`<span class="pr-pd-ico is-done">${icon('check', 12)}</span><span class="pr-pd-text">${t('plan.allDone', { n: items.length })}</span>`
+    : html`<span class="pr-pd-ico">${view.running ? html`<span class="pr-pd-ring"></span>` : icon('history', 12)}</span>
+        <span class="pr-pd-text ${view.running ? 'is-live' : ''}" data-key="cur-${current?.step || ''}">${current?.step || t('plan.title')}</span>`;
+  morph(
     planDock,
-    html`
-      <button type="button" class="pr-plan-head" data-action="toggle-plan">
-        ${icon('list-checks', 13)}
-        <span class="pr-plan-title">${t('plan.title')}</span>
-        <span class="pr-plan-progress"><i style="width:${Math.round((done / items.length) * 100)}%"></i></span>
-        <span class="pr-plan-count">${t('plan.progress', { done, total: items.length })}</span>
-        ${current ? html`<span class="pr-plan-current">${current.step}</span>` : ''}
+    html`<div class="pr-pd-sheet">
+      <button type="button" class="pr-pd-head" data-action="toggle-plan" aria-expanded="${planDock.dataset.open === 'true'}">
+        ${lead}
+        <span class="pr-pd-pips" aria-hidden="true">${items.map((it, i) => html`<i data-key="pip${i}" data-status="${it.status}"></i>`)}</span>
+        <span class="pr-pd-count pr-mono">${done}/${items.length}</span>
         ${icon('chevron-up', 12, 'pr-plan-chev')}
       </button>
-      <div class="pr-plan-body"><div>${planListHtml(items)}</div></div>`,
+      <div class="pr-plan-body"><div>
+        <ol class="pr-plan-list pr-pd-list">${items.map(
+          (it, i) => html`<li class="pr-plan-item" data-key="step${i}-${it.step}" data-status="${it.status}"><span class="pr-plan-ico">${planIcon(it.status)}</span><span class="pr-plan-step">${it.step}</span></li>`,
+        )}</ol>
+      </div></div>
+    </div>`,
   );
+  showDock(true);
 }
 
 export { renderPlanDock };

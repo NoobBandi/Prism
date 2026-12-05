@@ -1,0 +1,52 @@
+/* Roaming pixel pets (js/garden/roam.js) — the "到處走" presence.
+   The stage is a pointer-transparent strip along the bottom of the main area;
+   only a pet's own body takes the pointer, and never while it is behind a
+   control. */
+.pr-roam-stage.pr-roam2 {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 84px;
+  z-index: 25;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: opacity 280ms ease;
+}
+.pr-roam2 .pr-roam-pet {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 46px;
+  height: 44px;
+  pointer-events: auto;
+  cursor: pointer;
+  will-change: transform;
+}
+.pr-roam2 .pr-roam-sprite {
+  position: absolute;
+  left: -19px; /* (46 - 84) / 2: sprite centred on the body */
+  bottom: 0;
+  width: 84px;
+  height: 63px;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+.pr-roam2 .pr-roam-fx { position: absolute; inset: 0; pointer-events: none; }
+.pr-roam2 .pr-roam-fx-i {
+  position: absolute;
+  image-rendering: pixelated;
+  transform: translateX(-50%);
+  animation: pr-roam-rise 1.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  pointer-events: none;
+}
+@keyframes pr-roam-rise {
+  0% { opacity: 0; transform: translate(-50%, 4px) scale(0.8); }
+  18% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--dx, 0px)), var(--rise, -26px)) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pr-roam2 .pr-roam-fx-i { animation-duration: 2s; animation-timing-function: linear; }
+  .pr-roam-stage.pr-roam2 { transition: none; }
+}

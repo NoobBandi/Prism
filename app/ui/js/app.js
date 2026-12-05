@@ -18,11 +18,12 @@ import { promptDialog, toast } from './dialogs.js';
 import { resetDraftFromConfig, normalizeEffort } from './session.js';
 import { closePicker } from './picker.js';
 import { closeVial } from './vial.js';
-import { loadProjects, folderLabel } from './projects.js';
+import { loadProjects } from './projects.js';
 import { initGlide } from './motion.js';
 import { initContextMenu } from './contextmenu.js';
 import { initImages, openImageSession, newImageSession, loadImageSessions, currentImageTitle } from './images.js';
 import { initGarden, refreshGarden } from './garden.js';
+import { initProjectsView, showProjects, projectsTitle } from './projects-view.js';
 
 const stage = document.getElementById('stage');
 if (transport.kind === 'tauri') document.documentElement.dataset.shell = 'tauri';
@@ -77,6 +78,7 @@ initChat({ scroll: $('#conversation'), stream: $('#stream'), planDock: $('#plan-
 initSidebar($('#sidebar'), { newChat, openThread, deleteThread, openSettings, newImage, openImage, deleteImage, newGarden });
 initImages($('#view-images'));
 initGarden($('#view-garden'));
+initProjectsView($('#view-projects'), { openThread, startChat: startChatIn });
 initSettings($('#view-settings'), { reloadConfig });
 initInspector($('#inspector'));
 initApproval(stage);
@@ -89,6 +91,9 @@ on('active', () => normalizeEffort());
 on('pick-folder', pickFolder);
 on('set-folder', setFolder);
 on('suggest', (text) => setComposerText(text));
+on('new-chat', () => newChat());
+on('open-projects', (next) => openProjectsView(next));
+on('projects-title', () => renderTitlebar());
 on('close-settings', () => setView(state.activeId ? 'chat' : 'home'));
 
 // The image studio's empty state shares the home backdrop; generating lights the aura.
@@ -127,19 +132,16 @@ titlebar.addEventListener('click', (e) => {
     state.prefs.inspectorTab = 'usage';
     setInspectorOpen(true);
   }
-  if (a.dataset.action === 'folder') pickFolder();
 });
 
 function renderTitlebar() {
   const v = activeView();
-  const title = state.view === 'settings' ? t('settings.title') : state.view === 'images' ? currentImageTitle() : state.view === 'garden' ? t('garden.title') : v ? v.title || state.threads.find((x) => x.id === v.id)?.title || t('sidebar.untitled') : t('sidebar.new');
-  const cwd = v?.session?.cwd || state.cwd;
+  const title = state.view === 'settings' ? t('settings.title') : state.view === 'images' ? currentImageTitle() : state.view === 'garden' ? t('garden.title') : state.view === 'projects' ? projectsTitle() : v ? v.title || state.threads.find((x) => x.id === v.id)?.title || t('sidebar.untitled') : t('sidebar.new');
   const conn = transport.status;
   morph(
     titlebar,
     html`
       <div class="ag-v2-titlebar-left" data-tauri-drag-region>
-        <button type="button" class="ag-v2-crumb-tag pr-crumb" data-action="folder" title="${cwd}">${icon('folder', 11)}<span>${folderLabel(cwd)}</span></button>
         <span class="ag-v2-session-title" data-tauri-drag-region>${title}</span>
         ${v?.running ? html`<span class="pr-run-chip"><span class="ag-v2-live-dot" data-tone="live"></span>RUNNING</span>` : ''}
       </div>
@@ -266,6 +268,21 @@ function newGarden() {
   emit('active');
   setView('garden');
   refreshGarden();
+}
+
+function openProjectsView(next = { mode: 'list' }) {
+  state.activeId = null;
+  emit('active');
+  setView('projects');
+  showProjects(next);
+}
+
+/** New chat in a project's folder; sends `text` right away when given. */
+function startChatIn(cwd, text) {
+  state.cwd = cwd;
+  emit('cwd');
+  newChat();
+  if (text) send(text);
 }
 
 function openImage(id) {
@@ -420,8 +437,36 @@ document.addEventListener('keydown', (e) => {
   } else if (e.key === '.') {
     e.preventDefault();
     stop();
+  } else if ((e.key === 'a' || e.key === 'A' || e.code === 'KeyA') && !e.shiftKey && !e.altKey) {
+    selectAllScoped(e);
   }
 });
+
+// ⌘A selects inside the focused field, or the content you are reading (the
+// conversation, the image thread, …) — never the whole app chrome.
+const SELECT_SCOPES = '#stream, #view-images, #view-settings, #view-projects, #inspector';
+function selectAllScoped(e) {
+  const el = document.activeElement;
+  if (el?.matches?.('input, textarea, [contenteditable="true"], [contenteditable=""]')) return;
+  e.preventDefault();
+  const sel = window.getSelection();
+  if (state.view === 'home' || state.view === 'garden') {
+    sel?.removeAllRanges();
+    return;
+  }
+  const anchor = sel?.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+  let scope = anchor?.closest?.(SELECT_SCOPES);
+  if (!scope && state.view === 'chat') scope = $('#stream');
+  if (!scope && state.view === 'images') scope = $('#view-images');
+  if (!scope || !scope.textContent.trim()) {
+    sel?.removeAllRanges();
+    return;
+  }
+  const range = document.createRange();
+  range.selectNodeContents(scope);
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
 
 // Debug / test hook.
 window.__prismApp = { state, newChat, openThread, openSettings, send, setView };

@@ -1,13 +1,16 @@
 // Left sidebar: new chat, search, Projects (named folders, each expandable to
 // its conversations), other conversations by date, settings. Collapses to
 // Prism's zen rail. The working folder of a new chat is chosen at the composer.
+// DOM structure and class names derived from Obsidian Prism workbench/app.js
+// (https://github.com/RMvdesi/obsidian-prism, Copyright (C) 2026 RMvdesi, GPL-3.0);
+// modified for the Prism desktop app, 2026-11-28 to 2026-12-05.
 
 import { state, emit, on } from './state.js';
 import { html, morph, $, lsGet, lsSet } from './util.js';
 import { icon, brandMark } from './icons.js';
 import { t, onLang } from './i18n.js';
 import { confirmDialog } from './dialogs.js';
-import { projectFor, chatsOf, projectDialog, removeProject } from './projects.js';
+import { projectFor, chatsOf, removeProject } from './projects.js';
 import { imageThumb, cachedThumb } from './images.js';
 
 const PREVIEW = 5;
@@ -96,15 +99,10 @@ export function initSidebar(el, acts) {
         lsSet('sidebarCollapsed', state.prefs.sidebarCollapsed);
         render();
         break;
-      case 'proj-new-project': {
-        const p = await projectDialog();
-        if (p) {
-          openProjects.add(p.id);
-          persistOpen();
-          emit('set-folder', p.cwd);
-        }
+      case 'proj-page':
+        menuFor = null;
+        emit('open-projects', project ? { mode: 'detail', pid } : { mode: 'list' });
         break;
-      }
       case 'proj-toggle':
         if (!project) break;
         if (openProjects.has(pid)) openProjects.delete(pid);
@@ -131,7 +129,7 @@ export function initSidebar(el, acts) {
       case 'proj-edit':
         menuFor = null;
         renderSessions();
-        if (project) await projectDialog(project);
+        if (project) emit('open-projects', { mode: 'edit', pid });
         break;
       case 'proj-remove':
         menuFor = null;
@@ -255,6 +253,7 @@ function projectHtml(p, q) {
       ${menuFor === p.id
         ? html`<div class="pr-proj-menu" role="menu" data-exit data-glide-host>
             <button type="button" role="menuitem" data-glide-row data-action="proj-chat" data-pid="${p.id}">${icon('sparkles-pen', 13)}<span>${t('proj.newChat')}</span></button>
+            <button type="button" role="menuitem" data-glide-row data-action="proj-page" data-pid="${p.id}">${icon('external', 13)}<span>${t('pp.openPage')}</span></button>
             <button type="button" role="menuitem" data-glide-row data-action="proj-edit" data-pid="${p.id}">${icon('edit', 13)}<span>${t('proj.edit')}</span></button>
             <div class="pr-proj-menu-sep"></div>
             <button type="button" role="menuitem" class="is-danger" data-glide-row data-action="proj-remove" data-pid="${p.id}">${icon('trash', 13)}<span>${t('proj.remove')}</span></button>
@@ -301,18 +300,10 @@ function sessionsHtml() {
     return html`<div class="ag-v2-sidebar-empty"><span>${t('sidebar.noMatch', { q })}</span><button type="button" class="ag-v2-sidebar-empty-reset" data-action="clear-search">${t('sidebar.clear')}</button></div>`;
   }
   return html`
-    ${!q || projHtml.length
-      ? html`<section class="pr-sb-sec">
-          <div class="pr-sb-sec-head">
-            <span class="pr-sb-sec-title">${t('proj.section')}</span>
-            <button type="button" class="pr-icon-btn" data-action="proj-new-project" title="${t('proj.new')}" aria-label="${t('proj.new')}">${icon('plus', 13)}</button>
-          </div>
-          ${projHtml.length
-            ? projHtml
-            : html`<button type="button" class="pr-proj-cta" data-action="proj-new-project">
-                <span class="pr-proj-cta-ico">${icon('folder-plus', 15)}</span>
-                <span class="pr-proj-cta-text"><span>${t('proj.new')}</span><small>${t('proj.noProjects')}</small></span>
-              </button>`}
+    ${projHtml.length
+      ? html`<section class="pr-sb-sec" data-key="sec-projects">
+          <div class="pr-sb-sec-head"><span class="pr-sb-sec-title">${t('proj.section')}</span></div>
+          ${projHtml}
         </section>`
       : ''}
     ${loose.length || !q
@@ -359,6 +350,9 @@ function render() {
           </button>
           <button type="button" class="ag-v2-new-chat-btn pr-nav-images" data-testid="new-image-button" data-action="new-image" data-active="${state.view === 'images'}">
             <span class="ag-v2-new-chat-lead">${icon('image', 14)}<span>${t('ig.nav')}</span></span>
+          </button>
+          <button type="button" class="ag-v2-new-chat-btn pr-nav-projects" data-testid="projects-button" data-action="proj-page" data-active="${state.view === 'projects'}">
+            <span class="ag-v2-new-chat-lead">${icon('folder', 14)}<span>${t('proj.nav')}</span></span>
           </button>
           <button type="button" class="ag-v2-new-chat-btn pr-nav-garden" data-testid="garden-button" data-action="new-garden" data-active="${state.view === 'garden'}">
             <span class="ag-v2-new-chat-lead">${icon('sprout', 14)}<span>${t('garden.nav')}</span></span>

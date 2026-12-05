@@ -1,18 +1,23 @@
 // Composer: input (IME-safe Enter), send / interject / stop, model pill
 // (periodic picker), effort tag, build/plan toggle, approval-policy menu,
 // telemetry (tok/s, cost) and the context ring.
+// DOM structure and class names derived from Obsidian Prism workbench/app.js
+// (https://github.com/RMvdesi/obsidian-prism, Copyright (C) 2026 RMvdesi, GPL-3.0);
+// modified for the Prism desktop app, 2026-11-28 to 2026-12-05.
 
 import { state, activeView, emit, on } from './state.js';
-import { html, setHtml, morph, $, fmtUsd, modelBrand } from './util.js';
+import { html, setHtml, morph, $, fmtUsd, modelBrand, lsGet, lsSet } from './util.js';
 import { icon, modelGlyph, modelLogo } from './icons.js';
 import { t, onLang } from './i18n.js';
 import { current, setMode, setPolicy } from './session.js';
 import { togglePicker, closePicker, isPickerOpen, modelLabel } from './picker.js';
 import { ctxTriggerHtml, toggleVial, closeVial, isVialOpen, refreshVial } from './vial.js';
-import { folderLabel, folderMenuHtml, projectFor, projectDialog } from './projects.js';
+import { folderLabel, folderMenuHtml, projectFor } from './projects.js';
 import { sweep } from './motion.js';
 import { levelsFor, nearest, GENERIC_LEVELS } from './reasoning.js';
 import { effortLabel } from './effort.js';
+import { createEditor } from './editor.js';
+import { transport } from './transport.js';
 
 const POLICIES = ['always_ask', 'dangerous_only', 'full_auto'];
 // Same icon language as the settings page's policy cards.
@@ -20,6 +25,19 @@ const policyIcon = (p, s = 14) => icon(p === 'always_ask' ? 'shield-check' : p =
 let els = {};
 let menu = null;
 let folderOpen = false;
+let editor = null;
+// Per-conversation drafts ('new' = the home composer); kept across restarts.
+const drafts = lsGet('drafts', {}) || {};
+let draftKey = null;
+const sentLog = [];
+let draftTimer = 0;
+function saveDrafts() {
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => {
+    for (const k of Object.keys(drafts)) if (!drafts[k]) delete drafts[k];
+    lsSet('drafts', drafts);
+  }, 400);
+}
 
 export function initComposer(root, { onSend, onStop }) {
   els.root = root;
@@ -30,7 +48,10 @@ export function initComposer(root, { onSend, onStop }) {
         <div class="pr-plan-dock" id="plan-dock" hidden></div>
         <div class="ag-v2-mascot-stage" data-mascot-stage="true" data-floating="true" id="mascot-stage"></div>
         <div class="ag-prism-rim" data-prism-tier="1" data-testid="agent-input-box" id="input-box">
-          <textarea class="ag-v2-composer-input pr-input" id="composer-input" rows="1" spellcheck="false"></textarea>
+          <div class="pr-attach-row" id="attach-row" hidden></div>
+          <div class="pr-editor ag-v2-scroll" id="composer-editor">
+            <textarea class="ag-v2-composer-input pr-input pr-seg-text" id="composer-input" rows="1" spellcheck="false"></textarea>
+          </div>
           <div data-testid="input-box-bottom-toolbar">
             <div class="ag-v2-toolbar-left" id="tb-left"></div>
             <div class="ag-v2-toolbar-right" id="tb-right"></div>
@@ -47,35 +68,43 @@ export function initComposer(root, { onSend, onStop }) {
   els.mascot = $('#mascot-stage', root);
   els.meta = $('#composer-meta', root);
 
-  const input = els.input;
-  const autosize = () => {
-    input.style.height = 'auto';
-    input.style.height = `${Math.min(200, input.scrollHeight)}px`;
-    renderRight();
-  };
-  input.addEventListener('input', () => {
-    autosize();
-    emit('typing', input.value);
+  draftKey = state.activeId || 'new';
+  editor = createEditor({
+    host: $('#composer-editor', root),
+    attachRow: $('#attach-row', root),
+    first: els.input,
+    onChange: () => {
+      renderRight();
+      const v = editor.value();
+      emit('typing', v);
+      drafts[draftKey] = v;
+      saveDrafts();
+    },
+    onSubmit: () => send(),
+    commands: slashCommands,
   });
-  input.addEventListener('keydown', (e) => {
-    // IME composition (zh-TW input methods) must not trigger send.
-    if (e.isComposing || e.keyCode === 229) return;
-    if (e.key === 'Tab' && e.shiftKey) {
+  editor.setHistory(() => {
+    const v = activeView();
+    const mine = v ? v.blocks.filter((b) => b.kind === 'user').map((b) => b.text) : [];
+    return mine.length ? mine : sentLog;
+  });
+  if (drafts[draftKey]) editor.setValue(drafts[draftKey], { focus: false });
+  // ⇧Tab toggles Build / Plan (inside a code block it dedents instead).
+  els.input.closest('#composer-editor').addEventListener('keydown', (e) => {
+    if (e.key === 'Tab' && e.shiftKey && !e.target.closest('.pr-code-seg')) {
       e.preventDefault();
       setMode((current().mode || 'build') === 'build' ? 'plan' : 'build');
-      return;
-    }
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      send();
     }
   });
 
   const send = () => {
-    const text = input.value.trim();
+    const text = editor.value();
     if (!text) return;
-    input.value = '';
-    autosize();
+    sentLog.push(text);
+    editor.clear();
+    delete drafts[draftKey];
+    saveDrafts();
+    renderRight();
     onSend(text);
   };
   els.send = send;
@@ -127,7 +156,7 @@ export function initComposer(root, { onSend, onStop }) {
       case 'fm-project':
         folderOpen = false;
         renderMeta();
-        projectDialog(projectFor(state.cwd), { cwd: state.cwd }).then((p) => p && emit('set-folder', p.cwd));
+        emit('open-projects', projectFor(state.cwd) ? { mode: 'edit', pid: projectFor(state.cwd).id } : { mode: 'create', cwd: state.cwd });
         break;
       case 'fm-copy': {
         const path = a.dataset.path || '';
@@ -166,6 +195,9 @@ export function initComposer(root, { onSend, onStop }) {
         closePicker();
         closeVial();
         closeMenu();
+      } else if (activeView()?.running && !e.defaultPrevented && (els.wrap.contains(document.activeElement) || document.activeElement === document.body)) {
+        // Esc interrupts the agent (Claude Code style).
+        onStop();
       }
     }
   });
@@ -173,6 +205,15 @@ export function initComposer(root, { onSend, onStop }) {
   on('session', render);
   on('active', () => {
     folderOpen = false;
+    // Swap drafts when the conversation changes.
+    const key = state.activeId || 'new';
+    if (key !== draftKey) {
+      drafts[draftKey] = editor.value();
+      draftKey = key;
+      editor.setValue(drafts[key] || '', { focus: false });
+      saveDrafts();
+    }
+    editor.closeSlash();
     render();
   });
   for (const ev of ['cwd', 'projects', 'threads']) on(ev, renderMeta);
@@ -188,6 +229,25 @@ export function initComposer(root, { onSend, onStop }) {
   on('vial-toggle', renderRight);
   onLang(render);
   render();
+}
+
+// Quick commands for "/" at the start of the box.
+function slashCommands() {
+  const view = activeView();
+  const cmds = [
+    { id: 'plan', icon: 'compass', label: 'ed.cmd.plan', run: () => setMode('plan') },
+    { id: 'build', icon: 'hammer', label: 'ed.cmd.build', run: () => setMode('build') },
+    { id: 'code', icon: 'code', label: 'ed.cmd.code', run: () => editor.newCode() },
+    { id: 'model', icon: 'cpu', label: 'ed.cmd.model', run: () => { closeVial(); closeMenu(); togglePicker(els.wrap); } },
+    { id: 'new', icon: 'edit', label: 'ed.cmd.new', run: () => emit('new-chat') },
+  ];
+  if (view && !view.running) {
+    cmds.splice(3, 0, { id: 'compact', icon: 'layers-stack', label: 'ed.cmd.compact', run: () => transport.call('submit', { thread_id: view.id, op: { type: 'compact' } }).catch(() => {}) });
+  }
+  if (!view) {
+    cmds.push({ id: 'folder', icon: 'folder', label: 'ed.cmd.folder', run: () => { folderOpen = true; renderMeta(); } });
+  }
+  return cmds;
 }
 
 function togglePolicyMenu(anchor) {
@@ -288,7 +348,8 @@ document.fonts?.ready.then(() => placeModeThumb(false));
 function renderRight() {
   const view = activeView();
   const running = !!view?.running;
-  const hasText = !!els.input?.value.trim();
+  const hasText = !!editor && !editor.isEmpty();
+  const planMode = (current().mode || 'build') === 'plan';
   const rate = view?.rate;
   const cost = view?.usage?.cost_usd;
   morph(
@@ -304,9 +365,10 @@ function renderRight() {
       ${running && hasText
         ? html`<button type="button" class="pr-interject-btn" data-action="send" title="${t('composer.interject')}">${icon('arrow-up-launch', 13)}<span>${t('composer.interject')}</span></button>`
         : ''}
-      <button type="button" class="ag-v2-send-btn pr-send ${running ? 'is-running' : ''}" data-key="send" data-testid="${running ? 'input-cancel-button' : 'send-button'}" data-action="${running ? 'stop' : 'send'}" aria-label="${running ? t('composer.stop') : t('composer.send')}" title="${running ? t('composer.stop') : t('composer.send')}" ${running || hasText ? '' : 'disabled'}>
-        <span class="pr-send-ico" aria-hidden="true">${icon('arrow-up-launch', 15)}</span>
-        <span class="pr-stop-ico" aria-hidden="true"><span class="ag-v2-stop-square"></span></span>
+      <button type="button" class="pr-sendpill ${running ? 'is-running' : ''}" data-key="send" data-mode="${planMode ? 'plan' : 'build'}" data-testid="${running ? 'composer-stop' : 'composer-send'}" data-action="${running ? 'stop' : 'send'}" aria-label="${running ? t('composer.stop') : t('composer.send')}" title="${running ? t('composer.stopHint') : t('composer.sendHint')}" ${running || hasText ? '' : 'disabled'}>
+        ${running
+          ? html`<span class="pr-sp-stop" aria-hidden="true"></span><span class="pr-sp-label">${t('composer.stop')}</span><kbd class="pr-sp-key">esc</kbd>`
+          : html`<span class="pr-sp-label">${planMode ? t('composer.sendPlan') : t('composer.send')}</span><kbd class="pr-sp-key" aria-hidden="true">↵</kbd>`}
       </button>`,
   );
 }
@@ -358,14 +420,13 @@ function render() {
 }
 
 export function focusComposer() {
-  els.input?.focus();
+  if (editor) editor.focus();
+  else els.input?.focus();
 }
 
 export function setComposerText(text) {
-  if (!els.input) return;
-  els.input.value = text;
-  els.input.dispatchEvent(new Event('input'));
-  els.input.focus();
+  if (!editor) return;
+  editor.setValue(text);
 }
 
 export function composerEls() {

@@ -7,6 +7,7 @@ import { icon } from './icons.js';
 import { t, getLang, onLang } from './i18n.js';
 import { confirmDialog } from './dialogs.js';
 import { usageSnapshot } from './vial.js';
+import { planHistory, planDone } from './plans.js';
 
 let root;
 
@@ -31,6 +32,30 @@ export function initInspector(el) {
       const v = activeView();
       const cp = v?.checkpoints.find((c) => c.id === r.dataset.restore);
       if (v && cp) restoreCheckpoint(v, cp);
+      return;
+    }
+    const pf = e.target.closest('[data-plan-filter]');
+    if (pf) {
+      planFilter = pf.dataset.planFilter;
+      render();
+      return;
+    }
+    const pt = e.target.closest('[data-plan-toggle]');
+    if (pt) {
+      const id = pt.dataset.planToggle;
+      if (planOpen.has(id)) planOpen.delete(id);
+      else planOpen.add(id);
+      pt.closest('.pr-pcard').dataset.open = String(planOpen.has(id));
+      pt.setAttribute('aria-expanded', String(planOpen.has(id)));
+      return;
+    }
+    const pj = e.target.closest('[data-plan-jump]');
+    if (pj) {
+      const el = document.querySelector(`#stream [data-block="${pj.dataset.planJump}"]`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.animate([{ outline: '2px solid color-mix(in srgb, var(--primary) 55%, transparent)', outlineOffset: '4px' }, { outline: '2px solid transparent', outlineOffset: '4px' }], { duration: 1400, easing: 'ease-out' });
+      }
       return;
     }
     if (e.target.closest('[data-action="close-inspector"]')) setInspectorOpen(false);
@@ -69,18 +94,100 @@ export async function restoreCheckpoint(view, cp) {
   }
 }
 
-function planTab(view) {
-  const items = view?.plan || [];
-  if (!items.length) return html`<div class="pr-insp-empty">${icon('list-checks', 20)}<span>${t('plan.empty')}</span></div>`;
-  const done = items.filter((i) => i.status === 'completed').length;
+// ── Plan tab: every plan of this conversation, categorised ──────────────────
+// Filter by state, the live/latest plan pinned on top, older plans grouped by
+// day (newest first), each a collapsible card with prompt, timing, progress
+// and a jump back to the turn that created it.
+
+let planFilter = 'all';
+const planOpen = new Set();
+
+function ago(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return t('plan.dur.s', { n: s });
+  const m = Math.round(s / 60);
+  if (m < 60) return t('plan.dur.m', { n: m });
+  const h = Math.floor(m / 60);
+  return t('plan.dur.h', { h, m: m % 60 });
+}
+const hhmm = (ms) => new Date(ms).toLocaleTimeString(getLang() || undefined, { hour: '2-digit', minute: '2-digit' });
+function dayKey(ms) {
+  if (!ms) return 'earlier';
+  const d = new Date(ms);
+  const today = new Date();
+  const y = new Date(today);
+  y.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return 'today';
+  if (d.toDateString() === y.toDateString()) return 'yesterday';
+  return d.toLocaleDateString(getLang() || undefined, { month: 'long', day: 'numeric', weekday: 'short' });
+}
+const stateCat = (g) => (g.state === 'done' ? 'done' : g.state === 'active' || g.state === 'paused' ? 'active' : 'stopped');
+
+function planStepsHtml(items) {
+  return html`<ol class="pr-plan-list is-insp">${items.map(
+    (it) => html`<li class="pr-plan-item" data-status="${it.status}"><span class="pr-plan-ico">${it.status === 'completed' ? icon('check-circle', 13) : it.status === 'in_progress' ? html`<span class="pr-plan-live"></span>` : icon('circle', 13)}</span><span class="pr-plan-step">${it.step}</span></li>`,
+  )}</ol>`;
+}
+
+function planCard(g, { pinned = false } = {}) {
+  const done = planDone(g);
+  const total = g.items.length;
+  const open = pinned || planOpen.has(g.id);
+  const timing = g.startedAt
+    ? g.state === 'active'
+      ? t('plan.startedElapsed', { t: hhmm(g.startedAt), d: ago(Date.now() - g.startedAt) })
+      : g.endedAt && g.endedAt - g.startedAt > 1000
+        ? t('plan.startedTook', { t: hhmm(g.startedAt), d: ago(g.endedAt - g.startedAt) })
+        : hhmm(g.startedAt)
+    : t('plan.turn', { n: g.turn || 1 });
+  const title = (g.prompt || '').replace(/\s+/g, ' ').trim() || g.items[0]?.step || t('plan.untitled');
   return html`
-    <div class="pr-insp-sec">
-      <div class="pr-insp-sec-head"><span>${t('plan.title')}</span><span class="pr-mono">${t('plan.progress', { done, total: items.length })}</span></div>
-      <div class="pr-plan-progress is-wide"><i style="width:${Math.round((done / items.length) * 100)}%"></i></div>
-      <ol class="pr-plan-list is-insp">${items.map(
-        (it) => html`<li class="pr-plan-item" data-status="${it.status}"><span class="pr-plan-ico">${it.status === 'completed' ? icon('check-circle', 13) : it.status === 'in_progress' ? html`<span class="pr-plan-live"></span>` : icon('circle', 13)}</span><span class="pr-plan-step">${it.step}</span></li>`,
-      )}</ol>
-    </div>`;
+    <article class="pr-pcard" data-state="${g.state}" data-open="${open}" data-pinned="${pinned}">
+      <button type="button" class="pr-pcard-head" data-plan-toggle="${g.id}" ${pinned ? 'disabled' : ''} aria-expanded="${open}">
+        <span class="pr-pcard-badge" data-state="${g.state}">${g.state === 'active' ? html`<span class="pr-plan-live"></span>` : g.state === 'done' ? icon('check', 11) : g.state === 'paused' ? icon('history', 11) : icon('x-circle', 11)}<span>${t(`plan.state.${g.state}`)}</span></span>
+        <span class="pr-pcard-title" title="${title}">${title}</span>
+        <span class="pr-pcard-count pr-mono">${done}/${total}</span>
+        ${pinned ? '' : icon('chevron-down', 12, 'pr-pcard-chev')}
+      </button>
+      <div class="pr-pcard-meta">
+        <span>${timing}</span><span class="pr-dot-sep">·</span><span>${t('plan.steps', { n: total })}</span>
+        ${g.updates > 1 ? html`<span class="pr-dot-sep">·</span><span>${t('plan.updates', { n: g.updates })}</span>` : ''}
+      </div>
+      <div class="pr-pcard-bar"><i style="width:${Math.round((done / Math.max(1, total)) * 100)}%"></i></div>
+      <div class="pr-pcard-body"><div>
+        ${planStepsHtml(g.items)}
+        ${g.userBlock != null ? html`<button type="button" class="pr-pcard-jump" data-plan-jump="${g.userBlock}">${icon('arrow-up-launch', 11)}<span>${t('plan.jump', { n: g.turn || 1 })}</span></button>` : ''}
+      </div></div>
+    </article>`;
+}
+
+function planTab(view) {
+  const all = planHistory(view);
+  if (!all.length) return html`<div class="pr-insp-empty">${icon('list-checks', 20)}<span>${t('plan.empty')}</span></div>`;
+  const counts = { all: all.length, active: 0, done: 0, stopped: 0 };
+  for (const g of all) counts[stateCat(g)] += 1;
+  if (planFilter !== 'all' && !counts[planFilter]) planFilter = 'all';
+  const latest = all[all.length - 1];
+  const pin = latest.state === 'active' || latest.state === 'paused' ? latest : null;
+  const rest = all.filter((g) => g !== pin && (planFilter === 'all' || stateCat(g) === planFilter)).reverse();
+  const showPin = pin && (planFilter === 'all' || planFilter === 'active');
+  const days = [];
+  for (const g of rest) {
+    const k = dayKey(g.startedAt);
+    let d = days.find((x) => x.k === k);
+    if (!d) days.push((d = { k, items: [] }));
+    d.items.push(g);
+  }
+  const dayLabel = (k) => (k === 'today' || k === 'yesterday' || k === 'earlier' ? t(`plan.day.${k}`) : k);
+  return html`
+    <div class="pr-pfilter" role="tablist" data-glide-host>
+      ${['all', 'active', 'done', 'stopped'].map(
+        (f) => html`<button type="button" role="tab" data-glide-row data-plan-filter="${f}" data-active="${planFilter === f}" ${counts[f] || f === 'all' ? '' : 'disabled'}>${t(`plan.filter.${f}`)}<em>${counts[f]}</em></button>`,
+      )}
+    </div>
+    ${showPin ? html`<div class="pr-pgroup"><div class="pr-pgroup-label">${t('plan.current')}</div>${planCard(pin, { pinned: true })}</div>` : ''}
+    ${days.map((d) => html`<div class="pr-pgroup"><div class="pr-pgroup-label">${dayLabel(d.k)}</div>${d.items.map((g) => planCard(g))}</div>`)}
+    ${!showPin && !days.length ? html`<div class="pr-insp-empty is-small"><span>${t('plan.noneFilter')}</span></div>` : ''}`;
 }
 
 function cpTab(view) {

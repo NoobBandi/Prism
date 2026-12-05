@@ -1,12 +1,9 @@
-/* Back-garden scene (GPL-3.0-only). Styles for js/garden/scene.js.
-   The scene paints itself on canvas; CSS only frames it and exposes the
-   ambient light (--gd-ambient + data-phase) that the pet rig can reuse. */
+/* 家園 Garden view (GPL-3.0-only): frame for the 3D diorama (js/garden/scene3d.js)
+   and the floating chrome. Layout basics for .gd-wrap / .gd-top
+   live in app.css; the refinements below override them. */
 
-.gd-host {
-  overflow: hidden;
-  /* Fallback ambient until the first frame sets the live value. */
-  --gd-ambient: rgb(255, 246, 222);
-}
+.gd-host { overflow: hidden; background: #b9d8ef; }
+#stage[data-theme="dark"] .gd-host { background: #1a2140; }
 
 .gd-canvas {
   position: absolute;
@@ -14,30 +11,42 @@
   width: 100%;
   height: 100%;
   display: block;
-  image-rendering: crisp-edges;
-  pointer-events: none; /* pointer events are handled on the host container */
+  touch-action: none;
+  outline: none;
 }
 
-/* Quiet vignette so UI chrome floats above the garden; tinted by the live
-   ambient light. Static gradient, rasterised once — cheap in WKWebView. */
+/* gentle edge falloff so the chips read on any sky; static, rasterised once */
 .gd-host::after {
   content: "";
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: radial-gradient(120% 90% at 50% 42%, transparent 62%, color-mix(in srgb, var(--gd-ambient) 12%, rgba(4, 6, 14, 0.28)) 100%);
+  background:
+    linear-gradient(180deg, rgba(6, 10, 24, 0.16), transparent 18%),
+    linear-gradient(0deg, rgba(6, 10, 24, 0.14), transparent 22%);
+}
+#stage[data-theme="light"] .gd-host::after {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18), transparent 18%),
+    linear-gradient(0deg, rgba(255, 255, 255, 0.14), transparent 20%);
 }
 
-.gd-host[data-phase="night"]::after {
-  background: radial-gradient(120% 90% at 50% 42%, transparent 55%, rgba(3, 5, 14, 0.4) 100%);
-}
+/* ── top chrome ─────────────────────────────────────────────────────────── */
+.gd-top { padding: 14px 16px; }
+.gd-clock { gap: 8px; padding: 0 12px 0 10px; }
+.gd-phase-ico { display: inline-flex; color: var(--p4); }
+.gd-phase-ico[data-phase="night"] { color: #b8c4ff; }
+.gd-phase { padding: 3px 7px; }
+/* read-only weather, part of the clock chip (the garden always shows "now") */
+.gd-sep { width: 1px; height: 14px; background: color-mix(in srgb, var(--foreground) 14%, transparent); }
+.gd-wx { display: inline-flex; align-items: center; gap: 5px; font: 500 12px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); }
+.gd-wx-ico { display: inline-flex; color: var(--secondary-foreground); }
 
-.gd-host[data-phase="dawn"]::after,
-.gd-host[data-phase="dusk"]::after {
-  background: radial-gradient(120% 90% at 50% 42%, transparent 60%, color-mix(in srgb, var(--gd-ambient) 22%, rgba(20, 8, 10, 0.24)) 100%);
-}
-
-/* Reduced motion: the canvas is already static; nothing else animates. */
 @media (prefers-reduced-motion: reduce) {
   .gd-host::after { transition: none; }
 }
+
+/* the canvas fades in once the island is built */
+.gd-canvas { animation: gdSceneIn 700ms ease-out both; }
+@keyframes gdSceneIn { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .gd-canvas { animation: none; } }

@@ -4,10 +4,10 @@
 
 import { state, emit } from './state.js';
 import { transport } from './transport.js';
-import { html, setHtml, $, basename } from './util.js';
+import { html, basename } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
-import { confirmDialog, promptDialog } from './dialogs.js';
+import { confirmDialog } from './dialogs.js';
 
 const norm = (p) => String(p || '').replace(/[\\/]+$/, '') || String(p || '');
 
@@ -61,104 +61,6 @@ export function recentFolders(limit = 5) {
 export function chatsOf(project) {
   const c = norm(project.cwd);
   return (state.threads || []).filter((th) => norm(th.cwd) === c);
-}
-
-async function chooseFolder(current) {
-  if (transport.pickFolder) return transport.pickFolder().catch(() => null);
-  return promptDialog({ title: t('folder.title'), body: t('folder.browserHint'), value: current || state.cwd, placeholder: t('folder.placeholder'), confirm: t('folder.apply') });
-}
-
-/** Create (no `project`) or edit a project. Resolves to the saved project or null. */
-export function projectDialog(project = null, { cwd = '' } = {}) {
-  const editing = !!project;
-  const draft = { id: project?.id || '', name: project?.name || '', cwd: project?.cwd || cwd || '', instructions: project?.instructions || '', created_at: project?.created_at || '' };
-  let nameTouched = editing || !!draft.name;
-  return new Promise((resolve) => {
-    const el = document.createElement('div');
-    el.className = 'pr-modal-layer';
-    document.getElementById('stage').appendChild(el);
-    setHtml(
-      el,
-      html`<div class="pr-modal-scrim" data-close></div>
-        <form class="pr-modal pr-proj-dialog" role="dialog" aria-modal="true" aria-labelledby="pr-proj-title" novalidate>
-          <div class="pr-proj-dialog-head">
-            <span class="pr-proj-dialog-ico">${icon('folder', 16)}</span>
-            <h2 id="pr-proj-title">${editing ? t('proj.editTitle') : t('proj.createTitle')}</h2>
-          </div>
-          <label class="pr-field">
-            <span class="pr-field-label">${t('proj.folder')}</span>
-            <span class="pr-field-row">
-              <input class="pr-field-input pr-mono" name="cwd" type="text" value="${draft.cwd}" placeholder="${t('folder.placeholder')}" spellcheck="false" autocomplete="off" />
-              <button type="button" class="pr-btn-ghost pr-field-btn" data-choose>${t('proj.choose')}</button>
-            </span>
-          </label>
-          <label class="pr-field">
-            <span class="pr-field-label">${t('proj.name')}</span>
-            <input class="pr-field-input" name="name" type="text" value="${draft.name}" maxlength="60" spellcheck="false" autocomplete="off" />
-          </label>
-          <label class="pr-field">
-            <span class="pr-field-label">${t('proj.instructions')} <em>${t('proj.optional')}</em></span>
-            <textarea class="pr-field-input pr-field-area" name="instructions" rows="4" placeholder="${t('proj.instructionsPh')}">${draft.instructions}</textarea>
-            <span class="pr-field-hint">${t('proj.instructionsHint')}</span>
-          </label>
-          <div class="pr-field-error" hidden></div>
-          <div class="pr-proj-dialog-foot">
-            <button type="button" class="pr-btn-ghost" data-close>${t('common.cancel')}</button>
-            <button type="submit" class="pr-btn-solid">${editing ? t('proj.save') : t('proj.create')}</button>
-          </div>
-        </form>`,
-    );
-    const form = $('form', el);
-    const f = (n) => form.elements.namedItem(n);
-    const errEl = $('.pr-field-error', el);
-    const close = (v) => {
-      document.removeEventListener('keydown', onKey, true);
-      el.dataset.closing = '1';
-      setTimeout(() => el.remove(), 150);
-      resolve(v);
-    };
-    const onKey = (e) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        close(null);
-      }
-    };
-    document.addEventListener('keydown', onKey, true);
-    const syncName = () => {
-      if (!nameTouched) f('name').value = basename(f('cwd').value.trim()) || '';
-    };
-    f('name').addEventListener('input', () => (nameTouched = !!f('name').value.trim()));
-    f('cwd').addEventListener('input', syncName);
-    el.addEventListener('click', async (e) => {
-      if (e.target.closest('[data-choose]')) {
-        const p = await chooseFolder(f('cwd').value.trim());
-        if (p) {
-          f('cwd').value = p;
-          syncName();
-          f('name').focus();
-        }
-      } else if (e.target.closest('[data-close]')) close(null);
-    });
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const next = { ...draft, name: f('name').value.trim(), cwd: f('cwd').value.trim(), instructions: f('instructions').value.trim() };
-      if (!next.cwd || !next.name) {
-        errEl.hidden = false;
-        errEl.textContent = t('proj.required');
-        (next.cwd ? f('name') : f('cwd')).focus();
-        return;
-      }
-      try {
-        const saved = await transport.call('save_project', { project: next });
-        await loadProjects();
-        close(saved);
-      } catch (err) {
-        errEl.hidden = false;
-        errEl.textContent = err.message || String(err);
-      }
-    });
-    requestAnimationFrame(() => (draft.cwd ? f('name') : f('cwd')).focus());
-  });
 }
 
 export async function removeProject(project) {

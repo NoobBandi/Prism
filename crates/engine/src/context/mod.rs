@@ -142,7 +142,9 @@ pub fn load_agents_md(cwd: &Path) -> Option<String> {
 
 /// Title derived from the first user message: first non-empty line, at most 60 chars.
 pub fn title_from_message(text: &str) -> String {
-    let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    // Skip code-fence markers so a message that opens with ```lang is titled
+    // by its first real line instead.
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with("```")).unwrap_or("");
     let mut title: String = line.chars().take(60).collect();
     if line.chars().count() > 60 {
         title = title.trim_end().to_string();

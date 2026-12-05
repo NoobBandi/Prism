@@ -298,7 +298,7 @@ export function applyEvent(view, ev) {
 
 export function addUserBlock(view, text) {
   closeStreaming(view);
-  view.blocks.push(block('user', { text }));
+  view.blocks.push(block('user', { text, at: Date.now() }));
 }
 
 /** Rebuild a view from a persisted ThreadRecord. */

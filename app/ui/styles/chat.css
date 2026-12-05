@@ -3,6 +3,9 @@
    turn header, and activity groups (reasoning + tool calls + checkpoints in
    one card with a timeline rail). Uses only theme tokens so all four
    Prism themes (dark + light) work. */
+@import url('./composer.css');
+@import url('./projects.css');
+
 
 /* ── Column & rhythm ─────────────────────────────────────────────────────── */
 .ag-v2-stage .pr-stream.ag-v2-stream-inner { max-width: 820px; gap: 12px; padding-bottom: 24px; }
@@ -655,3 +658,12 @@ html[data-shell="tauri"] .ag-v2-sidebar-top { justify-content: flex-end; }
 .pr-model-glyph[data-tier="xhigh"], .pr-model-glyph[data-tier="max"] { filter: saturate(1.4); }
 .ag-v2-stage .pr-picker .pr-picker-effort { display: flex !important; flex-direction: column; }
 .pr-picker-effort > .pr-effort-desc { order: 99; margin-top: 8px; }
+
+.pr-nav-projects[data-active="true"] { background: var(--hover-wash); color: var(--foreground); }
+
+/* Text selection: app chrome is not selectable (so ⌘A / drag never paints the
+   sidebar, toolbars and buttons); reading content and fields are. */
+.prism-app { -webkit-user-select: none; user-select: none; }
+.prism-app :is(input, textarea, [contenteditable="true"], #stream, #inspector pre, #inspector code, #view-settings :is(p, pre, code), .ig-error, .pr-selectable) {
+  -webkit-user-select: text; user-select: text; }
+.prism-app #stream :is(button, .pr-turn-head, .pr-tool-head, [role="button"], svg) { -webkit-user-select: none; user-select: none; }

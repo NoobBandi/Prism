@@ -16,6 +16,9 @@ other projects without copying code are credited in the project plan, not here.
   `NOTICE` file (GPL-3.0 §7(b)/(c)). Prism is an independent project and is **not**
   endorsed by RMvdesi or the Obsidian Prism project. Attribution is also shown in the app
   under Settings → About.
+- **Preserved upstream notices**: Obsidian Prism's `NOTICE` and `THIRD_PARTY_NOTICES.md` are
+  kept verbatim in `licenses/obsidian-prism/` (taken at upstream commit `f9294d6bb617`).
+  See also the root `NOTICE`.
 
 Files copied **unmodified** (only a header comment added, 2026-11-28):
 
@@ -31,7 +34,8 @@ Files copied **unmodified** (only a header comment added, 2026-11-28):
 | `app/ui/vendor/prism/effort-slider.js` | `vendor/effort-slider/upstream-client.js` (see §2) |
 | `app/ui/assets/logo.svg`, `app/src-tauri/app-icon.png`, `app/src-tauri/icons/*` | `assets/logo.svg` (PNG/ICNS/ICO rendered from it) |
 
-Files **adapted** from Obsidian Prism (modified, 2026-11-28):
+Files **adapted** from Obsidian Prism (modified 2026-11-28 to 2026-12-05; each file's header
+says so):
 
 | Path in this repo | Derived from |
 | --- | --- |
@@ -57,11 +61,28 @@ Files **adapted** from Obsidian Prism (modified, 2026-11-28):
   choreography, glyph ripple field and pixel mascot rig foundation that are part of the
   files listed in §1 (`v2-*.css`, `motion-engine.js`, `ripple-core.js`, `dual-mascot-rig.js`).
 
+### 2.3 dsh-TUI (Deepy mascot)
+- **Repository**: <https://github.com/wp3171216237/dsh-TUI>
+- **Copyright**: Copyright (c) 2026 chimney (@wp3171216237)
+- **License**: MIT
+- **Used in**: per Obsidian Prism's notices, the silhouette, palette and water-spout concept
+  of the Deepy pixel whale in `app/ui/vendor/prism/dual-mascot-rig.js`.
+
+### 2.4 antigrative-dashboard (AG Pulse) v0.9.1
+- **Repository**: <https://github.com/ATtacK030130/antigrative-dashboard>
+- **Copyright**: Copyright (c) 2026 AG Pulse contributors
+- **License**: MIT
+- **Used in**: Obsidian Prism's `vendor/pulse-dashboard/` was **not** copied into Prism. It is
+  listed because `app/ui/js/vial.js` adapts the layout of Obsidian Prism's dashboard panel,
+  which Obsidian Prism built on top of AG Pulse.
+
 ```text
 MIT License
 
 Copyright (c) 2026 0DNANCY (agy-claude-style)
 Copyright (c) 2026 月上寒 / LLYSH-HANNARI (antigravity-Codex-Claude-effort-slider)
+Copyright (c) 2026 chimney / @wp3171216237 (dsh-TUI)
+Copyright (c) 2026 AG Pulse contributors (antigrative-dashboard)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -112,3 +133,10 @@ SOFTWARE.
 - **License**: BSD-2-Clause
 - **Used in**: `app/ui/vendor/prism/suncalc.js` (unmodified) — sun/moon position and
   twilight-phase math driving the 家園 (Garden) view's real-time sky.
+
+### 3.5 three.js r170 (0.170.0)
+- **Repository**: <https://github.com/mrdoob/three.js> (npm `three`)
+- **Copyright**: Copyright (c) 2010-2024 three.js authors
+- **License**: MIT — full text in `app/ui/vendor/three/LICENSE`
+- **Used in**: `app/ui/vendor/three/three.module.min.js` (unmodified `build/three.module.min.js`) —
+  WebGL renderer for the 家園 (Garden) view's 3D voxel diorama (`app/ui/js/garden/`).

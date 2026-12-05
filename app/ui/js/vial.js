@@ -1,6 +1,7 @@
 // Context meter (composer ring) + context vial popover.
 // Popover layout adapted from Obsidian Prism workbench/app.js
 // (buildDashboardPanelHtml / mountVials), GPL-3.0, re-wired to TokenUsage.
+// Modified for the Prism desktop app (changed from the Obsidian Prism original): 2026-11-28 to 2026-12-05.
 
 import { state, activeView, emit } from './state.js';
 import { transport } from './transport.js';

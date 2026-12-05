@@ -11,12 +11,6 @@ use StreamEvent::{Done, ReasoningDelta, ReasoningSignature, TextDelta, ToolCallA
 
 fn fixture(name: &str) -> String {
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
-    let p = if p.exists() {
-        p
-    } else {
-        // allow running from a shim crate
-        std::path::Path::new("/Volumes/Data/Prism/prism/crates/engine/tests/fixtures").join(name)
-    };
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("read {}: {e}", p.display()))
 }
 

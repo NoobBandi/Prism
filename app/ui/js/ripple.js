@@ -1,6 +1,7 @@
 // Home-screen ASCII glyph ripple + brand horizon glow.
 // Adapted from Obsidian Prism workbench/app.js `mountRipples` (GPL-3.0),
 // trimmed to a single stage and self-driven animation loop.
+// Modified for the Prism desktop app (changed from the Obsidian Prism original): 2026-11-28 to 2026-12-05.
 
 import { state } from './state.js';
 import { prefersReducedMotion } from './util.js';

@@ -7,6 +7,7 @@
 //          (green = better for you, rose = worse)
 // The reasoning-effort slider sits underneath, unchanged.
 // Keys: type to search · ↑↓ move · ←→ switch family · Enter choose · Esc close.
+// Modified for the Prism desktop app (changed from the Obsidian Prism original): 2026-11-28 to 2026-12-05.
 
 import { state, emit } from './state.js';
 import { transport } from './transport.js';

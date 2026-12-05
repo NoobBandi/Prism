@@ -1,0 +1,45 @@
+Prism — desktop AI coding agent (Rust engine + Tauri 2 UI)
+https://github.com/NoobBandi/Prism
+
+Prism as a whole is licensed under the GNU General Public License v3.0 only
+(GPL-3.0-only). See `LICENSE` for the full text.
+
+================================================================================
+DERIVED WORK: OBSIDIAN PRISM
+================================================================================
+
+Prism's user interface started as a fork of Obsidian Prism (黑曜棱镜):
+
+  - Project: Obsidian Prism
+  - Author:  RMvdesi
+  - Source:  https://github.com/RMvdesi/obsidian-prism
+  - License: GPL-3.0-only, with the additional terms of its NOTICE file
+             (GPL-3.0 Section 7(b)-(e))
+
+Obsidian Prism's original NOTICE and THIRD_PARTY_NOTICES.md are preserved
+verbatim, as its Section 7(b) terms require, in:
+
+  licenses/obsidian-prism/NOTICE
+  licenses/obsidian-prism/THIRD_PARTY_NOTICES.md
+
+Starting on 2026-11-28, the Prism project took Obsidian Prism's design tokens,
+components, motion engine, mascot rig and visual language out of the
+Antigravity host and rebuilt them as a standalone desktop app. Since then the
+UI has been substantially changed and extended. Files copied unchanged and
+files adapted from Obsidian Prism are listed one by one in
+`THIRD_PARTY_NOTICES.md`. Each adapted file has a header that says it was
+modified and gives the dates.
+
+Prism is an independent project. It is NOT an official Obsidian Prism release
+and is NOT endorsed by RMvdesi or the Obsidian Prism project. The names
+"Obsidian Prism" and "RMvdesi" appear here only for attribution.
+
+Attribution is also shown inside the app under Settings → About.
+
+================================================================================
+OTHER THIRD-PARTY CODE
+================================================================================
+
+Other vendored libraries (marked, DOMPurify, three.js, SunCalc, LobeHub Icons),
+and the MIT-licensed projects that Obsidian Prism itself absorbed, are listed
+with their copyright and license notices in `THIRD_PARTY_NOTICES.md`.

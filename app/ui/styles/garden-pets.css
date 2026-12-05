@@ -1,70 +1,113 @@
-/* Garden pets HUD (GPL-3.0-only). Quiet glass care panel for the two pixel
-   mascots — same chip/menu language as images.css (.ig-chip / .ig-menu).
-   Only transform/opacity animate; static surfaces rasterise once. */
+/* 家園 pets HUD (GPL-3.0-only): floating name tags with tiny stat rings, and a
+   compact care dock for the selected pet. Glass chips in the app's own
+   language; only transform / opacity animate. */
 
-.gp-panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; max-width: 560px; }
+/* ── name tags ──────────────────────────────────────────────────────────── */
+.gd-tags { position: absolute; inset: 0; z-index: 7; pointer-events: none; overflow: hidden; }
+.gd-tag {
+  all: unset;
+  box-sizing: border-box;
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: auto;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 21px;
+  padding: 0 6px 0 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  font: 600 11px/1 var(--ag-v2-font-sans);
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--surface-2) 66%, transparent);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow: inset 0 0 0 1px var(--border), 0 4px 12px -6px rgba(0, 0, 0, .45);
+  transition: opacity 220ms ease, background 160ms ease;
+  will-change: transform;
+}
+.gd-tag:hover { background: color-mix(in srgb, var(--surface-3) 82%, transparent); }
+.gd-tag:focus-visible { box-shadow: inset 0 0 0 1px var(--border), 0 0 0 1.5px var(--primary); }
+.gd-tag[data-selected="true"] { background: color-mix(in srgb, var(--surface-2) 88%, transparent); box-shadow: inset 0 0 0 1px var(--border-strong), 0 4px 12px -6px rgba(0, 0, 0, .45); }
+.gd-tag-dot { width: 7px; height: 7px; border-radius: 2px; flex: none; background: #d97757; }
+.gd-tag[data-pet="cat"] .gd-tag-dot { background: #947fd6; }
+.gd-tag-name { max-width: 9em; overflow: hidden; text-overflow: ellipsis; }
+.gd-tag-z { display: none; font: 700 10px/1 var(--ag-v2-font-mono); color: #b8c4ff; margin-left: -2px; }
+.gd-tag[data-sleep="true"] .gd-tag-z { display: inline; }
+.gd-tag-rings { display: inline-flex; gap: 2px; margin-left: 1px; }
+.gd-ring { display: block; }
+.gd-ring-bg { fill: none; stroke: color-mix(in srgb, var(--foreground) 14%, transparent); stroke-width: 2.6; }
+.gd-ring-fg { fill: none; stroke-width: 2.6; stroke-linecap: round; transition: stroke-dashoffset 500ms ease; }
+.gd-ring[data-stat="hunger"] .gd-ring-fg { stroke: var(--p4); }
+.gd-ring[data-stat="energy"] .gd-ring-fg { stroke: var(--p1); }
+.gd-ring[data-stat="happiness"] .gd-ring-fg { stroke: var(--p3); }
 
-.gp-card { box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 11px; border-radius: 14px;
-  background: color-mix(in srgb, var(--surface-2) 82%, transparent);
-  box-shadow: inset 0 0 0 1px var(--border-etched), 0 10px 26px -18px rgba(0, 0, 0, .5);
-  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+/* ── care dock ──────────────────────────────────────────────────────────── */
+.gd-dock {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 6px 6px 8px;
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--surface-2) 72%, transparent);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  box-shadow: inset 0 0 0 1px var(--border), 0 8px 22px -12px rgba(0, 0, 0, .55);
+  font-family: var(--ag-v2-font-sans);
+}
+.gd-dock-id { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.gd-dock-av { display: grid; place-items: center; width: 40px; height: 36px; border-radius: 10px; flex: none;
+  background: color-mix(in srgb, var(--foreground) 6%, transparent); }
+.gd-avatar { width: 40px; height: 30px; image-rendering: pixelated; display: block; }
+.gd-dock-who { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.gd-dock-name { all: unset; box-sizing: border-box; width: 7.5em; padding: 1px 4px; margin-left: -4px; border-radius: 6px; cursor: text;
+  font: 600 13px/1.25 var(--ag-v2-font-sans); color: var(--foreground); transition: background 120ms ease; }
+.gd-dock-name:hover, .gd-dock-name:focus { background: var(--hover-wash); }
+.gd-dock-mood { font: 500 11px/1.2 var(--ag-v2-font-sans); color: var(--muted-foreground); white-space: nowrap; max-width: 11em; overflow: hidden; text-overflow: ellipsis; }
 
-/* ── head: species dot + editable name + mood bubble ──────────────────────── */
-.gp-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.gp-dot { flex: none; width: 10px; height: 10px; border-radius: 3px; image-rendering: pixelated;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .25); }
-.gp-dot[data-pet="clawd"] { background: #d97757; }
-.gp-dot[data-pet="cat"] { background: #947fd6; }
+.gd-dock-stats { display: flex; flex-direction: column; gap: 4px; width: 96px; padding-left: 12px; border-left: 1px solid var(--border-etched); }
+.gd-stat { display: flex; align-items: center; gap: 6px; }
+.gd-stat-l { flex: none; width: 2.6em; font: 500 10.5px/1 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.gd-stat-bar { position: relative; flex: 1; height: 4px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, var(--foreground) 9%, transparent); }
+.gd-stat-bar i { position: absolute; inset: 0; transform-origin: left; border-radius: 2px; transition: transform 500ms ease; background: var(--p4); }
+.gd-stat[data-stat="energy"] .gd-stat-bar i { background: var(--p1); }
+.gd-stat[data-stat="happiness"] .gd-stat-bar i { background: var(--p3); }
+.gd-stat[data-low="true"] .gd-stat-l { color: var(--p3); }
 
-.gp-name { all: unset; box-sizing: border-box; flex: 1 1 auto; min-width: 0; padding: 2px 4px; border-radius: 6px; cursor: text;
-  font: 600 13px/1.3 var(--ag-v2-font-sans); color: var(--foreground);
-  border-bottom: 1px dashed transparent; transition: background 120ms ease, border-color 120ms ease; }
-.gp-name:hover { background: var(--hover-wash); border-bottom-color: var(--border); }
-.gp-name:focus { background: var(--hover-wash); border-bottom-color: var(--primary); }
+.gd-dock-acts { display: flex; gap: 2px; padding-left: 8px; border-left: 1px solid var(--border-etched); }
+.gd-act { all: unset; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  width: 50px; height: 46px; border-radius: 10px; cursor: pointer; color: var(--secondary-foreground);
+  font: 600 11px/1 var(--ag-v2-font-sans); transition: background 120ms ease, color 120ms ease, transform 120ms ease; }
+.gd-act:hover { background: var(--hover-wash); color: var(--foreground); }
+.gd-act:active { transform: translateY(1px) scale(.97); }
+.gd-act:focus-visible { box-shadow: 0 0 0 1.5px var(--primary); }
+.gd-act[data-act="feed"] svg { color: var(--p4); }
+.gd-act[data-act="play"] svg { color: var(--p1); }
+.gd-act[data-act="pet"] svg { color: var(--p3); }
+.gd-act[data-act="rest"] svg { color: var(--p2); }
+.gd-act[data-flash="true"] { background: color-mix(in srgb, var(--foreground) 10%, transparent); }
 
-.gp-mood { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px;
-  font: 500 11px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground);
-  background: color-mix(in srgb, var(--foreground) 6%, transparent); transition: color 200ms ease, background 200ms ease; }
-.gp-mood-ico { font-size: 11px; line-height: 1; }
-.gp-mood[data-mood="happy"] { color: #d9a441; background: color-mix(in srgb, #d9a441 12%, transparent); }
-.gp-mood[data-mood="playful"] { color: #d678a8; background: color-mix(in srgb, #d678a8 12%, transparent); }
-.gp-mood[data-mood="hungry"] { color: #d97757; background: color-mix(in srgb, #d97757 13%, transparent); }
-.gp-mood[data-mood="sleepy"] { color: #947fd6; background: color-mix(in srgb, #947fd6 13%, transparent); }
-.gp-mood[data-mood="sad"] { color: #6a8fd6; background: color-mix(in srgb, #6a8fd6 13%, transparent); }
+.gd-dock-swap { all: unset; box-sizing: border-box; display: grid; place-items: center; width: 38px; height: 46px; border-radius: 10px; cursor: pointer;
+  opacity: .62; transition: opacity 140ms ease, background 140ms ease; }
+.gd-dock-swap .gd-avatar { width: 28px; height: 21px; }
+.gd-dock-swap:hover { opacity: 1; background: var(--hover-wash); }
+.gd-dock-swap:focus-visible { box-shadow: 0 0 0 1.5px var(--primary); }
 
-/* ── slim stat bars ───────────────────────────────────────────────────────── */
-.gp-stats { display: flex; flex-direction: column; gap: 6px; }
-.gp-stat { display: flex; align-items: center; gap: 7px; }
-.gp-stat-ico { flex: none; width: 14px; font-size: 10px; line-height: 1; text-align: center; opacity: .8; }
-.gp-bar { position: relative; flex: 1 1 auto; height: 3px; border-radius: 2px; overflow: hidden;
-  background: color-mix(in srgb, var(--foreground) 7%, transparent); }
-.gp-bar i { position: absolute; inset: 0; transform-origin: left; transform: scaleX(var(--v, 0));
-  transition: transform 400ms linear; border-radius: 2px; background: var(--gp-fill, var(--primary)); }
-.gp-stat[data-stat="hunger"] { --gp-fill: #d9a441; }
-.gp-stat[data-stat="energy"] { --gp-fill: #7fb069; }
-.gp-stat[data-stat="happiness"] { --gp-fill: #d678a8; }
-.gp-stat[data-low="true"] .gp-bar i { background: #d97757; }
-.gp-stat[data-low="true"] .gp-stat-num { color: #d97757; }
-.gp-stat-num { flex: none; width: 22px; text-align: right; font: 500 10.5px/1 var(--ag-v2-font-sans);
-  color: var(--placeholder); font-variant-numeric: tabular-nums; }
-
-/* ── care actions: same chip language as .ig-chip ─────────────────────────── */
-.gp-actions { display: flex; flex-wrap: wrap; gap: 3px; }
-.gp-btn { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 7px;
-  border-radius: 8px; cursor: pointer; font: 600 12px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground);
-  transition: background 120ms ease, color 120ms ease; }
-.gp-btn:hover { background: var(--hover-wash); color: var(--foreground); }
-.gp-btn:focus-visible { box-shadow: 0 0 0 1.5px var(--primary); }
-.gp-btn:active { transform: translateY(1px); }
-.gp-btn-ico { font-size: 12px; line-height: 1; }
-.gp-btn[data-flash="true"] { animation: gp-flash 600ms ease-out both; }
-@keyframes gp-flash {
-  0% { background: color-mix(in srgb, var(--primary) 22%, transparent); }
-  100% { background: transparent; }
+@media (max-width: 1180px) {
+  .gd-dock-stats { display: none; }
+}
+@media (max-width: 920px) {
+  .gd-dock-mood { display: none; }
+  .gd-act span { display: none; }
+  .gd-act { width: 38px; height: 38px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .gp-bar i, .gp-mood, .gp-btn, .gp-name { transition: none; }
-  .gp-btn[data-flash="true"] { animation: none; background: var(--hover-wash); }
-  .gp-btn:active { transform: none; }
+  .gd-tag, .gd-ring-fg, .gd-stat-bar i, .gd-act, .gd-dock-swap { transition: none; }
 }

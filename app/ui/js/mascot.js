@@ -1,16 +1,22 @@
 // Pixel mascots (vendor/prism/dual-mascot-rig.js) with a presence manager.
 // The single rig lives in one host at a time, chosen by the current view and
 // the user's "pet presence" preference:
-//   • garden view            → the garden stage (pets are home)
-//   • presence 'roam'        → a persistent bottom overlay across every view
+//   • garden view            → none: the pets are 3D voxel creatures in the
+//                              garden scene (a DOM host is only used if one
+//                              was registered via registerGardenHost)
+//   • presence 'roam'        → a persistent bottom strip across every view,
+//                              run by garden/roam.js (pets wander, play and
+//                              keep clear of every control; the rig is unused)
 //   • presence 'composer'    → the chat composer stage (classic behaviour)
 //   • presence 'garden'      → hidden whenever you leave the garden
 // Switching hosts cross-fades so the pets never hard-teleport between screens.
 
 import { state, activeView, on, emit } from './state.js';
 import { modelBrand, mascotCamp, lsSet } from './util.js';
+import { createRoam } from './garden/roam.js';
 
 let rig = null;
+let roam = null; // roaming engine (persists across views; only hidden/paused)
 let currentHost = null;
 let currentKind = null;
 let seq = 0;
@@ -34,18 +40,18 @@ export function initMascot(composerHost) {
   // Persistent roam overlay: lives in .ag-v2-main so it survives view switches.
   const main = document.querySelector('.ag-v2-main');
   if (main && !hosts.roam) {
-    const roam = document.createElement('div');
-    roam.className = 'ag-v2-mascot-stage pr-roam-stage';
-    roam.hidden = true;
-    main.appendChild(roam);
-    hosts.roam = roam;
+    const el = document.createElement('div');
+    el.className = 'pr-roam-stage';
+    el.hidden = true;
+    main.appendChild(el);
+    hosts.roam = el;
   }
   on('session', sync);
   on('active', sync);
   on('running', sync);
-  on('view', () => applyPresence());
+  on('view', () => { applyPresence(); roam?.rescan(); });
   on('mascot', ({ event, payload }) => notify(event, payload));
-  on('typing', (text) => rig?.onUserType?.(text));
+  on('typing', (text) => { rig?.onUserType?.(text); roam?.onUserType?.(text); });
   on('turn-complete', ({ id, reason }) => {
     if (id !== state.activeId) return;
     notify('streamDone', { error: reason === 'error' });
@@ -77,6 +83,7 @@ export function setEnabled(onOff) {
   state.prefs.mascot = enabled;
   if (!enabled) {
     disposeRig();
+    roam?.hide();
     hideAllHosts();
     return;
   }
@@ -85,7 +92,9 @@ export function setEnabled(onOff) {
 
 function decide() {
   const v = state.view;
-  if (v === 'garden' && hosts.garden) return { kind: 'garden', host: hosts.garden };
+  // In the 家園 view the pets live in the 3D scene (garden/scene3d.js), so the
+  // DOM rig steps aside; it comes back (roam / composer) when you leave.
+  if (v === 'garden') return hosts.garden ? { kind: 'garden', host: hosts.garden } : null;
   if (presence === 'roam' && hosts.roam) return { kind: 'roam', host: hosts.roam };
   if (presence === 'composer' && hosts.composer) return { kind: 'composer', host: hosts.composer };
   if (presence === 'garden') return null; // pets stay home when you leave
@@ -93,6 +102,7 @@ function decide() {
 }
 
 function hideAllHosts() {
+  roam?.hide();
   for (const h of Object.values(hosts)) if (h) h.hidden = true;
 }
 
@@ -138,6 +148,12 @@ function mountRig(host, kind) {
 function applyPresence() {
   const my = ++seq;
   const target = enabled ? decide() : null;
+  // Leaving roam: the engine only pauses, so the pets pick up where they were.
+  if (roam && target?.kind !== 'roam' && hosts.roam && !hosts.roam.hidden) {
+    hosts.roam.style.opacity = '0';
+    setTimeout(() => { if (my === seq) { roam.hide(); hosts.roam.hidden = true; } }, reduce() ? 0 : 180);
+  }
+  if (target?.kind === 'roam') { showRoam(my); return; }
   if (!target) {
     if (currentHost) currentHost.style.opacity = '0';
     setTimeout(() => { if (my === seq) { disposeRig(); hideAllHosts(); } }, reduce() ? 0 : 180);
@@ -165,7 +181,26 @@ function applyPresence() {
   }, delay);
 }
 
+function showRoam(my) {
+  const h = hosts.roam;
+  const old = currentHost;
+  if (old && !reduce()) old.style.opacity = '0';
+  setTimeout(() => {
+    if (my !== seq) return;
+    disposeRig();
+    for (const [k, el] of Object.entries(hosts)) if (el && k !== 'roam') el.hidden = true;
+    if (!roam) roam = createRoam(h, { reduced: reduce, isRunning: () => !!activeView()?.running });
+    const wasHidden = h.hidden;
+    h.hidden = false;
+    if (wasHidden) h.style.opacity = '0';
+    roam.show();
+    roam.setRunning(!!activeView()?.running);
+    requestAnimationFrame(() => { if (my === seq) h.style.opacity = '1'; });
+  }, old && !reduce() ? 180 : 0);
+}
+
 function sync() {
+  roam?.setRunning(!!activeView()?.running);
   if (!rig) return;
   try {
     rig.setState({ camp: camp(), streaming: !!activeView()?.running, streamTier: tier(), reducedMotion: reduce() });
@@ -173,6 +208,7 @@ function sync() {
 }
 
 export function notify(event, payload = {}) {
+  if (roam && hosts.roam && !hosts.roam.hidden) { try { roam.notify(event, payload); } catch {} }
   if (!rig || typeof rig.notify !== 'function') return;
   try { rig.notify(event, payload); } catch {}
 }

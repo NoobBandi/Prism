@@ -1,73 +1,217 @@
-# Prism（暫名）
+# Prism
 
-把 Obsidian Prism 從 Antigravity 拔離的獨立桌面 App，配上自己用 Rust 寫的 agent 引擎。
-計畫書：`../Prism 獨立 App 計畫書.md`。授權 GPL-3.0-only（繼承 Obsidian Prism，見 `THIRD_PARTY_NOTICES.md`）。
+**A desktop AI coding agent: a Rust agent engine in a Tauri 2 app.**
 
-## 結構
+Prism reads, edits and runs commands in your project folder. Before it changes anything, it asks you first. It works with any OpenAI-compatible, Anthropic, Gemini or OpenAI Responses endpoint. Your API keys are stored in the OS keyring.
+
+> **Status: early preview (v0.1.0).** It is developed and tested mainly on macOS. Windows and Linux builds are produced by the release pipeline but have seen little manual testing.
+
+![Prism home screen](docs/screenshots/home.jpg)
+
+| Conversation | Plan dock |
+| --- | --- |
+| ![A finished agent turn](docs/screenshots/chat.jpg) | ![The plan dock rising out of the composer](docs/screenshots/plan-dock.jpg) |
+
+![The Garden view](docs/screenshots/garden.jpg)
+
+> The UI language follows your settings (English or Traditional Chinese). The screenshots were taken with the built-in mock backend, so no real provider was called.
+
+---
+
+## Credits: built on Obsidian Prism
+
+Prism's interface **began as a fork of [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism) (黑曜棱镜) by [RMvdesi](https://github.com/RMvdesi)**. Obsidian Prism is an optical UI, motion and thought suite for the Antigravity editor, licensed under GPL-3.0-only.
+
+What Prism took from Obsidian Prism:
+
+- **Copied unchanged** (only a header comment added): the design tokens and component styles (`v2-tokens.css`, `v2-components.css`), the motion engine, the glyph-ripple field, the context vial, the reasoning-effort slider, the dual pixel-mascot rig, the animated icons, and the logo.
+- **Adapted**: the sidebar, conversation stream and composer started from Obsidian Prism's DOM structure and class names. The home-screen ripple, the context popover, the effort-slider adapter and the model picker are based on its code or its visual language.
+
+What the Prism project changed afterwards (from 2026-11-28):
+
+- Took the UI out of the Antigravity host and rebuilt it as a standalone Tauri 2 app, driven by its own Rust agent engine instead of the host editor.
+- Rewrote or added most screens:
+  - the "Facets" model picker
+  - the code-block-aware composer and the plan dock
+  - tool cards, the approval dialog and the inspector panel
+  - the Projects page and image generation
+  - Settings
+  - the 3D voxel Garden, where the mascots also roam across the other views
+- Restyled toward a calmer look and added full English and Traditional Chinese localisation.
+
+Each changed file says so in its header, with the dates. The complete per-file list is in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Obsidian Prism's own `NOTICE` and `THIRD_PARTY_NOTICES.md` are kept unchanged in [`licenses/obsidian-prism/`](licenses/obsidian-prism/), as its license terms require. Attribution is also shown in the app under **Settings → About**.
+
+> Prism is an independent project. It is **not** an official Obsidian Prism release and is **not endorsed by RMvdesi** or the Obsidian Prism project.
+
+Obsidian Prism itself builds on MIT-licensed work by [0DNANCY/agy-claude-style](https://github.com/0DNANCY/agy-claude-style), [LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider](https://github.com/LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider), [wp3171216237/dsh-TUI](https://github.com/wp3171216237/dsh-TUI) and [ATtacK030130/antigrative-dashboard](https://github.com/ATtacK030130/antigrative-dashboard). Their notices are reproduced in `THIRD_PARTY_NOTICES.md`.
+
+Prism also bundles these libraries:
+
+| Library | License |
+| --- | --- |
+| [marked](https://github.com/markedjs/marked) | MIT |
+| [DOMPurify](https://github.com/cure53/DOMPurify) | Apache-2.0 / MPL-2.0 |
+| [three.js](https://github.com/mrdoob/three.js) | MIT |
+| [SunCalc](https://github.com/mourner/suncalc) | BSD-2-Clause |
+| [LobeHub Icons](https://github.com/lobehub/lobe-icons) | MIT |
+
+---
+
+## Features
+
+### Agent engine (Rust)
+
+- **Providers**
+  - Supported APIs: OpenAI Chat Completions–compatible (OpenAI, DeepSeek, OpenRouter, Ollama, LM Studio, vLLM, DashScope…), Anthropic Messages, Google Gemini, and OpenAI Responses.
+  - Model metadata comes from [models.dev](https://models.dev).
+- **Tools**: `read_file`, `list_dir`, `grep`, `write_file`, `apply_patch`, `shell`, `update_plan`.
+- **Approval policies**
+  - Three levels: **Always ask**, **Ask for risky actions only**, **Full auto**.
+  - Writes are limited to the workspace.
+  - Shell commands go through an allow-list and a deny-list. Writes to sensitive paths (`.git/`, `.env*`, `.ssh/`, keys) always ask.
+- **Build / Plan modes**
+  - Interject while the agent is running, or cancel it at any time.
+  - The step limit and reasoning effort are configurable (off / low / medium / high).
+- **Context**
+  - Token metering and automatic compaction.
+  - `AGENTS.md` in the project is loaded into the instructions.
+- **Checkpoints**: before each change, the engine snapshots the workspace in a hidden shadow git repository. You can restore any checkpoint from the timeline.
+- **Conversations** are saved as JSON under `~/.prism`.
+
+### Desktop app (Tauri 2, plain ES modules, no bundler)
+
+- **Streaming conversation**
+  - Markdown, collapsible reasoning with optional translation, tool cards, cost and tokens/s.
+  - A context ring shows how full the context window is.
+- **Composer**
+  - Typing <code>```</code> turns into a code block on the spot; language detection, paste support and IME-safe Enter.
+  - A slash menu, file attachments, a model picker and a reasoning-effort slider.
+- **Plan dock**: rises out of the composer while the agent works through a plan.
+- **Inspector panel**: plan history grouped by run, checkpoints and run details.
+- **Projects page**: name a folder, add instructions specific to it, and see all of its conversations in one place.
+- **Image generation**: DashScope Wan / Qwen-Image, with a per-session image library.
+- **Garden**: a 3D voxel island in real Taipei time and weather. Two pixel pets live there and can also wander around the other views.
+- **Languages**: English and Traditional Chinese.
+
+---
+
+## Download
+
+Pre-built bundles are attached to each [GitHub release](https://github.com/NoobBandi/Prism/releases):
+
+| Platform | File |
+| --- | --- |
+| macOS (Apple Silicon) | `Prism_<version>_aarch64.dmg` |
+| macOS (Intel) | `Prism_<version>_x64.dmg` |
+| Windows | `Prism_<version>_x64-setup.exe` |
+| Linux | `.deb` / `.AppImage` |
+
+The builds are **not code-signed** yet:
+
+- **macOS**: Gatekeeper may say the app is damaged. After moving it to Applications, run:
+
+  ```bash
+  xattr -dr com.apple.quarantine /Applications/Prism.app
+  ```
+
+- **Windows**: SmartScreen will show a warning. Choose **More info → Run anyway**.
+
+---
+
+## Build from source
+
+Requirements:
+
+- Rust 1.80+ ([rustup](https://rustup.rs))
+- Node.js 20+
+- `git` on your PATH (used for checkpoints)
+- On Linux, the [Tauri system dependencies](https://tauri.app/start/prerequisites/#linux)
+
+```bash
+git clone https://github.com/NoobBandi/Prism.git
+cd Prism
+
+# Desktop app
+cd app
+npm install
+npx tauri dev            # run in development
+npx tauri build          # release bundle in target/release/bundle/
+cd ..
+
+# Browser UI against the real engine: http://127.0.0.1:7878/
+cargo run -p prism-bridge --bin prism-devserver
+# …or against scripted mock events (no provider needed)
+cargo run -p prism-bridge --bin prism-devserver -- --mock
+
+# Terminal front-end
+cargo run -p prism-cli                          # interactive REPL
+cargo run -p prism-cli -- exec "fix the failing tests"
+```
+
+## Configuration
+
+Settings live in `~/.prism/config.toml`. Set the `PRISM_HOME` environment variable to use a different directory. You can also edit most of these settings in the app under **Settings**.
+
+```toml
+default_provider = "deepseek"
+default_model = "deepseek-chat"
+approval_policy = "dangerous_only"   # always_ask | dangerous_only | full_auto
+
+[providers.deepseek]
+kind = "openai_compat"               # openai_compat | anthropic | gemini | openai_responses
+base_url = "https://api.deepseek.com/v1"
+```
+
+Store the key in the OS keyring. The key is read from stdin, so it does not end up in your shell history:
+
+```bash
+cargo run -p prism-cli -- config set-key deepseek
+```
+
+Prism looks for a key in this order:
+
+1. the environment variable named by `api_key_env`
+2. the OS keyring
+3. a plaintext `api_key` in the config file (not recommended)
+
+---
+
+## Repository layout
 
 ```text
-crates/protocol   引擎 ↔ 介面的型別：Message/Part、ModelRequest、StreamEvent、Op、Event、ThreadRecord
-crates/config     ~/.prism/config.toml、provider 設定、keyring 金鑰
-crates/engine     引擎本體
-  provider/       OpenAI 相容、Anthropic、Gemini、OpenAI Responses、Models.dev 目錄
-  agent/          Thread（一個對話一個 tokio task）、agent 迴圈、取消、插話、步數上限、build/plan
-  tools/          Tool trait、註冊表、read_file/list_dir/grep/write_file/apply_patch/shell/update_plan
-  policy/         三級權限、工作區限制、指令白名單/黑名單
-  context/        token 計量、自動壓縮、AGENTS.md
-  store/          對話紀錄（JSON）、檢查點（隱藏 git）
-crates/cli        `prism` 命令列（REPL / exec）
-crates/bridge     介面橋接（Tauri 與 dev server 共用）+ `prism-devserver`
-app/src-tauri     Tauri 2 外殼
-app/ui            Prism 介面（純 ES modules，無打包器）
-docs/BRIDGE.md    介面 ↔ 引擎呼叫協定
+crates/protocol   Types shared by the engine and UI: messages, model requests, stream events, ops
+crates/config     ~/.prism/config.toml, provider settings, keyring access
+crates/engine     The agent engine
+  provider/         OpenAI-compatible, Anthropic, Gemini, OpenAI Responses, models.dev catalog
+  agent/            Thread loop (one tokio task per conversation), cancel, interject, build/plan
+  tools/            Tool trait, registry and the built-in tools
+  policy/           Approval levels, workspace sandboxing, command rules
+  context/          Token metering, compaction, AGENTS.md
+  store/            Conversation store, shadow-git checkpoints
+crates/cli        `prism` terminal front-end (REPL / exec)
+crates/bridge     UI bridge shared by Tauri and the dev server, plus `prism-devserver`
+app/src-tauri     Tauri 2 shell
+app/ui            The Prism UI (plain ES modules, no bundler)
+docs/BRIDGE.md    UI ↔ engine call protocol
+licenses/         Preserved upstream notices
 ```
 
-## 執行
+## Development
 
 ```bash
-source ~/.cargo/env
-# 設定 provider（範例：DashScope OpenAI 相容端點）
-cat >> ~/.prism/config.toml <<'EOF'
-default_provider = "qwen"
-default_model = "qwen4-max"
-[providers.qwen]
-kind = "openai_compat"
-base_url = "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
-EOF
-cargo run -p prism-cli -- config set-key qwen      # 從 stdin 讀金鑰存進系統金鑰圈
-
-cargo run -p prism-cli                              # 終端機 REPL
-cargo run -p prism-cli -- exec "讀專案並修好測試"     # 單次任務
-cargo run -p prism-bridge --bin prism-devserver     # 瀏覽器版 http://127.0.0.1:7878/（加 --mock 用假事件）
-cd app && npm install && npx tauri dev               # 桌面 App（或 npx tauri build --debug）
+cargo test --workspace --exclude prism-app    # engine, config, bridge, CLI tests
+for f in $(find app/ui/js -name '*.js'); do node --check "$f"; done   # UI syntax check
 ```
 
-金鑰解析順序：`api_key_env` 環境變數 → 系統金鑰圈 → 設定檔明文 `api_key`（不建議）。
+Two GitHub Actions workflows run automatically:
 
-## 測試
+- **Verify** runs on every push and pull request. It runs the tests on Linux and macOS, type-checks the desktop shell, and syntax-checks the UI.
+- **Release Bundles** runs when a `v*` tag is pushed. It builds the installers for macOS, Windows and Linux and publishes them to a GitHub release.
 
-```bash
-cargo test --workspace                                   # 136 個測試
-cargo run -p prism-engine --example provider_smoke       # 真實端點冒煙測試（需設定 qwen / qwen-anthropic）
-PRISM_SELFTEST=/tmp/ws PRISM_SELFTEST_OUT=/tmp/r.json \
-  target/debug/bundle/macos/Prism.app/Contents/MacOS/prism-app   # 桌面 App IPC 自我測試（跑一輪真實 agent 對話後退出）
-```
+---
 
-## 與計畫書里程碑對照（2026-11-28）
+## License
 
-| 階段 | 狀態 |
-| --- | --- |
-| M0 引擎骨架 | ✅ 完成。qwen4-max 透過 OpenAI 相容與 Anthropic 兩種端點都能讀專案、改檔、跑測試。Ollama 沒有在本機實測（同屬 OpenAI 相容轉接） |
-| M1 桌面 App 雛形 | ✅ 對話畫面、思考區塊、工具卡片、確認對話框、Provider 設定頁、左側欄、檢查點時間軸 |
-| M2 Prism 功能回歸 | ✅ 大部分完成：context 計量條、推理滑桿、元素週期表模型選單（2D 版）、費用、思考翻譯、小夥伴、apply_patch/grep/update_plan、對話保存與載入 |
-| M3 可靠與安全 | 🟡 部分完成：自動壓縮、檢查點與還原、三級權限、指令規則、Gemini/Responses 轉接（只做 fixture 測試，沒有實際金鑰驗證） |
-| M4 進階 | ⬜ 未開始：系統沙盒、MCP、repo map、子 agent、安裝檔與自動更新 |
+Prism is free software, licensed under the **GNU General Public License v3.0 only** (see [`LICENSE`](LICENSE)). The license is inherited from Obsidian Prism. See [`NOTICE`](NOTICE) and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for attribution and the licenses of the bundled components.
 
-## 已知缺口
-
-- Gemini、OpenAI Responses 轉接未用真實金鑰驗證；OpenRouter/DeepSeek 的推理參數對應未驗證
-- 圖片附件 UI 未做；原 Prism 的 3D 選單/鍵盤以較輕的 2D 週期表取代
-- token 數用估算（未接 tiktoken-rs），實際以 API 回傳 usage 為準
-- shell 在 Windows 只殺直接子行程；系統沙盒尚未實作
-- 檢查點用 `git` CLI 的影子倉庫（非 `gix`），需要 PATH 上有 git
-- 待決定：正式 App 名稱、主要開發平台
+Model and provider logos are trademarks of their respective owners. They are shown only to identify which model is in use.

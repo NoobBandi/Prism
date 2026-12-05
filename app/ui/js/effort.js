@@ -2,6 +2,7 @@
 // (vendor/prism/effort-slider.js, originally LLYSH-HANNARI, MIT, absorbed into
 // Obsidian Prism) with a "seat" adapter wired to Op::SetEffort.
 // Falls back to a segmented control if the slider module is unavailable.
+// Modified for the Prism desktop app (changed from the Obsidian Prism original): 2026-11-28 to 2026-12-05.
 
 import { html, setHtml } from './util.js';
 import { t } from './i18n.js';
