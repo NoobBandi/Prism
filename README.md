@@ -102,7 +102,6 @@ Pre-built bundles are attached to each [GitHub release](https://github.com/NoobB
 | Platform | File |
 | --- | --- |
 | macOS (Apple Silicon) | `Prism_<version>_aarch64.dmg` |
-| macOS (Intel) | `Prism_<version>_x64.dmg` |
 | Windows | `Prism_<version>_x64-setup.exe` |
 | Linux | `.deb` / `.AppImage` |
 
@@ -206,7 +205,7 @@ for f in $(find app/ui/js -name '*.js'); do node --check "$f"; done   # UI synta
 Two GitHub Actions workflows run automatically:
 
 - **Verify** runs on every push and pull request. It runs the tests on Linux and macOS, type-checks the desktop shell, and syntax-checks the UI.
-- **Release Bundles** runs when a `v*` tag is pushed. It builds the installers for macOS, Windows and Linux and publishes them to a GitHub release.
+- **Release Bundles** runs when a `v*` tag is pushed. It builds the installers for macOS (Apple Silicon), Windows and Linux and publishes them to a GitHub release.
 
 ---
 
