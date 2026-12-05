@@ -105,9 +105,9 @@ Pre-built bundles are attached to each [GitHub release](https://github.com/NoobB
 | Windows | `Prism_<version>_x64-setup.exe` |
 | Linux | `.deb` / `.AppImage` |
 
-The builds are **not code-signed** yet:
+The builds are not signed with a paid Apple or Microsoft certificate yet:
 
-- **macOS**: Gatekeeper may say the app is damaged. After moving it to Applications, run:
+- **macOS**: the app is ad-hoc signed but not notarized. The first time you open it, macOS says it cannot verify the developer. Click **Done**, then go to **System Settings → Privacy & Security** and choose **Open Anyway**. You can also clear the quarantine flag from a terminal:
 
   ```bash
   xattr -dr com.apple.quarantine /Applications/Prism.app

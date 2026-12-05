@@ -97,10 +97,20 @@ jobs:
           releaseId: ${{ needs.draft.outputs.release_id }}
           args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
 
+      # An unsigned / linker-only-signed bundle opens as "damaged" on Apple Silicon.
+      - name: Check macOS bundle signature
+        if: runner.os == 'macOS'
+        run: |
+          dmg=$(ls target/${{ matrix.target }}/release/bundle/dmg/*.dmg)
+          hdiutil attach -nobrowse -quiet -mountpoint /tmp/prism-dmg "$dmg"
+          codesign -dv /tmp/prism-dmg/Prism.app 2>&1 | grep -E "Signature|Info.plist|Sealed"
+          codesign --verify --deep --strict --verbose=2 /tmp/prism-dmg/Prism.app
+          hdiutil detach -quiet /tmp/prism-dmg
+
   publish:
     name: Publish release
     needs: [draft, bundle]
-    if: ${{ !cancelled() && needs.draft.result == 'success' }}
+    if: ${{ needs.draft.result == 'success' && needs.bundle.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - env:
