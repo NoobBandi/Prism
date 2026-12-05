@@ -38,7 +38,9 @@ jobs:
           else
             gh release create "$TAG" --draft --title "Prism ${TAG}" --generate-notes --verify-tag
           fi
-          echo "release_id=$(gh api "repos/${GITHUB_REPOSITORY}/releases" --jq ".[] | select(.tag_name==\"${TAG}\") | .id" | head -1)" >> "$GITHUB_OUTPUT"
+          id=$(gh release view "$TAG" --json databaseId --jq .databaseId)
+          if [ -z "$id" ]; then echo "::error::could not resolve the release id for $TAG"; exit 1; fi
+          echo "release_id=$id" >> "$GITHUB_OUTPUT"
 
   bundle:
     name: Bundle (${{ matrix.label }})
