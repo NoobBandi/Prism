@@ -1,4 +1,9 @@
-// Model picker — "Facets" (three panes, like light split by a prism):
+// Model picker. Opens as a compact menu (v0.2.5): the ChatGPT-plan models,
+// recent / favourite models, 「推理等級 ›」 (a flyout with the levels) and
+// 「更多模型 ›」, which opens the full "Facets" panel described below.
+// Typing in the compact menu opens Facets with the search filled in.
+//
+// Full picker — "Facets" (three panes, like light split by a prism):
 //   rail   ★ favourites · ⟲ recent · one tab per model family (with its logo);
 //          a spectral indicator slides to the active tab
 //   list   the family's models (search spans every model); ☆ to favourite
@@ -11,7 +16,7 @@
 
 import { state, emit, on } from './state.js';
 import { transport } from './transport.js';
-import { html, setHtml, morph, $, fmtTokens, modelBrand, lsGet, lsSet } from './util.js';
+import { html, raw, setHtml, morph, $, fmtTokens, modelBrand, lsGet, lsSet } from './util.js';
 import { icon, modelLogo, modelFamily, FAMILY_NAME } from './icons.js';
 import { t } from './i18n.js';
 import { current, setModel, setEffort } from './session.js';
@@ -20,8 +25,12 @@ import { levelsFor, GENERIC_LEVELS, modelInfo as modelInfoOf } from './reasoning
 import { glideTo } from './motion.js';
 import { loadModels as loadProviderModels, enabledOf, isSelfHosted, hostOf, providerLabel, hasProviders, picon, ctxText } from './providers/core.js';
 import { openAddPalette } from './providers/palette.js';
+import { planProviderId, isPlanProvider, USAGE_URL } from './providers/chatgpt.js';
 
 let pop = null;
+let mini = null; // compact menu
+let sub = null; // its effort flyout
+let miniAnchor = null;
 let slider = null;
 let query = '';
 let hoverKey = null;
@@ -282,12 +291,255 @@ function placeIndicator() {
 // ── Popover ─────────────────────────────────────────────────────────────────
 
 export function togglePicker(anchorWrap) {
-  if (pop) return closePicker();
+  if (pop || mini) return closePicker();
   // Nothing configured yet: the model chip reads 「選擇模型」 and opens the add palette.
   if (!hasProviders()) {
     openAddPalette();
     return;
   }
+  openMini(anchorWrap);
+}
+
+// ── Compact menu ────────────────────────────────────────────────────────────
+
+/** Models for the compact menu: [plan models, quick models]. */
+function miniGroups() {
+  const cur = current();
+  const models = allModels();
+  const planPid = planProviderId();
+  const plan = planPid ? models.filter((m) => m.provider_id === planPid && agentReady(m)).slice(0, 5) : [];
+  const curKey = tileKey(cur.provider, cur.model);
+  const seen = new Set(plan.map((m) => m.key));
+  const quick = [];
+  const add = (m) => {
+    if (m && !seen.has(m.key) && quick.length < 5) {
+      seen.add(m.key);
+      quick.push(m);
+    }
+  };
+  // The current model first (unless it is a plan model already shown).
+  add(models.find((m) => m.key === curKey));
+  for (const k of [...recentKeys(), ...favKeys()]) add(models.find((m) => m.key === k));
+  if (quick.length < 3) for (const m of models.filter((x) => !isPlanProvider(x.provider_id) && agentReady(x))) add(m);
+  return { plan, quick, curKey };
+}
+
+function miniRowHtml(m, curKey) {
+  const sel = m.key === curKey;
+  const caption = isPlanProvider(m.provider_id) ? '' : m.conn || providerLabel(m.provider_id);
+  return html`<button type="button" class="pr-mini-row" data-mini="model" data-key="${m.key}" data-selected="${sel}" role="menuitemradio" aria-checked="${sel}">
+    <span class="pr-mini-ico">${modelLogo(m.provider_id, m.id, 15)}</span>
+    <span class="pr-mini-name">${m.name || m.id}</span>
+    ${caption ? html`<span class="pr-mini-cap">${caption}</span>` : ''}
+    <span class="pr-mini-check">${sel ? icon('check', 13) : ''}</span>
+  </button>`;
+}
+
+function effortInfo() {
+  const cur = current();
+  const levels = levelsFor(cur.provider, cur.model);
+  const mode = reasoningMode(levels, modelInfoOf(cur.provider, cur.model));
+  const lv = levels || GENERIC_LEVELS;
+  return { mode, levels: lv, value: mode === 'fixed' ? t('effort.fixedOn') : effortLabel(cur.effort || 'medium', lv), cur: cur.effort || 'medium' };
+}
+
+function miniHtml() {
+  const { plan, quick, curKey } = miniGroups();
+  const st = providerStatus();
+  const eff = effortInfo();
+  const cur = current();
+  return html`<div class="ag-v2-popover-inner pr-mini-inner" role="menu">
+    ${plan.length ? html`<div class="pr-mini-label">${t('pk.planGroup')}</div>${plan.map((m) => miniRowHtml(m, curKey))}` : ''}
+    ${quick.length ? html`<div class="pr-mini-label">${plan.length ? t('pk.otherModels') : t('picker.recent')}</div>${quick.map((m) => miniRowHtml(m, curKey))}` : ''}
+    ${!plan.length && !quick.length ? html`<div class="pr-mini-empty">${st.loading ? html`<span class="pr-spin is-sm"></span>${t('picker.loading')}` : t('picker.empty')}</div>` : ''}
+    <div class="pr-mini-sep"></div>
+    ${eff.mode === 'none'
+      ? ''
+      : html`<button type="button" class="pr-mini-row is-nav" data-mini="effort" ${eff.mode === 'fixed' ? raw('aria-disabled="true"') : raw('aria-haspopup="menu"')} aria-expanded="${!!sub}">
+          <span class="pr-mini-ico">${icon('gauge', 14)}</span>
+          <span class="pr-mini-name">${t('effort.title')}</span>
+          <span class="pr-mini-val">${eff.value}</span>
+          <span class="pr-mini-chev">${eff.mode === 'fixed' ? '' : icon('chevron-right', 13)}</span>
+        </button>`}
+    <button type="button" class="pr-mini-row is-nav" data-mini="more" aria-haspopup="dialog">
+      <span class="pr-mini-ico">${icon('list', 14)}</span>
+      <span class="pr-mini-name">${t('pk.more')}</span>
+      <span class="pr-mini-val"></span>
+      <span class="pr-mini-chev">${icon('chevron-right', 13)}</span>
+    </button>
+    ${isPlanProvider(cur.provider)
+      ? html`<div class="pr-mini-plan" data-testid="plan-in-use"><span class="pr-mini-ico">${modelLogo(cur.provider, 'gpt', 14)}</span><span>${t('cg.usingPlanChip')}</span><a href="${USAGE_URL}">${t('cg.manageUsage')}</a></div>`
+      : ''}
+  </div>`;
+}
+
+function renderMini() {
+  if (!mini) return;
+  const focusedKey = document.activeElement?.closest?.('.pr-mini-row')?.dataset;
+  const fk = focusedKey ? `${focusedKey.mini}:${focusedKey.key || ''}` : null;
+  morph(mini, miniHtml());
+  if (fk) {
+    const [kind, key] = [fk.slice(0, fk.indexOf(':')), fk.slice(fk.indexOf(':') + 1)];
+    const el = [...mini.querySelectorAll('.pr-mini-row')].find((r) => r.dataset.mini === kind && (r.dataset.key || '') === key);
+    el?.focus({ preventScroll: true });
+  }
+}
+
+function openMini(anchorWrap) {
+  miniAnchor = anchorWrap;
+  mini = document.createElement('div');
+  mini.className = 'ag-v2-popover ag-v2-popover-docked is-left pr-picker pr-mini';
+  mini.dataset.testid = 'model-selector-panel';
+  mini.dataset.kind = 'mini';
+  setHtml(mini, miniHtml());
+  anchorWrap.appendChild(mini);
+  const el = mini;
+  const rows = () => [...el.querySelectorAll('.pr-mini-row:not([aria-disabled="true"])')];
+  const focusRow = (i) => {
+    const r = rows();
+    if (!r.length) return;
+    r[(i + r.length) % r.length].focus();
+  };
+  mini.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
+    const r = rows();
+    const i = r.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      closeSub();
+      focusRow(i < 0 ? 0 : i + (e.key === 'ArrowDown' ? 1 : -1));
+    } else if (e.key === 'ArrowRight' && document.activeElement?.dataset.mini === 'effort') {
+      e.preventDefault();
+      openSub(true);
+    } else if (e.key === 'ArrowRight' && document.activeElement?.dataset.mini === 'more') {
+      e.preventDefault();
+      showFull();
+    } else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && /\S/.test(e.key)) {
+      // Type to search: the full picker with the query.
+      e.preventDefault();
+      showFull(e.key);
+    }
+  });
+  mini.addEventListener('click', (e) => {
+    const row = e.target.closest('.pr-mini-row');
+    if (!row) return;
+    const k = row.dataset.mini;
+    if (k === 'model') chooseKey(row.dataset.key);
+    else if (k === 'more') showFull();
+    else if (k === 'effort' && row.getAttribute('aria-disabled') !== 'true') (sub ? closeSub() : openSub(e.detail === 0));
+  });
+  let hoverT = 0;
+  mini.addEventListener('pointerover', (e) => {
+    const row = e.target.closest('.pr-mini-row');
+    if (!row) return;
+    clearTimeout(hoverT);
+    if (row.dataset.mini === 'effort' && row.getAttribute('aria-disabled') !== 'true') hoverT = setTimeout(() => openSub(false), 90);
+    else if (sub) hoverT = setTimeout(closeSub, 160);
+  });
+  requestAnimationFrame(() => {
+    if (mini !== el) return; // closed before the first frame
+    const selRow = el.querySelector('.pr-mini-row[data-selected="true"]') || rows()[0];
+    selRow?.focus({ preventScroll: true });
+  });
+  for (const pid of Object.keys(state.config?.providers || {})) loadModels(pid).then(() => renderMini());
+  emit('picker-toggle', true);
+}
+
+function openSub(focus) {
+  if (!mini || !miniAnchor) return;
+  const eff = effortInfo();
+  if (eff.mode !== 'levels') return;
+  const row = mini.querySelector('.pr-mini-row[data-mini="effort"]');
+  if (!row) return;
+  if (!sub) {
+    sub = document.createElement('div');
+    sub.className = 'ag-v2-popover pr-picker pr-mini-sub';
+    sub.setAttribute('role', 'menu');
+    miniAnchor.appendChild(sub);
+    sub.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-level]');
+      if (!b) return;
+      setEffort(b.dataset.level);
+      closeSub();
+      renderMini();
+      mini?.querySelector('.pr-mini-row[data-mini="effort"]')?.focus();
+    });
+    sub.addEventListener('keydown', (e) => {
+      const items = [...sub.querySelectorAll('[data-level]')];
+      const i = items.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+      } else if (e.key === 'ArrowLeft' || e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeSub();
+        mini?.querySelector('.pr-mini-row[data-mini="effort"]')?.focus();
+      }
+    });
+  }
+  setHtml(sub, html`<div class="ag-v2-popover-inner">
+    <div class="pr-mini-label">${t('effort.title')}</div>
+    ${eff.levels.map((lv) => html`<button type="button" class="pr-mini-row pr-mini-level" role="menuitemradio" data-level="${lv}" data-selected="${lv === eff.cur}" aria-checked="${lv === eff.cur}">
+      <span class="pr-mini-lv"><span class="pr-mini-name">${effortLabel(lv, eff.levels)}</span><span class="pr-mini-desc">${t(`effort.d.${lv}`)}</span></span>
+      <span class="pr-mini-check">${lv === eff.cur ? icon('check', 13) : ''}</span>
+    </button>`)}
+  </div>`);
+  // Beside the compact menu, bottom-aligned with the effort row (or on the
+  // left when there's no room on the right).
+  const a = miniAnchor.getBoundingClientRect();
+  const m = mini.getBoundingClientRect();
+  const r = row.getBoundingClientRect();
+  const w = sub.offsetWidth || 260;
+  const right = m.right + 6 + w <= window.innerWidth - 8;
+  sub.style.left = `${(right ? m.right + 6 : m.left - 6 - w) - a.left}px`;
+  sub.style.bottom = `${a.bottom - r.bottom - 6}px`;
+  row.setAttribute('aria-expanded', 'true');
+  if (focus) requestAnimationFrame(() => (sub?.querySelector('[data-selected="true"]') || sub?.querySelector('[data-level]'))?.focus());
+}
+
+function closeSub() {
+  if (!sub) return;
+  sub.remove();
+  sub = null;
+  mini?.querySelector('.pr-mini-row[data-mini="effort"]')?.setAttribute('aria-expanded', 'false');
+}
+
+async function chooseKey(key) {
+  let pid, mid;
+  try {
+    [pid, mid] = JSON.parse(key);
+  } catch {
+    return;
+  }
+  if (!pid || !mid) return;
+  rememberRecent(key);
+  const m = allModels().find((x) => x.key === key);
+  let info = m && m.context_window ? m : null;
+  if (!info) info = await transport.call('model_info', { provider_id: pid, model: mid }).catch(() => null);
+  try {
+    await setModel(pid, mid, info);
+  } finally {
+    closePicker();
+  }
+}
+
+/** Compact menu → the full Facets picker (optionally with a search). */
+function showFull(q = '') {
+  const anchor = miniAnchor;
+  closeMiniNow();
+  if (anchor) openFull(anchor, q);
+}
+
+function closeMiniNow() {
+  closeSub();
+  if (mini) mini.remove();
+  mini = null;
+}
+
+// ── Full picker ─────────────────────────────────────────────────────────────
+
+function openFull(anchorWrap, initialQuery = '') {
   query = '';
   hoverKey = null;
   tab = null;
@@ -321,6 +573,10 @@ export function togglePicker(anchorWrap) {
   );
   anchorWrap.appendChild(pop);
   const input = $('input', pop);
+  if (initialQuery) {
+    input.value = initialQuery;
+    query = initialQuery;
+  }
   const visibleRows = () => [...pop.querySelectorAll('.pr-mrow')];
   let kb = -1;
   const markKb = (i) => {
@@ -480,7 +736,8 @@ export function togglePicker(anchorWrap) {
   render();
   requestAnimationFrame(() => {
     input.focus();
-    pop?.querySelector('.pr-mrow[data-selected="true"]')?.scrollIntoView({ block: 'center' });
+    if (query) markKb(0);
+    else pop?.querySelector('.pr-mrow[data-selected="true"]')?.scrollIntoView({ block: 'center' });
   });
   for (const pid of Object.keys(state.config?.providers || {})) loadModels(pid).then(() => render());
   emit('picker-toggle', true);
@@ -488,10 +745,19 @@ export function togglePicker(anchorWrap) {
 
 // A provider added, edited or deleted elsewhere (config_changed): the open
 // picker follows without being reopened.
-on('config', () => pop && render());
-on('models', () => pop && render());
+on('config', () => { if (pop) render(); renderMini(); });
+on('models', () => { if (pop) render(); renderMini(); });
+on('chatgpt', () => renderMini());
 
 export function closePicker() {
+  if (mini) {
+    closeSub();
+    const el = mini;
+    mini = null;
+    el.classList.add('is-closing');
+    setTimeout(() => el.remove(), 140);
+    emit('picker-toggle', false);
+  }
   if (!pop) return;
   try {
     slider?.unmount();
@@ -505,5 +771,5 @@ export function closePicker() {
 }
 
 export function isPickerOpen() {
-  return !!pop;
+  return !!pop || !!mini;
 }
