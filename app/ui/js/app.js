@@ -15,11 +15,15 @@ import { initApproval, syncApproval } from './approval.js';
 import { initMascot } from './mascot.js';
 import { initRipple, rippleInvalidate, rippleBurst } from './ripple.js';
 import { promptDialog, toast } from './dialogs.js';
-import { resetDraftFromConfig, normalizeEffort } from './session.js';
-import { closePicker } from './picker.js';
+import { resetDraftFromConfig, normalizeEffort, rederiveDraft } from './session.js';
+import { closePicker, togglePicker } from './picker.js';
+import { errorLine, dropModels, loadModels as loadProviderModels } from './providers/core.js';
+import { openAddPalette } from './providers/palette.js';
+import './providers/onboard.js';
 import { closeVial } from './vial.js';
 import { loadProjects } from './projects.js';
 import { initGlide } from './motion.js';
+import { initPower } from './power.js';
 import { initContextMenu } from './contextmenu.js';
 import { initImages, openImageSession, newImageSession, loadImageSessions, currentImageTitle } from './images.js';
 import { initGarden, refreshGarden } from './garden.js';
@@ -42,6 +46,7 @@ initGlide();
 initContextMenu();
 applyTheme();
 applyMotion();
+initPower();
 applySerif();
 
 // ── External links → the system browser ─────────────────────────────────────
@@ -95,6 +100,7 @@ on('new-chat', () => newChat());
 on('open-projects', (next) => openProjectsView(next));
 on('projects-title', () => renderTitlebar());
 on('close-settings', () => setView(state.activeId ? 'chat' : 'home'));
+on('reload-config', (done) => reloadConfig().then(done, done));
 
 // The image studio's empty state shares the home backdrop; generating lights the aura.
 let imagesEmpty = true;
@@ -127,6 +133,8 @@ const titlebar = $('#titlebar');
 titlebar.addEventListener('click', (e) => {
   const a = e.target.closest('[data-action]');
   if (!a) return;
+  if (a.dataset.action === 'sidebar-toggle') emit('sidebar-toggle');
+  if (a.dataset.action === 'tb-new') newChat();
   if (a.dataset.action === 'inspector') setInspectorOpen(!state.prefs.inspectorOpen);
   if (a.dataset.action === 'usage') {
     state.prefs.inspectorTab = 'usage';
@@ -141,6 +149,10 @@ function renderTitlebar() {
   morph(
     titlebar,
     html`
+      <div class="pr-tb-lead" data-tauri-drag-region>
+        <button type="button" class="pr-tb-btn" data-action="sidebar-toggle" data-testid="sidebar-toggle" aria-label="${state.prefs.sidebarCollapsed ? t('sidebar.expand') : t('sidebar.collapse')}" title="${state.prefs.sidebarCollapsed ? t('sidebar.expand') : t('sidebar.collapse')}">${icon('panel-left', 15)}</button>
+        ${state.prefs.sidebarCollapsed ? html`<button type="button" class="pr-tb-btn" data-action="tb-new" aria-label="${t('sidebar.new')}" title="${t('sidebar.new')} ⌘N">${icon('sparkles-pen', 15)}</button>` : ''}
+      </div>
       <div class="ag-v2-titlebar-left" data-tauri-drag-region>
         <span class="ag-v2-session-title" data-tauri-drag-region>${title}</span>
         ${v?.running ? html`<span class="pr-run-chip"><span class="ag-v2-live-dot" data-tone="live"></span>RUNNING</span>` : ''}
@@ -156,6 +168,7 @@ function renderTitlebar() {
 on('active', renderTitlebar);
 on('image-active', renderTitlebar);
 on('inspector', renderTitlebar);
+on('sidebar-collapsed', renderTitlebar);
 on('threads', renderTitlebar);
 on('projects', renderTitlebar);
 on('cwd', renderTitlebar);
@@ -168,10 +181,48 @@ transport.onStatus((s) => {
 // ── Engine events ───────────────────────────────────────────────────────────
 const refreshThreads = debounce(loadThreads, 300);
 
+// Config events (thread_id null): re-read the config, drop the changed
+// provider's cached models (refetching the ones that were loaded) and
+// re-derive the draft model when it became invalid.
+const refetch = new Set();
+const applyConfigChange = debounce(async () => {
+  await reloadConfig().catch(() => {});
+  const providers = state.config?.providers || {};
+  for (const pid of refetch) if (providers[pid]) loadProviderModels(pid);
+  refetch.clear();
+  if (!state.activeId && rederiveDraft()) emit('session');
+  normalizeEffort();
+}, 120);
+
+function onConfigEvent(ev) {
+  if (ev.change !== 'default') {
+    const ids = ev.provider_id ? [ev.provider_id] : [...state.models.keys()];
+    for (const pid of ids) {
+      if (state.models.has(pid)) refetch.add(pid);
+      dropModels(pid);
+    }
+    if (!ev.provider_id) dropModels(null);
+  }
+  applyConfigChange();
+}
+
 transport.on((payload) => {
+  if (payload && !payload.thread_id && payload.event?.type === 'config_changed') {
+    onConfigEvent(payload.event);
+    return;
+  }
   if (!payload || !payload.thread_id || !payload.event) return;
   const id = payload.thread_id;
-  const ev = payload.event;
+  let ev = payload.event;
+  // Provider failures carry a plain-language code: show that, not the raw text.
+  if (ev.type === 'error' && ev.error?.code) {
+    const view0 = getView(id);
+    ev = { ...ev, message: errorLine(ev.error, { provider: ev.error.provider || view0.session?.provider }) };
+    // The error line already says the provider was deleted; just offer another model.
+    if (ev.error.code === 'provider_deleted' && id === state.activeId) {
+      setTimeout(() => $('[data-action="open-picker"]')?.click(), 0);
+    }
+  }
   const view = getView(id);
   const hint = applyEvent(view, ev);
   const isActive = id === state.activeId;
@@ -224,6 +275,8 @@ async function boot() {
   try {
     const ping = await transport.call('ping').catch(() => ({}));
     state.mock = !!ping?.mock;
+    if (ping?.app_version) state.appVersion = ping.app_version;
+    emit('config'); // the About panel shows the version
     await reloadConfig();
     if (!booted) {
       state.cwd = await transport.call('default_cwd').catch(() => '');
@@ -373,13 +426,15 @@ function setFolder(path) {
   else setView('home');
 }
 
-async function send(text) {
+async function send(text, images = [], meta = {}) {
   try {
     if (!state.activeId) {
       const d = state.draft;
-      if (!d.provider) {
-        toast({ level: 'error', text: t('err.noProvider') });
-        openSettings('providers');
+      if (!d.provider || !d.model) {
+        // Stay on the main screen: keep the text, offer the add palette / picker.
+        setComposerText(text);
+        if (!d.provider) openAddPalette();
+        else togglePicker($('#composer-wrap'));
         return;
       }
       const res = await transport.call('create_thread', {
@@ -393,7 +448,7 @@ async function send(text) {
       const id = res.thread_id;
       const view = getView(id);
       view.loaded = true;
-      view.title = text.slice(0, 48);
+      view.title = (meta.title || text).slice(0, 48);
       state.activeId = id;
       stage.dataset.running = 'false';
       setView('chat');
@@ -402,10 +457,10 @@ async function send(text) {
       emit('threads');
     }
     const view = activeView();
-    addUserBlock(view, text);
+    addUserBlock(view, text, meta);
     emit('blocks', view.id);
     scrollToBottom();
-    await transport.call('submit', { thread_id: view.id, op: { type: 'user_message', text, images: [] } });
+    await transport.call('submit', { thread_id: view.id, op: { type: 'user_message', text, images } });
   } catch (e) {
     toast({ level: 'error', text: t('err.generic', { e: e.message }) });
   }

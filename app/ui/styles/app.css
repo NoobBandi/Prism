@@ -31,11 +31,6 @@ body[data-theme="light"] { background: #f4f7fb; }
 .pr-flex { flex: 1 1 auto; }
 .pr-ico { flex-shrink: 0; }
 
-/* macOS overlay titlebar: leave room for the traffic lights. */
-html[data-shell="tauri"] .ag-v2-sidebar-top { padding-left: 78px !important; }
-html[data-shell="tauri"] [data-testid="sidebar-split"][data-collapsed="true"] .ag-v2-sidebar-top { padding-left: 0 !important; padding-top: 30px; }
-html[data-shell="tauri"] [data-testid="sidebar-split"][data-collapsed="true"] .ag-v2-sidebar-rail-body { padding-top: 34px; }
-
 /* Views */
 .pr-view { position: relative; z-index: 2; flex: 1 1 auto; min-height: 0; display: none; flex-direction: column; }
 #stage[data-view="home"] .pr-view-chat,
@@ -273,11 +268,16 @@ html[data-shell="tauri"] [data-testid="sidebar-split"][data-collapsed="true"] .a
 
 /* Running aura (bottom horizon glow) */
 .pr-aura { position: absolute; inset: auto 0 0 0; height: 34%; pointer-events: none; z-index: 1; opacity: 0; transition: opacity 600ms var(--ag-ease-out); overflow: hidden; }
-.pr-aura i { position: absolute; left: -10%; right: -10%; bottom: -60%; height: 120%; border-radius: 50%; filter: blur(48px); }
-.pr-aura i:nth-child(1) { background: radial-gradient(closest-side, rgba(76, 141, 246, 0.32), transparent); animation: prAuraA 7s ease-in-out infinite; }
-.pr-aura i:nth-child(2) { background: radial-gradient(closest-side, rgba(155, 114, 203, 0.24), transparent); animation: prAuraB 9s ease-in-out infinite; }
+/* Power: the blobs drift only while a turn runs (paused, not removed, so the
+   fade-out never jumps), and their softness is baked into eased gradient
+   stops instead of a 48px blur filter re-applied on the GPU every frame. */
+.pr-aura i { position: absolute; left: -10%; right: -10%; bottom: -60%; height: 120%; border-radius: 50%; animation-play-state: paused !important; }
+.pr-aura i:nth-child(1) { background: radial-gradient(closest-side, rgba(76, 141, 246, 0.27), rgba(76, 141, 246, 0.22) 30%, rgba(76, 141, 246, 0.13) 55%, rgba(76, 141, 246, 0.05) 78%, rgba(76, 141, 246, 0.012) 92%, transparent); animation: prAuraA 7s ease-in-out infinite; }
+.pr-aura i:nth-child(2) { background: radial-gradient(closest-side, rgba(155, 114, 203, 0.2), rgba(155, 114, 203, 0.165) 30%, rgba(155, 114, 203, 0.1) 55%, rgba(155, 114, 203, 0.038) 78%, rgba(155, 114, 203, 0.01) 92%, transparent); animation: prAuraB 9s ease-in-out infinite; }
 #stage[data-running="true"][data-view="chat"] .pr-aura { opacity: 1; }
-#stage[data-theme="light"] .pr-aura i { filter: blur(56px); opacity: 0.6; }
+#stage[data-running="true"][data-view="chat"]:not([data-focus="false"]):not([data-power="saver"]) .pr-aura i { animation-play-state: running !important; }
+#stage[data-power="saver"] .pr-aura { display: none; }
+#stage[data-theme="light"] .pr-aura i { opacity: 0.6; }
 @keyframes prAuraA { 0%, 100% { transform: translateX(-12%) scaleY(0.9); } 50% { transform: translateX(10%) scaleY(1.05); } }
 @keyframes prAuraB { 0%, 100% { transform: translateX(12%) scaleY(1); } 50% { transform: translateX(-8%) scaleY(0.85); } }
 #stage[data-motion="off"] .pr-aura i { animation: none; }
@@ -532,15 +532,6 @@ html[data-shell="tauri"] [data-testid="sidebar-split"][data-collapsed="true"] .a
 
 /* ── Settings ─────────────────────────────────────────────────────────────── */
 .pr-settings { display: flex; height: 100%; min-height: 0; }
-.pr-set-nav { flex: 0 0 200px; padding: 18px 12px; display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--border-etched); }
-.pr-set-back { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; height: 26px; padding: 0 10px 0 8px; margin-bottom: 14px; border-radius: 999px; border: 1px solid var(--border-etched); background: transparent; color: var(--muted-foreground); font-size: 12px; cursor: pointer; }
-.pr-set-back:hover { color: var(--foreground); border-color: var(--border); }
-.pr-set-nav-title { font: 500 10px/1 var(--ag-v2-font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--placeholder); padding: 0 10px 8px; }
-.pr-set-tab { display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 10px; border: 0; border-radius: var(--ag-v2-r-sm); background: transparent; color: var(--secondary-foreground); font-size: 13px; cursor: pointer; text-align: left; }
-.pr-set-tab:hover { background: var(--hover-wash); color: var(--foreground); }
-.pr-set-tab[data-active="true"] { background: var(--active-wash); color: var(--foreground); font-weight: 500; }
-.pr-set-tab svg { color: var(--muted-foreground); }
-.pr-set-tab[data-active="true"] svg { color: var(--primary); }
 .pr-set-main { flex: 1 1 auto; min-width: 0; }
 .pr-set-inner { max-width: 760px; margin: 0 auto; padding: 22px 28px 60px; display: flex; flex-direction: column; gap: 14px; }
 .pr-set-h { margin: 0 0 4px; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; color: var(--foreground); }
@@ -672,3 +663,103 @@ html[data-shell="tauri"] [data-testid="sidebar-split"][data-collapsed="true"] .a
 .gd-time-label { font: 600 12px/1 var(--ag-v2-font-mono); font-variant-numeric: tabular-nums; color: var(--muted-foreground); min-width: 42px; }
 .gd-hud { position: absolute; right: 16px; bottom: 14px; z-index: 8; width: min(330px, calc(100% - 32px)); }
 @media (max-width: 760px) { .gd-timebar { display: none; } .gd-hud { width: min(300px, calc(100% - 32px)); } }
+
+/* Attachment chips, the drop veil and the vision notice live in composer.css. */
+
+/* ── Send button: an explicit label once something can happen ─────────────── */
+.ag-v2-stage [data-testid="input-send-button"] { gap: 6px; padding: 0 12px; }
+.pr-sp-label { font: 600 12.5px/1 var(--ag-v2-font-sans); }
+
+/* ── Model picker: same model on two servers, + a fixed thinking model ────── */
+.pr-mrow-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-mrow-conn {
+  margin-left: 6px; padding: 2px 5px; border-radius: 4px; font: 400 9.5px/1 var(--ag-v2-font-mono);
+  color: var(--placeholder); background: color-mix(in srgb, var(--foreground) 7%, transparent); vertical-align: 1px;
+}
+.pr-mgroup-host { margin-left: auto; font-size: 10px; color: var(--placeholder); }
+.pr-effort-fixed {
+  margin-left: 7px; padding: 2px 5px; border-radius: 4px; font: 500 10px/1 var(--ag-v2-font-sans);
+  color: var(--warning); background: var(--warning-soft);
+}
+
+/* ── Confirmation modal (danger actions) ─────────────────────────────────── */
+.pr-an-ico { width: 36px; height: 36px; flex: none; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 10px; color: var(--danger); background: var(--danger-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 28%, transparent); }
+.pr-an-text { flex: 1 1 auto; min-width: 0; }
+.pr-an-text strong { display: block; font: 600 15px/1.3 var(--ag-v2-font-sans); color: var(--foreground); margin-bottom: 3px; }
+.pr-an-text span { display: block; font: 400 12.5px/1.6 var(--ag-v2-font-sans); color: var(--secondary-foreground); white-space: pre-wrap; }
+.pr-an-btns { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+
+/* ── Window layout (after the Codex desktop app) ─────────────────────────────
+   One titlebar band across the whole window (the macOS traffic lights live in
+   it), then: an icon rail that is always there (parent level), a panel beside
+   it that collapses (child level: conversations, or the settings sections), and
+   the content, inset with a rounded corner. tauri.conf.json centres the traffic
+   lights on the band: trafficLightPosition {x:16, y:22}, so they span x 16-70
+   and the sidebar toggle sits at x 84 in both states. */
+#stage.prism-app {
+  --pr-top-h: 44px; --pr-rail-w: 56px; --pr-panel-w: 244px;
+  --pr-side-w: calc(var(--pr-rail-w) + var(--pr-panel-w)); --pr-lead-min: 96px;
+  display: grid; grid-template-columns: var(--pr-side-w) minmax(0, 1fr) auto; grid-template-rows: var(--pr-top-h) minmax(0, 1fr);
+  background: var(--sidebar); transition: grid-template-columns 220ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+html[data-shell="tauri"] #stage.prism-app { --pr-lead-min: 152px; }
+#stage.prism-app:has(#sidebar[data-collapsed="true"]) { --pr-side-w: var(--pr-rail-w); }
+
+#stage > .pr-titlebar {
+  grid-column: 1 / -1; grid-row: 1; height: var(--pr-top-h); flex: none; padding: 0 12px 0 0; gap: 0;
+  display: grid; grid-template-columns: max(var(--pr-side-w), var(--pr-lead-min)) minmax(0, 1fr) auto; align-items: center;
+  background: transparent; border-bottom: 0; backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+.pr-tb-lead { display: flex; align-items: center; gap: 2px; height: 100%; padding-left: 14px; min-width: 0; }
+html[data-shell="tauri"] .pr-tb-lead { padding-left: 84px; }
+.pr-titlebar .ag-v2-titlebar-left { padding-left: 22px; }
+.pr-tb-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; flex: none;
+  border: 0; border-radius: var(--ag-v2-r-sm); background: transparent; color: var(--muted-foreground); cursor: pointer;
+}
+.pr-tb-btn:hover { background: var(--hover-wash); color: var(--foreground); }
+
+#stage > .ag-v2-main {
+  grid-column: 2; grid-row: 2; min-height: 0;
+  border: 1px solid var(--border-etched); border-right: 0; border-bottom: 0; border-top-left-radius: 12px;
+}
+#stage > #inspector { grid-column: 3; grid-row: 2; min-height: 0; }
+
+#stage > #sidebar,
+#stage > #sidebar[data-collapsed="true"] {
+  grid-column: 1; grid-row: 2; min-height: 0; min-width: 0; width: auto; max-width: none; flex: none; overflow: hidden;
+  display: flex; flex-direction: row; align-items: stretch; gap: 0; padding: 0;
+  background: transparent; border-right: 0;
+}
+.pr-rail { flex: 0 0 var(--pr-rail-w); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 12px; }
+.pr-rail-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; flex: none;
+  border: 0; border-radius: var(--ag-v2-r-md, 9px); background: transparent; color: var(--muted-foreground); cursor: pointer;
+  transition: background var(--ag-dur-1, 120ms) ease, color var(--ag-dur-1, 120ms) ease;
+}
+.pr-rail-btn:hover { background: var(--hover-wash); color: var(--foreground); }
+.pr-rail-btn[data-active="true"] { background: color-mix(in srgb, var(--foreground) 9%, transparent); color: var(--foreground); }
+.pr-rail-btn.is-foot { margin-top: auto; }
+.pr-panel { flex: none; width: var(--pr-panel-w); min-height: 0; overflow: hidden; transition: width 220ms cubic-bezier(0.2, 0.7, 0.2, 1), opacity 160ms ease; }
+#sidebar[data-collapsed="true"] .pr-panel { width: 0; opacity: 0; pointer-events: none; }
+.pr-panel-inner { width: var(--pr-panel-w); height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 0 10px 12px 2px; }
+.pr-panel-head { display: flex; align-items: center; justify-content: space-between; height: 36px; flex: none; padding: 0 0 0 10px; }
+.pr-panel-title {
+  color: var(--foreground); font-size: 18px; line-height: 1.2;
+  font-family: var(--ag-v2-display-font); font-weight: var(--ag-v2-display-weight); letter-spacing: var(--ag-v2-display-tracking);
+}
+.pr-panel-tool {
+  display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0;
+  border: 0; border-radius: var(--ag-v2-r-sm); background: transparent; color: var(--muted-foreground); cursor: pointer;
+}
+.pr-panel-tool:hover, .pr-panel-tool[data-active="true"] { background: var(--hover-wash); color: var(--foreground); }
+.pr-sb-sub-nav { display: flex; flex-direction: column; gap: 2px; }
+.pr-sb-sub-item[data-active="true"] { background: var(--hover-wash); color: var(--foreground); }
+.pr-sb-sub-item[data-active="true"] svg { color: var(--primary); }
+@keyframes prSbIn { from { opacity: 0; transform: translateX(var(--pr-sb-dx, 14px)); } to { opacity: 1; transform: none; } }
+.pr-panel-inner[data-enter] { animation: prSbIn 200ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.pr-panel-inner[data-enter="back"] { --pr-sb-dx: -14px; }
+@media (prefers-reduced-motion: reduce) { .pr-panel, #stage.prism-app { transition: none; } }
+#stage[data-motion="off"] .pr-panel, #stage.prism-app[data-motion="off"] { transition: none; }

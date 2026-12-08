@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="styles/prism/v2-components.css" />
   <link rel="stylesheet" href="styles/app.css" />
   <link rel="stylesheet" href="styles/chat.css" />
+  <link rel="stylesheet" href="styles/providers.css" />
   <link rel="stylesheet" href="styles/motion.css" />
   <link rel="stylesheet" href="styles/images.css" />
   <link rel="stylesheet" href="styles/garden.css" />
@@ -32,6 +33,7 @@
 </head>
 <body>
   <div class="ag-v2-stage prism-app" id="stage" data-palette="obsidian" data-theme="dark" data-light-preset="crystal" data-serif="on" data-view="home" data-inspector="closed">
+    <header class="ag-v2-titlebar pr-titlebar" id="titlebar" data-tauri-drag-region></header>
     <aside data-testid="sidebar-split" id="sidebar"></aside>
 
     <div class="ag-v2-main">
@@ -40,8 +42,6 @@
         <canvas class="ag-cs-ripple-canvas" aria-hidden="true"></canvas>
       </div>
       <div class="pr-aura" aria-hidden="true"><i></i><i></i></div>
-
-      <header class="ag-v2-titlebar pr-titlebar" id="titlebar" data-tauri-drag-region></header>
 
       <section class="pr-view pr-view-chat" id="view-chat">
         <div class="ag-v2-scroll pr-conversation" data-testid="conversation-view" id="conversation">

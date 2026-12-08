@@ -21,6 +21,7 @@ export function emit(type, data) {
 
 export const state = {
   config: null,
+  appVersion: '0.2.0', // replaced by the bridge's ping
   mock: false,
   threads: [],
   /** Image-generation sessions (sidebar rows mixed with chats). */
@@ -46,6 +47,7 @@ export const state = {
     mascot: lsGet('mascot', true),
     petPresence: lsGet('petPresence', 'roam'),
     ripple: lsGet('ripple', true),
+    powerSaver: lsGet('powerSaver', false),
     serif: lsGet('serif', true),
     sidebarCollapsed: lsGet('sidebarCollapsed', false),
     inspectorOpen: lsGet('inspectorOpen', false),
@@ -91,6 +93,10 @@ export function activeView() {
 function block(kind, props) {
   return { id: blockSeq++, rev: 1, kind, ...props };
 }
+
+// The engine's answer for a call the user refused ("The user denied this tool
+// call…"); a tool's own "permission denied" error is still an error.
+const DENIED = /\buser denied\b|使用者拒絕/i;
 
 function touch(b) {
   b.rev++;
@@ -163,7 +169,7 @@ export function applyEvent(view, ev) {
       let b = lastOpen(view, 'reasoning');
       if (!b) {
         closeStreaming(view);
-        b = block('reasoning', { text: '', done: false, open: true, startedAt: Date.now(), endedAt: 0 });
+        b = block('reasoning', { text: '', done: false, open: false, startedAt: Date.now(), endedAt: 0 });
         view.blocks.push(b);
       }
       b.text += ev.delta;
@@ -200,7 +206,7 @@ export function applyEvent(view, ev) {
     case 'tool_call_end': {
       const b = findTool(view, ev.call_id);
       if (b) {
-        const denied = ev.is_error && /denied|拒絕/i.test(ev.output || '');
+        const denied = ev.is_error && DENIED.test(ev.output || '');
         b.status = denied ? 'denied' : ev.is_error ? 'error' : 'ok';
         b.output = ev.output;
         b.truncated = ev.truncated;
@@ -286,6 +292,10 @@ export function applyEvent(view, ev) {
     case 'error':
       view.blocks.push(block('notice', { level: 'error', text: ev.message }));
       break;
+    case 'provider_updated':
+      // The thread rebuilt its connection after the provider settings changed.
+      view.blocks.push(block('notice', { level: 'info', key: 'pv.notice.updated', vars: {} }));
+      break;
     case 'shutdown_complete':
       view.running = false;
       hint.running = true;
@@ -296,9 +306,15 @@ export function applyEvent(view, ev) {
   return hint;
 }
 
-export function addUserBlock(view, text) {
+export function addUserBlock(view, text, meta) {
   closeStreaming(view);
-  view.blocks.push(block('user', { text, at: Date.now() }));
+  // `meta.imageMeta` = [{name, size}] for the images sent with this message;
+  // the chips in the bubble come from there (live session) or from the saved
+  // `Part::Image` parts (a reopened thread). See attachments.js.
+  const b = block('user', { text, at: Date.now() });
+  if (meta?.images?.length) b.images = meta.images;
+  if (meta?.imageMeta?.length) b.imageMeta = meta.imageMeta;
+  view.blocks.push(b);
 }
 
 /** Rebuild a view from a persisted ThreadRecord. */
@@ -326,11 +342,19 @@ export function loadRecord(view, rec) {
   const tools = new Map();
   for (const msg of rec.messages || []) {
     if (msg.role === 'system') continue;
+    // A user message keeps its images with its text bubble; a user message that
+    // is only images gets a bubble of its own (attachments.js renders chips).
+    const images = msg.role === 'user' ? (msg.parts || []).filter((x) => x.type === 'image') : [];
+    const meta = images.map((im) => ({ name: '', size: Math.round((im.data.length * 3) / 4) }));
+    const imageBlock = images.length ? block('user', { text: '', images, imageMeta: meta }) : null;
+    let userBubbles = 0;
     for (const p of msg.parts || []) {
       if (msg.role === 'user' && p.type === 'text' && p.text.startsWith('[Conversation summary]')) {
         blocks.push(block('notice', { level: 'info', key: 'msg.summary' }));
       } else if (msg.role === 'user' && p.type === 'text') {
-        blocks.push(block('user', { text: p.text }));
+        userBubbles++;
+        const withImgs = imageBlock && userBubbles === 1;
+        blocks.push(block('user', { text: p.text, images: withImgs ? images : undefined, imageMeta: withImgs ? meta : undefined }));
       } else if (p.type === 'reasoning' && p.text) {
         blocks.push(block('reasoning', { text: p.text, done: true, open: false, startedAt: 0, endedAt: 0 }));
       } else if (p.type === 'text' && msg.role === 'assistant' && p.text && p.text !== 'Understood. I will continue from this summary.') {
@@ -343,13 +367,15 @@ export function loadRecord(view, rec) {
         const b = tools.get(p.call_id);
         if (b) {
           b.output = p.content;
-          const denied = p.is_error && /denied|拒絕/i.test(p.content || '');
+          const denied = p.is_error && DENIED.test(p.content || '');
           b.status = denied ? 'denied' : p.is_error ? 'error' : 'ok';
         }
       } else if (p.type === 'text' && msg.role === 'user') {
+        userBubbles++;
         blocks.push(block('user', { text: p.text }));
       }
     }
+    if (imageBlock && !userBubbles) blocks.push(imageBlock);
   }
   view.blocks = blocks;
   view.loaded = true;

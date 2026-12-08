@@ -7,11 +7,12 @@
 
 import { state, emit, on } from './state.js';
 import { html, morph, $, lsGet, lsSet } from './util.js';
-import { icon, brandMark } from './icons.js';
+import { icon } from './icons.js';
 import { t, onLang } from './i18n.js';
 import { confirmDialog } from './dialogs.js';
 import { projectFor, chatsOf, removeProject } from './projects.js';
 import { imageThumb, cachedThumb } from './images.js';
+import { SETTINGS_TABS, settingsTab } from './settings.js';
 
 const PREVIEW = 5;
 let root;
@@ -81,6 +82,13 @@ export function initSidebar(el, acts) {
       case 'settings':
         actions.openSettings();
         break;
+      case 'settings-tab':
+        actions.openSettings(a.dataset.tab);
+        break;
+      case 'settings-back':
+      case 'nav-chat':
+        if (state.view !== 'home' && state.view !== 'chat') emit('close-settings');
+        break;
       case 'folder-rail':
         emit('pick-folder');
         break;
@@ -95,9 +103,7 @@ export function initSidebar(el, acts) {
         render();
         break;
       case 'collapse':
-        state.prefs.sidebarCollapsed = !state.prefs.sidebarCollapsed;
-        lsSet('sidebarCollapsed', state.prefs.sidebarCollapsed);
-        render();
+        toggleCollapsed();
         break;
       case 'proj-page':
         menuFor = null;
@@ -170,8 +176,89 @@ export function initSidebar(el, acts) {
   on('running', renderSessions);
   on('cwd', render);
   on('view', render);
+  on('settings-tab', render);
+  on('sidebar-toggle', toggleCollapsed);
   onLang(render);
   render();
+}
+
+function toggleCollapsed() {
+  state.prefs.sidebarCollapsed = !state.prefs.sidebarCollapsed;
+  lsSet('sidebarCollapsed', state.prefs.sidebarCollapsed);
+  render();
+  emit('sidebar-collapsed', state.prefs.sidebarCollapsed);
+}
+
+// Layout (after Codex): a parent icon rail that is always there, and a child
+// panel beside it that collapses. The panel shows the conversation list, or the
+// settings sections while Settings is open.
+const NAV = [
+  { id: 'chat', action: 'nav-chat', icon: 'message', label: 'proj.chats', testid: 'nav-chats' },
+  { id: 'images', action: 'new-image', icon: 'image', label: 'ig.nav', testid: 'new-image-button' },
+  { id: 'projects', action: 'proj-page', icon: 'folder', label: 'proj.nav', testid: 'projects-button' },
+  { id: 'garden', action: 'new-garden', icon: 'sprout', label: 'garden.nav', testid: 'garden-button' },
+];
+
+function section() {
+  const v = state.view;
+  return v === 'home' || v === 'chat' ? 'chat' : v;
+}
+
+function railHtml() {
+  const sec = section();
+  return html`
+    <nav class="pr-rail" aria-label="Prism">
+      ${NAV.map((n) => html`<button type="button" class="pr-rail-btn" data-testid="${n.testid}" data-action="${n.action}" data-active="${sec === n.id}" aria-current="${sec === n.id ? 'page' : 'false'}" aria-label="${t(n.label)}" title="${t(n.label)}">${icon(n.icon, 16)}</button>`)}
+      <button type="button" class="pr-rail-btn is-foot" data-action="settings" data-active="${sec === 'settings'}" aria-label="${t('sidebar.settings')}" title="${t('sidebar.settings')}">${icon('settings-gear', 16)}</button>
+    </nav>`;
+}
+
+function mainLevelHtml() {
+  return html`
+    <div class="pr-panel-head">
+      <span class="pr-panel-title">Prism</span>
+      <button type="button" class="pr-panel-tool" data-action="toggle-search" data-active="${searchOpen}" aria-label="${t('sidebar.search')}" title="${t('sidebar.search')}">${icon('search', 14)}</button>
+    </div>
+    <div class="ag-v2-sidebar-actions">
+      <button type="button" class="ag-v2-new-chat-btn" data-testid="new-conversation-button" data-action="new">
+        <span class="ag-v2-new-chat-lead">${icon('sparkles-pen', 14)}<span>${t('sidebar.new')}</span></span>
+        <span class="ag-v2-kbd-hint">⌘N</span>
+      </button>
+      <div class="ag-v2-sidebar-search-collapse" data-open="${searchOpen}">
+        <div class="ag-v2-sidebar-search-inner">
+          <div class="ag-v2-sidebar-search">
+            <span class="ag-v2-search-ico" aria-hidden="true">${icon('search', 13)}</span>
+            <input type="text" class="ag-v2-search-input" placeholder="${t('sidebar.search')}" value="${query}" autocomplete="off" spellcheck="false" />
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="ag-v2-scroll ag-v2-sidebar-sessions" data-glide-host>${sessionsHtml()}</div>`;
+}
+
+function settingsLevelHtml() {
+  const cur = settingsTab();
+  return html`
+    <div class="pr-panel-head"><span class="pr-panel-title">${t('settings.title')}</span></div>
+    <nav class="pr-sb-sub-nav" data-testid="sidebar-settings" aria-label="${t('settings.title')}">
+      ${SETTINGS_TABS.map((x) => html`<button type="button" class="ag-v2-new-chat-btn pr-sb-sub-item" data-action="settings-tab" data-tab="${x.id}" data-active="${cur === x.id}" aria-current="${cur === x.id ? 'page' : 'false'}">
+        <span class="ag-v2-new-chat-lead">${icon(x.icon, 14)}<span>${t(`settings.${x.id}`)}</span></span>
+      </button>`)}
+    </nav>`;
+}
+
+let lastLevel = null;
+/** Slide the panel content in from the side we are moving towards. */
+function animateLevel(level) {
+  const prev = lastLevel;
+  lastLevel = level;
+  if (prev === null || prev === level) return;
+  const stage = document.getElementById('stage');
+  if (stage?.dataset.motion === 'off' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const el = root.querySelector('.pr-panel-inner');
+  if (!el) return;
+  el.dataset.enter = level === 'settings' ? 'fwd' : 'back';
+  el.addEventListener('animationend', () => delete el.dataset.enter, { once: true });
 }
 
 function group(iso) {
@@ -330,55 +417,17 @@ function renderSessions() {
 
 function render() {
   const collapsed = !!state.prefs.sidebarCollapsed;
+  const inSettings = state.view === 'settings';
+  root.dataset.level = inSettings ? 'settings' : 'main';
   root.dataset.collapsed = String(collapsed);
   root.dataset.searchOpen = String(searchOpen);
   morph(
     root,
     html`
-      <div class="ag-v2-sidebar-top pr-drag" data-tauri-drag-region>
-        <span class="pr-sb-brand" data-tauri-drag-region>${brandMark(18)}<span data-tauri-drag-region>Prism</span></span>
-        <div class="ag-v2-sidebar-top-tools">
-          <button type="button" class="ag-v2-top-icon-btn ag-v2-collapse-btn" data-action="toggle-search" data-active="${searchOpen}" aria-label="${t('sidebar.search')}">${icon('search', 14)}</button>
-          <button type="button" class="ag-v2-collapse-btn" data-action="collapse" aria-label="${collapsed ? t('sidebar.expand') : t('sidebar.collapse')}" title="${collapsed ? t('sidebar.expand') : t('sidebar.collapse')}">${icon('panel-left', 14.5)}</button>
-        </div>
-      </div>
-      <div class="ag-v2-sidebar-expanded-body">
-        <div class="ag-v2-sidebar-actions">
-          <button type="button" class="ag-v2-new-chat-btn" data-testid="new-conversation-button" data-action="new">
-            <span class="ag-v2-new-chat-lead">${icon('sparkles-pen', 14)}<span>${t('sidebar.new')}</span></span>
-            <span class="ag-v2-kbd-hint">⌘N</span>
-          </button>
-          <button type="button" class="ag-v2-new-chat-btn pr-nav-images" data-testid="new-image-button" data-action="new-image" data-active="${state.view === 'images'}">
-            <span class="ag-v2-new-chat-lead">${icon('image', 14)}<span>${t('ig.nav')}</span></span>
-          </button>
-          <button type="button" class="ag-v2-new-chat-btn pr-nav-projects" data-testid="projects-button" data-action="proj-page" data-active="${state.view === 'projects'}">
-            <span class="ag-v2-new-chat-lead">${icon('folder', 14)}<span>${t('proj.nav')}</span></span>
-          </button>
-          <button type="button" class="ag-v2-new-chat-btn pr-nav-garden" data-testid="garden-button" data-action="new-garden" data-active="${state.view === 'garden'}">
-            <span class="ag-v2-new-chat-lead">${icon('sprout', 14)}<span>${t('garden.nav')}</span></span>
-          </button>
-          <div class="ag-v2-sidebar-search-collapse" data-open="${searchOpen}">
-            <div class="ag-v2-sidebar-search-inner">
-              <div class="ag-v2-sidebar-search">
-                <span class="ag-v2-search-ico" aria-hidden="true">${icon('search', 13)}</span>
-                <input type="text" class="ag-v2-search-input" placeholder="${t('sidebar.search')}" value="${query}" autocomplete="off" spellcheck="false" />
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="ag-v2-scroll ag-v2-sidebar-sessions" data-glide-host>${sessionsHtml()}</div>
-        <div class="ag-v2-sidebar-footer-wrap">
-          <button type="button" class="ag-v2-sidebar-footer" data-action="settings" data-active="${state.view === 'settings'}">
-            ${icon('settings-gear', 14)}<span class="ag-v2-footer-label">${t('sidebar.settings')}</span>
-          </button>
-        </div>
-      </div>
-      <div class="ag-v2-sidebar-rail-body">
-        <button type="button" class="ag-v2-rail-btn is-primary-action" data-action="new" aria-label="${t('sidebar.new')}" title="${t('sidebar.new')}">${icon('sparkles-pen', 15)}</button>
-        <div class="ag-v2-rail-nav">
-          <button type="button" class="ag-v2-rail-btn" data-action="folder-rail" title="${t('sidebar.folder')}">${icon('folder', 15)}</button>
-        </div>
-        <button type="button" class="ag-v2-rail-btn is-footer-rail" data-action="settings" data-active="${state.view === 'settings'}" title="${t('sidebar.settings')}">${icon('settings-gear', 15)}</button>
+      ${railHtml()}
+      <div class="pr-panel" aria-hidden="${collapsed}">
+        <div class="pr-panel-inner" data-level="${inSettings ? 'settings' : 'main'}">${inSettings ? settingsLevelHtml() : mainLevelHtml()}</div>
       </div>`,
   );
+  animateLevel(inSettings ? 'settings' : 'main');
 }
