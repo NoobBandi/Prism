@@ -115,6 +115,15 @@ export function describeError(info, ctx = {}) {
     case 'unknown_provider':
       hint = t('perr.hint.pick');
       break;
+    case 'plan_usage_limit':
+      link = { href: 'https://chatgpt.com/settings/usage', label: t('cg.manageUsage') };
+      break;
+    case 'plan_unavailable':
+      hint = t('perr.hint.planUnavailable');
+      break;
+    case 'sign_in_required':
+      hint = t('perr.hint.signIn');
+      break;
     default:
   }
   const detail = [e.detail, e.message && e.message !== title && e.message !== e.detail ? e.message : ''].filter(Boolean).join('\n');

@@ -179,6 +179,7 @@
 
 .pv-link { display: inline-flex; align-items: center; gap: 4px; color: var(--link); font-size: var(--ag-fs-caption); text-decoration: none; }
 .pv-link:hover { text-decoration: underline; }
+a.pv-btn { text-decoration: none; }
 .pv-linkbtn {
   all: unset; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; box-sizing: border-box;
   color: var(--muted-foreground); font-size: var(--ag-fs-caption); border-bottom: 1px solid transparent;
@@ -504,3 +505,41 @@
 }
 
 @media (max-width: 620px) { .pv-onb-grid { grid-template-columns: 1fr; } }
+
+/* ── Subscriptions: Sign in with ChatGPT, Grok ─────────────────────────── */
+.cg-card {
+  display: flex; flex-direction: column; gap: 10px; padding: 18px 20px; border-radius: var(--ag-v2-r-lg);
+  background: color-mix(in srgb, var(--surface-1) 80%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched);
+}
+.cg-card > p { margin: 0; line-height: 1.55; }
+.cg-card-title { font: 600 var(--ag-fs-body)/1.35 var(--ag-v2-font-sans); color: var(--foreground); }
+.cg-card-row { display: flex; align-items: flex-start; gap: 16px; }
+.cg-card-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.cg-card-foot { display: flex; align-items: center; gap: 12px; padding-top: 10px; border-top: 1px solid var(--border-etched); }
+.cg-card-foot > .pv-muted { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cg-card-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.cg-card.is-on { gap: 12px; }
+.cg-points { list-style: none; margin: 2px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.cg-points li { display: flex; align-items: center; gap: 8px; font-size: var(--ag-fs-small); color: var(--secondary-foreground); }
+.cg-points svg { color: var(--success, var(--muted-foreground)); flex: none; }
+.cg-fine { margin: 0; font-size: var(--ag-fs-caption); line-height: 1.5; color: var(--placeholder); }
+/* OpenAI's sign-in button: black, white label, the logo on the left. */
+.cg-continue {
+  display: inline-flex; align-items: center; gap: 9px; height: 36px; padding: 0 16px 0 13px; border: 0; border-radius: 999px; cursor: pointer;
+  background: #0d0d0d; color: #fff; font: 500 14px/1 var(--ag-v2-font-sans);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  transition: background-color 140ms ease, transform 140ms ease;
+}
+.cg-continue .pv-logo, .cg-continue svg { color: #fff; }
+.cg-continue:hover:not(:disabled) { background: #262626; }
+.cg-continue:active:not(:disabled) { transform: scale(0.985); }
+.cg-continue:disabled { opacity: 0.55; cursor: default; }
+.cg-wait { display: flex; align-items: center; gap: 14px; padding: 16px 18px; border-radius: var(--ag-v2-r-lg); background: color-mix(in srgb, var(--surface-1) 80%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched); }
+.cg-wait-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.cg-wait-title { font: 500 var(--ag-fs-body)/1.35 var(--ag-v2-font-sans); color: var(--foreground); }
+.cg-wait-actions { display: flex; gap: 8px; }
+.cg-welcome-card { width: min(400px, calc(100vw - 48px)); padding: 28px 28px 22px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; }
+.cg-welcome-card h2 { margin: 6px 0 0; font: 600 17px/1.35 var(--ag-v2-font-sans); color: var(--foreground); }
+.cg-welcome-card p { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--secondary-foreground); }
+.cg-welcome-card .pr-btn { margin-top: 10px; min-width: 120px; justify-content: center; }
+.cg-welcome-logo { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 14px; background: var(--surface-2); color: var(--foreground); }

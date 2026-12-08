@@ -18,6 +18,7 @@ import { promptDialog, toast } from './dialogs.js';
 import { resetDraftFromConfig, normalizeEffort, rederiveDraft } from './session.js';
 import { closePicker, togglePicker } from './picker.js';
 import { errorLine, dropModels, loadModels as loadProviderModels } from './providers/core.js';
+import { loadChatgpt, maybeWelcome } from './providers/chatgpt.js';
 import { openAddPalette } from './providers/palette.js';
 import './providers/onboard.js';
 import { closeVial } from './vial.js';
@@ -294,8 +295,9 @@ async function boot() {
       emit('session');
       setView(state.activeId ? 'chat' : 'home');
     }
-    await Promise.all([loadThreads(), loadProjects(), loadImageSessions()]);
+    await Promise.all([loadThreads(), loadProjects(), loadImageSessions(), loadChatgpt()]);
     booted = true;
+    maybeWelcome();
     renderTitlebar();
   } catch (e) {
     toast({ level: 'error', text: t('err.generic', { e: e.message }) });

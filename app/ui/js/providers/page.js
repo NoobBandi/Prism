@@ -20,6 +20,10 @@ import {
   warningsHtml, codeify, loadPresets, enableSuggested, reloadConfig, defaultRef, serverName, urlErrHtml,
 } from './core.js';
 import { openAddPalette } from './palette.js';
+import { SUB_CHATGPT, SUB_GROK, initChatgpt, loadChatgpt, onChatgptAction, subscriptionRowsHtml, chatgptDetailHtml, grokDetailHtml, planProviderId } from './chatgpt.js';
+
+const isSub = (id) => id === SUB_CHATGPT || id === SUB_GROK;
+const isPlan = (p) => p?.auth === 'chatgpt';
 
 const FORMATS = ['openai_compat', 'anthropic', 'gemini', 'openai_responses'];
 const MODEL_CAP = 80;
@@ -37,6 +41,8 @@ const keyState = {}; // pid → { busy, error, ok }
 
 export function initProvidersPage(onRender) {
   rerender = onRender;
+  initChatgpt(() => rerender());
+  on('chatgpt', () => rerender());
   on('presets', () => rerender());
   on('provider-added-select', (id) => {
     sel = id;
@@ -47,10 +53,11 @@ export function initProvidersPage(onRender) {
 /** Called when the Provider tab is shown: one status pass, no polling. */
 export function onProvidersOpen() {
   loadPresets();
+  loadChatgpt();
   const ids = Object.keys(providersMap());
-  if (!sel || !providersMap()[sel]) sel = ids[0] || null;
+  if (!sel || (!providersMap()[sel] && !isSub(sel)) || isPlan(providersMap()[sel])) sel = ids.find((id) => !isPlan(providersMap()[id])) || SUB_CHATGPT;
   for (const pid of ids) loadModels(pid);
-  if (sel) verify(sel, 'quick', { quiet: true });
+  if (sel && !isSub(sel)) verify(sel, 'quick', { quiet: true });
 }
 
 export function selectProvider(pid) {
@@ -299,8 +306,25 @@ export async function onProvidersClick(e) {
   const a = e.target.closest('[data-pv]');
   if (!a) return false;
   const pid = a.dataset.pid || sel;
+  if (a.dataset.pv.startsWith('cg-')) return onChatgptAction(a.dataset.pv);
   switch (a.dataset.pv) {
+    case 'add-preset':
+      openAddPalette({ presetId: a.dataset.preset, onDone: (id) => { sel = id; rerender(); } });
+      break;
     case 'select':
+      if (isSub(pid)) {
+        sel = pid;
+        mq = '';
+        showAll = false;
+        sync = null;
+        rerender();
+        if (pid === SUB_CHATGPT) {
+          loadChatgpt();
+          const plan = planProviderId();
+          if (plan) loadModels(plan);
+        }
+        break;
+      }
       if (sel !== pid) {
         sel = pid;
         mq = '';
@@ -494,16 +518,17 @@ function listHtml() {
   const all = Object.entries(providersMap());
   const ql = q.trim().toLowerCase();
   const hit = ([pid, p]) => !ql || `${pid} ${p.name || ''} ${p.base_url} ${p.server || ''}`.toLowerCase().includes(ql);
-  const cloud = all.filter(([, p]) => !isSelfHosted(p)).filter(hit);
+  const cloud = all.filter(([, p]) => !isSelfHosted(p) && !isPlan(p)).filter(hit);
   const self = all.filter(([, p]) => isSelfHosted(p)).filter(hit);
   return html`
     <aside class="pv-list" data-testid="provider-list">
       <div class="pv-list-head"><h2 class="pv-serif">Provider</h2><button type="button" class="pv-icon-btn" data-pv="add" title="${t('pv.add')} ⌘K" aria-label="${t('pv.add')}">${icon('plus', 14)}</button></div>
       <label class="pv-search">${icon('search', 13)}<input type="text" data-pv-q value="${q}" placeholder="${t('pv.search')}" spellcheck="false" autocomplete="off" /></label>
       <div class="pv-list-scroll ag-v2-scroll">
+        ${!ql ? subscriptionRowsHtml(sel) : ''}
         ${cloud.length ? html`<div class="pv-group">${t('pv.g.cloud')}</div>${cloud.map(([pid, p]) => rowHtml(pid, p))}` : ''}
         ${self.length ? html`<div class="pv-group">${t('pv.g.self')}</div>${self.map(([pid, p]) => rowHtml(pid, p))}` : ''}
-        ${!all.length ? html`<div class="pv-list-empty">${t('pv.none')}</div>` : !cloud.length && !self.length ? html`<div class="pv-list-empty">${t('pv.noMatch')}</div>` : ''}
+        ${!all.some(([, p]) => !isPlan(p)) ? (ql ? html`<div class="pv-list-empty">${t('pv.noMatch')}</div>` : '') : !cloud.length && !self.length ? html`<div class="pv-list-empty">${t('pv.noMatch')}</div>` : ''}
       </div>
       <button type="button" class="pv-add" data-pv="add">${icon('plus', 13)}<span>${t('pv.add')}</span><kbd>⌘K</kbd></button>
     </aside>`;
@@ -712,12 +737,18 @@ function emptyHtml() {
 
 export function providersPageHtml() {
   const ps = providersMap();
-  if (sel && !ps[sel]) sel = null;
-  if (!sel) sel = Object.keys(ps)[0] || null;
+  if (sel && !ps[sel] && !isSub(sel)) sel = null;
+  if (sel && isPlan(ps[sel])) sel = SUB_CHATGPT;
+  if (!sel) sel = Object.keys(ps).find((id) => !isPlan(ps[id])) || SUB_CHATGPT;
   const p = sel && ps[sel];
+  const planId = planProviderId();
   return html`<div class="pv-page" data-pv-page data-testid="providers-page">
     ${listHtml()}
-    ${p
+    ${sel === SUB_CHATGPT
+      ? chatgptDetailHtml(planId && ps[planId] ? modelsHtml(planId, ps[planId]) : '')
+      : sel === SUB_GROK
+        ? grokDetailHtml()
+        : p
       ? html`<section class="pv-detail ag-v2-scroll" data-key="detail-${sel}"><div class="pv-detail-inner">
           ${headHtml(sel, p)}
           ${connectionHtml(sel, p)}
