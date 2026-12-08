@@ -284,7 +284,8 @@ impl ChatGptAuth {
             accounts.push(label_of(a));
         }
         for a in &s.accounts {
-            if Some(&a.client_id) != s.active.as_ref() {
+            // Skip registrations that never finished signing in.
+            if Some(&a.client_id) != s.active.as_ref() && !a.subject.is_empty() {
                 accounts.push(label_of(a));
             }
         }
@@ -633,6 +634,24 @@ fn oauth_error_code(body: &Value) -> String {
     }
 }
 
+/// " (request id …)" for error reports, when the server sent one.
+fn request_id(h: &reqwest::header::HeaderMap) -> String {
+    ["x-request-id", "x-oai-request-id", "cf-ray"]
+        .iter()
+        .find_map(|k| h.get(*k).and_then(|v| v.to_str().ok()))
+        .map(|v| format!(" (request id {})", v.chars().take(80).collect::<String>()))
+        .unwrap_or_default()
+}
+
+/// `error` plus `error_description` when the server sent one (never tokens).
+fn oauth_error_text(body: &Value) -> String {
+    let code = oauth_error_code(body);
+    match body.get("error_description").and_then(Value::as_str) {
+        Some(d) if !d.is_empty() => format!("{code}: {}", d.chars().take(300).collect::<String>()),
+        _ => code,
+    }
+}
+
 fn label_of(a: &Account) -> String {
     a.email.clone().or_else(|| a.name.clone()).unwrap_or_else(|| "ChatGPT".into())
 }
@@ -724,9 +743,25 @@ impl PendingSignIn {
             .await
             .map_err(|e| AuthError::Network(e.to_string()))?;
         let status = resp.status();
+        let req_id = request_id(resp.headers());
         let body: Value = resp.json().await.unwrap_or(Value::Null);
         if !status.is_success() {
-            return Err(AuthError::Failed(format!("code exchange: {status} {}", oauth_error_code(&body))));
+            // The registration itself happened: keep the issued client id so
+            // the next attempt reauthorizes it instead of registering Prism
+            // again (OpenAI: on `invalid_grant`, discard the code and start a
+            // fresh authorization with the issued client id).
+            if self.reuse_client.is_none() {
+                let mut s = self.auth.lock();
+                if s.account(&client_id).is_none() {
+                    s.accounts.push(Account {
+                        client_id: client_id.clone(),
+                        issuer: self.auth.ep.issuer.clone(),
+                        ..Default::default()
+                    });
+                    let _ = self.auth.save(&s);
+                }
+            }
+            return Err(AuthError::Failed(format!("code exchange: {status} {}{req_id}", oauth_error_text(&body))));
         }
         let tok: TokenResponse = serde_json::from_value(body).map_err(|e| AuthError::Failed(format!("token response: {e}")))?;
         let id_token = tok.id_token.clone().ok_or_else(|| AuthError::IdToken("missing".into()))?;
@@ -738,7 +773,8 @@ impl PendingSignIn {
         let auth = &self.auth;
         let mut s = auth.lock();
         if let Some(existing) = s.account(&client_id) {
-            if existing.subject != subject {
+            // An empty subject is a registration whose code exchange failed.
+            if !existing.subject.is_empty() && existing.subject != subject {
                 return Err(AuthError::AccountMismatch);
             }
         }
@@ -751,6 +787,7 @@ impl PendingSignIn {
             });
         }
         let a = s.account_mut(&client_id).expect("just inserted");
+        a.subject = subject.clone();
         a.email = email.or(a.email.take());
         a.name = name.or(a.name.take());
         apply_tokens(a, &tok);

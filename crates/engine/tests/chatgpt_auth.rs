@@ -83,7 +83,7 @@ async fn issuer() -> (Server, Arc<Mutex<Issuer>>) {
                         let v = get(&f, "code_verifier").unwrap();
                         let c = B64.encode(ring::digest::digest(&ring::digest::SHA256, v.as_bytes()));
                         if c != st.challenge || get(&f, "code") != Some("good-code") {
-                            return Resp::status(400, r#"{"error":"invalid_grant"}"#);
+                            return Resp::status(400, r#"{"error":"invalid_grant","error_description":"Invalid authorization code"}"#);
                         }
                         let now = chrono::Utc::now().timestamp();
                         let id = sign_jwt(
@@ -222,6 +222,33 @@ async fn full_sign_in_refresh_and_sign_out() {
     let saved = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
     assert!(!saved.contains("rt-2") && !saved.contains("at-2"));
     assert!(saved.contains(CLIENT), "the registration is kept");
+}
+
+#[tokio::test]
+async fn failed_code_exchange_keeps_the_registration() {
+    let (server, st) = issuer().await;
+    let path = tmp();
+    let auth = ChatGptAuth::with_issuer(path.clone(), &server.base, vec![0]);
+    let (pending, a) = start(&auth, &st, SignInMode::Continue).await;
+    let task = tokio::spawn(pending.finish(CancellationToken::new()));
+    callback(&a.redirect, &format!("code=stale-code&state={}&client_id={CLIENT}", a.state)).await;
+    let err = task.await.unwrap().unwrap_err();
+    assert!(matches!(&err, AuthError::Failed(m) if m.contains("invalid_grant: Invalid authorization code")), "{err:?}");
+    let s = auth.status();
+    assert!(!s.signed_in && s.accounts.is_empty(), "{s:?}");
+
+    // The next attempt reauthorizes the issued client instead of registering again.
+    let (pending, a) = start(&auth, &st, SignInMode::Continue).await;
+    assert_eq!(get(&a.p, "client_id"), Some(CLIENT));
+    assert!(get(&a.p, "agent_name_hint").is_none());
+    let task = tokio::spawn(pending.finish(CancellationToken::new()));
+    // A reauthorization callback may omit client_id.
+    callback(&a.redirect, &format!("code=good-code&state={}", a.state)).await;
+    let s = task.await.unwrap().unwrap();
+    assert!(s.signed_in && s.accounts == vec!["a@example.com".to_string()], "{s:?}");
+    let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["accounts"].as_array().unwrap().len(), 1);
+    assert_eq!(saved["accounts"][0]["subject"], "user-1");
 }
 
 #[tokio::test]
