@@ -708,13 +708,22 @@ html[data-shell="tauri"] #stage.prism-app { --pr-lead-min: 152px; }
 #stage.prism-app:has(#sidebar[data-collapsed="true"]) { --pr-side-w: var(--pr-rail-w); }
 
 #stage > .pr-titlebar {
-  grid-column: 1 / -1; grid-row: 1; height: var(--pr-top-h); flex: none; padding: 0 12px 0 0; gap: 0;
+  grid-column: 1 / -1; grid-row: 1; height: var(--pr-top-h); flex: none; padding: 0; gap: 0;
   display: grid; grid-template-columns: max(var(--pr-side-w), var(--pr-lead-min)) minmax(0, 1fr) auto; align-items: center;
   background: transparent; border-bottom: 0; backdrop-filter: none; -webkit-backdrop-filter: none;
 }
 .pr-tb-lead { display: flex; align-items: center; gap: 2px; height: 100%; padding-left: 14px; min-width: 0; }
 html[data-shell="tauri"] .pr-tb-lead { padding-left: 84px; }
-.pr-titlebar .ag-v2-titlebar-left { padding-left: 22px; }
+/* Title centred over the content area; the actions share the row on the right. */
+.pr-titlebar .ag-v2-titlebar-left {
+  grid-column: 1 / -1; grid-row: 1; justify-content: center; height: 100%; padding-left: var(--pr-side-w); pointer-events: none;
+}
+.pr-titlebar .ag-v2-titlebar-left .pr-tb-title { max-width: calc(100% - 400px); }
+.pr-tb-lead { grid-column: 1; grid-row: 1; position: relative; z-index: 1; }
+.pr-titlebar .ag-v2-titlebar-actions { grid-column: 3; grid-row: 1; position: relative; z-index: 1; margin-right: 12px; }
+/* The RUNNING chip hangs off the title's right edge so the title itself stays centred. */
+.pr-tb-title { position: relative; display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
+.pr-tb-title .pr-run-chip { position: absolute; left: calc(100% + 10px); top: 50%; transform: translateY(-50%); white-space: nowrap; }
 .pr-tb-btn {
   display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; flex: none;
   border: 0; border-radius: var(--ag-v2-r-sm); background: transparent; color: var(--muted-foreground); cursor: pointer;

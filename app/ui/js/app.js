@@ -154,8 +154,10 @@ function renderTitlebar() {
         ${state.prefs.sidebarCollapsed ? html`<button type="button" class="pr-tb-btn" data-action="tb-new" aria-label="${t('sidebar.new')}" title="${t('sidebar.new')} ⌘N">${icon('sparkles-pen', 15)}</button>` : ''}
       </div>
       <div class="ag-v2-titlebar-left" data-tauri-drag-region>
-        <span class="ag-v2-session-title" data-tauri-drag-region>${title}</span>
-        ${v?.running ? html`<span class="pr-run-chip"><span class="ag-v2-live-dot" data-tone="live"></span>RUNNING</span>` : ''}
+        <span class="pr-tb-title" data-tauri-drag-region>
+          <span class="ag-v2-session-title" data-tauri-drag-region>${title}</span>
+          ${v?.running ? html`<span class="pr-run-chip"><span class="ag-v2-live-dot" data-tone="live"></span>RUNNING</span>` : ''}
+        </span>
       </div>
       <div class="ag-v2-titlebar-actions">
         ${state.mock ? html`<span class="pr-pill is-warn" title="prism-devserver --mock">${t('conn.mock')}</span>` : ''}
