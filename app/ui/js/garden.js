@@ -115,9 +115,36 @@ function setCareTimer(on) {
   }
 }
 
+// Leaving the garden pauses the scene at once; after ten minutes away the 3D
+// scene is released altogether (GPU memory, WebGL context), and rebuilt in
+// ≈0.2 s the next time the garden opens.
+const RELEASE_AFTER_MS = 10 * 60_000;
+let releaseTimer = 0;
+function releaseScene() {
+  releaseTimer = 0;
+  if (!scene || state.view === 'garden') return;
+  try { hud?.destroy(); } catch {}
+  try { scene.destroy(); } catch {}
+  hud = null;
+  scene = null;
+  lastDoing.clear();
+  const el = $('#gd-scene', root);
+  if (el) el.replaceChildren();
+}
+
 function onView(v) {
   const active = v === 'garden';
-  if (active) ensureScene();
+  clearTimeout(releaseTimer);
+  releaseTimer = 0;
+  if (!active && scene) releaseTimer = setTimeout(releaseScene, RELEASE_AFTER_MS);
+  if (active && !scene) {
+    // First open: let the view switch paint, then build the island (≈0.2 s of
+    // work) so the click itself never feels stuck.
+    setCareTimer(true);
+    updateClock();
+    requestAnimationFrame(() => setTimeout(() => { if (state.view === 'garden' && !scene) { ensureScene(); onView('garden'); } }, 220));
+    return;
+  }
   scene?.setActive(active);
   setCareTimer(active);
   if (active) {

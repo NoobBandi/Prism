@@ -50,7 +50,7 @@ export function initMascot(composerHost) {
   on('session', sync);
   on('active', sync);
   on('running', sync);
-  on('power', () => { sync(); roam?.rescan(); });
+  on('power', () => { applyPresence(); roam?.rescan(); });
   on('motion', sync);
   on('view', () => { applyPresence(); roam?.rescan(); });
   on('mascot', ({ event, payload }) => notify(event, payload));
@@ -98,6 +98,8 @@ function decide() {
   // In the 家園 view the pets live in the 3D scene (garden/scene3d.js), so the
   // DOM rig steps aside; it comes back (roam / composer) when you leave.
   if (v === 'garden') return hosts.garden ? { kind: 'garden', host: hosts.garden } : null;
+  // Battery saver: the pets stay home, so nothing animates outside the garden.
+  if (state.prefs.powerSaver) return null;
   if (presence === 'roam' && hosts.roam) return { kind: 'roam', host: hosts.roam };
   if (presence === 'composer' && hosts.composer) return { kind: 'composer', host: hosts.composer };
   if (presence === 'garden') return null; // pets stay home when you leave

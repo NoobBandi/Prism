@@ -236,11 +236,12 @@ export function initComposer(root, { onSend, onStop }) {
       folderOpen = false;
       renderMeta();
     }
-    if (!els.wrap.contains(e.target)) {
-      closePicker();
-      closeVial();
-      closeMenu();
-    }
+    // Each popover closes on a press anywhere outside itself and its own
+    // trigger — also elsewhere in the composer (the text box, other chips).
+    const t = e.target;
+    if (!t.closest?.('.pr-picker, [data-action="open-picker"]')) closePicker();
+    if (!t.closest?.('.pr-vial-pop, [data-action="toggle-vial"]')) closeVial();
+    if (!t.closest?.('.pr-menu, [data-action="policy-menu"]')) closeMenu();
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {

@@ -472,7 +472,8 @@ export function createRoam(stage, { reduced, isRunning }) {
   /** Milliseconds until a pet next needs a frame. */
   function nextDelay() {
     // ~30 fps: wait out most of a 33 ms period, then take the next vsync
-    if (moving()) return Math.max(1, 29 - (performance.now() - frameAt));
+    // While the agent streams, walking drops to ~15 fps so the chat gets the main thread.
+    if (moving()) return Math.max(1, (running ? 62 : 29) - (performance.now() - frameAt));
     const R = reduced();
     let s = R ? 1 : 0.6;
     for (const p of pets) {
