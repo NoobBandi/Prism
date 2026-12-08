@@ -17,7 +17,7 @@ impl ToolRegistry {
         Self::default()
     }
     /// Registry with all built-in tools (read_file, list_dir, grep, write_file,
-    /// apply_patch, shell, update_plan).
+    /// apply_patch, shell, update_plan, web_fetch).
     pub fn builtin() -> Self {
         let mut r = Self::new();
         r.register(Arc::new(super::ReadFile));
@@ -27,6 +27,7 @@ impl ToolRegistry {
         r.register(Arc::new(super::ApplyPatch));
         r.register(Arc::new(super::Shell));
         r.register(Arc::new(super::UpdatePlan));
+        r.register(Arc::new(super::WebFetch));
         r
     }
     pub fn register(&mut self, tool: DynTool) {

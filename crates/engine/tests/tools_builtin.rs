@@ -29,8 +29,8 @@ async fn run(dir: &Path, tool: &str, args: serde_json::Value) -> Result<prism_en
 fn registry_specs() {
     let reg = ToolRegistry::builtin();
     let build: Vec<String> = reg.specs(AgentMode::Build).into_iter().map(|s| s.name).collect();
-    assert_eq!(build.len(), 7);
-    for n in ["read_file", "list_dir", "grep", "write_file", "apply_patch", "shell", "update_plan"] {
+    assert_eq!(build.len(), 8);
+    for n in ["read_file", "list_dir", "grep", "write_file", "apply_patch", "shell", "update_plan", "web_fetch"] {
         assert!(build.contains(&n.to_string()), "{n}");
         let spec = reg.get(n).unwrap().spec();
         assert_eq!(spec.parameters["type"], "object");
@@ -39,6 +39,8 @@ fn registry_specs() {
     let mut plan: Vec<String> = reg.specs(AgentMode::Plan).into_iter().map(|s| s.name).collect();
     plan.sort();
     assert_eq!(plan, vec!["grep", "list_dir", "read_file", "update_plan"]);
+    // web_fetch reaches the network, so it needs approval and is not offered in Plan mode.
+    assert!(!reg.is_read_only("web_fetch"));
 }
 
 #[tokio::test]

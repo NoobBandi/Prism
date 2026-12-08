@@ -102,6 +102,7 @@ pub mod registry;
 pub mod shell;
 pub mod update_plan;
 pub mod util;
+pub mod web_fetch;
 pub mod write_file;
 
 pub use apply_patch::ApplyPatch;
@@ -111,4 +112,5 @@ pub use read_file::ReadFile;
 pub use registry::ToolRegistry;
 pub use shell::Shell;
 pub use update_plan::UpdatePlan;
+pub use web_fetch::WebFetch;
 pub use write_file::WriteFile;
