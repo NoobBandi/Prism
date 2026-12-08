@@ -1078,6 +1078,15 @@ const en = {
   'common.off': 'Off',
 };
 
+import * as provider from './i18n/provider.js';
+import * as chat from './i18n/chat.js';
+import * as power from './i18n/power.js';
+
+for (const extra of [provider, chat, power]) {
+  Object.assign(zhTW, extra.zhTW);
+  Object.assign(en, extra.en);
+}
+
 const DICTS = { 'zh-TW': zhTW, en };
 export const LANGUAGES = [
   { id: 'zh-TW', label: '繁體中文' },
