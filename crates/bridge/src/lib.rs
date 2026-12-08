@@ -11,6 +11,10 @@
 //! Both implement [`Handler`]; events are pushed into an [`EventSink`] as
 //! `{ "thread_id": "...", "event": <prism_protocol::Event> }`.
 
+// `as_chunks` needs Rust 1.88; `chunks_exact` stays for the 1.80 MSRV.
+#![allow(clippy::chunks_exact_to_as_chunks)]
+
+pub mod documents;
 pub mod mock;
 
 #[cfg(feature = "engine")]
@@ -52,45 +56,231 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 
 #[cfg(feature = "engine")]
 fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
-    args.get(key).and_then(Value::as_str).ok_or_else(|| format!("missing string argument '{key}'"))
+    args.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("missing string argument '{key}'"))
 }
 
-/// Blank plaintext keys and add `has_key: {provider_id: bool}` (shared by real + mock).
+/// Config as sent to the UI (shared by real + mock):
+/// - plaintext keys removed; `has_key: {id: bool}` and
+///   `key_source: {id: "env"|"keyring"|"config"|"none"}` added;
+/// - v0.1 mirrors for older UI code: top-level `default_provider` /
+///   `default_model` (from `default`) and per-provider `models` (= `enabled_models`).
 pub fn config_for_ui(config: &Config) -> Value {
+    config_for_ui_with(config, &prism_config::OsKeyring)
+}
+
+/// Answer of the `ping` command: whether the bridge is the mock, and the app
+/// version (the About panel shows it without a second round-trip).
+fn ping_payload(mock: bool) -> Value {
+    json!({ "mock": mock, "app_version": env!("CARGO_PKG_VERSION") })
+}
+
+/// [`config_for_ui`] with an explicit key store.
+pub fn config_for_ui_with(config: &Config, keys: &dyn prism_config::KeyStore) -> Value {
     let mut has_key = serde_json::Map::new();
+    let mut key_source = serde_json::Map::new();
     for id in config.providers.keys() {
-        let ok = matches!(config.resolve_api_key(id), Ok(Some(_)));
-        has_key.insert(id.clone(), Value::Bool(ok));
+        let src = config.key_source_with(id, keys);
+        has_key.insert(id.clone(), Value::Bool(src != "none"));
+        key_source.insert(id.clone(), Value::String(src.into()));
     }
     let mut v = serde_json::to_value(config).unwrap_or(Value::Null);
     if let Some(providers) = v.get_mut("providers").and_then(Value::as_object_mut) {
         for p in providers.values_mut() {
             if let Some(obj) = p.as_object_mut() {
                 obj.remove("api_key");
+                let enabled = obj
+                    .get("enabled_models")
+                    .cloned()
+                    .unwrap_or_else(|| json!([]));
+                obj.insert("models".into(), enabled);
             }
         }
     }
     if let Some(obj) = v.as_object_mut() {
         obj.insert("has_key".into(), Value::Object(has_key));
+        obj.insert("key_source".into(), Value::Object(key_source));
+        if let Some(d) = &config.default {
+            obj.insert("default_provider".into(), Value::String(d.provider.clone()));
+            obj.insert("default_model".into(), Value::String(d.model.clone()));
+        }
     }
     v
 }
 
 /// Parse a config sent by the UI, keeping existing plaintext keys when blank.
+///
+/// Accepts both shapes: v0.2 (`default`, `enabled_models`) and v0.1
+/// (`default_provider`/`default_model`, `models`). When the UI echoes both,
+/// the one that differs from the current config wins (a v0.1 UI edits only the
+/// legacy field; a v0.2 UI only the new one).
 pub fn merge_config_from_ui(current: &Config, args: &Value) -> Result<Config, String> {
-    let raw = args.get("config").cloned().unwrap_or_else(|| args.clone());
-    let mut raw = raw;
-    if let Some(obj) = raw.as_object_mut() {
-        obj.remove("has_key");
+    let mut raw = args.get("config").cloned().unwrap_or_else(|| args.clone());
+    let obj = raw
+        .as_object_mut()
+        .ok_or("invalid config: expected an object")?;
+    obj.remove("has_key");
+    obj.remove("key_source");
+    // Default model.
+    let legacy_p = obj
+        .remove("default_provider")
+        .and_then(|v| v.as_str().map(str::to_string))
+        .filter(|s| !s.is_empty());
+    let legacy_m = obj
+        .remove("default_model")
+        .and_then(|v| v.as_str().map(str::to_string))
+        .filter(|s| !s.is_empty());
+    let cur = current.default.as_ref();
+    let legacy_changed = (legacy_p.is_some()
+        && legacy_p.as_deref() != cur.map(|d| d.provider.as_str()))
+        || (legacy_m.is_some() && legacy_m.as_deref() != cur.map(|d| d.model.as_str()));
+    let new_given = obj.get("default").is_some_and(|d| !d.is_null());
+    let new_changed = obj
+        .get("default")
+        .map(|d| {
+            serde_json::from_value::<Option<prism_config::ModelRef>>(d.clone())
+                .ok()
+                .flatten()
+                .as_ref()
+                != cur
+        })
+        .unwrap_or(false);
+    if legacy_changed && !new_changed {
+        let provider = legacy_p.or_else(|| cur.map(|d| d.provider.clone()));
+        if let Some(provider) = provider {
+            let model = legacy_m
+                .or_else(|| {
+                    cur.filter(|d| d.provider == provider)
+                        .map(|d| d.model.clone())
+                })
+                .or_else(|| {
+                    obj.get("providers")
+                        .and_then(|p| p.get(&provider))
+                        .and_then(|p| p.get("models").or_else(|| p.get("enabled_models")))
+                        .and_then(|m| m.get(0))
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                });
+            if let Some(model) = model {
+                obj.insert(
+                    "default".into(),
+                    json!({"provider": provider, "model": model}),
+                );
+            }
+        }
+    } else if !new_given && !legacy_changed && cur.is_some() && !obj.contains_key("default") {
+        // Field simply absent: keep the current default.
+        obj.insert(
+            "default".into(),
+            serde_json::to_value(cur).unwrap_or(Value::Null),
+        );
     }
-    let mut next: Config = serde_json::from_value(raw).map_err(|e| format!("invalid config: {e}"))?;
+    // Enabled models.
+    if let Some(providers) = obj.get_mut("providers").and_then(Value::as_object_mut) {
+        for (id, p) in providers.iter_mut() {
+            let Some(po) = p.as_object_mut() else {
+                continue;
+            };
+            if let Some(legacy) = po.remove("models") {
+                let cur_models = current
+                    .providers
+                    .get(id)
+                    .map(|c| serde_json::to_value(&c.enabled_models).unwrap_or_default());
+                let new_changed = po
+                    .get("enabled_models")
+                    .is_some_and(|m| Some(m) != cur_models.as_ref());
+                if !po.contains_key("enabled_models")
+                    || (Some(&legacy) != cur_models.as_ref() && !new_changed)
+                {
+                    po.insert("enabled_models".into(), legacy);
+                }
+            }
+        }
+    }
+    let mut next: Config =
+        serde_json::from_value(raw).map_err(|e| format!("invalid config: {e}"))?;
     for (id, p) in next.providers.iter_mut() {
         let blank = p.api_key.as_deref().map(str::is_empty).unwrap_or(true);
         if blank {
-            p.api_key = current.providers.get(id).and_then(|old| old.api_key.clone());
+            p.api_key = current
+                .providers
+                .get(id)
+                .and_then(|old| old.api_key.clone());
         }
     }
     Ok(next)
+}
+
+/// Payload of a config event (`thread_id: null`). `change`: `upserted` |
+/// `deleted` | `key` | `saved` | `default`.
+pub fn config_event(change: &str, provider_id: Option<&str>, generation: Option<u64>) -> Value {
+    json!({
+        "thread_id": Value::Null,
+        "event": {"type": "config_changed", "change": change, "provider_id": provider_id, "generation": generation},
+    })
+}
+
+/// Structured error string (`JSON.parse`-able `ProviderErrorInfo`).
+pub fn info_err(info: prism_protocol::ProviderErrorInfo) -> String {
+    info.to_json_string()
+}
+
+/// `resolve_url`: normalise a base URL and show the request URLs (pure; shared by real + mock).
+///
+/// Args: `{url, kind?, preset?, variant?, server?, location?, vars?}`.
+pub fn resolve_url_call(args: &Value) -> Result<Value, String> {
+    use prism_protocol::{ErrorCode, ProviderErrorInfo};
+    let url = args.get("url").and_then(Value::as_str).unwrap_or("");
+    let mut pc = prism_config::ProviderConfig::default();
+    let s = |k: &str| {
+        args.get(k)
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    };
+    pc.preset = s("preset");
+    if let Some(p) = pc.preset.as_deref().and_then(prism_config::presets::find) {
+        pc.kind = p.kind;
+        pc.server = p.server.clone();
+        if let Some(v) = s("variant").and_then(|v| p.variants.iter().find(|x| x.id == v).cloned()) {
+            if let Some(k) = v.kind {
+                pc.kind = k;
+            }
+        }
+    }
+    if let Some(k) = args.get("kind").filter(|k| !k.is_null()) {
+        pc.kind = serde_json::from_value(k.clone()).map_err(|e| {
+            info_err(
+                ProviderErrorInfo::new(ErrorCode::InvalidConfig)
+                    .with_detail(e.to_string())
+                    .with_field("kind"),
+            )
+        })?;
+    }
+    if let Some(sv) = s("server") {
+        pc.server = Some(sv);
+    }
+    if let Some(l) = args.get("location").filter(|l| !l.is_null()) {
+        pc.location = serde_json::from_value(l.clone()).ok();
+    }
+    let mut url = url.to_string();
+    if url.contains('{') {
+        let vars: std::collections::BTreeMap<String, String> = args
+            .get("vars")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        url = prism_config::endpoint::fill_template(&url, &vars).map_err(|var| {
+            info_err(
+                ProviderErrorInfo::new(ErrorCode::InvalidConfig)
+                    .with_message(format!("Fill in '{var}' for the URL."))
+                    .with_field(format!("vars.{var}")),
+            )
+        })?;
+    }
+    let spec = prism_config::endpoint::EndpointSpec::for_provider(&pc);
+    let r = prism_config::endpoint::resolve(&url, spec).map_err(info_err)?;
+    serde_json::to_value(r).map_err(|e| e.to_string())
 }
 
 /// Small persisted UI state (last used folder) in `$PRISM_HOME/app-state.json`.
@@ -120,7 +310,8 @@ pub fn projects_call(cmd: &str, args: &Value) -> Option<Result<Value, String>> {
         "list_projects" => serde_json::to_value(load_projects()).map_err(|e| e.to_string()),
         "save_project" => (|| {
             let raw = args.get("project").cloned().unwrap_or_else(|| args.clone());
-            let mut p: Project = serde_json::from_value(raw).map_err(|e| format!("invalid project: {e}"))?;
+            let mut p: Project =
+                serde_json::from_value(raw).map_err(|e| format!("invalid project: {e}"))?;
             p.name = p.name.trim().to_string();
             p.cwd = p.cwd.trim().to_string();
             if p.name.is_empty() || p.cwd.is_empty() {
@@ -130,7 +321,11 @@ pub fn projects_call(cmd: &str, args: &Value) -> Option<Result<Value, String>> {
                 return Err(format!("folder does not exist: {}", p.cwd));
             }
             let mut list = load_projects();
-            if list.iter().any(|x| x.id != p.id && prism_config::projects::project_for_cwd(std::slice::from_ref(x), &p.cwd).is_some()) {
+            if list.iter().any(|x| {
+                x.id != p.id
+                    && prism_config::projects::project_for_cwd(std::slice::from_ref(x), &p.cwd)
+                        .is_some()
+            }) {
                 return Err("another project already uses this folder".to_string());
             }
             if p.id.is_empty() {
@@ -147,7 +342,10 @@ pub fn projects_call(cmd: &str, args: &Value) -> Option<Result<Value, String>> {
             serde_json::to_value(p).map_err(|e| e.to_string())
         })(),
         "delete_project" => (|| {
-            let id = args.get("id").and_then(Value::as_str).ok_or("missing 'id'")?;
+            let id = args
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or("missing 'id'")?;
             let mut list = load_projects();
             list.retain(|x| x.id != id);
             save_projects(&list).map_err(|e| e.to_string())?;
@@ -181,7 +379,11 @@ impl Bridge {
     }
 
     pub fn new(engine: Engine, sink: EventSink) -> Self {
-        Self { engine, threads: Arc::new(Mutex::new(HashMap::new())), sink }
+        Self {
+            engine,
+            threads: Arc::new(Mutex::new(HashMap::new())),
+            sink,
+        }
     }
 
     pub fn engine(&self) -> &Engine {
@@ -190,7 +392,11 @@ impl Bridge {
 
     /// Register a running thread and spawn its event forwarder.
     fn attach(&self, handle: ThreadHandle) -> String {
-        let ThreadHandle { id, ops, mut events } = handle;
+        let ThreadHandle {
+            id,
+            ops,
+            mut events,
+        } = handle;
         self.threads.lock().unwrap().insert(id.clone(), ops.clone());
         let sink = self.sink.clone();
         let threads = self.threads.clone();
@@ -217,13 +423,17 @@ impl Bridge {
         map.get(thread_id).filter(|s| !s.is_closed()).cloned()
     }
 
-    async fn ensure_running(&self, thread_id: &str) -> Result<mpsc::UnboundedSender<Submission>, String> {
+    async fn ensure_running(
+        &self,
+        thread_id: &str,
+    ) -> Result<mpsc::UnboundedSender<Submission>, String> {
         if let Some(s) = self.sender(thread_id) {
             return Ok(s);
         }
         let handle = self.engine.resume_thread(thread_id).await.map_err(err)?;
         self.attach(handle);
-        self.sender(thread_id).ok_or_else(|| "thread stopped".to_string())
+        self.sender(thread_id)
+            .ok_or_else(|| "thread stopped".to_string())
     }
 }
 
@@ -232,45 +442,131 @@ impl Bridge {
 impl Handler for Bridge {
     async fn call(&self, cmd: &str, args: Value) -> Result<Value, String> {
         match cmd {
-            "get_config" => Ok(config_for_ui(&self.engine.config())),
+            "get_config" => Ok(config_for_ui_with(
+                &self.engine.config(),
+                self.engine.key_store(),
+            )),
             "save_config" => {
                 let next = merge_config_from_ui(&self.engine.config(), &args)?;
-                self.engine.set_config(next).map_err(err)?;
-                Ok(Value::Null)
+                let (warnings, changed) = self.engine.save_config(next).map_err(info_err)?;
+                for id in &changed {
+                    (self.sink)(config_event(
+                        "saved",
+                        Some(id),
+                        self.engine.provider_generation(id),
+                    ));
+                }
+                if changed.is_empty() {
+                    (self.sink)(config_event("saved", None, None));
+                }
+                Ok(json!({ "warnings": warnings, "changed": changed }))
             }
             "set_api_key" => {
                 let id = str_arg(&args, "provider_id")?;
                 let key = str_arg(&args, "api_key")?;
-                let mut cfg = self.engine.config();
-                if !cfg.providers.contains_key(id) {
-                    return Err(format!("unknown provider '{id}'"));
-                }
-                if std::env::var("PRISM_NO_KEYRING").is_ok() {
-                    // Dev/CI fallback: keyring disabled, keep the key in the config file.
-                    if let Some(p) = cfg.providers.get_mut(id) {
-                        p.api_key = (!key.is_empty()).then(|| key.to_string());
-                    }
-                    self.engine.set_config(cfg).map_err(err)?;
-                } else if key.is_empty() {
-                    prism_config::delete_keyring_key(id).map_err(err)?;
-                    self.engine.invalidate_providers();
-                } else {
-                    prism_config::set_keyring_key(id, key).map_err(err)?;
-                    // Cached provider adapters hold the old key.
-                    self.engine.invalidate_providers();
-                    // Drop any plaintext copy once the key is in the keyring.
-                    if let Some(p) = cfg.providers.get_mut(id) {
-                        if p.api_key.is_some() {
-                            p.api_key = None;
-                            self.engine.set_config(cfg).map_err(err)?;
-                        }
-                    }
-                }
+                let gen = self.engine.set_api_key(id, key).map_err(info_err)?;
+                (self.sink)(config_event("key", Some(id), Some(gen)));
                 Ok(Value::Null)
+            }
+            "set_default_model" => {
+                let provider = str_arg(&args, "provider")?;
+                let model = str_arg(&args, "model")?;
+                self.engine
+                    .set_default_model(provider, model)
+                    .map_err(info_err)?;
+                (self.sink)(config_event("default", Some(provider), None));
+                Ok(Value::Null)
+            }
+            "provider_presets" => {
+                let query = args
+                    .get("query")
+                    .and_then(Value::as_str)
+                    .filter(|q| !q.trim().is_empty());
+                let hidden = args
+                    .get("include_hidden")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                Ok(serde_json::to_value(self.engine.presets(query, hidden)).map_err(err)?)
+            }
+            "resolve_url" => resolve_url_call(&args),
+            "check_endpoint" => {
+                let req: prism_engine::CheckRequest = serde_json::from_value(args.clone())
+                    .map_err(|e| {
+                        info_err(
+                            prism_protocol::ProviderErrorInfo::new(
+                                prism_protocol::ErrorCode::InvalidConfig,
+                            )
+                            .with_detail(format!("invalid arguments: {e}")),
+                        )
+                    })?;
+                let pid = args.get("provider_id").and_then(Value::as_str);
+                Ok(
+                    serde_json::to_value(self.engine.check_endpoint(req, pid).await)
+                        .map_err(err)?,
+                )
+            }
+            "upsert_provider" => {
+                let req: prism_engine::UpsertRequest =
+                    serde_json::from_value(args).map_err(|e| {
+                        info_err(
+                            prism_protocol::ProviderErrorInfo::new(
+                                prism_protocol::ErrorCode::InvalidConfig,
+                            )
+                            .with_detail(format!("invalid arguments: {e}")),
+                        )
+                    })?;
+                let res = self.engine.upsert_provider(req).map_err(info_err)?;
+                (self.sink)(config_event(
+                    "upserted",
+                    Some(&res.id),
+                    Some(res.generation),
+                ));
+                let mut v = serde_json::to_value(&res).map_err(err)?;
+                if let Some(p) = v.get_mut("provider").and_then(Value::as_object_mut) {
+                    p.remove("api_key");
+                }
+                v["key_source"] = json!(self.engine.key_source(&res.id));
+                Ok(v)
+            }
+            "delete_provider" => {
+                let id = str_arg(&args, "provider_id")?;
+                let res = self.engine.delete_provider(id).map_err(info_err)?;
+                (self.sink)(config_event("deleted", Some(id), None));
+                Ok(serde_json::to_value(res).map_err(err)?)
+            }
+            "verify_provider" => {
+                let id = str_arg(&args, "provider_id")?;
+                let level = match args.get("level").and_then(Value::as_str) {
+                    Some("full") => prism_engine::VerifyLevel::Full,
+                    _ => prism_engine::VerifyLevel::Quick,
+                };
+                let model = args
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .filter(|m| !m.is_empty());
+                Ok(
+                    serde_json::to_value(self.engine.verify_provider(id, level, model).await)
+                        .map_err(err)?,
+                )
+            }
+            "sync_models" => {
+                let id = str_arg(&args, "provider_id")?;
+                Ok(
+                    serde_json::to_value(self.engine.sync_models(id).await.map_err(info_err)?)
+                        .map_err(err)?,
+                )
             }
             "list_models" => {
                 let id = str_arg(&args, "provider_id")?;
-                let models = self.engine.list_models(id).await.map_err(err)?;
+                let refresh = args
+                    .get("refresh")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let models = self
+                    .engine
+                    .list_models_info(id, refresh)
+                    .await
+                    .map_err(info_err)?;
                 Ok(serde_json::to_value(models).map_err(err)?)
             }
             "model_info" => {
@@ -283,8 +579,8 @@ impl Handler for Bridge {
                 Ok(serde_json::to_value(self.engine.test_provider(id).await).map_err(err)?)
             }
             "create_thread" => {
-                let mut opts: ThreadOptions =
-                    serde_json::from_value(args).map_err(|e| format!("invalid thread options: {e}"))?;
+                let mut opts: ThreadOptions = serde_json::from_value(args)
+                    .map_err(|e| format!("invalid thread options: {e}"))?;
                 if opts.cwd.as_os_str().is_empty() {
                     opts.cwd = PathBuf::from(default_cwd());
                 }
@@ -303,11 +599,16 @@ impl Handler for Bridge {
                 let op: Op = serde_json::from_value(args.get("op").cloned().unwrap_or(Value::Null))
                     .map_err(|e| format!("invalid op: {e}"))?;
                 let tx = self.ensure_running(id).await?;
-                tx.send(Submission { id: uuid::Uuid::new_v4().to_string(), op })
-                    .map_err(|_| "thread is not running".to_string())?;
+                tx.send(Submission {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    op,
+                })
+                .map_err(|_| "thread is not running".to_string())?;
                 Ok(Value::Null)
             }
-            "list_threads" => Ok(serde_json::to_value(self.engine.list_threads().map_err(err)?).map_err(err)?),
+            "list_threads" => {
+                Ok(serde_json::to_value(self.engine.list_threads().map_err(err)?).map_err(err)?)
+            }
             "get_thread" => {
                 let id = str_arg(&args, "thread_id")?;
                 Ok(serde_json::to_value(self.engine.get_thread(id).map_err(err)?).map_err(err)?)
@@ -315,15 +616,23 @@ impl Handler for Bridge {
             "delete_thread" => {
                 let id = str_arg(&args, "thread_id")?;
                 if let Some(tx) = self.threads.lock().unwrap().remove(id) {
-                    let _ = tx.send(Submission { id: uuid::Uuid::new_v4().to_string(), op: Op::Shutdown });
+                    let _ = tx.send(Submission {
+                        id: uuid::Uuid::new_v4().to_string(),
+                        op: Op::Shutdown,
+                    });
                 }
                 self.engine.delete_thread(id).map_err(err)?;
                 Ok(Value::Null)
             }
             "translate" => {
                 let text = str_arg(&args, "text")?;
-                let lang = args.get("target_language").and_then(Value::as_str).unwrap_or("zh-TW");
-                Ok(Value::String(self.engine.translate(text, lang).await.map_err(err)?))
+                let lang = args
+                    .get("target_language")
+                    .and_then(Value::as_str)
+                    .unwrap_or("zh-TW");
+                Ok(Value::String(
+                    self.engine.translate(text, lang).await.map_err(err)?,
+                ))
             }
             "default_cwd" => Ok(Value::String(default_cwd())),
             // ── Image generation ─────────────────────────────────────────────
@@ -331,7 +640,7 @@ impl Handler for Bridge {
                 let cfg = self.engine.config();
                 let mut out = Vec::new();
                 for (pid, pc) in &cfg.providers {
-                    if prism_engine::images::dashscope_origin(&pc.base_url).is_none() {
+                    if prism_engine::images::dashscope_origin(pc).is_none() {
                         continue;
                     }
                     if let Ok(models) = self.engine.list_models(pid).await {
@@ -345,32 +654,62 @@ impl Handler for Bridge {
             "image_generate" => {
                 let cfg = self.engine.config();
                 let pid = str_arg(&args, "provider")?;
-                let pc = cfg.provider(pid).map_err(err)?.clone();
-                let key = cfg.resolve_api_key(pid).map_err(err)?;
-                let (session, generation) = prism_engine::images::generate(prism_engine::images::GenerateRequest {
-                    session_id: args.get("session_id").and_then(Value::as_str).filter(|s| !s.is_empty()),
-                    provider_id: pid,
-                    provider: &pc,
-                    api_key: key,
-                    model: str_arg(&args, "model")?,
-                    prompt: str_arg(&args, "prompt")?,
-                    size: args.get("size").and_then(Value::as_str).unwrap_or("1024*1024"),
-                    n: args.get("n").and_then(Value::as_u64).unwrap_or(1) as u32,
-                    reference: args.get("reference").and_then(Value::as_str).filter(|s| !s.is_empty()),
-                })
-                .await
-                .map_err(err)?;
+                let pc = cfg.provider(pid).map_err(|e| info_err(e.info()))?.clone();
+                if prism_engine::images::dashscope_origin(&pc).is_none() {
+                    return Err(info_err(
+                        prism_protocol::ProviderErrorInfo::new(
+                            prism_protocol::ErrorCode::Unsupported,
+                        )
+                        .with_message(prism_engine::images::UNSUPPORTED_MESSAGE)
+                        .with_provider(pid),
+                    ));
+                }
+                let key = self.engine.resolve_api_key(pid);
+                let (session, generation) =
+                    prism_engine::images::generate(prism_engine::images::GenerateRequest {
+                        session_id: args
+                            .get("session_id")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty()),
+                        provider_id: pid,
+                        provider: &pc,
+                        api_key: key,
+                        model: str_arg(&args, "model")?,
+                        prompt: str_arg(&args, "prompt")?,
+                        size: args
+                            .get("size")
+                            .and_then(Value::as_str)
+                            .unwrap_or("1024*1024"),
+                        n: args.get("n").and_then(Value::as_u64).unwrap_or(1) as u32,
+                        reference: args
+                            .get("reference")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty()),
+                    })
+                    .await
+                    .map_err(err)?;
                 Ok(json!({"session": session, "generation": generation}))
             }
-            "image_sessions" => Ok(serde_json::to_value(prism_engine::images::list()).map_err(err)?),
-            "image_session" => Ok(serde_json::to_value(prism_engine::images::load(str_arg(&args, "id")?).map_err(err)?).map_err(err)?),
+            "image_sessions" => {
+                Ok(serde_json::to_value(prism_engine::images::list()).map_err(err)?)
+            }
+            "image_session" => Ok(serde_json::to_value(
+                prism_engine::images::load(str_arg(&args, "id")?).map_err(err)?,
+            )
+            .map_err(err)?),
             "delete_image_session" => {
                 prism_engine::images::delete(str_arg(&args, "id")?).map_err(err)?;
                 Ok(Value::Null)
             }
-            "image_data" => Ok(Value::String(prism_engine::images::data_url(str_arg(&args, "path")?).map_err(err)?)),
+            "image_data" => Ok(Value::String(
+                prism_engine::images::data_url(str_arg(&args, "path")?).map_err(err)?,
+            )),
             "image_download" => {
-                let p = prism_engine::images::download(str_arg(&args, "path")?, args.get("name").and_then(Value::as_str)).map_err(err)?;
+                let p = prism_engine::images::download(
+                    str_arg(&args, "path")?,
+                    args.get("name").and_then(Value::as_str),
+                )
+                .map_err(err)?;
                 Ok(Value::String(p.to_string_lossy().into_owned()))
             }
             "image_copy" => {
@@ -380,13 +719,23 @@ impl Handler for Bridge {
             "image_export" => {
                 // An empty cwd (no project picked) must not resolve against the
                 // GUI process's cwd ("/"), which is read-only.
-                let cwd = args.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(default_cwd);
+                let cwd = args
+                    .get("cwd")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(default_cwd);
                 let dest = std::path::Path::new(&cwd).join("assets").join("generated");
-                let p = prism_engine::images::export(str_arg(&args, "path")?, &dest).map_err(err)?;
+                let p =
+                    prism_engine::images::export(str_arg(&args, "path")?, &dest).map_err(err)?;
                 Ok(Value::String(p.to_string_lossy().into_owned()))
             }
-            "ping" => Ok(json!({ "mock": false })),
-            other => projects_call(other, &args).unwrap_or_else(|| Err(format!("unknown command '{other}'"))),
+            "ping" => Ok(ping_payload(false)),
+            "extract_document" | "read_attachment" => {
+                documents::call(cmd, &args).await.unwrap_or(Ok(Value::Null))
+            }
+            other => projects_call(other, &args)
+                .unwrap_or_else(|| Err(format!("unknown command '{other}'"))),
         }
     }
 }
@@ -395,7 +744,10 @@ impl Handler for Bridge {
 impl Drop for Bridge {
     fn drop(&mut self) {
         for tx in self.threads.lock().unwrap().values() {
-            let _ = tx.send(Submission { id: "shutdown".into(), op: Op::Shutdown });
+            let _ = tx.send(Submission {
+                id: "shutdown".into(),
+                op: Op::Shutdown,
+            });
         }
     }
 }

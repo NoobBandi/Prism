@@ -1,5 +1,9 @@
 //! `prism` — command-line front-end for the Prism engine (REPL + `exec`).
 
+// `Input::Event` carries the same Event the engine emits; boxing it would
+// only add an allocation per event on the REPL hot path.
+#![allow(clippy::large_enum_variant)]
+
 mod render;
 
 use std::io::{BufRead, IsTerminal, Write};
@@ -10,12 +14,18 @@ use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use prism_engine::config::{self as pconfig, Config};
 use prism_engine::{Engine, ThreadHandle, ThreadOptions};
-use prism_protocol::{AgentMode, ApprovalDecision, ApprovalPolicy, Effort, Event, Op, TurnEndReason};
+use prism_protocol::{
+    AgentMode, ApprovalDecision, ApprovalPolicy, Effort, Event, Op, TurnEndReason,
+};
 use render::*;
 use tokio::sync::mpsc;
 
 #[derive(Parser, Debug)]
-#[command(name = "prism", version, about = "Prism agent engine — terminal front-end")]
+#[command(
+    name = "prism",
+    version,
+    about = "Prism agent engine — terminal front-end"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -134,7 +144,10 @@ fn parse_approval(s: &str) -> Option<ApprovalPolicy> {
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("PRISM_LOG").unwrap_or_else(|_| "warn".into()))
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("PRISM_LOG")
+                .unwrap_or_else(|_| "warn".into()),
+        )
         .with_writer(std::io::stderr)
         .init();
     let cli = Cli::parse();
@@ -150,14 +163,19 @@ async fn main() {
 
 async fn run(cli: Cli) -> Result<i32> {
     match &cli.command {
-        Some(Command::Config { cmd: ConfigCmd::Path }) => {
+        Some(Command::Config {
+            cmd: ConfigCmd::Path,
+        }) => {
             println!("{}", pconfig::config_path().display());
             return Ok(0);
         }
-        Some(Command::Config { cmd: ConfigCmd::SetKey { provider } }) => return set_key(provider),
+        Some(Command::Config {
+            cmd: ConfigCmd::SetKey { provider },
+        }) => return set_key(provider),
         _ => {}
     }
-    let config = Config::load().with_context(|| format!("loading {}", pconfig::config_path().display()))?;
+    let config =
+        Config::load().with_context(|| format!("loading {}", pconfig::config_path().display()))?;
     let engine = Engine::new(config);
     match &cli.command {
         Some(Command::Models { provider }) => list_models(&engine, provider).await,
@@ -198,7 +216,10 @@ fn set_key(provider: &str) -> Result<i32> {
         bail!("empty key");
     }
     pconfig::set_keyring_key(provider, key)?;
-    eprintln!("stored key {} for '{provider}' in the OS keyring", pconfig::mask_secret(key));
+    eprintln!(
+        "stored key {} for '{provider}' in the OS keyring",
+        pconfig::mask_secret(key)
+    );
     Ok(0)
 }
 
@@ -215,8 +236,19 @@ async fn list_models(engine: &Engine, provider: &str) -> Result<i32> {
         if m.supports_reasoning == Some(true) {
             extra.push("reasoning".into());
         }
-        let name = m.name.filter(|n| n != &m.id).map(|n| format!(" ({n})")).unwrap_or_default();
-        println!("{}", paint(&format!("{}{name}  {DIM}{}{RESET}", m.id, extra.join(" · "))));
+        let name = m
+            .name
+            .filter(|n| n != &m.id)
+            .map(|n| format!(" ({n})"))
+            .unwrap_or_default();
+        println!(
+            "{}",
+            paint(&format!(
+                "{}{name}  {DIM}{}{RESET}",
+                m.id,
+                extra.join(" · ")
+            ))
+        );
     }
     Ok(0)
 }
@@ -227,7 +259,11 @@ fn list_threads(engine: &Engine) -> Result<i32> {
         println!("no saved threads");
     }
     for t in threads {
-        let when = t.updated_at.get(..16).unwrap_or(&t.updated_at).replace('T', " ");
+        let when = t
+            .updated_at
+            .get(..16)
+            .unwrap_or(&t.updated_at)
+            .replace('T', " ");
         println!(
             "{}",
             paint(&format!(
@@ -290,7 +326,10 @@ fn stdin_lines() -> mpsc::UnboundedReceiver<String> {
             match lock.read_line(&mut line) {
                 Ok(0) | Err(_) => break,
                 Ok(_) => {
-                    if tx.send(line.trim_end_matches(['\n', '\r']).to_string()).is_err() {
+                    if tx
+                        .send(line.trim_end_matches(['\n', '\r']).to_string())
+                        .is_err()
+                    {
                         break;
                     }
                 }
@@ -375,7 +414,12 @@ impl Session {
         if want_lines {
             self.input();
         }
-        let Session { handle, ctrl_c, input, .. } = self;
+        let Session {
+            handle,
+            ctrl_c,
+            input,
+            ..
+        } = self;
         tokio::select! {
             ev = handle.events.recv() => Input::Event(ev),
             _ = ctrl_c.recv() => Input::CtrlC,
@@ -395,7 +439,12 @@ impl Session {
             self.r.event(&ev);
         }
         match ev {
-            Event::ApprovalRequest { request_id, tool, approval, .. } => {
+            Event::ApprovalRequest {
+                request_id,
+                tool,
+                approval,
+                ..
+            } => {
                 if !self.json {
                     self.r.approval(&tool, &approval);
                 }
@@ -403,10 +452,17 @@ impl Session {
                     if !self.json {
                         self.r.line(&format!("{DIM}(auto-approved){RESET}"));
                     }
-                    self.submit(Op::Approval { request_id, decision: ApprovalDecision::Approve });
+                    self.submit(Op::Approval {
+                        request_id,
+                        decision: ApprovalDecision::Approve,
+                    });
                 } else if self.input_closed {
-                    self.r.line(&format!("{YELLOW}(no input available: denied){RESET}"));
-                    self.submit(Op::Approval { request_id, decision: ApprovalDecision::Deny });
+                    self.r
+                        .line(&format!("{YELLOW}(no input available: denied){RESET}"));
+                    self.submit(Op::Approval {
+                        request_id,
+                        decision: ApprovalDecision::Deny,
+                    });
                 } else {
                     self.r.approval_prompt();
                     self.awaiting = Some(request_id);
@@ -426,7 +482,9 @@ impl Session {
 
     /// Answer to a pending approval; returns false if the line wasn't a valid answer.
     fn answer_approval(&mut self, line: &str) -> bool {
-        let Some(id) = self.awaiting.clone() else { return false };
+        let Some(id) = self.awaiting.clone() else {
+            return false;
+        };
         let decision = match line.trim().to_lowercase().as_str() {
             "y" | "yes" => ApprovalDecision::Approve,
             "a" | "always" => ApprovalDecision::ApproveForSession,
@@ -437,7 +495,10 @@ impl Session {
             }
         };
         self.awaiting = None;
-        self.submit(Op::Approval { request_id: id, decision });
+        self.submit(Op::Approval {
+            request_id: id,
+            decision,
+        });
         true
     }
 
@@ -447,7 +508,9 @@ impl Session {
             if self.interrupt_sent_at.is_some() {
                 return true;
             }
-            self.r.line(&format!("{YELLOW}^C interrupting… (Ctrl-C again to exit){RESET}"));
+            self.r.line(&format!(
+                "{YELLOW}^C interrupting… (Ctrl-C again to exit){RESET}"
+            ));
             self.interrupt_sent_at = Some(Instant::now());
             self.awaiting = None;
             self.submit(Op::Interrupt);
@@ -456,7 +519,9 @@ impl Session {
             match self.interrupt_sent_at {
                 Some(t) if t.elapsed() < Duration::from_secs(3) => true,
                 _ => {
-                    self.r.line(&format!("{DIM}(press Ctrl-C again to exit, or type /quit){RESET}"));
+                    self.r.line(&format!(
+                        "{DIM}(press Ctrl-C again to exit, or type /quit){RESET}"
+                    ));
                     self.interrupt_sent_at = Some(Instant::now());
                     false
                 }
@@ -486,7 +551,10 @@ impl Session {
                 Input::Line(None) => {
                     self.input_closed = true;
                     if let Some(id) = self.awaiting.take() {
-                        self.submit(Op::Approval { request_id: id, decision: ApprovalDecision::Deny });
+                        self.submit(Op::Approval {
+                            request_id: id,
+                            decision: ApprovalDecision::Deny,
+                        });
                     }
                 }
                 Input::Line(Some(line)) => {
@@ -495,8 +563,12 @@ impl Session {
                     } else if !line.trim().is_empty() {
                         if self.tty_input && !line.trim_start().starts_with('/') {
                             // Typed mid-turn: interjection, appended before the next model request.
-                            self.r.line(&format!("{DIM}(sent to the running turn: {line}){RESET}"));
-                            self.submit(Op::UserMessage { text: line, images: vec![] });
+                            self.r
+                                .line(&format!("{DIM}(sent to the running turn: {line}){RESET}"));
+                            self.submit(Op::UserMessage {
+                                text: line,
+                                images: vec![],
+                            });
                         } else {
                             // Piped input / slash commands run after the turn.
                             self.pending_lines.push_back(line);
@@ -525,13 +597,19 @@ impl Session {
 
     async fn exec(&mut self, prompt: String) -> Result<i32> {
         // Without --auto-approve, approval answers are read from stdin (EOF = deny).
-        self.submit(Op::UserMessage { text: prompt, images: vec![] });
+        self.submit(Op::UserMessage {
+            text: prompt,
+            images: vec![],
+        });
         if self.drive_turn().await.is_err() {
             return Ok(130);
         }
         self.shutdown().await;
         if !self.json {
-            eprintln!("{}", paint(&format!("{DIM}thread {}{RESET}", self.thread_id)));
+            eprintln!(
+                "{}",
+                paint(&format!("{DIM}thread {}{RESET}", self.thread_id))
+            );
         }
         Ok(match self.last_reason {
             Some(TurnEndReason::Completed) => 0,
@@ -551,7 +629,10 @@ impl Session {
         if let Input::Event(Some(ev)) = self.next_input(false).await {
             self.on_event(ev);
         }
-        self.r.line(&format!("{DIM}thread {} · /help for commands · Ctrl-C interrupts{RESET}", self.thread_id));
+        self.r.line(&format!(
+            "{DIM}thread {} · /help for commands · Ctrl-C interrupts{RESET}",
+            self.thread_id
+        ));
         self.prompt();
         loop {
             let next = match self.pending_lines.pop_front() {
@@ -588,7 +669,10 @@ impl Session {
                         self.prompt();
                         continue;
                     }
-                    self.submit(Op::UserMessage { text: line, images: vec![] });
+                    self.submit(Op::UserMessage {
+                        text: line,
+                        images: vec![],
+                    });
                     if self.drive_turn().await.is_err() {
                         break;
                     }
@@ -598,7 +682,13 @@ impl Session {
         }
         println!();
         self.shutdown().await;
-        eprintln!("{}", paint(&format!("{DIM}thread {} saved — resume with: prism --resume {}{RESET}", self.thread_id, self.thread_id)));
+        eprintln!(
+            "{}",
+            paint(&format!(
+                "{DIM}thread {} saved — resume with: prism --resume {}{RESET}",
+                self.thread_id, self.thread_id
+            ))
+        );
         Ok(0)
     }
 
@@ -613,7 +703,13 @@ impl Session {
                 _ = &mut deadline => return,
             };
             let Some(ev) = ev else { return };
-            let done = matches!(ev, Event::SessionConfigured { .. } | Event::Compacted { .. } | Event::Error { .. } | Event::Warning { .. });
+            let done = matches!(
+                ev,
+                Event::SessionConfigured { .. }
+                    | Event::Compacted { .. }
+                    | Event::Error { .. }
+                    | Event::Warning { .. }
+            );
             self.on_event(ev);
             if done {
                 return;
@@ -647,7 +743,9 @@ impl Session {
                     return Slash::Done;
                 }
                 let (provider, model) = match arg.split_once('/') {
-                    Some((p, m)) if engine.config().providers.contains_key(p) => (p.to_string(), m.to_string()),
+                    Some((p, m)) if engine.config().providers.contains_key(p) => {
+                        (p.to_string(), m.to_string())
+                    }
                     _ => match engine.get_thread(&self.thread_id) {
                         Ok(rec) => (rec.provider, arg.to_string()),
                         Err(_) => match engine.resolve_model(None, None) {
@@ -688,7 +786,8 @@ impl Session {
                     Slash::Wait
                 }
                 None => {
-                    self.r.line("usage: /approval always-ask|dangerous-only|full-auto");
+                    self.r
+                        .line("usage: /approval always-ask|dangerous-only|full-auto");
                     Slash::Done
                 }
             },

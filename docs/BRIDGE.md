@@ -1,4 +1,4 @@
-# Front-end bridge contract
+# Front-end bridge contract (v0.2)
 
 The UI talks to the engine through **one call function and one event channel**,
 identical over both transports:
@@ -11,36 +11,465 @@ identical over both transports:
 The JS side wraps this as `window.prism.call(cmd, args)` / `window.prism.on(fn)`
 (`app/ui/js/transport.js`) and auto-selects Tauri when `window.__TAURI__` exists.
 
-Event payload: `{ "thread_id": "<id>", "event": <prism_protocol::Event JSON> }`.
+All Rust logic lives in `crates/bridge` (`Bridge::call(cmd, args) -> Result<Value, String>`
+plus event fan-out); `app/src-tauri` and the dev server are thin wrappers.
+`prism-devserver --mock` serves the same commands from `crates/bridge/src/mock.rs`
+with fake data (see [Mock data](#mock-data)).
 
-All Rust logic lives in `crates/bridge` (`Bridge::call(cmd, args) -> Result<Value>` +
-event fan-out); `app/src-tauri` and the dev server are thin wrappers.
+## Errors
+
+A failed call rejects with a **string**. Provider and config commands (marked
+**E** below) reject with a JSON-encoded [`ProviderErrorInfo`](#providererrorinfo);
+the others with plain text. Parse defensively:
+
+```js
+function parseErr(e) {
+  try { const v = JSON.parse(e); if (v && v.code) return v; } catch {}
+  return { code: 'other', message: String(e) };
+}
+```
+
+Commands that *test* something (`check_endpoint`, `verify_provider`,
+`test_provider`) do not reject on a provider failure: the result carries
+`error: ProviderErrorInfo | null`.
+
+### ProviderErrorInfo
+
+```jsonc
+{
+  "code": "connection_refused",      // stable, see table; localise by code
+  "message": "Could not connect: …", // short English fallback
+  "detail": "network error: …",      // raw error, for a "details" disclosure (optional)
+  "status": 404,                      // HTTP status (optional)
+  "retry_after_secs": 20,             // rate_limited (optional)
+  "suggested_url": "https://…/v1",    // not_found: base URL worth trying (optional)
+  "key_url": "https://…/api-keys",    // auth_failed / needs_key: where to get a key (optional)
+  "provider": "ollama-2",             // provider id (optional)
+  "location": "lan",                  // self-hosted: local | lan | cloud (optional)
+  "server": "ollama",                 // self-hosted server type (optional)
+  "field": "base_url",                // validation: offending field (`host`, `default`, `vars.resource`…)
+  "models": ["…"]                     // model_not_found: what the provider offers (optional)
+}
+```
+
+| code | meaning / next step |
+| --- | --- |
+| `auth_failed` | 401/403 with a key: key wrong or lacks permission → `key_url` |
+| `needs_key` | server is up but wants a key (401/403 without one) → show the key field |
+| `missing_key` | no key configured for a provider that needs one |
+| `not_found` | 404/405 on the API path → `suggested_url` (toggles `/v1`) |
+| `model_not_found` | provider does not serve the model → `models` |
+| `rate_limited` | 429 → `retry_after_secs` |
+| `connection_refused` | server not running / not listening on the network (LAN: `OLLAMA_HOST=0.0.0.0`) |
+| `timeout` | no answer in time (12 s for listings; server may be loading a model) |
+| `dns_failed` | host name not found |
+| `tls_failed` | TLS/certificate problem, often http↔https mix-up |
+| `network` | other transport error |
+| `server_error` | 5xx |
+| `bad_request` | other 4xx |
+| `context_length_exceeded` | prompt too long for the model |
+| `bad_response` | unexpected response body (wrong server type / path) |
+| `invalid_url` | URL / host could not be parsed (`field`) |
+| `invalid_config` | validation failed (`field`, `detail`) |
+| `unknown_provider` | provider id not in config |
+| `provider_deleted` | the provider of a running conversation was deleted (thread event only) |
+| `keyring_failed` | OS keychain read/write failed; nothing was saved |
+| `unsupported` | feature not available for this provider (image generation) |
+| `other` | anything else |
+
+## Events
+
+Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
+
+- **Thread events** (`thread_id` set): `prism_protocol::Event` JSON (`type` tag,
+  snake_case). v0.2 changes:
+  - `{"type":"error","message":"…","error":ProviderErrorInfo?}`: `error` is present
+    for provider failures (plain-language code; `message` keeps the raw text).
+    `error.code == "provider_deleted"` means the conversation's provider is gone:
+    offer the model picker.
+  - `{"type":"provider_updated","provider":"p","generation":7}`: the thread
+    noticed changed provider settings and rebuilt its connection before the next
+    request. Show a one-line notice ("Provider settings updated").
+- **Config events** (`thread_id: null`; older UI code ignores them):
+
+  ```json
+  {"thread_id": null, "event": {"type": "config_changed", "change": "upserted",
+   "provider_id": "ollama-2", "generation": 7}}
+  ```
+
+  `change`: `upserted` | `deleted` | `key` | `saved` | `default`. `provider_id`
+  may be `null` (`saved` with no provider change). On every config event:
+  re-read `get_config`, drop the cached model list of `provider_id` (all
+  providers when `null`) and re-derive the composer's draft model if it became
+  invalid.
+
+## Config shape (`get_config`)
+
+`prism_config::Config` as JSON, plus UI helpers:
+
+```jsonc
+{
+  "default": {"provider": "qwen", "model": "qwen4-max"},   // or absent
+  "effort": "medium", "mode": "build", "approval_policy": "always_ask",
+  "max_steps": 50, "tool_output_limit": 16384, "auto_compact_threshold": 0.8,
+  "language": "zh-TW",
+  "translator": {"provider": "qwen", "model": "qwen3.8-flash", "target_language": "zh-TW"},
+  "shell": {"allow": […], "deny": […], "timeout_secs": 120},
+  "providers": {
+    "ollama-2": {
+      "preset": "ollama",            // absent for custom endpoints
+      "variant": "intl",             // preset variant, if any
+      "kind": "openai_compat",       // openai_compat | anthropic | gemini | openai_responses
+      "name": "Ollama · 192.168.1.20",
+      "base_url": "http://192.168.1.20:11434",  // stored form, see URL convention
+      "auth": "bearer",              // bearer | x-api-key | api-key | x-goog-api-key | none
+      "location": "lan",             // self-hosted: local | lan | cloud
+      "server": "ollama",            // self-hosted server type
+      "vars": {"resource": "…"},     // URL template variables (Azure)
+      "api_key_env": "OPENAI_API_KEY",
+      "enabled_models": ["qwen3:32b"],
+      "model_overrides": {"qwen3:32b": {"name": "…", "tools": true, "vision": false,
+                                        "reasoning": true, "context": 32768, "max_output": 8192}},
+      "headers": {"X-Custom": "…"},
+      "image_generation": "dashscope",  // override; normally from the preset
+      "quirks": {"reasoning_param": "reasoning_effort", "max_tokens_field": "max_tokens",
+                 "reasoning_echo": "reasoning_content", "stream_usage": true},
+      "models": ["qwen3:32b"]        // v0.1 mirror of enabled_models (read-only)
+    }
+  },
+  "has_key":    {"ollama-2": false},                 // any key available
+  "key_source": {"ollama-2": "none"},                // env | keyring | config | none
+  "default_provider": "qwen", "default_model": "qwen4-max"  // v0.1 mirrors of `default`
+}
+```
+
+Plaintext `api_key` is never sent to the UI. `save_config` accepts the v0.2
+shape and the v0.1 shape (`default_provider`/`default_model`, `models`); when
+both are echoed, the one that differs from the stored config wins.
+
+### Migration of old `config.toml`
+
+Loading upgrades in memory; the next save writes the new form:
+
+- `default_provider` + `default_model` → `default = {provider, model}` (provider
+  only: its first enabled model; model only: the first provider).
+- `providers.*.models` → `enabled_models` (`models` is still accepted on read).
+- `providers.*.context_windows` → `model_overrides.<model>.context`.
+- Providers without `preset` whose URL matches a curated preset get `preset`
+  (+ `variant`); `localhost:11434` / `:1234` get `server` + `location = "local"`.
+  URLs are not rewritten until the provider is saved again (validation then
+  normalises them).
+- A default model / translator pointing at a missing provider is cleared on
+  save (reported as a `default_cleared` / `translator_cleared` warning).
+
+## URL convention
+
+`base_url` is stored as the **API root**; adapters add the API path. The
+`resolve_url` command shows the resulting URLs.
+
+| kind | stored | requests go to |
+| --- | --- | --- |
+| `openai_compat` | `https://api.openai.com` (empty path = `/v1` implied; a path of exactly `/v1` is stripped; other paths kept: `…/compatible-mode/v1`, `…/api/paas/v4`) | `{base}{/v1}/chat/completions`, `/models` |
+| `openai_responses` | same as `openai_compat` | `{base}{/v1}/responses` |
+| `anthropic` | `https://api.anthropic.com` (trailing `/v1` stripped) | `{base}/v1/messages`, `/v1/models` |
+| `gemini` | `https://generativelanguage.googleapis.com` (empty = `/v1beta`) | `{base}/v1beta/models/{model}:streamGenerateContent?alt=sse` |
+| self-hosted (`server` set) | host root `http://192.168.1.20:11434` | root + server API path (`/v1`; Lemonade `/api/v1`; Docker `/engines/v1`); native metadata at the root |
+
+Presets may override the implied path (`api_path`, e.g. Perplexity `""`).
+Normalisation also: adds a scheme (`https` for public hosts, `http` for
+loopback / private IPs / `.local` / single-label names), turns `localhost` and
+`0.0.0.0` into `127.0.0.1`, strips `/chat/completions`, `/models`, `/messages`,
+fragments and trailing slashes, adds the server's default port for self-hosted
+hosts, and fills `{var}` templates. Warning codes: `url_normalized`,
+`kind_mismatch`, `insecure_http`, `unencrypted_lan` (plus `server_mismatch`,
+`server_unconfirmed`, `no_models`, `ollama_host_hint` from `check_endpoint`).
+
+Warnings are `{code, message, provider?, field?}`.
 
 ## Commands
 
+### Config & keys
+
 | cmd | args | result |
 | --- | --- | --- |
-| `get_config` | – | `Config` JSON (plaintext `api_key` fields blanked; adds `has_key: {provider_id: bool}`) |
-| `save_config` | `{ config }` | `null` (keeps existing plaintext keys if blank) |
-| `set_api_key` | `{ provider_id, api_key }` | `null` (stored in OS keyring) |
-| `list_models` | `{ provider_id }` | `ModelInfo[]` |
-| `model_info` | `{ provider_id, model }` | `ModelInfo \| null` |
-| `test_provider` | `{ provider_id }` | `ProviderTestResult` |
-| `create_thread` | `ThreadOptions` (`cwd`, optional `provider`,`model`,`effort`,`mode`,`approval_policy`) | `{ thread_id }` (events start flowing) |
+| `get_config` | – | config JSON (above) |
+| `save_config` **E** | `{ config }` (or the config object itself) | `{ warnings: ConfigWarning[], changed: string[] }` — validates + normalises; blank plaintext keys keep the stored ones; emits `config_changed {change:"saved"}` per changed provider |
+| `set_api_key` | `{ provider_id, api_key }` (`""` deletes) **E** | `null`; keyring (or plaintext when `PRISM_NO_KEYRING`); emits `config_changed {change:"key"}` |
+| `set_default_model` **E** | `{ provider, model }` | `null`; provider must exist; emits `config_changed {change:"default"}` |
+
+### Providers
+
+| cmd | args | result |
+| --- | --- | --- |
+| `provider_presets` | `{ query?, include_hidden? }` | `Preset[]` (below), sorted by group/order/name |
+| `resolve_url` **E** | `{ url, kind?, preset?, variant?, server?, location?, vars? }` | `{ base_url, chat_url, models_url, native_url?, host_class: "loopback"\|"private"\|"public", warnings }` — pure, no network |
+| `check_endpoint` | `{ server, location, host?, api_key?, provider_id? }` | `CheckResult` (below). No key given + `provider_id` → uses that provider's stored key. Rejects (**E**) only on bad arguments |
+| `upsert_provider` **E** | `{ id?, provider: {...partial ProviderConfig, host?}, api_key? }` | `{ id, created, provider, generation, warnings, key_source }` |
+| `delete_provider` **E** | `{ provider_id }` | `{ id, cleared: ["config","api_key","default_model","translator"] }` (subset) |
+| `verify_provider` | `{ provider_id, level?: "quick"\|"full", model? }` | `VerifyResult` (below) |
+| `sync_models` **E** | `{ provider_id }` | `{ added: ModelInfo[], removed: string[], unchanged: ModelInfo[], suggested: string[], total }` — preview only; save with `upsert_provider {enabled_models}` |
+| `list_models` **E** | `{ provider_id, refresh? }` | `ModelInfo[]` — cached per provider until its settings change; `refresh` bypasses; 12 s timeout; never falls back to enabled models (except Anthropic endpoints without `/v1/models`, which show the enabled ones) |
+| `model_info` | `{ provider_id, model }` | `ModelInfo \| null` (unknown cloud model: 128k `context_source:"default"`; unknown self-hosted: 32k) |
+| `test_provider` | `{ provider_id }` | legacy: `{ ok, latency_ms, model_count, error: string\|null, error_info: ProviderErrorInfo? }` (= `verify_provider` quick) |
+
+**`upsert_provider` details**
+
+- Create: omit `id` (allocated from the preset / server: `ollama`, `ollama-2`, …;
+  custom endpoints from the host) or pass a new valid id (`[A-Za-z0-9._-]{1,64}`).
+  Update: pass an existing `id`; only the given fields change, `null` clears a field.
+- New providers start from the preset: default variant, preset URL/kind/auth,
+  first location. `variant` / `location` changes on an existing preset provider
+  move its URL accordingly unless `base_url` is given.
+- Self-hosted: send `{preset, location, host}`; `host` is what the user typed
+  (`192.168.1.20`, `studio.local:11500`, `http://…/v1`); `location:"cloud"`
+  ignores `host` and uses the cloud URL (Ollama → `https://ollama.com`, Bearer).
+  `location:"local"` with an empty host = `127.0.0.1:<default port>`.
+- Name defaults to the preset name, plus host (`Ollama · 192.168.1.20`, the port
+  when it is not the default) or `Ollama Cloud`, or `<preset> · <variant label>`
+  for non-default variants.
+- `api_key`: absent = keep; `""` = delete; otherwise stored. Config and key are
+  written together: a failing keyring write saves nothing (`keyring_failed`);
+  a failing config write restores the previous key. Creating a provider without
+  `api_key` deletes any stale keyring entry with that id.
+- Emits `config_changed {change:"upserted", provider_id, generation}`.
+
+**`delete_provider`** removes the config entry and keyring key, clears the
+default model and translator when they used it, forgets tool-probe results and
+emits `config_changed {change:"deleted"}`. Running threads on it report
+`provider_deleted` on their next request.
+
+#### Preset
+
+```jsonc
+{
+  "id": "ollama", "name": "Ollama",
+  "group": "self_hosted",        // popular | advanced | self_hosted | more | custom
+  "featured": true,              // show as a big card
+  "hidden": false,               // only with include_hidden
+  "deferred": false,             // planned (Bedrock, Vertex, Copilot): show disabled
+  "custom": false,               // custom endpoint: user picks `kind`
+  "order": 10, "logo": "ollama",
+  "kind": "openai_compat",       // fixed unless `custom`
+  "base_url": "http://127.0.0.1:11434",
+  "api_path": "",                // optional implied-path override
+  "auth": "none",
+  "env": "OLLAMA_API_KEY", "key_url": "…", "docs_url": "…",
+  "models_dev": "deepseek",      // catalog id
+  "note": "model_is_deployment", // UI hint code (optional)
+  "aliases": ["通義千問"],
+  "endpoints": {"anthropic": "https://api.deepseek.com/anthropic"},  // other formats
+  "vars": [{"name": "resource", "label": "Resource name", "example": "my-openai"}],
+  "variants": [{"id": "coding-intl", "label": "Coding Plan (International)", "region": "intl",
+                "plan": "coding", "default": false, "separate_key": true,
+                "base_url": "…", "kind": "anthropic", "key_url": "…", "models_dev": "…", "endpoints": {}}],
+  "quirks": {…}, "image_generation": "dashscope",
+  // self-hosted
+  "server": "ollama", "locations": ["local", "lan", "cloud"],
+  "cloud": {"name": "Ollama Cloud", "base_url": "https://ollama.com", "auth": "bearer",
+            "key_url": "https://ollama.com/settings/keys", "models_dev": "ollama-cloud"},
+  "default_port": 11434, "legacy_ports": [],
+  "location_defaults": {"local": "127.0.0.1:11434", "lan": "", "cloud": "https://ollama.com"},
+  // computed
+  "source": "builtin",           // builtin | models_dev
+  "model_count": 42,             // models.dev count, when known
+  "configured": ["ollama", "ollama-2"]  // provider ids created from it
+}
+```
+
+Curated presets live in `crates/engine/presets.toml`; models.dev providers not
+covered by a curated card are appended in group `more` (from the live catalog,
+else the built-in snapshot `crates/engine/models-dev-providers.json`).
+Self-hosted server types: `ollama` 11434, `lmstudio` 1234, `llamacpp` 9931,
+`vllm` 8000, `sglang` 30000, `jan` 1337, `localai` 8080, `koboldcpp` 5001,
+`lemonade` 13305 (`/api/v1`), `docker` 12434 (`/engines/v1`), `mlx-lm` 8080,
+`textgen` 5000, `gpt4all` 4891, `openai-compatible` 8080 (path kept).
+No port scanning or auto-discovery: the user picks the server type and location.
+
+#### CheckResult
+
+```jsonc
+{
+  "base_url": "http://192.168.1.20:11434",            // what would be stored
+  "url": "http://192.168.1.20:11434/v1/chat/completions",
+  "models_url": "http://192.168.1.20:11434/v1/models",
+  "reachable": true,
+  "server_guess": "ollama",      // fingerprint (null: unknown OpenAI-compatible server)
+  "server_mismatch": false,      // guess differs from the chosen server type
+  "needs_key": false,            // 401/403 without a key
+  "model_count": 4, "models": ["…first 50 ids"],
+  "latency_ms": 9,
+  "warnings": [ConfigWarning],   // url_normalized, server_mismatch, server_unconfirmed, no_models, ollama_host_hint, unencrypted_lan…
+  "error": ProviderErrorInfo | null
+}
+```
+
+#### VerifyResult
+
+```jsonc
+{
+  "ok": true, "level": "full",
+  "latency_ms": 212,             // model listing (or the chat request, see method)
+  "method": "list",              // list | chat (endpoint has no model list; a 1-token request decided)
+  "model_count": 37,
+  "model": "deepseek-chat",      // model used for the chat / tool steps (full)
+  "chat": {"ok": true, "latency_ms": 640, "error": null},   // full
+  "tools": true,                 // full: the model called the probe tool
+  "badges": ["connected", "chat", "tools"],
+  "error": ProviderErrorInfo | null
+}
+```
+
+`quick` lists models (no cache, no fallback). `full` additionally sends a
+1-token chat and a tool-call probe to `model` (default: the default model when
+it is on this provider → first enabled → first listed). Tool-probe results are
+remembered per (provider, model) in `$PRISM_HOME/cache/tool-probes.json` and
+show as `supports_tools` + `verified: true` in `ModelInfo`.
+
+#### ModelInfo
+
+```jsonc
+{
+  "id": "qwen3:32b", "name": "…", "provider_id": "ollama",
+  "context_window": 32768,       // usable context
+  "context_max": 40960,          // model maximum when the server runs it smaller
+  "context_source": "loaded",    // loaded | configured | server_default | server | catalog | override | default
+  "loaded": true,                // self-hosted: in memory now
+  "max_output_tokens": 8192,
+  "supports_tools": true, "supports_reasoning": true, "supports_images": false,
+  "verified": true,              // false: capabilities guessed → "unverified" dot
+  "reasoning": {"levels": ["off", "medium"], "budget": false, "budget_min": null, "budget_max": null, "default": null},
+  "outputs_image": false,
+  "input_price_per_mtok": 0.0, "output_price_per_mtok": 0.0   // 0 on this computer / LAN; null on Ollama Cloud
+}
+```
+
+### Threads
+
+| cmd | args | result |
+| --- | --- | --- |
+| `create_thread` | `ThreadOptions` (`cwd`, optional `provider`, `model`, `effort`, `mode`, `approval_policy`) | `{ thread_id }` (events start flowing). Without provider/model: the default model, else the provider's first enabled model |
 | `resume_thread` | `{ thread_id }` | `{ thread_id }` |
-| `submit` | `{ thread_id, op }` (`op` = `prism_protocol::Op` JSON) | `null` |
+| `submit` | `{ thread_id, op }` (`op` = `prism_protocol::Op` JSON) | `null`. `set_model` always rebuilds the provider connection |
 | `list_threads` | – | `ThreadSummary[]` |
 | `get_thread` | `{ thread_id }` | `ThreadRecord` |
 | `delete_thread` | `{ thread_id }` | `null` |
-| `translate` | `{ text, target_language }` | `string` |
-| `default_cwd` | – | `string` (home dir or last used folder) |
+| `translate` | `{ text, target_language }` | `string` (translator provider, else the default model) |
+| `default_cwd` | – | `string` (last used folder or home) |
+
+### Attachments
+
+The composer takes files from the paperclip, a drop, or a paste. What it can
+read itself it reads in the page (images and text / code files through the
+browser `File` API); PDF and Word go to the bridge for text extraction. A file
+dropped on the desktop window arrives as a **path** (Tauri `tauri://drag-drop`
+event), and the bridge reads it whole with `read_attachment`. Both commands run
+on a blocking thread.
+
+| cmd | args | result |
+| --- | --- | --- |
+| `read_attachment` | `{ path }` | attachment JSON (below) |
+| `extract_document` | `{ path }` or `{ name, data }` (base64) | `{ kind, text, chars, truncated, pages? }` |
+
+`read_attachment` returns `{ name, path, size, kind, mime, ... }` where `kind`
+is one of
+
+- `image` — `mime` sniffed from the bytes (PNG / JPEG / WebP / GIF), plus
+  `data` (base64).
+- `text` — `text`, `chars`, `truncated`. Text and code files, capped at
+  `TEXT_CAP` (100 000) characters.
+- `pdf` / `docx` — text extracted in Rust (`text`, `chars`, `truncated`,
+  `pages`), so any model can use it. PDF pages are split by `--- page N ---`.
+
+Limits: images 20 MB, documents 50 MB (25 MB when sent as base64 from the
+page), text 20 MB. A failure is a JSON object `{ code, message, detail? }` with
+`code` in `no_text` (scanned / image-only PDF: nothing to extract), `encrypted`,
+`unsupported`, `too_large`, `bad_file` (corrupt, or contents do not match the
+extension), `not_found`, `read_failed`. The UI localises `code` (`att.err.*`;
+an old `.doc` is reported as `doc_legacy` before the bridge is asked).
+
+**On the wire** nothing new is added to the protocol. Images travel as
+`images: [{ mime, data }]` on `Op::UserMessage` (scaled down to a 2048 px long
+edge first) and are stored as `Part::Image`. Every other file becomes a block in
+the message text, before the typed prompt, so every model reads it and a saved
+thread re-renders without extra fields:
+
+```text
+<attachment name="report.pdf" type="pdf" size="79595" pages="2">
+…extracted text…
+</attachment>
+
+<attachment name="server.log" type="text" size="159580" truncated="true" chars="159580">
+…first 100 000 characters…
+[… truncated: first 100,000 of 159,580 characters]
+</attachment>
+
+<attachment name="shot.png" type="image" size="40410" />
+Summarise the report.
+```
+
+The image marker only names the image for the bubble. The truncation note is
+written in the UI language. The UI shows these blocks as file cards and
+thumbnails, never as text. If the current model reports `supports_images:
+false`, the composer asks before sending (pick another model, or send the text
+only); when support is unknown it also offers "send anyway".
+
+### Projects
+
+| cmd | args | result |
+| --- | --- | --- |
+| `list_projects` | – | `Project[]` (`{id, name, cwd, instructions, created_at}`) |
+| `save_project` | `{ project }` (or the project itself; empty `id` = create) | `Project`. Errors: missing name/folder, folder does not exist, folder used by another project |
+| `delete_project` | `{ id }` | `null` |
+
+### Images
+
+Image generation is a provider **capability** (`image_generation = "dashscope"`
+from the preset — currently Qwen — or set in config); hosts are not sniffed.
+
+| cmd | args | result |
+| --- | --- | --- |
+| `image_models` | – | `[{ provider, id, name }]` — image-output models of providers with the capability |
+| `image_generate` **E** | `{ provider, model, prompt, size?="1024*1024", n?=1 (1–4), session_id?, reference? }` | `{ session: ImageSession, generation: Generation }`; API failures are recorded as a generation with `status:"error"`; a provider without the capability rejects with `unsupported` |
+| `image_sessions` | – | `ImageSummary[]` (`{id, title, created_at, updated_at, image_count, cover?, model?}`) |
+| `image_session` | `{ id }` | `ImageSession` (`{id, title, created_at, updated_at, generations: Generation[]}`) |
+| `delete_image_session` | `{ id }` | `null` |
+| `image_data` | `{ path }` | `string` data URL (library images only) |
+| `image_download` | `{ path, name? }` | `string` saved path (Downloads) |
+| `image_copy` | `{ path }` | `null` (clipboard) |
+| `image_export` | `{ path, cwd? }` | `string` path under `<cwd>/assets/generated` |
+
+`Generation`: `{id, prompt, provider, model, size, n, reference?, created_at, status: "done"|"error", error?, images: string[], elapsed_ms}`.
+
+### Misc
+
+| cmd | args | result |
+| --- | --- | --- |
+| `ping` | – | `{ mock: bool }` |
 
 Tauri-only extras: `pick_folder` → `string|null` (native dialog).
 
-## Provider base_url convention
+## Mock data
 
-- `openai_compat`: base URL **including** `/v1` (adapter appends `/chat/completions`, `/models`).
-- `openai_responses`: base URL including `/v1` (adapter appends `/responses`).
-- `anthropic`: base URL **without** `/v1` (adapter appends `/v1/messages`, `/v1/models`).
-  Sends both `x-api-key` and `Authorization: Bearer` headers.
-- `gemini`: e.g. `https://generativelanguage.googleapis.com/v1beta` (adapter appends `/models/{model}:streamGenerateContent?alt=sse`).
+`prism-devserver --mock` (no engine, no network) starts with (unless
+`$PRISM_HOME/config.toml` has providers):
+
+- `qwen` (Qwen intl, has key, default model `qwen4-max`, image capability),
+- `anthropic` (no key → `verify_provider` fails with `auth_failed`),
+- `ollama` — LAN Ollama at `192.168.1.20` (models with `loaded` /
+  `server_default` / `configured` contexts, price 0),
+- `ollama-2` — Ollama Cloud (has key, no prices),
+- `lmstudio` — local LM Studio that is not running (`connection_refused` for
+  `list_models`, `verify_provider`, `sync_models`, `check_endpoint`).
+
+`check_endpoint` in the mock: `server:"lmstudio"` → refused; host `10.0.0.9` →
+answers like LM Studio (`server_mismatch`); `location:"cloud"` without
+`api_key`/`provider_id` → `needs_key`; anything else → an Ollama with 4 models.
+Of the image commands the mock only answers `image_models` and `image_sessions`.
+`read_attachment` and `extract_document` are real in the mock too: they read
+the file you give them (no engine needed).
+
+## Environment
+
+- `PRISM_HOME` — data dir (default `~/.prism`).
+- `PRISM_NO_KEYRING` — keep keys as plaintext `api_key` in `config.toml` (dev / CI).
+- `PRISM_OFFLINE_CATALOG` — never download models.dev data (cache / built-in snapshot only).

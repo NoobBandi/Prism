@@ -35,7 +35,13 @@ pub struct Renderer {
 
 impl Default for Renderer {
     fn default() -> Self {
-        Self { stream: Stream::None, at_line_start: true, calls: HashMap::new(), last_usage: None, show_reasoning: true }
+        Self {
+            stream: Stream::None,
+            at_line_start: true,
+            calls: HashMap::new(),
+            last_usage: None,
+            show_reasoning: true,
+        }
     }
 }
 
@@ -159,7 +165,11 @@ impl Renderer {
                 fmt_tokens(ctx)
             );
             if let Some(w) = window {
-                s.push_str(&format!("/{} ({:.0}%)", fmt_tokens(w), ctx as f64 * 100.0 / w.max(1) as f64));
+                s.push_str(&format!(
+                    "/{} ({:.0}%)",
+                    fmt_tokens(w),
+                    ctx as f64 * 100.0 / w.max(1) as f64
+                ));
             }
             if let Some(c) = cost {
                 s.push_str(&format!(" · ${c:.4}"));
@@ -171,7 +181,9 @@ impl Renderer {
 
     pub fn approval(&mut self, tool: &str, kind: &ApprovalKind) {
         self.end_stream();
-        self.line(&format!("{YELLOW}{BOLD}Approval needed{RESET} {YELLOW}for {tool}{RESET}"));
+        self.line(&format!(
+            "{YELLOW}{BOLD}Approval needed{RESET} {YELLOW}for {tool}{RESET}"
+        ));
         match kind {
             ApprovalKind::Command { command, cwd } => {
                 self.line(&format!("  {DIM}in {cwd}{RESET}"));
@@ -207,14 +219,23 @@ impl Renderer {
 
     pub fn approval_prompt(&mut self) {
         self.end_stream();
-        out(&format!("{YELLOW}Allow? [y]es / [a]lways this session / [n]o: {RESET}"));
+        out(&format!(
+            "{YELLOW}Allow? [y]es / [a]lways this session / [n]o: {RESET}"
+        ));
         self.at_line_start = false;
     }
 
     /// Render an event. Approval requests are rendered by the caller.
     pub fn event(&mut self, ev: &Event) {
         match ev {
-            Event::SessionConfigured { provider, model, effort, mode, approval_policy, .. } => {
+            Event::SessionConfigured {
+                provider,
+                model,
+                effort,
+                mode,
+                approval_policy,
+                ..
+            } => {
                 self.line(&format!(
                     "{DIM}session: {provider}/{model} · effort {effort:?} · mode {mode:?} · approvals {approval_policy:?}{RESET}"
                 ));
@@ -227,12 +248,23 @@ impl Renderer {
                 }
             }
             Event::AssistantMessageComplete { .. } => self.end_stream(),
-            Event::ToolCallBegin { call_id, name, arguments, .. } => {
+            Event::ToolCallBegin {
+                call_id,
+                name,
+                arguments,
+                ..
+            } => {
                 let summary = args_summary(name, arguments);
                 self.calls.insert(call_id.clone(), name.clone());
                 self.line(&format!("{CYAN}⏺ {name}{RESET} {summary}"));
             }
-            Event::ToolCallEnd { call_id, output, is_error, truncated, duration_ms } => {
+            Event::ToolCallEnd {
+                call_id,
+                output,
+                is_error,
+                truncated,
+                duration_ms,
+            } => {
                 let name = self.calls.remove(call_id).unwrap_or_default();
                 if *is_error {
                     let first = output.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
@@ -241,7 +273,9 @@ impl Renderer {
                 } else {
                     let lines = output.lines().count();
                     let t = if *truncated { " (truncated)" } else { "" };
-                    self.line(&format!("  {DIM}⎿ {name} ok · {lines} lines{t} · {duration_ms} ms{RESET}"));
+                    self.line(&format!(
+                        "  {DIM}⎿ {name} ok · {lines} lines{t} · {duration_ms} ms{RESET}"
+                    ));
                 }
             }
             Event::ApprovalRequest { .. } => {}
@@ -256,31 +290,63 @@ impl Renderer {
                     self.line(&format!("  {mark} {}", it.step));
                 }
             }
-            Event::TokenUsage { last, total, context_tokens, context_window, cost_usd } => {
-                self.last_usage = Some((*last, *total, *context_tokens, *context_window, *cost_usd));
+            Event::TokenUsage {
+                last,
+                total,
+                context_tokens,
+                context_window,
+                cost_usd,
+            } => {
+                self.last_usage =
+                    Some((*last, *total, *context_tokens, *context_window, *cost_usd));
             }
-            Event::Compacted { tokens_before, tokens_after } => self.line(&format!(
+            Event::Compacted {
+                tokens_before,
+                tokens_after,
+            } => self.line(&format!(
                 "{DIM}context compacted: {} → {} tokens{RESET}",
                 fmt_tokens(*tokens_before),
                 fmt_tokens(*tokens_after)
             )),
-            Event::CheckpointCreated { checkpoint } => {
-                self.line(&format!("  {DIM}checkpoint {} ({}){RESET}", short_id(&checkpoint.id), checkpoint.label))
-            }
-            Event::CheckpointRestored { checkpoint_id } => self.line(&format!("{GREEN}restored checkpoint {checkpoint_id}{RESET}")),
+            Event::CheckpointCreated { checkpoint } => self.line(&format!(
+                "  {DIM}checkpoint {} ({}){RESET}",
+                short_id(&checkpoint.id),
+                checkpoint.label
+            )),
+            Event::CheckpointRestored { checkpoint_id } => self.line(&format!(
+                "{GREEN}restored checkpoint {checkpoint_id}{RESET}"
+            )),
             Event::TurnComplete { reason, .. } => {
                 self.end_stream();
                 match reason {
                     prism_protocol::TurnEndReason::Completed => {}
-                    prism_protocol::TurnEndReason::Interrupted => self.line(&format!("{YELLOW}⏹ interrupted{RESET}")),
-                    prism_protocol::TurnEndReason::MaxSteps => self.line(&format!("{YELLOW}⏹ step limit reached{RESET}")),
-                    prism_protocol::TurnEndReason::Error => self.line(&format!("{RED}⏹ turn failed{RESET}")),
+                    prism_protocol::TurnEndReason::Interrupted => {
+                        self.line(&format!("{YELLOW}⏹ interrupted{RESET}"))
+                    }
+                    prism_protocol::TurnEndReason::MaxSteps => {
+                        self.line(&format!("{YELLOW}⏹ step limit reached{RESET}"))
+                    }
+                    prism_protocol::TurnEndReason::Error => {
+                        self.line(&format!("{RED}⏹ turn failed{RESET}"))
+                    }
                 }
                 self.usage_line();
             }
             Event::TitleChanged { .. } => {}
             Event::Warning { message } => self.line(&format!("{YELLOW}warning: {message}{RESET}")),
-            Event::Error { message } => self.line(&format!("{RED}error: {message}{RESET}")),
+            Event::Error { message, error } => {
+                // Plain-language message first; the raw detail is in `message`.
+                match error {
+                    Some(info) if info.message != *message => {
+                        self.line(&format!("{RED}error: {}{RESET}", info.message));
+                        self.line(&format!("{DIM}  {message}{RESET}"));
+                    }
+                    _ => self.line(&format!("{RED}error: {message}{RESET}")),
+                }
+            }
+            Event::ProviderUpdated { provider, .. } => self.line(&format!(
+                "{DIM}provider '{provider}' settings changed; reconnected{RESET}"
+            )),
             Event::ShutdownComplete => {}
         }
     }

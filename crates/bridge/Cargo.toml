@@ -34,3 +34,11 @@ tracing-subscriber.workspace = true
 futures.workspace = true
 axum = { version = "0.8", features = ["ws"] }
 tower-http = { version = "0.6", features = ["fs", "set-header"] }
+base64.workspace = true
+# Attachment text extraction (PDF / DOCX), pure Rust.
+pdf-extract = "0.12"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+quick-xml = "0.42"
+
+[dev-dependencies]
+tempfile = "3"

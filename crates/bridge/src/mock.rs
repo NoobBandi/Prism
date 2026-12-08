@@ -7,15 +7,21 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use prism_config::{Config, ProviderConfig, ProviderKind};
+use prism_config::{
+    edit, endpoint, presets, Config, Location, ModelRef, ProviderConfig, ProviderKind,
+};
 use prism_protocol::{
-    AgentMode, ApprovalDecision, ApprovalKind, ApprovalPolicy, CheckpointInfo, Event, Message, ModelInfo,
-    Op, Part, PlanItem, PlanStatus, Role, ThreadRecord, ThreadSummary, TurnEndReason, Usage,
+    AgentMode, ApprovalDecision, ApprovalKind, ApprovalPolicy, CheckpointInfo, ErrorCode, Event,
+    Message, ModelInfo, Op, Part, PlanItem, PlanStatus, ProviderErrorInfo, Role, ThreadRecord,
+    ThreadSummary, TurnEndReason, Usage,
 };
 use serde_json::{json, Value};
 use tokio::sync::{oneshot, watch};
 
-use crate::{config_for_ui, event_payload, merge_config_from_ui, EventSink, Handler};
+use crate::{
+    config_event, config_for_ui, event_payload, info_err, merge_config_from_ui, resolve_url_call,
+    EventSink, Handler,
+};
 
 const CONTEXT_WINDOW: u64 = 262_144;
 
@@ -35,6 +41,7 @@ pub struct MockBridge {
 
 struct Inner {
     config: Mutex<Config>,
+    generation: std::sync::atomic::AtomicU64,
     threads: Mutex<HashMap<String, MockThread>>,
     sink: EventSink,
 }
@@ -44,36 +51,81 @@ fn now() -> String {
 }
 
 fn sample_config() -> Config {
-    let mut c = Config::default();
-    c.default_provider = Some("qwen".into());
-    c.default_model = Some("qwen4-max".into());
-    c.language = Some("zh-TW".into());
+    let mut c = Config {
+        default: Some(ModelRef {
+            provider: "qwen".into(),
+            model: "qwen4-max".into(),
+        }),
+        language: Some("zh-TW".into()),
+        ..Default::default()
+    };
     c.providers.insert(
         "qwen".into(),
         ProviderConfig {
+            preset: Some("qwen".into()),
+            variant: Some("intl".into()),
             kind: ProviderKind::OpenaiCompat,
-            name: Some("Qwen (DashScope)".into()),
-            base_url: "https://dashscope.example/compatible-mode/v1".into(),
+            name: Some("Qwen".into()),
+            base_url: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1".into(),
             api_key: Some("mock-key".into()),
-            models: vec!["qwen4-max".into(), "qwen3.8-max".into(), "qwen3.8-flash".into()],
+            enabled_models: vec![
+                "qwen4-max".into(),
+                "qwen3.8-max".into(),
+                "qwen3.8-flash".into(),
+            ],
             ..Default::default()
         },
     );
     c.providers.insert(
         "anthropic".into(),
         ProviderConfig {
+            preset: Some("anthropic".into()),
             kind: ProviderKind::Anthropic,
             name: Some("Anthropic".into()),
             base_url: "https://api.anthropic.com".into(),
             ..Default::default()
         },
     );
+    // Ollama on another computer in the LAN.
     c.providers.insert(
         "ollama".into(),
         ProviderConfig {
+            preset: Some("ollama".into()),
+            server: Some("ollama".into()),
+            location: Some(Location::Lan),
             kind: ProviderKind::OpenaiCompat,
-            name: Some("Ollama (local)".into()),
-            base_url: "http://127.0.0.1:11434/v1".into(),
+            name: Some("Ollama · 192.168.1.20".into()),
+            base_url: "http://192.168.1.20:11434".into(),
+            enabled_models: vec!["qwen3:32b".into(), "gpt-oss:20b".into()],
+            ..Default::default()
+        },
+    );
+    // Ollama Cloud (key from https://ollama.com/settings/keys).
+    c.providers.insert(
+        "ollama-2".into(),
+        ProviderConfig {
+            preset: Some("ollama".into()),
+            server: Some("ollama".into()),
+            location: Some(Location::Cloud),
+            auth: Some(prism_config::AuthType::Bearer),
+            kind: ProviderKind::OpenaiCompat,
+            name: Some("Ollama Cloud".into()),
+            base_url: "https://ollama.com".into(),
+            api_key: Some("mock-key".into()),
+            enabled_models: vec!["gpt-oss:120b".into()],
+            ..Default::default()
+        },
+    );
+    // LM Studio on this computer, not running.
+    c.providers.insert(
+        "lmstudio".into(),
+        ProviderConfig {
+            preset: Some("lmstudio".into()),
+            server: Some("lmstudio".into()),
+            location: Some(Location::Local),
+            kind: ProviderKind::OpenaiCompat,
+            name: Some("LM Studio · 127.0.0.1".into()),
+            base_url: "http://127.0.0.1:1234".into(),
             ..Default::default()
         },
     );
@@ -86,11 +138,35 @@ fn mock_reasoning(id: &str, reasoning: bool) -> Option<prism_protocol::Reasoning
     if !reasoning {
         return Some(prism_protocol::ReasoningCaps::default());
     }
-    let levels = if id.contains("claude") { vec![Low, Medium, High, XHigh, Max] } else { vec![Off, Low, Medium, High] };
-    Some(prism_protocol::ReasoningCaps { levels, ..Default::default() })
+    let levels = if id.contains("claude") {
+        vec![Low, Medium, High, XHigh, Max]
+    } else if id.starts_with("gpt-oss") {
+        vec![Low, Medium, High]
+    } else {
+        vec![Off, Low, Medium, High]
+    };
+    Some(prism_protocol::ReasoningCaps {
+        levels,
+        ..Default::default()
+    })
 }
 
-fn catalog(provider_id: &str) -> Vec<ModelInfo> {
+/// Which fake model list a provider gets.
+fn flavour(cfg: &Config, provider_id: &str) -> &'static str {
+    let Some(p) = cfg.providers.get(provider_id) else {
+        return "unknown";
+    };
+    match (p.server.as_deref(), p.location) {
+        (Some("ollama"), Some(Location::Cloud)) => "ollama-cloud",
+        (Some("ollama"), _) => "ollama",
+        (Some("lmstudio"), _) => "unreachable",
+        (Some(_), _) => "self-hosted",
+        _ if p.kind == ProviderKind::Anthropic => "anthropic",
+        _ => "cloud",
+    }
+}
+
+fn catalog(flavour: &str, provider_id: &str) -> Vec<ModelInfo> {
     let m = |id: &str, name: &str, ctx: u64, reasoning: bool, inp: f64, out: f64| ModelInfo {
         id: id.into(),
         name: Some(name.into()),
@@ -101,30 +177,240 @@ fn catalog(provider_id: &str) -> Vec<ModelInfo> {
         supports_reasoning: Some(reasoning),
         supports_images: Some(false),
         reasoning: mock_reasoning(id, reasoning),
-        outputs_image: None,
         input_price_per_mtok: Some(inp),
         output_price_per_mtok: Some(out),
+        context_source: Some("catalog".into()),
+        ..Default::default()
     };
-    match provider_id {
+    // Self-hosted: context from the server, not the catalog.
+    let local =
+        |id: &str, name: &str, ctx: u64, max: u64, source: &str, loaded: bool, reasoning: bool| {
+            ModelInfo {
+                context_max: Some(max),
+                context_source: Some(source.into()),
+                loaded: Some(loaded),
+                verified: Some(true),
+                max_output_tokens: None,
+                ..m(id, name, ctx, reasoning, 0.0, 0.0)
+            }
+        };
+    match flavour {
         "anthropic" => vec![
-            m("claude-opus-5", "Claude Opus 5", 1_000_000, true, 5.0, 25.0),
-            m("claude-sonnet-5", "Claude Sonnet 5", 1_000_000, true, 3.0, 15.0),
+            ModelInfo {
+                supports_images: Some(true),
+                ..m("claude-opus-5", "Claude Opus 5", 1_000_000, true, 5.0, 25.0)
+            },
+            ModelInfo {
+                supports_images: Some(true),
+                ..m(
+                    "claude-sonnet-5",
+                    "Claude Sonnet 5",
+                    1_000_000,
+                    true,
+                    3.0,
+                    15.0,
+                )
+            },
             m("claude-haiku-5", "Claude Haiku 5", 200_000, false, 1.0, 5.0),
         ],
         "ollama" => vec![
-            m("llama4:scout", "Llama 4 Scout", 131_072, false, 0.0, 0.0),
-            m("qwen3:32b", "Qwen3 32B", 131_072, true, 0.0, 0.0),
-            m("gpt-oss:20b", "gpt-oss 20B", 131_072, true, 0.0, 0.0),
+            local(
+                "qwen3:32b",
+                "qwen3:32b",
+                32_768,
+                40_960,
+                "loaded",
+                true,
+                true,
+            ),
+            local(
+                "gpt-oss:20b",
+                "gpt-oss:20b",
+                4_096,
+                131_072,
+                "server_default",
+                false,
+                true,
+            ),
+            local(
+                "llama4:scout",
+                "llama4:scout",
+                8_192,
+                10_485_760,
+                "configured",
+                false,
+                false,
+            ),
+            ModelInfo {
+                supports_tools: Some(false),
+                ..local(
+                    "nomic-embed-text",
+                    "nomic-embed-text",
+                    2_048,
+                    2_048,
+                    "configured",
+                    false,
+                    false,
+                )
+            },
         ],
+        "ollama-cloud" => vec![
+            ModelInfo {
+                input_price_per_mtok: None,
+                output_price_per_mtok: None,
+                context_source: Some("server".into()),
+                ..m("gpt-oss:120b", "gpt-oss:120b", 131_072, true, 0.0, 0.0)
+            },
+            ModelInfo {
+                input_price_per_mtok: None,
+                output_price_per_mtok: None,
+                context_source: Some("server".into()),
+                ..m(
+                    "deepseek-v3.1:671b",
+                    "deepseek-v3.1:671b",
+                    163_840,
+                    true,
+                    0.0,
+                    0.0,
+                )
+            },
+            ModelInfo {
+                input_price_per_mtok: None,
+                output_price_per_mtok: None,
+                context_source: Some("server".into()),
+                ..m(
+                    "qwen3-coder:480b",
+                    "qwen3-coder:480b",
+                    262_144,
+                    false,
+                    0.0,
+                    0.0,
+                )
+            },
+        ],
+        "self-hosted" => vec![local(
+            "local-model",
+            "local-model",
+            8_192,
+            32_768,
+            "server",
+            true,
+            false,
+        )],
         _ => vec![
             m("qwen4-max", "Qwen4 Max", CONTEXT_WINDOW, true, 1.2, 6.0),
             m("qwen3.8-max", "Qwen3.8 Max", CONTEXT_WINDOW, true, 1.0, 5.0),
             m("qwen3.8-flash", "Qwen3.8 Flash", 1_000_000, true, 0.05, 0.4),
-            m("qwen3-coder-plus", "Qwen3 Coder Plus", 1_000_000, false, 1.0, 5.0),
-            m("qwen-vl-max", "Qwen VL Max", 131_072, false, 0.8, 3.2),
-            m("deepseek-v4", "DeepSeek V4", 131_072, true, 0.3, 1.2),
+            m(
+                "qwen3-coder-plus",
+                "Qwen3 Coder Plus",
+                1_000_000,
+                false,
+                1.0,
+                5.0,
+            ),
+            // Vision: VL Max sees images, DeepSeek's support is unknown (no catalog flag).
+            ModelInfo {
+                supports_images: Some(true),
+                ..m("qwen-vl-max", "Qwen VL Max", 131_072, false, 0.8, 3.2)
+            },
+            ModelInfo {
+                supports_images: None,
+                ..m("deepseek-v4", "DeepSeek V4", 131_072, true, 0.3, 1.2)
+            },
         ],
     }
+}
+
+fn refused(cfg: &Config, provider_id: &str) -> ProviderErrorInfo {
+    let p = cfg.providers.get(provider_id);
+    let mut e = ProviderErrorInfo::new(ErrorCode::ConnectionRefused)
+        .with_detail("network error: error sending request for url (http://127.0.0.1:1234/v1/models): connection refused (os error 61)")
+        .with_provider(provider_id);
+    e.server = p.and_then(|p| p.server.clone());
+    e.location = p.and_then(|p| p.location).map(|l| l.as_str().to_string());
+    e
+}
+
+/// Fake `check_endpoint`: LM Studio is never running; `10.0.0.9` answers like
+/// LM Studio whatever was chosen (server mismatch); Ollama Cloud without a key
+/// answers 401; everything else is an Ollama-like server.
+fn mock_check(args: &Value) -> Result<Value, String> {
+    let server = args
+        .get("server")
+        .and_then(Value::as_str)
+        .unwrap_or("ollama");
+    let location: Location = args
+        .get("location")
+        .and_then(|l| serde_json::from_value(l.clone()).ok())
+        .unwrap_or(Location::Local);
+    let host = args.get("host").and_then(Value::as_str).unwrap_or("");
+    let has_key = args
+        .get("api_key")
+        .and_then(Value::as_str)
+        .is_some_and(|k| !k.is_empty())
+        || args.get("provider_id").and_then(Value::as_str).is_some();
+    let base_url = endpoint::self_hosted_base(server, location, host).map_err(crate::info_err)?;
+    let es = endpoint::EndpointSpec {
+        kind: ProviderKind::OpenaiCompat,
+        server: Some(server),
+        location: Some(location),
+        api_path: None,
+    };
+    let resolved = endpoint::resolve(&base_url, es).map_err(crate::info_err)?;
+    let mut out = json!({
+        "base_url": resolved.base_url, "url": resolved.chat_url, "models_url": resolved.models_url,
+        "reachable": false, "server_guess": null, "server_mismatch": false, "needs_key": false,
+        "model_count": null, "models": [], "latency_ms": null, "warnings": resolved.warnings, "error": null,
+    });
+    if server == "lmstudio" {
+        out["error"] = serde_json::to_value(
+            ProviderErrorInfo::new(ErrorCode::ConnectionRefused)
+                .with_detail("connection refused (os error 61)"),
+        )
+        .unwrap();
+        return Ok(out);
+    }
+    out["reachable"] = json!(true);
+    out["latency_ms"] = json!(if location == Location::Cloud { 180 } else { 9 });
+    if location == Location::Cloud && !has_key {
+        out["needs_key"] = json!(true);
+        out["error"] =
+            serde_json::to_value(ProviderErrorInfo::new(ErrorCode::NeedsKey).with_status(401))
+                .unwrap();
+        return Ok(out);
+    }
+    let (guess, models): (&str, Vec<String>) = if host.contains("10.0.0.9") {
+        (
+            "lmstudio",
+            vec!["qwen/qwen3-30b-a3b".into(), "openai/gpt-oss-20b".into()],
+        )
+    } else if location == Location::Cloud {
+        (
+            "ollama",
+            catalog("ollama-cloud", "x")
+                .into_iter()
+                .map(|m| m.id)
+                .collect(),
+        )
+    } else {
+        (
+            "ollama",
+            catalog("ollama", "x").into_iter().map(|m| m.id).collect(),
+        )
+    };
+    out["server_guess"] = json!(guess);
+    out["model_count"] = json!(models.len());
+    out["models"] = json!(models);
+    if guess != server {
+        out["server_mismatch"] = json!(true);
+        out["warnings"].as_array_mut().unwrap().push(json!({
+            "code": "server_mismatch",
+            "message": format!("This looks like {guess}, not {server}."),
+            "field": "host",
+        }));
+    }
+    Ok(out)
 }
 
 const REASONING_CHAT: &str = "使用者想了解 Prism 的架構。我應該說明三層：介面、橋接、引擎，並強調引擎與介面分離、模型中立。簡短列出重點，再附上一個小例子。";
@@ -135,13 +421,81 @@ const REASONING_AGENT: &str = "任務：在專案中加入一個 `greet` 函式�
 
 const DIFF: &str = "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,5 +1,13 @@\n //! Demo crate.\n \n-pub fn add(a: i32, b: i32) -> i32 {\n-    a + b\n+/// Adds two numbers.\n+pub fn add(a: i32, b: i32) -> i32 {\n+    a + b\n+}\n+\n+/// Greets someone by name.\n+pub fn greet(name: &str) -> String {\n+    format!(\"Hello, {name}!\")\n }\n";
 
+const LONG_THINKING: &[&str] = &[
+    "使用者要我整理這個專案的附件流程，並確認標題產生的方式。先想清楚要看哪些檔案。",
+    "標題是在 `turn.rs` 第一次收到使用者訊息時產生的，呼叫 `context::title_from_message`。如果訊息一開頭就是附件，標題會變成附件的內容，這不太好。",
+    "所以要確認 `title_from_message` 會跳過 `<attachment>` 區塊；只有附件的時候，用第一個檔名當標題比較合理。",
+    "另外要看 UI 端怎麼把檔案包進訊息：文字檔直接帶入內容並標明檔名，PDF 和 Word 由 Rust 抽出文字，圖片走 `images` 欄位。",
+    "圖片要確認四個 provider adapter 都有序列化：OpenAI 相容的 `image_url`、Anthropic 的 base64 `image` block、Gemini 的 `inlineData`、Responses API 的 `input_image`。",
+    "還有一個細節：只有圖片、沒有文字的訊息，OpenAI 相容的 adapter 會送出空字串的 text part，有些伺服器會拒絕。要過濾掉。",
+    "接著想想測試：每個 adapter 一個只有圖片的訊息，確認沒有空的 text part。標題的部分加一個單元測試。",
+    "最後跑一次 engine 的測試確認沒有回歸。先讀 `turn.rs`，再搜尋 `title_from_message` 的定義。",
+    "順便確認一下 UI 的資料夾裡有沒有留下待辦標記，免得漏掉。",
+    "好，開始動手。",
+];
+
+const LONG_ANSWER: &str = "## 結論\n\n附件流程整體沒問題，有兩個地方需要補：\n\n1. **標題**：只有附件的訊息，標題會變成檔案內容的第一行。已改成跳過 `<attachment>` 區塊，沒有文字時用第一個檔名。\n2. **只有圖片的訊息**：OpenAI 相容的 adapter 會送出空的 text part，部分伺服器（例如舊版 vLLM）會回 400。已過濾掉。\n\n### 四個 adapter 的圖片格式\n\n| Adapter | 欄位 | 格式 |\n| --- | --- | --- |\n| OpenAI 相容 | `image_url.url` | `data:` URL |\n| Anthropic | `source` | base64 + `media_type` |\n| Gemini | `inlineData` | base64 + `mimeType` |\n| Responses | `image_url` | `data:` URL |\n\n### 測試\n\n- `cargo test -p prism-engine`：214 個全部通過。\n- 新增 `image_only_user_message_all_adapters`，四個 adapter 各驗一次。\n- 新增 `title_skips_attachments`。\n\n### 可以接著做的事\n\n- 圖片太大時在送出前先縮小（長邊 2048 px），可以省很多 token。\n- 掃描版 PDF 目前會明確告知抽不出文字；之後可以考慮接 OCR。\n- 拖放資料夾時，可以改成列出裡面的檔案讓使用者挑選。\n\n```rust\nlet title = context::title_from_message(&msg.text());\n```\n\n需要我把這些改動整理成 commit 訊息嗎？";
+
+/// The typed prompt of a composer message (attachment blocks removed).
+fn strip_attachments(text: &str) -> String {
+    let mut out = Vec::new();
+    let mut inside = false;
+    for l in text.lines() {
+        let t = l.trim();
+        if inside {
+            inside = t != "</attachment>";
+            continue;
+        }
+        if t.starts_with("<attachment ") {
+            inside = !t.ends_with("/>");
+            continue;
+        }
+        out.push(l);
+    }
+    out.join("\n").trim().to_string()
+}
+
+/// `name` attributes of the attachment blocks in a composer message.
+fn attachment_names(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| l.trim().strip_prefix("<attachment "))
+        .filter(|r| !r.contains("type=\"image\""))
+        .filter_map(|r| {
+            r.split_once("name=\"")
+                .and_then(|(_, r)| r.split_once('"'))
+                .map(|(n, _)| n.replace("&quot;", "\"").replace("&amp;", "&"))
+        })
+        .collect()
+}
+
 impl MockBridge {
     pub fn new(sink: EventSink) -> Self {
-        let config = match Config::load() {
+        // PRISM_MOCK_EMPTY=1 starts with no providers at all, so the UI's
+        // first-run card can be exercised in the devserver.
+        let empty = std::env::var("PRISM_MOCK_EMPTY").is_ok();
+        let mut config = match Config::load() {
             Ok(c) if !c.providers.is_empty() => c,
             _ => sample_config(),
         };
-        Self { inner: Arc::new(Inner { config: Mutex::new(config), threads: Mutex::new(HashMap::new()), sink }) }
+        if empty {
+            config.providers.clear();
+            config.default_model = None;
+        }
+        Self {
+            inner: Arc::new(Inner {
+                config: Mutex::new(config),
+                generation: std::sync::atomic::AtomicU64::new(1),
+                threads: Mutex::new(HashMap::new()),
+                sink,
+            }),
+        }
+    }
+
+    fn next_gen(&self) -> u64 {
+        self.inner
+            .generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1
     }
 
     fn emit(&self, tid: &str, ev: Event) {
@@ -179,11 +533,21 @@ impl MockBridge {
         }
     }
 
-    async fn stream_text(&self, tid: &str, text: &str, reasoning: bool, cancel: &mut watch::Receiver<bool>) -> bool {
+    async fn stream_text(
+        &self,
+        tid: &str,
+        text: &str,
+        reasoning: bool,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> bool {
         let chars: Vec<char> = text.chars().collect();
         for chunk in chars.chunks(if reasoning { 6 } else { 4 }) {
             let delta: String = chunk.iter().collect();
-            let ev = if reasoning { Event::ReasoningDelta { delta } } else { Event::TextDelta { delta } };
+            let ev = if reasoning {
+                Event::ReasoningDelta { delta }
+            } else {
+                Event::TextDelta { delta }
+            };
             self.emit(tid, ev);
             if !Self::pause(cancel, if reasoning { 28 } else { 22 }).await {
                 return false;
@@ -194,11 +558,17 @@ impl MockBridge {
 
     fn usage(&self, tid: &str, input: u64, output: u64) {
         let ev = self.with_thread(tid, |t| {
-            let last = Usage { input_tokens: input, output_tokens: output, cached_input_tokens: input / 3, reasoning_tokens: output / 4 };
+            let last = Usage {
+                input_tokens: input,
+                output_tokens: output,
+                cached_input_tokens: input / 3,
+                reasoning_tokens: output / 4,
+            };
             t.record.total_usage.add(&last);
             t.record.context_tokens = input + output;
             let total = t.record.total_usage;
-            let cost = (total.input_tokens as f64 * 1.2 + total.output_tokens as f64 * 6.0) / 1_000_000.0;
+            let cost =
+                (total.input_tokens as f64 * 1.2 + total.output_tokens as f64 * 6.0) / 1_000_000.0;
             Event::TokenUsage {
                 last,
                 total,
@@ -212,7 +582,13 @@ impl MockBridge {
         }
     }
 
-    async fn approval(&self, tid: &str, call_id: &str, tool: &str, kind: ApprovalKind) -> Option<ApprovalDecision> {
+    async fn approval(
+        &self,
+        tid: &str,
+        call_id: &str,
+        tool: &str,
+        kind: ApprovalKind,
+    ) -> Option<ApprovalDecision> {
         let policy = self.with_thread(tid, |t| t.record.approval_policy)?;
         if policy == ApprovalPolicy::FullAuto {
             return Some(ApprovalDecision::Approve);
@@ -220,21 +596,54 @@ impl MockBridge {
         let request_id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel();
         self.with_thread(tid, |t| t.approvals.insert(request_id.clone(), tx));
-        self.emit(tid, Event::ApprovalRequest { request_id, call_id: call_id.into(), tool: tool.into(), approval: kind });
+        self.emit(
+            tid,
+            Event::ApprovalRequest {
+                request_id,
+                call_id: call_id.into(),
+                tool: tool.into(),
+                approval: kind,
+            },
+        );
         rx.await.ok()
     }
 
-    async fn run_turn(self, tid: String, text: String, mut cancel: watch::Receiver<bool>) {
+    async fn run_turn(
+        self,
+        tid: String,
+        text: String,
+        images: usize,
+        mut cancel: watch::Receiver<bool>,
+    ) {
         let turn_id = uuid::Uuid::new_v4().to_string();
         let turn = self.with_thread(&tid, |t| {
             t.turn += 1;
             t.turn
         });
-        self.emit(&tid, Event::TurnStarted { turn_id: turn_id.clone() });
-        let lower = text.to_lowercase();
-        let agent = ["agent", "file", "檔", "寫", "write", "test", "測試", "greet"].iter().any(|k| lower.contains(k));
-        let reason = if agent {
-            self.agent_script(&tid, turn.unwrap_or(1), &mut cancel).await
+        self.emit(
+            &tid,
+            Event::TurnStarted {
+                turn_id: turn_id.clone(),
+            },
+        );
+        // Route on the typed prompt only (attached file contents could contain anything).
+        let prompt = strip_attachments(&text);
+        let lower = prompt.to_lowercase();
+        let files = attachment_names(&text);
+        let long = ["long", "長", "很多工具"].iter().any(|k| lower.contains(k));
+        let agent = [
+            "agent", "file", "檔", "寫", "write", "test", "測試", "greet",
+        ]
+        .iter()
+        .any(|k| lower.contains(k));
+        let reason = if !files.is_empty() || images > 0 {
+            self.attachment_script(&tid, &files, images, &mut cancel)
+                .await
+        } else if long {
+            self.long_script(&tid, &mut cancel).await
+        } else if agent {
+            self.agent_script(&tid, turn.unwrap_or(1), &mut cancel)
+                .await
         } else {
             self.chat_script(&tid, &mut cancel).await
         };
@@ -245,7 +654,12 @@ impl MockBridge {
             t.approvals.clear();
             t.record.updated_at = now();
             if t.record.title == "新對話" {
-                t.record.title = text.chars().take(24).collect();
+                let p = prompt.trim();
+                t.record.title = if p.is_empty() {
+                    files.first().cloned().unwrap_or_else(|| "圖片".into())
+                } else {
+                    p.chars().take(24).collect()
+                };
             }
         });
         if let Some(title) = self.with_thread(&tid, |t| t.record.title.clone()) {
@@ -254,7 +668,11 @@ impl MockBridge {
         self.emit(&tid, Event::TurnComplete { turn_id, reason });
     }
 
-    async fn chat_script(&self, tid: &str, cancel: &mut watch::Receiver<bool>) -> Option<TurnEndReason> {
+    async fn chat_script(
+        &self,
+        tid: &str,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> Option<TurnEndReason> {
         if !Self::pause(cancel, 350).await {
             return None;
         }
@@ -264,21 +682,48 @@ impl MockBridge {
         if !self.stream_text(tid, ANSWER_CHAT, false, cancel).await {
             return None;
         }
-        self.emit(tid, Event::AssistantMessageComplete { text: ANSWER_CHAT.into() });
-        self.record_assistant(tid, vec![
-            Part::Reasoning { text: REASONING_CHAT.into(), signature: None },
-            Part::Text { text: ANSWER_CHAT.into() },
-        ]);
+        self.emit(
+            tid,
+            Event::AssistantMessageComplete {
+                text: ANSWER_CHAT.into(),
+            },
+        );
+        self.record_assistant(
+            tid,
+            vec![
+                Part::Reasoning {
+                    text: REASONING_CHAT.into(),
+                    signature: None,
+                },
+                Part::Text {
+                    text: ANSWER_CHAT.into(),
+                },
+            ],
+        );
         self.usage(tid, 18_420, 640);
         Some(TurnEndReason::Completed)
     }
 
-    async fn agent_script(&self, tid: &str, turn: u32, cancel: &mut watch::Receiver<bool>) -> Option<TurnEndReason> {
+    async fn agent_script(
+        &self,
+        tid: &str,
+        turn: u32,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> Option<TurnEndReason> {
         let plan = |s: [PlanStatus; 3]| {
             vec![
-                PlanItem { step: "讀取 src/lib.rs 了解結構".into(), status: s[0] },
-                PlanItem { step: "新增 greet 函式".into(), status: s[1] },
-                PlanItem { step: "執行 cargo test 驗證".into(), status: s[2] },
+                PlanItem {
+                    step: "讀取 src/lib.rs 了解結構".into(),
+                    status: s[0],
+                },
+                PlanItem {
+                    step: "新增 greet 函式".into(),
+                    status: s[1],
+                },
+                PlanItem {
+                    step: "執行 cargo test 驗證".into(),
+                    status: s[2],
+                },
             ]
         };
         use PlanStatus::*;
@@ -288,17 +733,31 @@ impl MockBridge {
         if !self.stream_text(tid, REASONING_AGENT, true, cancel).await {
             return None;
         }
-        self.emit(tid, Event::PlanUpdate { items: plan([InProgress, Pending, Pending]) });
-        self.stream_text(tid, "我先看一下目前的程式碼。", false, cancel).await;
-        self.emit(tid, Event::AssistantMessageComplete { text: "我先看一下目前的程式碼。".into() });
+        self.emit(
+            tid,
+            Event::PlanUpdate {
+                items: plan([InProgress, Pending, Pending]),
+            },
+        );
+        self.stream_text(tid, "我先看一下目前的程式碼。", false, cancel)
+            .await;
+        self.emit(
+            tid,
+            Event::AssistantMessageComplete {
+                text: "我先看一下目前的程式碼。".into(),
+            },
+        );
 
         // read_file
-        self.emit(tid, Event::ToolCallBegin {
-            call_id: "call_read".into(),
-            name: "read_file".into(),
-            arguments: json!({ "path": "src/lib.rs" }),
-            read_only: true,
-        });
+        self.emit(
+            tid,
+            Event::ToolCallBegin {
+                call_id: "call_read".into(),
+                name: "read_file".into(),
+                arguments: json!({ "path": "src/lib.rs" }),
+                read_only: true,
+            },
+        );
         if !Self::pause(cancel, 500).await {
             return None;
         }
@@ -309,78 +768,133 @@ impl MockBridge {
             truncated: false,
             duration_ms: 4,
         });
-        self.emit(tid, Event::ToolCallBegin {
-            call_id: "call_ls".into(),
-            name: "list_dir".into(),
-            arguments: json!({ "path": "." }),
-            read_only: true,
-        });
+        self.emit(
+            tid,
+            Event::ToolCallBegin {
+                call_id: "call_ls".into(),
+                name: "list_dir".into(),
+                arguments: json!({ "path": "." }),
+                read_only: true,
+            },
+        );
         if !Self::pause(cancel, 300).await {
             return None;
         }
-        self.emit(tid, Event::ToolCallEnd {
-            call_id: "call_ls".into(),
-            output: "Cargo.toml\nsrc/\n  lib.rs\ntests/\n  smoke.rs\n".into(),
-            is_error: false,
-            truncated: false,
-            duration_ms: 2,
-        });
+        self.emit(
+            tid,
+            Event::ToolCallEnd {
+                call_id: "call_ls".into(),
+                output: "Cargo.toml\nsrc/\n  lib.rs\ntests/\n  smoke.rs\n".into(),
+                is_error: false,
+                truncated: false,
+                duration_ms: 2,
+            },
+        );
         self.usage(tid, 21_300, 410);
-        self.emit(tid, Event::PlanUpdate { items: plan([Completed, InProgress, Pending]) });
+        self.emit(
+            tid,
+            Event::PlanUpdate {
+                items: plan([Completed, InProgress, Pending]),
+            },
+        );
 
         // write_file with approval
         let args = json!({ "path": "src/lib.rs", "content": "…" });
-        self.emit(tid, Event::ToolCallBegin {
-            call_id: "call_write".into(),
-            name: "write_file".into(),
-            arguments: args,
-            read_only: false,
-        });
+        self.emit(
+            tid,
+            Event::ToolCallBegin {
+                call_id: "call_write".into(),
+                name: "write_file".into(),
+                arguments: args,
+                read_only: false,
+            },
+        );
         let decision = self
-            .approval(tid, "call_write", "write_file", ApprovalKind::FileChange { path: "src/lib.rs".into(), diff: DIFF.into() })
+            .approval(
+                tid,
+                "call_write",
+                "write_file",
+                ApprovalKind::FileChange {
+                    path: "src/lib.rs".into(),
+                    diff: DIFF.into(),
+                },
+            )
             .await;
         if *cancel.borrow() {
             return None;
         }
         match decision {
             Some(ApprovalDecision::Deny) | None => {
-                self.emit(tid, Event::ToolCallEnd {
-                    call_id: "call_write".into(),
-                    output: "User denied this action.".into(),
-                    is_error: true,
-                    truncated: false,
-                    duration_ms: 0,
-                });
-                self.stream_text(tid, "好的，我不會修改檔案。需要我改用其他做法嗎？", false, cancel).await;
+                self.emit(
+                    tid,
+                    Event::ToolCallEnd {
+                        call_id: "call_write".into(),
+                        output: "User denied this action.".into(),
+                        is_error: true,
+                        truncated: false,
+                        duration_ms: 0,
+                    },
+                );
+                self.stream_text(
+                    tid,
+                    "好的，我不會修改檔案。需要我改用其他做法嗎？",
+                    false,
+                    cancel,
+                )
+                .await;
                 self.usage(tid, 22_100, 120);
                 return Some(TurnEndReason::Completed);
             }
             Some(_) => {}
         }
-        let cp = CheckpointInfo { id: format!("cp-{turn}-1"), label: "before write_file src/lib.rs".into(), created_at: now(), turn };
+        let cp = CheckpointInfo {
+            id: format!("cp-{turn}-1"),
+            label: "before write_file src/lib.rs".into(),
+            created_at: now(),
+            turn,
+        };
         self.with_thread(tid, |t| t.record.checkpoints.push(cp.clone()));
         self.emit(tid, Event::CheckpointCreated { checkpoint: cp });
         if !Self::pause(cancel, 250).await {
             return None;
         }
-        self.emit(tid, Event::ToolCallEnd {
-            call_id: "call_write".into(),
-            output: "Wrote 214 bytes to src/lib.rs".into(),
-            is_error: false,
-            truncated: false,
-            duration_ms: 3,
-        });
-        self.emit(tid, Event::PlanUpdate { items: plan([Completed, Completed, InProgress]) });
+        self.emit(
+            tid,
+            Event::ToolCallEnd {
+                call_id: "call_write".into(),
+                output: "Wrote 214 bytes to src/lib.rs".into(),
+                is_error: false,
+                truncated: false,
+                duration_ms: 3,
+            },
+        );
+        self.emit(
+            tid,
+            Event::PlanUpdate {
+                items: plan([Completed, Completed, InProgress]),
+            },
+        );
 
         // shell with approval
-        self.emit(tid, Event::ToolCallBegin {
-            call_id: "call_sh".into(),
-            name: "shell".into(),
-            arguments: json!({ "command": "cargo test --quiet" }),
-            read_only: false,
-        });
+        self.emit(
+            tid,
+            Event::ToolCallBegin {
+                call_id: "call_sh".into(),
+                name: "shell".into(),
+                arguments: json!({ "command": "cargo test --quiet" }),
+                read_only: false,
+            },
+        );
         let decision = self
-            .approval(tid, "call_sh", "shell", ApprovalKind::Command { command: "cargo test --quiet".into(), cwd: "~/demo".into() })
+            .approval(
+                tid,
+                "call_sh",
+                "shell",
+                ApprovalKind::Command {
+                    command: "cargo test --quiet".into(),
+                    cwd: "~/demo".into(),
+                },
+            )
             .await;
         if *cancel.borrow() {
             return None;
@@ -400,7 +914,12 @@ impl MockBridge {
             truncated: false,
             duration_ms: 1840,
         });
-        self.emit(tid, Event::PlanUpdate { items: plan([Completed, Completed, Completed]) });
+        self.emit(
+            tid,
+            Event::PlanUpdate {
+                items: plan([Completed, Completed, Completed]),
+            },
+        );
         let fin = "完成了！已在 `src/lib.rs` 加入 `greet` 函式，測試全部通過：\n\n- `add` 補上文件註解\n- 新增 `greet(name)` 回傳 `Hello, {name}!`\n\n如需復原，可以在右側**檢查點**時間軸一鍵還原。";
         if !self.stream_text(tid, fin, false, cancel).await {
             return None;
@@ -411,16 +930,219 @@ impl MockBridge {
         Some(TurnEndReason::Completed)
     }
 
+    /// Answers a message with attachments by naming what arrived (so UI tests
+    /// can see that files and images reached the "model").
+    async fn attachment_script(
+        &self,
+        tid: &str,
+        files: &[String],
+        images: usize,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> Option<TurnEndReason> {
+        if !Self::pause(cancel, 300).await {
+            return None;
+        }
+        if !self
+            .stream_text(
+                tid,
+                "使用者附上了檔案，我先確認收到了哪些內容，再簡短回覆。",
+                true,
+                cancel,
+            )
+            .await
+        {
+            return None;
+        }
+        let mut answer = String::from("收到了：\n\n");
+        for f in files {
+            answer.push_str(&format!("- 檔案 `{f}`\n"));
+        }
+        if images > 0 {
+            answer.push_str(&format!("- {images} 張圖片\n"));
+        }
+        answer.push_str("\n（模擬模式不會真的讀內容。）");
+        if !self.stream_text(tid, &answer, false, cancel).await {
+            return None;
+        }
+        self.emit(
+            tid,
+            Event::AssistantMessageComplete {
+                text: answer.clone(),
+            },
+        );
+        self.record_assistant(tid, vec![Part::Text { text: answer }]);
+        self.usage(tid, 12_000, 120);
+        Some(TurnEndReason::Completed)
+    }
+
+    /// A long thinking block, then a run of tool calls (one failing, one slow
+    /// shell) and a long answer: exercises auto-follow, the collapsed headers'
+    /// live status and per-block expansion. Read-only, so no approvals.
+    async fn long_script(
+        &self,
+        tid: &str,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> Option<TurnEndReason> {
+        if !Self::pause(cancel, 300).await {
+            return None;
+        }
+        // Paragraph by paragraph with a beat in between, like a real model that
+        // thinks for a while (~9 s): long enough to watch the live timer and
+        // an expanded trace growing.
+        for p in LONG_THINKING {
+            if !self.stream_text(tid, &format!("{p}\n\n"), true, cancel).await {
+                return None;
+            }
+            if !Self::pause(cancel, 600).await {
+                return None;
+            }
+        }
+        self.stream_text(tid, "我先把相關的程式碼看一遍。", false, cancel)
+            .await;
+        self.emit(
+            tid,
+            Event::AssistantMessageComplete {
+                text: "我先把相關的程式碼看一遍。".into(),
+            },
+        );
+        let tools: [(&str, &str, Value, &str, bool, u64); 6] = [
+            (
+                "lc_read1",
+                "read_file",
+                json!({"path": "crates/engine/src/agent/turn.rs"}),
+                "1\t//! One agent turn.\n2\tuse crate::context;\n…",
+                false,
+                400,
+            ),
+            (
+                "lc_grep",
+                "grep",
+                json!({"pattern": "fn title_from_message", "path": "crates"}),
+                "crates/engine/src/context/mod.rs:144: pub fn title_from_message",
+                false,
+                500,
+            ),
+            (
+                "lc_read2",
+                "read_file",
+                json!({"path": "crates/engine/src/context/mod.rs", "start_line": 140, "end_line": 180}),
+                "140\t/// Title …",
+                false,
+                350,
+            ),
+            (
+                "lc_glob",
+                "grep",
+                json!({"pattern": "TODO(attach)", "path": "app/ui"}),
+                "grep: app/ui/vendor: permission denied",
+                true,
+                300,
+            ),
+            (
+                "lc_ls",
+                "list_dir",
+                json!({"path": "app/ui/js"}),
+                "app.js\nchat.js\ncomposer.js\neditor.js\n…",
+                false,
+                250,
+            ),
+            (
+                "lc_sh",
+                "shell",
+                json!({"command": "cargo test -p prism-engine --quiet"}),
+                "running 214 tests\n…\ntest result: ok. 214 passed; 0 failed",
+                false,
+                2600,
+            ),
+        ];
+        for (id, name, args, out, is_error, ms) in tools {
+            self.emit(
+                tid,
+                Event::ToolCallBegin {
+                    call_id: id.into(),
+                    name: name.into(),
+                    arguments: args,
+                    read_only: true,
+                },
+            );
+            if !Self::pause(cancel, ms).await {
+                return None;
+            }
+            self.emit(
+                tid,
+                Event::ToolCallEnd {
+                    call_id: id.into(),
+                    output: out.into(),
+                    is_error,
+                    truncated: false,
+                    duration_ms: ms,
+                },
+            );
+        }
+        self.usage(tid, 31_000, 900);
+        if !self
+            .stream_text(
+                tid,
+                "測試都過了。整理一下結論，並列出可以接著做的事。",
+                true,
+                cancel,
+            )
+            .await
+        {
+            return None;
+        }
+        let answer = LONG_ANSWER;
+        if !self.stream_text(tid, answer, false, cancel).await {
+            return None;
+        }
+        self.emit(
+            tid,
+            Event::AssistantMessageComplete {
+                text: answer.into(),
+            },
+        );
+        self.record_assistant(
+            tid,
+            vec![
+                Part::Reasoning {
+                    text: LONG_THINKING.iter().map(|p| format!("{p}\n\n")).collect(),
+                    signature: None,
+                },
+                Part::Text {
+                    text: answer.into(),
+                },
+            ],
+        );
+        self.usage(tid, 33_500, 1_400);
+        Some(TurnEndReason::Completed)
+    }
+
     fn record_assistant(&self, tid: &str, parts: Vec<Part>) {
-        self.with_thread(tid, |t| t.record.messages.push(Message { role: Role::Assistant, parts }));
+        self.with_thread(tid, |t| {
+            t.record.messages.push(Message {
+                role: Role::Assistant,
+                parts,
+            })
+        });
     }
 
     fn submit(&self, tid: &str, op: Op) -> Result<(), String> {
         let mut threads = self.inner.threads.lock().unwrap();
-        let t = threads.get_mut(tid).ok_or_else(|| "unknown thread".to_string())?;
+        let t = threads
+            .get_mut(tid)
+            .ok_or_else(|| "unknown thread".to_string())?;
         match op {
-            Op::UserMessage { text, .. } => {
-                t.record.messages.push(Message::user_text(text.clone()));
+            Op::UserMessage { text, images } => {
+                let n = images.len();
+                let mut parts = vec![Part::Text { text: text.clone() }];
+                parts.extend(images.into_iter().map(|i| Part::Image {
+                    mime: i.mime,
+                    data: i.data,
+                }));
+                t.record.messages.push(Message {
+                    role: Role::User,
+                    parts,
+                });
                 if t.running {
                     t.interjections.push(text);
                     return Ok(());
@@ -429,22 +1151,45 @@ impl MockBridge {
                 t.running = true;
                 t.cancel = Some(tx);
                 drop(threads);
-                tokio::spawn(self.clone().run_turn(tid.to_string(), text, rx));
+                tokio::spawn(self.clone().run_turn(tid.to_string(), text, n, rx));
             }
             Op::EditUserMessage { from_end, text, .. } => {
                 if t.running {
                     return Err("cannot edit a message while a turn is running".into());
                 }
-                let prompts: Vec<usize> =
-                    t.record.messages.iter().enumerate().filter(|(_, m)| m.role == Role::User).map(|(i, _)| i).collect();
-                let idx = prompts.len().checked_sub(from_end + 1).map(|k| prompts[k]).ok_or("message not found")?;
+                let prompts: Vec<usize> = t
+                    .record
+                    .messages
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| m.role == Role::User)
+                    .map(|(i, _)| i)
+                    .collect();
+                let idx = prompts
+                    .len()
+                    .checked_sub(from_end + 1)
+                    .map(|k| prompts[k])
+                    .ok_or("message not found")?;
+                // Images of the edited prompt are kept (like the engine).
+                let images: Vec<Part> = t.record.messages[idx]
+                    .parts
+                    .iter()
+                    .filter(|p| matches!(p, Part::Image { .. }))
+                    .cloned()
+                    .collect();
+                let n = images.len();
                 t.record.messages.truncate(idx);
-                t.record.messages.push(Message::user_text(text.clone()));
+                let mut parts = vec![Part::Text { text: text.clone() }];
+                parts.extend(images);
+                t.record.messages.push(Message {
+                    role: Role::User,
+                    parts,
+                });
                 let (tx, rx) = watch::channel(false);
                 t.running = true;
                 t.cancel = Some(tx);
                 drop(threads);
-                tokio::spawn(self.clone().run_turn(tid.to_string(), text, rx));
+                tokio::spawn(self.clone().run_turn(tid.to_string(), text, n, rx));
             }
             Op::Interrupt => {
                 if let Some(c) = t.cancel.take() {
@@ -452,7 +1197,10 @@ impl MockBridge {
                 }
                 t.approvals.clear();
             }
-            Op::Approval { request_id, decision } => {
+            Op::Approval {
+                request_id,
+                decision,
+            } => {
                 if let Some(tx) = t.approvals.remove(&request_id) {
                     let _ = tx.send(decision);
                 }
@@ -487,7 +1235,13 @@ impl MockBridge {
                 t.record.context_tokens = before / 4;
                 let after = t.record.context_tokens;
                 drop(threads);
-                self.emit(tid, Event::Compacted { tokens_before: before, tokens_after: after });
+                self.emit(
+                    tid,
+                    Event::Compacted {
+                        tokens_before: before,
+                        tokens_after: after,
+                    },
+                );
             }
             Op::RestoreCheckpoint { checkpoint_id } => {
                 drop(threads);
@@ -518,50 +1272,309 @@ fn summary(r: &ThreadRecord) -> ThreadSummary {
 #[async_trait]
 impl Handler for MockBridge {
     async fn call(&self, cmd: &str, args: Value) -> Result<Value, String> {
-        let s = |k: &str| args.get(k).and_then(Value::as_str).map(str::to_string).ok_or_else(|| format!("missing '{k}'"));
+        let s = |k: &str| {
+            args.get(k)
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .ok_or_else(|| format!("missing '{k}'"))
+        };
         match cmd {
-            "ping" => Ok(json!({ "mock": true })),
+            "ping" => Ok(crate::ping_payload(true)),
             "get_config" => Ok(config_for_ui(&self.inner.config.lock().unwrap())),
             "save_config" => {
-                let mut cfg = self.inner.config.lock().unwrap();
-                *cfg = merge_config_from_ui(&cfg, &args)?;
-                Ok(Value::Null)
+                let warnings = {
+                    let mut cfg = self.inner.config.lock().unwrap();
+                    let mut next = merge_config_from_ui(&cfg, &args)?;
+                    let mut warnings = next.repair_references();
+                    warnings.extend(next.validate().map_err(|e| info_err(e.info()))?);
+                    *cfg = next;
+                    warnings
+                };
+                (self.inner.sink)(config_event("saved", None, Some(self.next_gen())));
+                Ok(json!({ "warnings": warnings, "changed": [] }))
             }
             "set_api_key" => {
                 let id = s("provider_id")?;
                 let key = s("api_key")?;
-                let mut cfg = self.inner.config.lock().unwrap();
-                let p = cfg.providers.get_mut(&id).ok_or("unknown provider")?;
-                p.api_key = (!key.is_empty()).then_some(key);
+                {
+                    let mut cfg = self.inner.config.lock().unwrap();
+                    let p = cfg.providers.get_mut(&id).ok_or_else(|| {
+                        info_err(
+                            ProviderErrorInfo::new(ErrorCode::UnknownProvider).with_provider(&id),
+                        )
+                    })?;
+                    p.api_key = (!key.is_empty()).then_some(key);
+                }
+                (self.inner.sink)(config_event("key", Some(&id), Some(self.next_gen())));
                 Ok(Value::Null)
             }
-            "list_models" => Ok(serde_json::to_value(catalog(&s("provider_id")?)).unwrap()),
+            "set_default_model" => {
+                let provider = s("provider")?;
+                let model = s("model")?;
+                {
+                    let mut cfg = self.inner.config.lock().unwrap();
+                    if !cfg.providers.contains_key(&provider) {
+                        return Err(info_err(
+                            ProviderErrorInfo::new(ErrorCode::UnknownProvider)
+                                .with_provider(&provider)
+                                .with_field("default"),
+                        ));
+                    }
+                    cfg.default = Some(ModelRef {
+                        provider: provider.clone(),
+                        model,
+                    });
+                }
+                (self.inner.sink)(config_event("default", Some(&provider), None));
+                Ok(Value::Null)
+            }
+            "provider_presets" => {
+                let cfg = self.inner.config.lock().unwrap().clone();
+                let query = args
+                    .get("query")
+                    .and_then(Value::as_str)
+                    .filter(|q| !q.trim().is_empty());
+                let hidden = args
+                    .get("include_hidden")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                Ok(serde_json::to_value(presets::list(
+                    Some(&cfg),
+                    presets::models_dev_snapshot(),
+                    query,
+                    hidden,
+                ))
+                .unwrap())
+            }
+            "resolve_url" => resolve_url_call(&args),
+            "check_endpoint" => {
+                tokio::time::sleep(Duration::from_millis(350)).await;
+                mock_check(&args)
+            }
+            "upsert_provider" => {
+                let id_arg = args.get("id").and_then(Value::as_str).map(str::to_string);
+                let provider = args.get("provider").cloned().unwrap_or(Value::Null);
+                let key = args
+                    .get("api_key")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let (res, gen) = {
+                    let mut cfg = self.inner.config.lock().unwrap();
+                    let mut next = cfg.clone();
+                    let up =
+                        edit::upsert(&mut next, id_arg.as_deref(), &provider).map_err(info_err)?;
+                    if let (Some(k), Some(p)) = (key, next.providers.get_mut(&up.id)) {
+                        p.api_key = (!k.is_empty()).then_some(k);
+                    }
+                    *cfg = next;
+                    let gen = self.next_gen();
+                    let mut pc = serde_json::to_value(&cfg.providers[&up.id]).unwrap();
+                    pc.as_object_mut().map(|o| o.remove("api_key"));
+                    let src = if cfg.providers[&up.id].api_key.is_some() {
+                        "config"
+                    } else {
+                        "none"
+                    };
+                    (
+                        json!({"id": up.id, "created": up.created, "provider": pc, "generation": gen, "warnings": up.warnings, "key_source": src}),
+                        gen,
+                    )
+                };
+                let id = res["id"].as_str().unwrap_or_default().to_string();
+                (self.inner.sink)(config_event("upserted", Some(&id), Some(gen)));
+                Ok(res)
+            }
+            "delete_provider" => {
+                let id = s("provider_id")?;
+                let cleared = {
+                    let mut cfg = self.inner.config.lock().unwrap();
+                    let removed = cfg.providers.remove(&id).ok_or_else(|| {
+                        info_err(
+                            ProviderErrorInfo::new(ErrorCode::UnknownProvider).with_provider(&id),
+                        )
+                    })?;
+                    let mut cleared = vec!["config"];
+                    if removed.api_key.is_some() {
+                        cleared.push("api_key");
+                    }
+                    if cfg.default.as_ref().is_some_and(|d| d.provider == id) {
+                        cfg.default = None;
+                        cleared.push("default_model");
+                    }
+                    if cfg.translator.as_ref().is_some_and(|t| t.provider == id) {
+                        cfg.translator = None;
+                        cleared.push("translator");
+                    }
+                    cleared
+                };
+                (self.inner.sink)(config_event("deleted", Some(&id), None));
+                Ok(json!({ "id": id, "cleared": cleared }))
+            }
+            "verify_provider" => {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                let pid = s("provider_id")?;
+                let full = args.get("level").and_then(Value::as_str) == Some("full");
+                let cfg = self.inner.config.lock().unwrap().clone();
+                let fl = flavour(&cfg, &pid);
+                let level = if full { "full" } else { "quick" };
+                let fail = |e: ProviderErrorInfo| json!({"ok": false, "level": level, "latency_ms": 3, "method": "list", "model_count": null, "badges": [], "error": e});
+                if fl == "unknown" {
+                    return Ok(fail(
+                        ProviderErrorInfo::new(ErrorCode::UnknownProvider).with_provider(&pid),
+                    ));
+                }
+                if fl == "unreachable" {
+                    return Ok(fail(refused(&cfg, &pid)));
+                }
+                let needs_key = cfg
+                    .providers
+                    .get(&pid)
+                    .is_some_and(|p| p.server.is_none() || p.location == Some(Location::Cloud));
+                if needs_key
+                    && cfg
+                        .providers
+                        .get(&pid)
+                        .and_then(|p| p.api_key.as_ref())
+                        .is_none()
+                {
+                    let mut e = ProviderErrorInfo::new(ErrorCode::AuthFailed)
+                        .with_status(401)
+                        .with_detail("authentication failed (401): invalid x-api-key")
+                        .with_provider(&pid);
+                    e.key_url = cfg.providers.get(&pid).and_then(|p| p.key_url());
+                    return Ok(fail(e));
+                }
+                let models = catalog(fl, &pid);
+                let mut out = json!({"ok": true, "level": level, "latency_ms": if fl == "ollama" { 8 } else { 212 }, "method": "list",
+                    "model_count": models.len(), "badges": ["connected"], "error": null});
+                if full {
+                    let model = args
+                        .get("model")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .or_else(|| {
+                            cfg.providers
+                                .get(&pid)
+                                .and_then(|p| p.enabled_models.first().cloned())
+                        })
+                        .unwrap_or_else(|| models[0].id.clone());
+                    let tools = !model.contains("embed");
+                    out["model"] = json!(model);
+                    out["chat"] = json!({"ok": true, "latency_ms": 640});
+                    out["tools"] = json!(tools);
+                    out["badges"] = if tools {
+                        json!(["connected", "chat", "tools"])
+                    } else {
+                        json!(["connected", "chat"])
+                    };
+                }
+                Ok(out)
+            }
+            "sync_models" => {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                let pid = s("provider_id")?;
+                let cfg = self.inner.config.lock().unwrap().clone();
+                let fl = flavour(&cfg, &pid);
+                if fl == "unreachable" {
+                    return Err(info_err(refused(&cfg, &pid)));
+                }
+                let enabled = cfg
+                    .providers
+                    .get(&pid)
+                    .map(|p| p.enabled_models.clone())
+                    .unwrap_or_default();
+                let remote = catalog(fl, &pid);
+                let removed: Vec<&String> = enabled
+                    .iter()
+                    .filter(|m| !remote.iter().any(|r| &r.id == *m))
+                    .collect();
+                let (unchanged, added): (Vec<&ModelInfo>, Vec<&ModelInfo>) =
+                    remote.iter().partition(|m| enabled.contains(&m.id));
+                let suggested: Vec<&str> = if enabled.is_empty() {
+                    remote.iter().take(3).map(|m| m.id.as_str()).collect()
+                } else {
+                    vec![]
+                };
+                Ok(
+                    json!({"added": added, "removed": removed, "unchanged": unchanged, "suggested": suggested, "total": remote.len()}),
+                )
+            }
+            "list_models" => {
+                let pid = s("provider_id")?;
+                let cfg = self.inner.config.lock().unwrap().clone();
+                match flavour(&cfg, &pid) {
+                    "unreachable" => Err(info_err(refused(&cfg, &pid))),
+                    "unknown" => Err(info_err(
+                        ProviderErrorInfo::new(ErrorCode::UnknownProvider).with_provider(&pid),
+                    )),
+                    fl => Ok(serde_json::to_value(catalog(fl, &pid)).unwrap()),
+                }
+            }
             "model_info" => {
                 let pid = s("provider_id")?;
                 let model = s("model")?;
-                Ok(serde_json::to_value(catalog(&pid).into_iter().find(|m| m.id == model)).unwrap())
+                let cfg = self.inner.config.lock().unwrap().clone();
+                let found = catalog(flavour(&cfg, &pid), &pid)
+                    .into_iter()
+                    .find(|m| m.id == model);
+                let fallback = || ModelInfo {
+                    id: model.clone(),
+                    provider_id: Some(pid.clone()),
+                    context_window: Some(128_000),
+                    context_source: Some("default".into()),
+                    ..Default::default()
+                };
+                Ok(serde_json::to_value(found.unwrap_or_else(fallback)).unwrap())
             }
             "test_provider" => {
-                tokio::time::sleep(Duration::from_millis(400)).await;
-                let pid = s("provider_id")?;
-                let n = catalog(&pid).len();
-                Ok(json!({ "ok": pid != "anthropic", "latency_ms": 212, "model_count": n,
-                    "error": if pid == "anthropic" { Some("401 Unauthorized: missing API key") } else { None } }))
+                let mut v = Box::pin(
+                    self.call("verify_provider", json!({"provider_id": s("provider_id")?})),
+                )
+                .await?;
+                let err = v.get("error").filter(|e| !e.is_null()).cloned();
+                Ok(
+                    json!({"ok": v["ok"], "latency_ms": v["latency_ms"], "model_count": v.get_mut("model_count").map(|c| c.take()).filter(|c| !c.is_null()).unwrap_or(json!(0)),
+                    "error": err.as_ref().map(|e| e["message"].clone()), "error_info": err}),
+                )
             }
+            "image_models" => {
+                let cfg = self.inner.config.lock().unwrap().clone();
+                let out: Vec<Value> = cfg.providers.iter()
+                    .filter(|(_, p)| p.effective_image_generation().as_deref() == Some("dashscope"))
+                    .flat_map(|(id, _)| [json!({"provider": id, "id": "qwen-image-plus", "name": "Qwen Image Plus"}), json!({"provider": id, "id": "wan2.5-t2i-preview", "name": "Wan 2.5"})])
+                    .collect();
+                Ok(Value::Array(out))
+            }
+            "image_sessions" => Ok(json!([])),
             "create_thread" => {
                 let cfg = self.inner.config.lock().unwrap().clone();
                 let id = uuid::Uuid::new_v4().to_string();
-                let get = |k: &str| args.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
+                let get = |k: &str| {
+                    args.get(k)
+                        .and_then(Value::as_str)
+                        .filter(|v| !v.is_empty())
+                        .map(str::to_string)
+                };
                 let parse = |k: &str| args.get(k).cloned().filter(|v| !v.is_null());
                 let rec = ThreadRecord {
                     id: id.clone(),
                     title: "新對話".into(),
                     cwd: get("cwd").unwrap_or_else(crate::default_cwd),
-                    provider: get("provider").or(cfg.default_provider.clone()).unwrap_or_else(|| "qwen".into()),
-                    model: get("model").or(cfg.default_model.clone()).unwrap_or_else(|| "qwen4-max".into()),
-                    effort: parse("effort").and_then(|v| serde_json::from_value(v).ok()).unwrap_or(cfg.effort),
-                    mode: parse("mode").and_then(|v| serde_json::from_value(v).ok()).unwrap_or(AgentMode::Build),
-                    approval_policy: parse("approval_policy").and_then(|v| serde_json::from_value(v).ok()).unwrap_or(cfg.approval_policy),
+                    provider: get("provider")
+                        .or(cfg.default.as_ref().map(|d| d.provider.clone()))
+                        .unwrap_or_else(|| "qwen".into()),
+                    model: get("model")
+                        .or(cfg.default.as_ref().map(|d| d.model.clone()))
+                        .unwrap_or_else(|| "qwen4-max".into()),
+                    effort: parse("effort")
+                        .and_then(|v| serde_json::from_value(v).ok())
+                        .unwrap_or(cfg.effort),
+                    mode: parse("mode")
+                        .and_then(|v| serde_json::from_value(v).ok())
+                        .unwrap_or(AgentMode::Build),
+                    approval_policy: parse("approval_policy")
+                        .and_then(|v| serde_json::from_value(v).ok())
+                        .unwrap_or(cfg.approval_policy),
                     created_at: now(),
                     updated_at: now(),
                     messages: vec![],
@@ -570,35 +1583,48 @@ impl Handler for MockBridge {
                     total_usage: Usage::default(),
                     context_tokens: 0,
                 };
-                crate::store_last_cwd(&rec.cwd);
+                // The mock never persists last_cwd: it would overwrite the real ~/.prism/app-state.json.
                 self.inner.threads.lock().unwrap().insert(
                     id.clone(),
-                    MockThread { record: rec.clone(), running: false, cancel: None, approvals: HashMap::new(), turn: 0, interjections: vec![] },
+                    MockThread {
+                        record: rec.clone(),
+                        running: false,
+                        cancel: None,
+                        approvals: HashMap::new(),
+                        turn: 0,
+                        interjections: vec![],
+                    },
                 );
                 self.session_configured(&rec);
                 Ok(json!({ "thread_id": id }))
             }
             "resume_thread" => {
                 let id = s("thread_id")?;
-                let rec = self.with_thread(&id, |t| t.record.clone()).ok_or("unknown thread")?;
+                let rec = self
+                    .with_thread(&id, |t| t.record.clone())
+                    .ok_or("unknown thread")?;
                 self.session_configured(&rec);
                 Ok(json!({ "thread_id": id }))
             }
             "submit" => {
                 let id = s("thread_id")?;
-                let op: Op = serde_json::from_value(args.get("op").cloned().unwrap_or(Value::Null)).map_err(|e| format!("invalid op: {e}"))?;
+                let op: Op = serde_json::from_value(args.get("op").cloned().unwrap_or(Value::Null))
+                    .map_err(|e| format!("invalid op: {e}"))?;
                 self.submit(&id, op)?;
                 Ok(Value::Null)
             }
             "list_threads" => {
                 let threads = self.inner.threads.lock().unwrap();
-                let mut list: Vec<ThreadSummary> = threads.values().map(|t| summary(&t.record)).collect();
+                let mut list: Vec<ThreadSummary> =
+                    threads.values().map(|t| summary(&t.record)).collect();
                 list.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
                 Ok(serde_json::to_value(list).unwrap())
             }
             "get_thread" => {
                 let id = s("thread_id")?;
-                let rec = self.with_thread(&id, |t| t.record.clone()).ok_or("unknown thread")?;
+                let rec = self
+                    .with_thread(&id, |t| t.record.clone())
+                    .ok_or("unknown thread")?;
                 Ok(serde_json::to_value(rec).unwrap())
             }
             "delete_thread" => {
@@ -612,7 +1638,12 @@ impl Handler for MockBridge {
                 Ok(Value::String(format!("（譯文）{text}")))
             }
             "default_cwd" => Ok(Value::String(crate::default_cwd())),
-            other => crate::projects_call(other, &args).unwrap_or_else(|| Err(format!("unknown command '{other}'"))),
+            // Real extraction (no engine needed), so attachments work in the mock too.
+            "extract_document" | "read_attachment" => crate::documents::call(cmd, &args)
+                .await
+                .unwrap_or(Ok(Value::Null)),
+            other => crate::projects_call(other, &args)
+                .unwrap_or_else(|| Err(format!("unknown command '{other}'"))),
         }
     }
 }
