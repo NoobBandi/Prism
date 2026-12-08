@@ -19,9 +19,21 @@
 //! ```
 //!
 //! Data source: `https://models.dev/api.json`, cached at
-//! `$PRISM_HOME/cache/models-dev.json` with a 24h TTL. When offline, a stale
-//! cache is used; when there is no cache at all, only the small built-in table
-//! (common Qwen / DeepSeek / GLM / Kimi models) is available.
+//! `$PRISM_HOME/cache/models-dev.json` with a 24h TTL. [`ModelCatalog::shared`]
+//! never blocks on the network: it starts from the cache (any age) or the
+//! small built-in table and refreshes in the background — failed downloads
+//! are retried with backoff (30 s doubling to 1 h), successful ones every 24 h
+//! (issue #11: an app that starts offline picks the catalog up later).
+//!
+//! models.dev **v2** provider shards (`experimental/v2.0/providers/<id>.json`)
+//! add per-model reasoning capabilities (`capabilities.reasoning`) and wire
+//! quirks (`api.chat-completions.compatibility`). They are fetched lazily for
+//! the models.dev ids of configured presets ([`ensure_v2`]) and cached under
+//! `$PRISM_HOME/cache/models-dev-v2/`.
+//!
+//! Self-hosted providers on this computer / the LAN are **never** matched
+//! against the catalog (no reseller prices or context sizes for a local
+//! `deepseek-r1:14b`): their data comes from the server itself.
 //!
 //! Lookup order: hinted provider exact id → any provider with the same id
 //! (preferring the model's first-party provider, else the most common context
@@ -32,12 +44,12 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
 use prism_config::ProviderConfig;
 use prism_protocol::{Effort, ModelInfo, ReasoningCaps};
 use serde_json::Value;
-
 
 use super::common::host_of;
 
@@ -56,6 +68,10 @@ pub struct ModelCatalog {
     /// Normalised API base URL → models.dev provider id (exact endpoint match,
     /// e.g. DashScope's Token Plan URL → "alibaba-token-plan").
     api_urls: HashMap<String, String>,
+    /// Provider list for the preset "more" group (live models.dev data).
+    providers_meta: Vec<prism_config::presets::ModelsDevProvider>,
+    /// Normalised model id → newest release date seen (`YYYY-MM-DD`).
+    release: HashMap<String, String>,
 }
 
 /// `https://Host/Path/` → `host/path` (scheme, case and trailing slash ignored).
@@ -78,17 +94,140 @@ pub enum CatalogSource {
     StaleCache,
 }
 
-static SHARED: tokio::sync::OnceCell<Arc<ModelCatalog>> = tokio::sync::OnceCell::const_new();
+/// The process-wide catalog slot (swapped by the background refresher).
+pub type CatalogSlot = Arc<std::sync::RwLock<Arc<ModelCatalog>>>;
+
+/// `PRISM_OFFLINE_CATALOG` set: never download models.dev data (tests, CI,
+/// air-gapped installs); the cache / built-in snapshot is used as is.
+pub fn offline() -> bool {
+    std::env::var_os("PRISM_OFFLINE_CATALOG").is_some()
+}
+
+fn shared_slot() -> &'static CatalogSlot {
+    static SLOT: OnceLock<CatalogSlot> = OnceLock::new();
+    SLOT.get_or_init(|| {
+        let cache = ModelCatalog::cache_path();
+        let initial = ModelCatalog::from_cache_file(&cache, CatalogSource::StaleCache)
+            .unwrap_or_else(ModelCatalog::builtin);
+        let slot: CatalogSlot = Arc::new(std::sync::RwLock::new(Arc::new(initial)));
+        if offline() {
+            return slot;
+        }
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            let updater = CatalogUpdater::new(cache, MODELS_DEV_URL.to_string());
+            rt.spawn(updater.run(slot.clone()));
+        }
+        slot
+    })
+}
+
+/// Background refresh with exponential backoff.
+#[derive(Debug, Clone)]
+pub struct CatalogUpdater {
+    pub cache: PathBuf,
+    pub url: String,
+    pub ttl: Duration,
+    pub initial_backoff: Duration,
+    pub max_backoff: Duration,
+}
+
+impl CatalogUpdater {
+    pub fn new(cache: PathBuf, url: String) -> Self {
+        Self {
+            cache,
+            url,
+            ttl: CACHE_TTL,
+            initial_backoff: Duration::from_secs(30),
+            max_backoff: Duration::from_secs(3600),
+        }
+    }
+
+    fn cache_age(&self) -> Option<Duration> {
+        std::fs::metadata(&self.cache)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| SystemTime::now().duration_since(t).ok())
+    }
+
+    /// One download attempt; on success the cache file is rewritten.
+    pub async fn fetch_once(&self) -> Result<ModelCatalog, String> {
+        let text = fetch(&self.url).await?;
+        let mut c = ModelCatalog::from_json(&text)
+            .map_err(|e| format!("models.dev response did not parse: {e}"))?;
+        if c.is_empty() {
+            return Err("models.dev response was empty".into());
+        }
+        c.source = CatalogSource::Network;
+        if let Err(e) = write_atomic(&self.cache, &text) {
+            tracing::warn!(error = %e, path = %self.cache.display(), "could not write models.dev cache");
+        }
+        Ok(c)
+    }
+
+    /// Refresh forever: when the cache is missing or older than the TTL,
+    /// download; on failure retry after a doubling backoff; after success
+    /// wait for the TTL.
+    pub async fn run(self, slot: CatalogSlot) {
+        let mut backoff = self.initial_backoff;
+        loop {
+            let wait = match self.cache_age() {
+                Some(age) if age < self.ttl => {
+                    let mut cur = slot.read().map(|c| c.source).unwrap_or_default();
+                    if cur == CatalogSource::Builtin || cur == CatalogSource::StaleCache {
+                        if let Some(c) =
+                            ModelCatalog::from_cache_file(&self.cache, CatalogSource::Cache)
+                        {
+                            if let Ok(mut w) = slot.write() {
+                                *w = Arc::new(c);
+                            }
+                            cur = CatalogSource::Cache;
+                        }
+                    }
+                    let _ = cur;
+                    self.ttl - age
+                }
+                _ => match self.fetch_once().await {
+                    Ok(c) => {
+                        tracing::info!("models.dev catalog refreshed");
+                        if let Ok(mut w) = slot.write() {
+                            *w = Arc::new(c);
+                        }
+                        backoff = self.initial_backoff;
+                        self.ttl
+                    }
+                    Err(e) => {
+                        tracing::info!(error = %e, retry_in = ?backoff, "models.dev refresh failed");
+                        let w = backoff;
+                        backoff = (backoff * 2).min(self.max_backoff);
+                        w
+                    }
+                },
+            };
+            tokio::time::sleep(wait.max(Duration::from_millis(10))).await;
+        }
+    }
+}
 
 impl ModelCatalog {
-    /// Process-wide catalog, loaded on first use.
+    /// Process-wide catalog. Returns immediately (cache or built-in table) and
+    /// keeps itself fresh in the background.
     pub async fn shared() -> Arc<ModelCatalog> {
-        SHARED.get_or_init(|| async { Arc::new(ModelCatalog::load().await) }).await.clone()
+        Self::current()
+    }
+
+    /// Synchronous access to the current process-wide catalog.
+    pub fn current() -> Arc<ModelCatalog> {
+        shared_slot()
+            .read()
+            .map(|c| c.clone())
+            .unwrap_or_else(|e| e.into_inner().clone())
     }
 
     /// Default cache file: `$PRISM_HOME/cache/models-dev.json`.
     pub fn cache_path() -> PathBuf {
-        prism_config::prism_home().join("cache").join("models-dev.json")
+        prism_config::prism_home()
+            .join("cache")
+            .join("models-dev.json")
     }
 
     /// Load using the default cache path (never fails; falls back to built-ins).
@@ -125,7 +264,7 @@ impl ModelCatalog {
         Self::from_cache_file(cache, CatalogSource::StaleCache).unwrap_or_else(Self::builtin)
     }
 
-    fn from_cache_file(path: &Path, source: CatalogSource) -> Option<Self> {
+    pub fn from_cache_file(path: &Path, source: CatalogSource) -> Option<Self> {
         let text = std::fs::read_to_string(path).ok()?;
         match Self::from_json(&text) {
             Ok(mut c) => {
@@ -148,16 +287,36 @@ impl ModelCatalog {
     pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {
         let doc: Value = serde_json::from_str(text)?;
         let mut cat = ModelCatalog::default();
-        let Some(obj) = doc.as_object() else { return Ok(cat) };
+        let Some(obj) = doc.as_object() else {
+            return Ok(cat);
+        };
         for (pid, p) in obj {
-            if let Some(api) = p.get("api").and_then(|a| a.as_str()).filter(|a| !a.is_empty()) {
+            if let Some(api) = p
+                .get("api")
+                .and_then(|a| a.as_str())
+                .filter(|a| !a.is_empty())
+            {
                 cat.api_urls.insert(norm_url(api), pid.clone());
             }
-            let Some(models) = p.get("models").and_then(|m| m.as_object()) else { continue };
+            let Some(models) = p.get("models").and_then(|m| m.as_object()) else {
+                continue;
+            };
+            if let Some(meta) = provider_meta(pid, p, models.len()) {
+                cat.providers_meta.push(meta);
+            }
             let mut map = HashMap::with_capacity(models.len());
             for (mid, m) in models {
+                if let Some(d) = m.get("release_date").and_then(|x| x.as_str()) {
+                    let e = cat.release.entry(normalize(mid)).or_default();
+                    if d > e.as_str() {
+                        *e = d.to_string();
+                    }
+                }
                 let info = parse_model(pid, mid, m);
-                cat.by_model.entry(normalize(mid)).or_default().push((pid.clone(), info.clone()));
+                cat.by_model
+                    .entry(normalize(mid))
+                    .or_default()
+                    .push((pid.clone(), info.clone()));
                 map.insert(mid.clone(), info);
             }
             cat.providers.insert(pid.clone(), map);
@@ -172,6 +331,20 @@ impl ModelCatalog {
         self.source
     }
 
+    /// models.dev providers (for presets) from this catalog's data.
+    pub fn providers_meta(&self) -> &[prism_config::presets::ModelsDevProvider] {
+        &self.providers_meta
+    }
+
+    /// Newest known release date of a model id (`YYYY-MM-DD`).
+    pub fn release_date(&self, model_id: &str) -> Option<&str> {
+        let n = normalize(model_id);
+        self.release
+            .get(&n)
+            .or_else(|| self.release.get(&strip_suffixes(&n)))
+            .map(|s| s.as_str())
+    }
+
     pub fn is_empty(&self) -> bool {
         self.providers.is_empty()
     }
@@ -179,8 +352,12 @@ impl ModelCatalog {
     /// Look up a model. `provider_hint` may be a models.dev provider id, an alias
     /// (e.g. "qwen", "dashscope", "claude") or None.
     pub fn lookup(&self, provider_hint: Option<&str>, model_id: &str) -> Option<ModelInfo> {
-        let hinted = provider_hint.map(|h| self.resolve_hint(h)).unwrap_or_default();
-        let found = self.lookup_inner(&hinted, model_id).or_else(|| builtin_lookup(model_id));
+        let hinted = provider_hint
+            .map(|h| self.resolve_hint(h))
+            .unwrap_or_default();
+        let found = self
+            .lookup_inner(&hinted, model_id)
+            .or_else(|| builtin_lookup(model_id));
         found.map(|mut info| {
             info.id = model_id.to_string();
             if let Some(h) = provider_hint {
@@ -190,13 +367,54 @@ impl ModelCatalog {
         })
     }
 
-    /// Lookup for a configured provider: derives hints from the provider id and
-    /// base URL host, and applies `cfg.context_windows` overrides (which also
-    /// yields a result for models unknown to the catalog).
-    pub fn lookup_for(&self, provider_id: &str, cfg: &ProviderConfig, model_id: &str) -> Option<ModelInfo> {
+    /// Lookup for a configured provider: derives hints from the preset's
+    /// models.dev id, the provider id and base URL host, overlays models.dev v2
+    /// data (reasoning capabilities, wire quirks) and applies the user's
+    /// `model_overrides` (which also yields a result for unknown models).
+    /// Self-hosted providers on this computer / the LAN only get overrides.
+    pub fn lookup_for(
+        &self,
+        provider_id: &str,
+        cfg: &ProviderConfig,
+        model_id: &str,
+    ) -> Option<ModelInfo> {
+        let mut info = if cfg.is_self_hosted_local() {
+            None
+        } else {
+            self.catalog_info(provider_id, cfg, model_id)
+        };
+        if cfg.server.is_some() {
+            if let Some(i) = info.as_mut() {
+                // Ollama Cloud: subscription, no per-token price.
+                i.input_price_per_mtok = None;
+                i.output_price_per_mtok = None;
+            }
+        }
+        if let Some(o) = cfg.model_override(model_id) {
+            let i = info.get_or_insert_with(ModelInfo::default);
+            apply_override(i, &o);
+        }
+        info.map(|mut i| {
+            i.id = model_id.to_string();
+            i.provider_id = Some(provider_id.to_string());
+            i
+        })
+    }
+
+    fn catalog_info(
+        &self,
+        provider_id: &str,
+        cfg: &ProviderConfig,
+        model_id: &str,
+    ) -> Option<ModelInfo> {
         // The catalog entry for exactly this endpoint comes first: the same model
         // is offered with different limits and reasoning controls by each host.
-        let mut hints: Vec<String> = self.api_urls.get(&norm_url(&cfg.base_url)).cloned().into_iter().collect();
+        let mut hints: Vec<String> = cfg.models_dev_id().into_iter().collect();
+        if let Some(h) = self.api_urls.get(&norm_url(&cfg.base_url)) {
+            if !hints.contains(h) {
+                hints.push(h.clone());
+            }
+        }
         for h in self.resolve_hint(provider_id) {
             if !hints.contains(&h) {
                 hints.push(h);
@@ -207,35 +425,51 @@ impl ModelCatalog {
                 hints.push(h.to_string());
             }
         }
-        let mut info = self.lookup_inner(&hints, model_id).or_else(|| builtin_lookup(model_id));
+        let v2 = hints.iter().find_map(|h| v2_lookup(h, model_id));
+        let mut info = self
+            .lookup_inner(&hints, model_id)
+            .or_else(|| builtin_lookup(model_id));
+        if let Some(v) = v2 {
+            let i = info.get_or_insert_with(ModelInfo::default);
+            v.apply(i);
+        }
         if let Some(i) = info.as_mut() {
             if i.reasoning.is_none() && i.supports_reasoning != Some(false) {
                 i.reasoning = builtin_reasoning(model_id);
             }
+            if i.verified.is_none() {
+                i.verified = Some(true);
+            }
+            if i.context_window.is_some() && i.context_source.is_none() {
+                i.context_source = Some("catalog".into());
+            }
         }
-        if let Some(ctx) = cfg.context_windows.get(model_id) {
-            let i = info.get_or_insert_with(ModelInfo::default);
-            i.context_window = Some(*ctx);
-        }
-        info.map(|mut i| {
-            i.id = model_id.to_string();
-            i.provider_id = Some(provider_id.to_string());
-            i
-        })
+        info
     }
 
-    /// Fill missing fields of models returned by an endpoint from the catalog.
-    pub fn enrich(&self, provider_id: &str, cfg: &ProviderConfig, models: Vec<ModelInfo>) -> Vec<ModelInfo> {
+    /// Fill missing fields of models returned by an endpoint from the catalog
+    /// (endpoint data wins, user overrides win over both).
+    pub fn enrich(
+        &self,
+        provider_id: &str,
+        cfg: &ProviderConfig,
+        models: Vec<ModelInfo>,
+    ) -> Vec<ModelInfo> {
         models
             .into_iter()
-            .map(|m| match self.lookup_for(provider_id, cfg, &m.id) {
-                Some(c) => {
-                    let override_ctx = cfg.context_windows.get(&m.id).copied();
-                    ModelInfo {
+            .map(|m| {
+                let mut out = match self.lookup_for(provider_id, cfg, &m.id) {
+                    Some(c) => ModelInfo {
                         id: m.id,
                         name: m.name.or(c.name),
                         provider_id: Some(provider_id.to_string()),
-                        context_window: override_ctx.or(m.context_window).or(c.context_window),
+                        context_source: if m.context_window.is_some() {
+                            m.context_source.clone()
+                        } else {
+                            c.context_source.clone()
+                        },
+                        context_window: m.context_window.or(c.context_window),
+                        context_max: m.context_max.or(c.context_max),
                         max_output_tokens: m.max_output_tokens.or(c.max_output_tokens),
                         supports_tools: m.supports_tools.or(c.supports_tools),
                         supports_reasoning: m.supports_reasoning.or(c.supports_reasoning),
@@ -244,9 +478,26 @@ impl ModelCatalog {
                         output_price_per_mtok: m.output_price_per_mtok.or(c.output_price_per_mtok),
                         reasoning: m.reasoning.or(c.reasoning),
                         outputs_image: m.outputs_image.or(c.outputs_image),
+                        loaded: m.loaded.or(c.loaded),
+                        verified: m.verified.or(c.verified),
+                        compat: m.compat.or(c.compat),
+                    },
+                    None => {
+                        let mut m = m;
+                        if m.provider_id.is_none() {
+                            m.provider_id = Some(provider_id.to_string());
+                        }
+                        m
                     }
+                };
+                // User overrides beat endpoint data too.
+                if let Some(o) = cfg.model_override(&out.id) {
+                    apply_override(&mut out, &o);
                 }
-                None => m,
+                if out.verified.is_none() {
+                    out.verified = Some(out.supports_tools.is_some());
+                }
+                out
             })
             .collect()
     }
@@ -320,7 +571,10 @@ fn host_hints(base_url: &str) -> Vec<&'static str> {
             v.extend_from_slice(ids);
         }
     };
-    add(h.contains("aliyuncs") || h.contains("dashscope"), &["alibaba", "alibaba-cn"]);
+    add(
+        h.contains("aliyuncs") || h.contains("dashscope"),
+        &["alibaba", "alibaba-cn"],
+    );
     add(h.ends_with("openai.com"), &["openai"]);
     add(h.ends_with("anthropic.com"), &["anthropic"]);
     add(h.contains("googleapis"), &["google"]);
@@ -344,7 +598,11 @@ fn canonical_providers(model: &str) -> &'static [&'static str] {
         &["zhipuai", "zai"]
     } else if m.starts_with("claude") {
         &["anthropic"]
-    } else if m.starts_with("gpt-") || m.starts_with("o1") || m.starts_with("o3") || m.starts_with("o4") {
+    } else if m.starts_with("gpt-")
+        || m.starts_with("o1")
+        || m.starts_with("o3")
+        || m.starts_with("o4")
+    {
         &["openai"]
     } else if m.starts_with("gemini") {
         &["google"]
@@ -360,7 +618,11 @@ fn canonical_providers(model: &str) -> &'static [&'static str] {
 }
 
 fn pick(cands: &[(String, ModelInfo)], hints: &[String], model: &str) -> Option<ModelInfo> {
-    for h in hints.iter().map(|s| s.as_str()).chain(canonical_providers(model).iter().copied()) {
+    for h in hints
+        .iter()
+        .map(|s| s.as_str())
+        .chain(canonical_providers(model).iter().copied())
+    {
         if let Some((_, m)) = cands.iter().find(|(p, _)| p == h) {
             return Some(m.clone());
         }
@@ -372,7 +634,10 @@ fn pick(cands: &[(String, ModelInfo)], hints: &[String], model: &str) -> Option<
             *counts.entry(c).or_default() += 1;
         }
     }
-    let best_ctx = counts.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0))).map(|(c, _)| c);
+    let best_ctx = counts
+        .into_iter()
+        .max_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)))
+        .map(|(c, _)| c);
     cands
         .iter()
         .find(|(_, m)| best_ctx.is_none() || m.context_window == best_ctx)
@@ -394,7 +659,9 @@ fn strip_suffixes(id: &str) -> String {
         }
         if let Some(pos) = s.rfind('-') {
             let tail = &s[pos + 1..];
-            if (tail.len() == 8 || tail.len() == 4 || tail.len() == 6) && tail.chars().all(|c| c.is_ascii_digit()) {
+            if (tail.len() == 8 || tail.len() == 4 || tail.len() == 6)
+                && tail.chars().all(|c| c.is_ascii_digit())
+            {
                 s.truncate(pos);
             }
         }
@@ -402,7 +669,11 @@ fn strip_suffixes(id: &str) -> String {
         if s.len() > 11 {
             let tail = &s[s.len() - 11..];
             let b = tail.as_bytes();
-            if b[0] == b'-' && b[5] == b'-' && b[8] == b'-' && tail.chars().filter(|c| c.is_ascii_digit()).count() == 8 {
+            if b[0] == b'-'
+                && b[5] == b'-'
+                && b[8] == b'-'
+                && tail.chars().filter(|c| c.is_ascii_digit()).count() == 8
+            {
                 s.truncate(s.len() - 11);
             }
         }
@@ -422,10 +693,19 @@ fn parse_model(provider_id: &str, model_id: &str, m: &Value) -> ModelInfo {
         .map(|a| a.iter().any(|v| v.as_str() == Some("image")));
     ModelInfo {
         id: model_id.to_string(),
-        name: m.get("name").and_then(|x| x.as_str()).map(|s| s.to_string()),
+        name: m
+            .get("name")
+            .and_then(|x| x.as_str())
+            .map(|s| s.to_string()),
         provider_id: Some(provider_id.to_string()),
-        context_window: limit.and_then(|l| l.get("context")).and_then(|x| x.as_u64()).filter(|c| *c > 0),
-        max_output_tokens: limit.and_then(|l| l.get("output")).and_then(|x| x.as_u64()).filter(|c| *c > 0),
+        context_window: limit
+            .and_then(|l| l.get("context"))
+            .and_then(|x| x.as_u64())
+            .filter(|c| *c > 0),
+        max_output_tokens: limit
+            .and_then(|l| l.get("output"))
+            .and_then(|x| x.as_u64())
+            .filter(|c| *c > 0),
         supports_tools: m.get("tool_call").and_then(|x| x.as_bool()),
         supports_reasoning: m.get("reasoning").and_then(|x| x.as_bool()),
         supports_images: images.or_else(|| m.get("attachment").and_then(|x| x.as_bool())),
@@ -437,6 +717,7 @@ fn parse_model(provider_id: &str, model_id: &str, m: &Value) -> ModelInfo {
             .and_then(|x| x.get("output"))
             .and_then(|x| x.as_array())
             .map(|a| a.iter().any(|v| v.as_str() == Some("image"))),
+        ..Default::default()
     }
 }
 
@@ -460,7 +741,12 @@ pub fn parse_reasoning(m: &Value) -> Option<ReasoningCaps> {
         match o.get("type").and_then(|t| t.as_str()) {
             Some("toggle") => toggle = true,
             Some("effort") => {
-                for v in o.get("values").and_then(|v| v.as_array()).into_iter().flatten() {
+                for v in o
+                    .get("values")
+                    .and_then(|v| v.as_array())
+                    .into_iter()
+                    .flatten()
+                {
                     if let Some(e) = v.as_str().and_then(Effort::from_api_str) {
                         if !levels.contains(&e) {
                             levels.push(e);
@@ -479,10 +765,19 @@ pub fn parse_reasoning(m: &Value) -> Option<ReasoningCaps> {
     if levels.is_empty() {
         if caps.budget {
             // Graded levels whose default budget fits the model's ceiling.
-            levels = [Effort::Low, Effort::Medium, Effort::High, Effort::XHigh, Effort::Max]
-                .into_iter()
-                .filter(|e| caps.budget_max.is_none_or(|max| e.budget_tokens().unwrap_or(0) <= max))
-                .collect();
+            levels = [
+                Effort::Low,
+                Effort::Medium,
+                Effort::High,
+                Effort::XHigh,
+                Effort::Max,
+            ]
+            .into_iter()
+            .filter(|e| {
+                caps.budget_max
+                    .is_none_or(|max| e.budget_tokens().unwrap_or(0) <= max)
+            })
+            .collect();
         } else if toggle {
             levels = vec![Effort::Medium]; // plain on/off
         }
@@ -501,12 +796,26 @@ pub fn builtin_reasoning(model_id: &str) -> Option<ReasoningCaps> {
     use super::anthropic::{thinking_style, ThinkingStyle};
     use Effort::*;
     let id = model_id.to_ascii_lowercase();
-    let caps = |levels: &[Effort]| Some(ReasoningCaps { levels: levels.to_vec(), ..Default::default() });
+    let caps = |levels: &[Effort]| {
+        Some(ReasoningCaps {
+            levels: levels.to_vec(),
+            ..Default::default()
+        })
+    };
     if id.contains("claude-") {
         return match thinking_style(&id) {
-            ThinkingStyle::Adaptive { can_disable: true, .. } => caps(&[Off, Low, Medium, High, XHigh, Max]),
-            ThinkingStyle::Adaptive { can_disable: false, .. } => caps(&[Low, Medium, High, XHigh, Max]),
-            ThinkingStyle::Budget => Some(ReasoningCaps { levels: vec![Off, Low, Medium, High, XHigh], budget: true, budget_min: Some(1024), ..Default::default() }),
+            ThinkingStyle::Adaptive {
+                can_disable: true, ..
+            } => caps(&[Off, Low, Medium, High, XHigh, Max]),
+            ThinkingStyle::Adaptive {
+                can_disable: false, ..
+            } => caps(&[Low, Medium, High, XHigh, Max]),
+            ThinkingStyle::Budget => Some(ReasoningCaps {
+                levels: vec![Off, Low, Medium, High, XHigh],
+                budget: true,
+                budget_min: Some(1024),
+                ..Default::default()
+            }),
         };
     }
     if id.starts_with("gpt-5.") {
@@ -515,14 +824,22 @@ pub fn builtin_reasoning(model_id: &str) -> Option<ReasoningCaps> {
     if id.starts_with("gpt-5") {
         return caps(&[Minimal, Low, Medium, High]);
     }
-    if id.starts_with("o1") || id.starts_with("o3") || id.starts_with("o4") || id.contains("gpt-oss") {
+    if id.starts_with("o1")
+        || id.starts_with("o3")
+        || id.starts_with("o4")
+        || id.contains("gpt-oss")
+    {
         return caps(&[Low, Medium, High]);
     }
     if id.starts_with("gemini-3") {
         return caps(&[Low, High]);
     }
     if id.starts_with("gemini-2.5") {
-        return if id.contains("pro") { caps(&[Low, Medium, High]) } else { caps(&[Off, Low, Medium, High]) };
+        return if id.contains("pro") {
+            caps(&[Low, Medium, High])
+        } else {
+            caps(&[Off, Low, Medium, High])
+        };
     }
     if id.contains("qwen") || id.contains("qwq") {
         return caps(&[Off, Minimal, Low, Medium, High, XHigh, Max]);
@@ -567,18 +884,363 @@ fn builtin_lookup(model_id: &str) -> Option<ModelInfo> {
         .max_by_key(|(p, ..)| p.len())
         .map(|(_, ctx, out, reasoning, images)| ModelInfo {
             id: model_id.to_string(),
-            name: None,
-            provider_id: None,
             context_window: Some(*ctx),
             max_output_tokens: Some(*out),
             supports_tools: Some(true),
             supports_reasoning: Some(*reasoning),
             supports_images: Some(*images),
-            input_price_per_mtok: None,
-            output_price_per_mtok: None,
-            reasoning: None,
-            outputs_image: None,
+            ..Default::default()
         })
+}
+
+/// Apply a user's capability override to `info`.
+pub fn apply_override(info: &mut ModelInfo, o: &prism_config::ModelOverride) {
+    if let Some(n) = &o.name {
+        info.name = Some(n.clone());
+    }
+    if let Some(t) = o.tools {
+        info.supports_tools = Some(t);
+        info.verified = Some(true);
+    }
+    if let Some(v) = o.vision {
+        info.supports_images = Some(v);
+    }
+    if let Some(r) = o.reasoning {
+        info.supports_reasoning = Some(r);
+        if !r {
+            info.reasoning = Some(ReasoningCaps::default());
+        }
+    }
+    if let Some(c) = o.context {
+        info.context_window = Some(c);
+        info.context_source = Some("override".into());
+    }
+    if let Some(m) = o.max_output {
+        info.max_output_tokens = Some(m);
+    }
+}
+
+/// v1 `api.json` provider → preset metadata (kind from the AI-SDK package).
+fn provider_meta(
+    pid: &str,
+    p: &Value,
+    model_count: usize,
+) -> Option<prism_config::presets::ModelsDevProvider> {
+    let api = p
+        .get("api")
+        .and_then(|a| a.as_str())
+        .filter(|a| !a.is_empty())?;
+    let npm = p.get("npm").and_then(|a| a.as_str()).unwrap_or("");
+    let kind = if npm.contains("anthropic") {
+        "anthropic"
+    } else if npm.contains("google") && !npm.contains("vertex") {
+        "gemini"
+    } else {
+        "openai_compat"
+    };
+    let mut apis = std::collections::BTreeMap::new();
+    apis.insert(kind.to_string(), api.to_string());
+    Some(prism_config::presets::ModelsDevProvider {
+        id: pid.to_string(),
+        name: p
+            .get("name")
+            .and_then(|x| x.as_str())
+            .unwrap_or(pid)
+            .to_string(),
+        doc: p.get("doc").and_then(|x| x.as_str()).map(str::to_string),
+        env: p
+            .get("env")
+            .and_then(|x| x.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        models: model_count,
+        api: apis,
+        recommended: kind.to_string(),
+    })
+}
+
+// ───────────────────────────────────────────────────────── models.dev v2 shards
+
+pub const MODELS_DEV_V2_URL: &str = "https://models.dev/experimental/v2.0";
+
+/// What Prism uses from a models.dev v2 model entry.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct V2Model {
+    pub name: Option<String>,
+    pub context: Option<u64>,
+    pub output: Option<u64>,
+    pub tools: Option<bool>,
+    pub vision: Option<bool>,
+    pub reasoning: Option<ReasoningCaps>,
+    pub supports_reasoning: Option<bool>,
+    pub compat: Option<prism_protocol::ModelCompat>,
+    pub input_price: Option<f64>,
+    pub output_price: Option<f64>,
+    pub outputs_image: Option<bool>,
+}
+
+impl V2Model {
+    /// Overlay onto catalog info (v2 wins for capabilities and quirks).
+    pub fn apply(&self, i: &mut ModelInfo) {
+        if i.name.is_none() {
+            i.name = self.name.clone();
+        }
+        if self.context.is_some() {
+            i.context_window = self.context;
+        }
+        if self.output.is_some() {
+            i.max_output_tokens = self.output;
+        }
+        if self.tools.is_some() {
+            i.supports_tools = self.tools;
+        }
+        if self.vision.is_some() {
+            i.supports_images = self.vision;
+        }
+        if self.reasoning.is_some() {
+            i.reasoning = self.reasoning.clone();
+        }
+        if self.supports_reasoning.is_some() {
+            i.supports_reasoning = self.supports_reasoning;
+        }
+        if self.compat.is_some() {
+            i.compat = self.compat.clone();
+        }
+        if self.input_price.is_some() {
+            i.input_price_per_mtok = self.input_price;
+        }
+        if self.output_price.is_some() {
+            i.output_price_per_mtok = self.output_price;
+        }
+        if self.outputs_image.is_some() {
+            i.outputs_image = self.outputs_image;
+        }
+    }
+}
+
+/// v2 `capabilities.reasoning` → [`ReasoningCaps`]: `effort` lists the levels,
+/// `toggle` adds Off, `budget {min,max}` marks a budget API, `supported:false`
+/// gives empty levels.
+pub fn parse_v2_reasoning(r: &Value) -> Option<ReasoningCaps> {
+    let supported = r.get("supported").and_then(|x| x.as_bool())?;
+    if !supported {
+        return Some(ReasoningCaps::default());
+    }
+    let mut caps = ReasoningCaps::default();
+    let mut levels: Vec<Effort> = r
+        .get("effort")
+        .and_then(|x| x.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().and_then(Effort::from_api_str))
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(b) = r.get("budget").filter(|b| b.is_object()) {
+        caps.budget = true;
+        caps.budget_min = b.get("min").and_then(|x| x.as_u64()).map(|x| x as u32);
+        caps.budget_max = b.get("max").and_then(|x| x.as_u64()).map(|x| x as u32);
+    }
+    let toggle = r.get("toggle").and_then(|x| x.as_bool()).unwrap_or(false);
+    if levels.is_empty() {
+        if caps.budget {
+            levels = [
+                Effort::Low,
+                Effort::Medium,
+                Effort::High,
+                Effort::XHigh,
+                Effort::Max,
+            ]
+            .into_iter()
+            .filter(|e| {
+                caps.budget_max
+                    .is_none_or(|max| e.budget_tokens().unwrap_or(0) <= max)
+            })
+            .collect();
+        } else if toggle {
+            levels = vec![Effort::Medium];
+        } else {
+            // Reasoning always on, no controls.
+            return Some(ReasoningCaps {
+                default: None,
+                ..caps
+            });
+        }
+    }
+    if toggle && !levels.contains(&Effort::Off) {
+        levels.push(Effort::Off);
+    }
+    levels.sort();
+    levels.dedup();
+    caps.levels = levels;
+    caps.default = r
+        .pointer("/default/value")
+        .and_then(|v| v.as_str())
+        .and_then(Effort::from_api_str);
+    Some(caps)
+}
+
+/// Parse one v2 provider shard into model id → [`V2Model`].
+pub fn parse_v2_shard(text: &str) -> Result<HashMap<String, V2Model>, serde_json::Error> {
+    let doc: Value = serde_json::from_str(text)?;
+    let mut out = HashMap::new();
+    let Some(models) = doc.get("models").and_then(|m| m.as_object()) else {
+        return Ok(out);
+    };
+    for (id, m) in models {
+        let caps = m.get("capabilities");
+        let input: Vec<&str> = m
+            .pointer("/modalities/input")
+            .and_then(|x| x.as_array())
+            .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+            .unwrap_or_default();
+        let output: Vec<&str> = m
+            .pointer("/modalities/output")
+            .and_then(|x| x.as_array())
+            .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+            .unwrap_or_default();
+        let api = m.get("api");
+        let compat = api
+            .and_then(|a| a.get("chat-completions"))
+            .and_then(|c| c.get("compatibility"))
+            .map(|c| prism_protocol::ModelCompat {
+                reasoning_field: c
+                    .get("reasoning_field")
+                    .and_then(|x| x.as_str())
+                    .map(str::to_string),
+                max_tokens_field: c
+                    .get("max_tokens_field")
+                    .and_then(|x| x.as_str())
+                    .map(str::to_string),
+            })
+            .filter(|c| !c.is_empty());
+        let reasoning = caps
+            .and_then(|c| c.get("reasoning"))
+            .and_then(parse_v2_reasoning);
+        out.insert(
+            id.clone(),
+            V2Model {
+                name: m.get("name").and_then(|x| x.as_str()).map(str::to_string),
+                context: m
+                    .pointer("/limit/context")
+                    .and_then(|x| x.as_u64())
+                    .filter(|c| *c > 0),
+                output: m
+                    .pointer("/limit/output")
+                    .and_then(|x| x.as_u64())
+                    .filter(|c| *c > 0),
+                tools: caps
+                    .and_then(|c| c.pointer("/tools/supported"))
+                    .and_then(|x| x.as_bool()),
+                vision: (!input.is_empty()).then(|| input.iter().any(|x| x.starts_with("image"))),
+                supports_reasoning: reasoning.as_ref().map(|r| {
+                    !r.levels.is_empty()
+                        || caps
+                            .and_then(|c| c.pointer("/reasoning/supported"))
+                            .and_then(|x| x.as_bool())
+                            == Some(true)
+                }),
+                reasoning,
+                compat,
+                input_price: m.pointer("/cost/text/input/price").and_then(|x| x.as_f64()),
+                output_price: m
+                    .pointer("/cost/text/output/price")
+                    .and_then(|x| x.as_f64()),
+                outputs_image: (!output.is_empty())
+                    .then(|| output.iter().any(|x| x.starts_with("image"))),
+            },
+        );
+    }
+    Ok(out)
+}
+
+type V2Map = Arc<HashMap<String, V2Model>>;
+
+fn v2_store() -> &'static std::sync::RwLock<HashMap<String, (V2Map, SystemTime)>> {
+    static CELL: OnceLock<std::sync::RwLock<HashMap<String, (V2Map, SystemTime)>>> =
+        OnceLock::new();
+    CELL.get_or_init(Default::default)
+}
+
+/// Install parsed v2 data for a models.dev provider id (tests / preloading).
+pub fn install_v2(provider: &str, models: HashMap<String, V2Model>) {
+    if let Ok(mut s) = v2_store().write() {
+        s.insert(provider.to_string(), (Arc::new(models), SystemTime::now()));
+    }
+}
+
+/// v2 data for `model` of models.dev provider `provider`, when loaded.
+pub fn v2_lookup(provider: &str, model: &str) -> Option<V2Model> {
+    let s = v2_store().read().ok()?;
+    let (map, _) = s.get(provider)?;
+    map.get(model).cloned()
+}
+
+/// Make sure the v2 shard of `provider` is loaded: fresh cache → download
+/// (12 s timeout) → stale cache. Failures are remembered for 10 minutes.
+pub async fn ensure_v2(provider: &str) {
+    if offline() {
+        return;
+    }
+    ensure_v2_with(
+        provider,
+        &prism_config::prism_home()
+            .join("cache")
+            .join("models-dev-v2"),
+        MODELS_DEV_V2_URL,
+    )
+    .await
+}
+
+pub async fn ensure_v2_with(provider: &str, cache_dir: &Path, base_url: &str) {
+    if provider.is_empty()
+        || !provider
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+    {
+        return;
+    }
+    if let Ok(s) = v2_store().read() {
+        if let Some((map, at)) = s.get(provider) {
+            let age = SystemTime::now().duration_since(*at).unwrap_or_default();
+            if !map.is_empty() || age < Duration::from_secs(600) {
+                return;
+            }
+        }
+    }
+    let path = cache_dir.join(format!("{provider}.json"));
+    let fresh = std::fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| SystemTime::now().duration_since(t).ok())
+        .is_some_and(|age| age < CACHE_TTL);
+    let from_file = |p: &Path| {
+        std::fs::read_to_string(p)
+            .ok()
+            .and_then(|t| parse_v2_shard(&t).ok())
+    };
+    let mut map = if fresh { from_file(&path) } else { None };
+    if map.is_none() {
+        let url = format!(
+            "{}/providers/{provider}.json",
+            base_url.trim_end_matches('/')
+        );
+        match tokio::time::timeout(super::common::LIST_TIMEOUT, fetch(&url)).await {
+            Ok(Ok(text)) => {
+                if let Ok(m) = parse_v2_shard(&text) {
+                    let _ = write_atomic(&path, &text);
+                    map = Some(m);
+                }
+            }
+            _ => tracing::debug!(provider, "models.dev v2 shard unavailable"),
+        }
+    }
+    let map = map.or_else(|| from_file(&path)).unwrap_or_default();
+    install_v2(provider, map);
 }
 
 async fn fetch(url: &str) -> Result<String, String> {
@@ -638,16 +1300,24 @@ mod tests {
         // built-in fallback
         let m = c.lookup(Some("qwen"), "glm-5.3").unwrap();
         assert_eq!(m.context_window, Some(1_000_000));
-        let m = ModelCatalog::builtin().lookup(None, "deepseek-v4-pro").unwrap();
+        let m = ModelCatalog::builtin()
+            .lookup(None, "deepseek-v4-pro")
+            .unwrap();
         assert_eq!(m.max_output_tokens, Some(384_000));
         assert!(c.lookup(None, "totally-unknown-model").is_none());
     }
 
     #[test]
     fn suffixes() {
-        assert_eq!(strip_suffixes("claude-sonnet-4-5-20250929"), "claude-sonnet-4-5");
+        assert_eq!(
+            strip_suffixes("claude-sonnet-4-5-20250929"),
+            "claude-sonnet-4-5"
+        );
         assert_eq!(strip_suffixes("gpt-4o-2024-08-06"), "gpt-4o");
-        assert_eq!(strip_suffixes("deepseek-v4-flash-0731"), "deepseek-v4-flash");
+        assert_eq!(
+            strip_suffixes("deepseek-v4-flash-0731"),
+            "deepseek-v4-flash"
+        );
         assert_eq!(strip_suffixes("qwen4-max:thinking"), "qwen4-max");
         assert_eq!(strip_suffixes("qwen-plus-latest"), "qwen-plus");
         assert_eq!(strip_suffixes("gpt-5"), "gpt-5");
@@ -657,7 +1327,8 @@ mod tests {
     fn config_overrides_and_enrich() {
         let c = ModelCatalog::from_json(DOC).unwrap();
         let mut cfg = ProviderConfig {
-            base_url: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1".into(),
+            base_url: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
+                .into(),
             ..Default::default()
         };
         cfg.context_windows.insert("my-local-model".into(), 32768);
@@ -669,7 +1340,16 @@ mod tests {
         let list = c.enrich(
             "myqwen",
             &cfg,
-            vec![ModelInfo { id: "qwen3.8-max".into(), ..Default::default() }, ModelInfo { id: "zzz".into(), ..Default::default() }],
+            vec![
+                ModelInfo {
+                    id: "qwen3.8-max".into(),
+                    ..Default::default()
+                },
+                ModelInfo {
+                    id: "zzz".into(),
+                    ..Default::default()
+                },
+            ],
         );
         assert_eq!(list[0].output_price_per_mtok, Some(6.0));
         assert_eq!(list[1].context_window, None);
@@ -687,10 +1367,14 @@ mod tests {
         write_atomic(&cache, DOC).unwrap();
         let c = ModelCatalog::load_with(&cache, "http://127.0.0.1:9/api.json").await;
         assert_eq!(c.source(), CatalogSource::Cache);
-        assert_eq!(c.lookup(None, "qwen3.8-max").unwrap().input_price_per_mtok, Some(1.2));
+        assert_eq!(
+            c.lookup(None, "qwen3.8-max").unwrap().input_price_per_mtok,
+            Some(1.2)
+        );
         // Expired cache + offline → stale cache.
         let old = std::fs::File::options().write(true).open(&cache).unwrap();
-        old.set_modified(SystemTime::now() - Duration::from_secs(48 * 3600)).unwrap();
+        old.set_modified(SystemTime::now() - Duration::from_secs(48 * 3600))
+            .unwrap();
         let c = ModelCatalog::load_with(&cache, "http://127.0.0.1:9/api.json").await;
         assert_eq!(c.source(), CatalogSource::StaleCache);
     }

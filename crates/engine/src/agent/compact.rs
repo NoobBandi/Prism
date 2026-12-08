@@ -47,7 +47,10 @@ impl Thread {
         let after = self.full_request_estimate();
         self.rec.context_tokens = after;
         self.msgs_at_usage = self.rec.messages.len();
-        self.emit(Event::Compacted { tokens_before: before_est, tokens_after: after });
+        self.emit(Event::Compacted {
+            tokens_before: before_est,
+            tokens_after: after,
+        });
         self.emit_token_usage();
         self.save();
         Ok(())
@@ -65,10 +68,14 @@ impl Thread {
     }
 
     /// Ask the model for a summary of `old`. Outer `Err` = cancelled.
-    async fn summarize(&mut self, old: &[prism_protocol::Message], window: u64) -> Result<Result<String, String>, Cancelled> {
-        let provider = match self.ensure_provider() {
+    async fn summarize(
+        &mut self,
+        old: &[prism_protocol::Message],
+        window: u64,
+    ) -> Result<Result<String, String>, Cancelled> {
+        let provider = match self.ensure_provider().await {
             Ok(p) => p,
-            Err(e) => return Ok(Err(format!("{e:#}"))),
+            Err(e) => return Ok(Err(e.message)),
         };
         // Leave room for the summary itself: transcript ~50% of the window (~3 chars/token).
         let max_chars = ((window / 2) * 3).clamp(8_000, 1_500_000) as usize;

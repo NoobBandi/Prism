@@ -10,6 +10,10 @@
 //!
 //! Front-ends use only [`Engine`] and [`ThreadHandle`] plus `prism_protocol` types.
 
+// Same as prism-config: provider failures carry UI help fields, so the
+// Err variant is wide on purpose.
+#![allow(clippy::result_large_err)]
+
 pub mod agent;
 pub mod context;
 pub mod engine;
@@ -19,6 +23,10 @@ pub mod provider;
 pub mod store;
 pub mod tools;
 
-pub use engine::{Engine, ProviderTestResult, ThreadHandle, ThreadOptions};
+pub use engine::{
+    DeleteResult, Engine, ProviderTestResult, SyncPreview, ThreadHandle, ThreadOptions,
+    UpsertRequest, UpsertResult, VerifyLevel, VerifyResult, VerifyStep,
+};
 pub use prism_config as config;
 pub use prism_protocol as protocol;
+pub use provider::local::{CheckRequest, CheckResult};

@@ -28,7 +28,15 @@ pub struct SseEvent {
     pub data: String,
 }
 
-/// Build the shared HTTP client (connect timeout only: streams may be long).
+/// Timeout for model listing / model metadata requests (issue #10: a local
+/// server busy loading a model must not spin forever).
+pub const LIST_TIMEOUT: Duration = Duration::from_secs(12);
+/// Overall timeout of every non-streaming request made with [`meta_client`].
+pub const META_CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Build the shared HTTP client for streaming completions (connect timeout
+/// plus a per-chunk idle timeout in [`response_events`]; no overall timeout
+/// because answers can stream for minutes).
 pub(crate) fn http_client() -> reqwest::Client {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(20))
@@ -38,9 +46,54 @@ pub(crate) fn http_client() -> reqwest::Client {
         .unwrap_or_else(|_| reqwest::Client::new())
 }
 
+/// Client for metadata requests (`/models`, native server APIs, probes):
+/// short connect timeout and an overall request timeout.
+pub fn meta_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(6))
+        .timeout(META_CLIENT_TIMEOUT)
+        .pool_idle_timeout(Duration::from_secs(30))
+        .user_agent(concat!("prism/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
+/// Attach the API key the way the provider expects. `auth: None` (legacy
+/// config without preset) uses `fallback`; `AuthType::None` still sends a key
+/// the user entered (as Bearer), and never sends anything without one.
+pub(crate) fn apply_auth(
+    mut rb: reqwest::RequestBuilder,
+    auth: Option<prism_config::AuthType>,
+    fallback: &[prism_config::AuthType],
+    key: Option<&str>,
+) -> reqwest::RequestBuilder {
+    use prism_config::AuthType;
+    let Some(k) = key.filter(|k| !k.is_empty()) else {
+        return rb;
+    };
+    let styles: Vec<AuthType> = match auth {
+        Some(AuthType::None) => vec![AuthType::Bearer],
+        Some(a) => vec![a],
+        None => fallback.to_vec(),
+    };
+    for s in styles {
+        rb = match s {
+            AuthType::Bearer | AuthType::None => rb.bearer_auth(k),
+            AuthType::XApiKey => rb.header("x-api-key", k),
+            AuthType::ApiKey => rb.header("api-key", k),
+            AuthType::XGoogApiKey => rb.header("x-goog-api-key", k),
+        };
+    }
+    rb
+}
+
 /// Join a base URL and a path, tolerating trailing/leading slashes.
 pub(crate) fn join_url(base: &str, path: &str) -> String {
-    format!("{}/{}", base.trim_end_matches('/'), path.trim_start_matches('/'))
+    format!(
+        "{}/{}",
+        base.trim_end_matches('/'),
+        path.trim_start_matches('/')
+    )
 }
 
 /// Lowercased host of a URL (best effort, no `url` crate dependency).
@@ -49,7 +102,11 @@ pub(crate) fn host_of(base_url: &str) -> String {
     let host = s.split(['/', '?', '#']).next().unwrap_or("");
     let host = host.rsplit('@').next().unwrap_or(host);
     // strip port (ignore IPv6 brackets edge cases)
-    let host = if host.starts_with('[') { host } else { host.split(':').next().unwrap_or(host) };
+    let host = if host.starts_with('[') {
+        host
+    } else {
+        host.split(':').next().unwrap_or(host)
+    };
     host.to_ascii_lowercase()
 }
 
@@ -57,7 +114,10 @@ pub(crate) fn host_of(base_url: &str) -> String {
 pub(crate) fn extra_headers(headers: &BTreeMap<String, String>) -> HeaderMap {
     let mut map = HeaderMap::new();
     for (k, v) in headers {
-        if let (Ok(name), Ok(val)) = (HeaderName::from_bytes(k.as_bytes()), HeaderValue::from_str(v)) {
+        if let (Ok(name), Ok(val)) = (
+            HeaderName::from_bytes(k.as_bytes()),
+            HeaderValue::from_str(v),
+        ) {
             map.insert(name, val);
         } else {
             tracing::warn!(header = %k, "ignoring invalid extra header");
@@ -103,24 +163,50 @@ pub fn map_http_error(status: u16, body: &str, retry_after: Option<u64>) -> Prov
     let body = truncate(body, 4000);
     match status {
         401 | 403 => ProviderError::Auth { status, body },
-        429 => ProviderError::RateLimited { retry_after_secs: retry_after, body },
-        400 | 413 | 422 if mentions_context_length(&body) => ProviderError::ContextLengthExceeded(body),
+        429 => ProviderError::RateLimited {
+            retry_after_secs: retry_after,
+            body,
+        },
+        400 | 413 | 422 if mentions_context_length(&body) => {
+            ProviderError::ContextLengthExceeded(body)
+        }
         _ => ProviderError::Http { status, body },
     }
 }
 
 fn parse_retry_after(headers: &HeaderMap) -> Option<u64> {
     let v = headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?;
-    v.trim().parse::<f64>().ok().map(|s| s.ceil().max(0.0) as u64)
+    v.trim()
+        .parse::<f64>()
+        .ok()
+        .map(|s| s.ceil().max(0.0) as u64)
 }
 
 pub(crate) fn map_reqwest_error(e: reqwest::Error) -> ProviderError {
-    // reqwest errors may include the URL but never headers.
-    ProviderError::Network(e.to_string())
+    // reqwest errors may include the URL but never headers. Its Display hides
+    // the cause ("error sending request"), so append the source chain:
+    // "Connection refused", "dns error", "certificate" … drive the
+    // plain-language error code.
+    let mut msg = e.to_string();
+    let mut src = std::error::Error::source(&e);
+    while let Some(s) = src {
+        let t = s.to_string();
+        if !msg.contains(&t) {
+            msg.push_str(": ");
+            msg.push_str(&t);
+        }
+        src = s.source();
+    }
+    if e.is_timeout() && !msg.to_ascii_lowercase().contains("timed out") {
+        msg.push_str(" (timed out)");
+    }
+    ProviderError::Network(msg)
 }
 
 /// Send a request and turn non-2xx responses into errors.
-pub(crate) async fn send_checked(req: reqwest::RequestBuilder) -> Result<reqwest::Response, ProviderError> {
+pub(crate) async fn send_checked(
+    req: reqwest::RequestBuilder,
+) -> Result<reqwest::Response, ProviderError> {
     let resp = req.send().await.map_err(map_reqwest_error)?;
     let status = resp.status();
     if status.is_success() {
@@ -133,7 +219,11 @@ pub(crate) async fn send_checked(req: reqwest::RequestBuilder) -> Result<reqwest
 }
 
 fn backoff(attempt: u32, err: &ProviderError) -> Duration {
-    if let ProviderError::RateLimited { retry_after_secs: Some(s), .. } = err {
+    if let ProviderError::RateLimited {
+        retry_after_secs: Some(s),
+        ..
+    } = err
+    {
         return Duration::from_secs((*s).min(MAX_BACKOFF_SECS));
     }
     let ms = BASE_BACKOFF_MS.saturating_mul(1u64 << attempt.min(6));
@@ -187,8 +277,13 @@ where
         .map(|r| r.map(|b| b.as_ref().to_vec()))
         .chain(futures::stream::once(async { Ok(b"\n\n".to_vec()) }));
     bytes.eventsource().map(|r| match r {
-        Ok(ev) => Ok(SseEvent { event: ev.event, data: ev.data }),
-        Err(eventsource_stream::EventStreamError::Transport(e)) => Err(ProviderError::Network(e.to_string())),
+        Ok(ev) => Ok(SseEvent {
+            event: ev.event,
+            data: ev.data,
+        }),
+        Err(eventsource_stream::EventStreamError::Transport(e)) => {
+            Err(ProviderError::Network(e.to_string()))
+        }
         Err(e) => Err(ProviderError::Decode(e.to_string())),
     })
 }
@@ -197,14 +292,19 @@ where
 pub(crate) const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// SSE events of an HTTP response body, with an idle timeout between chunks.
-pub(crate) fn response_events(resp: reqwest::Response) -> impl Stream<Item = Result<SseEvent, ProviderError>> + Send {
+pub(crate) fn response_events(
+    resp: reqwest::Response,
+) -> impl Stream<Item = Result<SseEvent, ProviderError>> + Send {
     let body = Box::pin(resp.bytes_stream());
     let timed = futures::stream::unfold(body, |mut body| async move {
         match tokio::time::timeout(STREAM_IDLE_TIMEOUT, body.next()).await {
             Ok(Some(Ok(b))) => Some((Ok(b), body)),
             Ok(Some(Err(e))) => Some((Err(e.to_string()), body)),
             Ok(None) => None,
-            Err(_) => Some((Err(format!("no data for {}s", STREAM_IDLE_TIMEOUT.as_secs())), body)),
+            Err(_) => Some((
+                Err(format!("no data for {}s", STREAM_IDLE_TIMEOUT.as_secs())),
+                body,
+            )),
         }
     });
     sse_events(timed)
@@ -241,7 +341,8 @@ where
                 Some(Ok(ev)) => {
                     if let Err(e) = parser.on_event(&ev, &mut out) {
                         // Emit what we have, then the error, then stop.
-                        let mut items: Vec<Result<StreamEvent, ProviderError>> = out.into_iter().map(Ok).collect();
+                        let mut items: Vec<Result<StreamEvent, ProviderError>> =
+                            out.into_iter().map(Ok).collect();
                         items.push(Err(e));
                         return Some((Err(items), (sse, parser, true)));
                     }
@@ -250,7 +351,8 @@ where
                     }
                 }
                 Some(Err(e)) => {
-                    let mut items: Vec<Result<StreamEvent, ProviderError>> = out.into_iter().map(Ok).collect();
+                    let mut items: Vec<Result<StreamEvent, ProviderError>> =
+                        out.into_iter().map(Ok).collect();
                     items.push(Err(e));
                     return Some((Err(items), (sse, parser, true)));
                 }
@@ -275,7 +377,8 @@ fn finish_batch<P: SseParser>(parser: &mut P, mut out: Vec<StreamEvent>) -> Batc
     match parser.finish(&mut out) {
         Ok(()) => Ok(out),
         Err(e) => {
-            let mut items: Vec<Result<StreamEvent, ProviderError>> = out.into_iter().map(Ok).collect();
+            let mut items: Vec<Result<StreamEvent, ProviderError>> =
+                out.into_iter().map(Ok).collect();
             items.push(Err(e));
             Err(items)
         }
@@ -284,7 +387,10 @@ fn finish_batch<P: SseParser>(parser: &mut P, mut out: Vec<StreamEvent>) -> Batc
 
 /// Parse a complete SSE body (e.g. a recorded fixture) with `parser`.
 /// Returns all events up to the first error.
-pub fn parse_sse_body<P: SseParser>(body: &str, parser: P) -> Result<Vec<StreamEvent>, ProviderError> {
+pub fn parse_sse_body<P: SseParser>(
+    body: &str,
+    parser: P,
+) -> Result<Vec<StreamEvent>, ProviderError> {
     let bytes = body.as_bytes().to_vec();
     // Feed in small uneven chunks to exercise chunk-boundary handling.
     let chunks: Vec<Result<Vec<u8>, std::convert::Infallible>> =
@@ -331,7 +437,10 @@ pub(crate) fn in_stream_error(v: &serde_json::Value) -> ProviderError {
         .and_then(|m| m.as_str())
         .map(|s| s.to_string())
         .unwrap_or_else(|| err.to_string());
-    let code = err.get("code").and_then(|c| c.as_u64().or_else(|| c.as_str().and_then(|s| s.parse().ok())));
+    let code = err.get("code").and_then(|c| {
+        c.as_u64()
+            .or_else(|| c.as_str().and_then(|s| s.parse().ok()))
+    });
     let kind = err.get("type").and_then(|t| t.as_str()).unwrap_or("");
     let status = match (code, kind) {
         (Some(c), _) if (400..600).contains(&c) => c as u16,
@@ -347,9 +456,22 @@ pub(crate) fn in_stream_error(v: &serde_json::Value) -> ProviderError {
         if mentions_context_length(&msg) {
             return ProviderError::ContextLengthExceeded(msg);
         }
-        return ProviderError::Other(format!("provider stream error: {}", truncate(&err.to_string(), 4000)));
+        return ProviderError::Other(format!(
+            "provider stream error: {}",
+            truncate(&err.to_string(), 4000)
+        ));
     }
     map_http_error(status, &msg, None)
+}
+
+/// Signature prefixes produced by the Chat Completions adapter (Gemini thought
+/// signatures, OpenRouter `reasoning_details`); other adapters must not send
+/// them as their own signatures.
+pub const GEMINI_SIG_PREFIX: &str = "gemini:";
+pub const OPENROUTER_DETAILS_PREFIX: &str = "openrouter:";
+
+pub fn is_foreign_signature(sig: &str) -> bool {
+    sig.starts_with(GEMINI_SIG_PREFIX) || sig.starts_with(OPENROUTER_DETAILS_PREFIX)
 }
 
 /// Short random suffix for synthesized ids.
@@ -363,7 +485,10 @@ mod tests {
 
     #[test]
     fn host_parsing() {
-        assert_eq!(host_of("https://Token-Plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"), "token-plan.ap-southeast-1.maas.aliyuncs.com");
+        assert_eq!(
+            host_of("https://Token-Plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"),
+            "token-plan.ap-southeast-1.maas.aliyuncs.com"
+        );
         assert_eq!(host_of("http://localhost:11434/v1"), "localhost");
         assert_eq!(host_of("api.openai.com/v1"), "api.openai.com");
     }
@@ -375,36 +500,68 @@ mod tests {
 
     #[test]
     fn error_mapping() {
-        assert!(matches!(map_http_error(401, "bad key", None), ProviderError::Auth { status: 401, .. }));
-        assert!(matches!(map_http_error(403, "", None), ProviderError::Auth { status: 403, .. }));
+        assert!(matches!(
+            map_http_error(401, "bad key", None),
+            ProviderError::Auth { status: 401, .. }
+        ));
+        assert!(matches!(
+            map_http_error(403, "", None),
+            ProviderError::Auth { status: 403, .. }
+        ));
         assert!(matches!(
             map_http_error(429, "slow down", Some(7)),
-            ProviderError::RateLimited { retry_after_secs: Some(7), .. }
+            ProviderError::RateLimited {
+                retry_after_secs: Some(7),
+                ..
+            }
         ));
         assert!(matches!(
-            map_http_error(400, "This model's maximum context length is 8192 tokens", None),
+            map_http_error(
+                400,
+                "This model's maximum context length is 8192 tokens",
+                None
+            ),
             ProviderError::ContextLengthExceeded(_)
         ));
-        assert!(matches!(map_http_error(400, "Range of input length should be [1, 98304]", None), ProviderError::ContextLengthExceeded(_)));
-        assert!(matches!(map_http_error(400, "bad param", None), ProviderError::Http { status: 400, .. }));
+        assert!(matches!(
+            map_http_error(400, "Range of input length should be [1, 98304]", None),
+            ProviderError::ContextLengthExceeded(_)
+        ));
+        assert!(matches!(
+            map_http_error(400, "bad param", None),
+            ProviderError::Http { status: 400, .. }
+        ));
         let e = map_http_error(503, "overloaded", None);
         assert!(e.is_retryable());
     }
 
     #[test]
     fn sse_no_space_and_unterminated() {
-        let body = "event:ping\ndata:{\"a\":1}\n\nevent: x\r\ndata: {\"b\":2}\r\n\r\n: comment\ndata:last";
-        let chunks: Vec<Result<Vec<u8>, std::convert::Infallible>> = vec![Ok(body.as_bytes().to_vec())];
-        let evs: Vec<_> = futures::executor::block_on(sse_events(futures::stream::iter(chunks)).collect::<Vec<_>>())
-            .into_iter()
-            .map(|r| r.unwrap())
-            .collect();
+        let body =
+            "event:ping\ndata:{\"a\":1}\n\nevent: x\r\ndata: {\"b\":2}\r\n\r\n: comment\ndata:last";
+        let chunks: Vec<Result<Vec<u8>, std::convert::Infallible>> =
+            vec![Ok(body.as_bytes().to_vec())];
+        let evs: Vec<_> = futures::executor::block_on(
+            sse_events(futures::stream::iter(chunks)).collect::<Vec<_>>(),
+        )
+        .into_iter()
+        .map(|r| r.unwrap())
+        .collect();
         assert_eq!(
             evs,
             vec![
-                SseEvent { event: "ping".into(), data: "{\"a\":1}".into() },
-                SseEvent { event: "x".into(), data: "{\"b\":2}".into() },
-                SseEvent { event: "message".into(), data: "last".into() },
+                SseEvent {
+                    event: "ping".into(),
+                    data: "{\"a\":1}".into()
+                },
+                SseEvent {
+                    event: "x".into(),
+                    data: "{\"b\":2}".into()
+                },
+                SseEvent {
+                    event: "message".into(),
+                    data: "last".into()
+                },
             ]
         );
     }
@@ -429,9 +586,15 @@ mod tests {
             async move {
                 let n = c.fetch_add(1, Ordering::SeqCst);
                 if n < 2 {
-                    Err(ProviderError::Http { status: 503, body: "x".into() })
+                    Err(ProviderError::Http {
+                        status: 503,
+                        body: "x".into(),
+                    })
                 } else {
-                    let ev: EventStream = Box::pin(futures::stream::iter(vec![Ok(StreamEvent::TextDelta { text: "hi".into() })]));
+                    let ev: EventStream =
+                        Box::pin(futures::stream::iter(vec![Ok(StreamEvent::TextDelta {
+                            text: "hi".into(),
+                        })]));
                     Ok(ev)
                 }
             }
@@ -453,7 +616,10 @@ mod tests {
             let c = c.clone();
             async move {
                 c.fetch_add(1, Ordering::SeqCst);
-                Err::<EventStream, _>(ProviderError::Auth { status: 401, body: "x".into() })
+                Err::<EventStream, _>(ProviderError::Auth {
+                    status: 401,
+                    body: "x".into(),
+                })
             }
         })
         .await;

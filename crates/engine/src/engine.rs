@@ -1,26 +1,52 @@
 //! Public facade used by front-ends (CLI, Tauri app, dev server).
+//!
+//! ## Provider lifecycle (v0.2)
+//! - Every provider has a **generation** number, bumped whenever its config or
+//!   key changes. Running threads compare it before each model request and
+//!   rebuild their adapter when it moved (issue #1); a deleted provider makes
+//!   the thread report `provider_deleted` instead of silently using the old one.
+//! - `upsert_provider` writes config and key together (key first; a failed key
+//!   write saves nothing; a failed config write rolls the key back — issue #7).
+//! - `delete_provider` removes config, keyring entry, and the default model /
+//!   translator that pointed at it (issue #6).
+//! - `list_models` is cached per provider and generation (issue #9) and times
+//!   out after 12 s (issue #10). Verification never falls back to configured
+//!   models (issue #5).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context};
 use async_trait::async_trait;
 use futures::StreamExt;
-use prism_config::Config;
+use prism_config::{
+    edit, presets, Config, ConfigWarning, KeyStore, ModelRef, OsKeyring, ProviderConfig,
+    ProviderKind,
+};
 use prism_protocol::{
-    AgentMode, ApprovalPolicy, Effort, Event, Message, ModelInfo, ModelRequest, Submission, ThreadRecord, ThreadSummary,
+    AgentMode, ApprovalPolicy, Effort, ErrorCode, Event, Message, ModelInfo, ModelRequest,
+    ProviderErrorInfo, StreamEvent, Submission, ThreadRecord, ThreadSummary, ToolSpec,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::sync::mpsc;
 
 use crate::agent::{self, CheckpointOpener, Services, ThreadEnv};
 use crate::context::DEFAULT_CONTEXT_WINDOW;
-use crate::provider::catalog::ModelCatalog;
-use crate::provider::{build_provider, Provider};
+use crate::provider::catalog::{self, ModelCatalog};
+use crate::provider::common::LIST_TIMEOUT;
+use crate::provider::local;
+use crate::provider::{build_provider, contextualize, Provider, ProviderError};
 use crate::store::ThreadStore;
 use crate::tools::ToolRegistry;
+
+/// Context assumed for a self-hosted model the server says nothing about.
+pub const SELF_HOSTED_FALLBACK_CONTEXT: u64 = 32_768;
+/// How long a model listing stays fresh.
+const MODELS_TTL: Duration = Duration::from_secs(300);
 
 /// Options for a new thread. `None` fields fall back to config defaults.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -48,16 +74,116 @@ pub struct ThreadHandle {
 impl ThreadHandle {
     /// Convenience: send an op with a generated submission id. Returns false if the thread is gone.
     pub fn submit(&self, op: prism_protocol::Op) -> bool {
-        self.ops.send(Submission { id: agent::new_id(), op }).is_ok()
+        self.ops
+            .send(Submission {
+                id: agent::new_id(),
+                op,
+            })
+            .is_ok()
     }
 }
 
+/// Legacy `test_provider` result.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderTestResult {
     pub ok: bool,
     pub latency_ms: u64,
     pub model_count: usize,
     pub error: Option<String>,
+    /// Plain-language error (code for the UI).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_info: Option<ProviderErrorInfo>,
+}
+
+/// `quick` = list models; `full` = also a 1-token chat and a tool-call probe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum VerifyLevel {
+    #[default]
+    Quick,
+    Full,
+}
+
+/// One verification step.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VerifyStep {
+    pub ok: bool,
+    pub latency_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<ProviderErrorInfo>,
+}
+
+/// `verify_provider` result.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VerifyResult {
+    pub ok: bool,
+    pub level: VerifyLevel,
+    /// Model listing (or, when the endpoint has no listing, the chat request).
+    pub latency_ms: u64,
+    /// `list` | `chat` (endpoint without a model list answered a real request).
+    pub method: String,
+    pub model_count: Option<usize>,
+    /// Model used for `full`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<VerifyStep>,
+    /// Tool-call probe: `true` when the model called the probe tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<bool>,
+    /// Capability badges earned: `connected`, `chat`, `tools`.
+    pub badges: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<ProviderErrorInfo>,
+}
+
+/// `sync_models` preview.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SyncPreview {
+    /// Offered by the endpoint, not enabled yet.
+    pub added: Vec<ModelInfo>,
+    /// Enabled but no longer offered.
+    pub removed: Vec<String>,
+    /// Enabled and still offered.
+    pub unchanged: Vec<ModelInfo>,
+    /// A small pick to enable when nothing is enabled yet.
+    pub suggested: Vec<String>,
+    /// Number of models the endpoint offers.
+    pub total: usize,
+}
+
+/// `upsert_provider` input.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct UpsertRequest {
+    /// Existing id to update, or the id to create. Absent: allocated from the
+    /// preset / server / name (`ollama`, `ollama-2` …).
+    #[serde(default)]
+    pub id: Option<String>,
+    /// Partial `ProviderConfig` JSON. Fields given replace the stored ones
+    /// (`null` clears). Extra field `host` (self-hosted): what the user typed.
+    #[serde(default)]
+    pub provider: Value,
+    /// `None`: keep the current key; `""`: delete it; otherwise store it.
+    #[serde(default)]
+    pub api_key: Option<String>,
+}
+
+/// `upsert_provider` result.
+#[derive(Debug, Clone, Serialize)]
+pub struct UpsertResult {
+    pub id: String,
+    pub created: bool,
+    pub provider: ProviderConfig,
+    pub generation: u64,
+    pub warnings: Vec<ConfigWarning>,
+}
+
+/// `delete_provider` result: what was removed (`config`, `api_key`,
+/// `default_model`, `translator`).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct DeleteResult {
+    pub id: String,
+    pub cleared: Vec<String>,
 }
 
 /// Cheap to clone; shares state.
@@ -66,46 +192,254 @@ pub struct Engine {
     inner: Arc<Inner>,
 }
 
+struct CachedModels {
+    generation: u64,
+    at: Instant,
+    models: Vec<ModelInfo>,
+}
+
+/// provider id → (generation the adapter was built for, adapter).
+type AdapterMap = HashMap<String, (u64, Arc<dyn Provider>)>;
+
 struct Inner {
     config: RwLock<Config>,
     config_path: PathBuf,
+    home: PathBuf,
     store: ThreadStore,
-    providers: Mutex<HashMap<String, Arc<dyn Provider>>>,
+    /// provider id → (generation it was built for, adapter).
+    providers: Mutex<AdapterMap>,
+    /// provider id → generation (absent = deleted / unknown).
+    generations: Mutex<HashMap<String, u64>>,
+    gen_counter: AtomicU64,
+    models: Mutex<HashMap<String, CachedModels>>,
+    /// (provider, model) → tool probe passed.
+    tool_probes: Mutex<HashMap<String, bool>>,
+    keys: Arc<dyn KeyStore>,
     /// Test hooks.
     services_override: Option<Arc<dyn Services>>,
     tools_override: Option<ToolRegistry>,
     checkpoints: Option<CheckpointOpener>,
 }
 
+fn probe_key(provider: &str, model: &str) -> String {
+    format!("{provider}\u{1f}{model}")
+}
+
 impl Inner {
     fn config(&self) -> Config {
-        self.config.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.config
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
-    async fn catalog(&self) -> Arc<ModelCatalog> {
-        ModelCatalog::shared().await
+    fn generation(&self, id: &str) -> Option<u64> {
+        self.generations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .copied()
+    }
+
+    fn bump(&self, id: &str) -> u64 {
+        let g = self.gen_counter.fetch_add(1, Ordering::SeqCst) + 1;
+        self.generations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.to_string(), g);
+        self.providers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+        self.models
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+        g
+    }
+
+    fn forget(&self, id: &str) {
+        self.generations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+        self.providers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+        self.models
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+    }
+
+    fn api_key(&self, cfg: &Config, id: &str) -> Option<String> {
+        cfg.resolve_api_key_with(id, &*self.keys).ok().flatten()
     }
 
     fn build(&self, provider_id: &str) -> anyhow::Result<Arc<dyn Provider>> {
-        if let Some(p) = self.providers.lock().unwrap_or_else(|e| e.into_inner()).get(provider_id) {
-            return Ok(p.clone());
+        let gen = self.generation(provider_id).unwrap_or(0);
+        if let Some((g, p)) = self
+            .providers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(provider_id)
+        {
+            if *g == gen {
+                return Ok(p.clone());
+            }
         }
         let cfg = self.config();
         let pc = cfg.provider(provider_id)?.clone();
-        let key = cfg.resolve_api_key(provider_id)?;
+        let key = cfg.resolve_api_key_with(provider_id, &*self.keys)?;
         let p = build_provider(provider_id, &pc, key);
-        self.providers.lock().unwrap_or_else(|e| e.into_inner()).insert(provider_id.to_string(), p.clone());
+        self.providers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(provider_id.to_string(), (gen, p.clone()));
         Ok(p)
     }
 
+    fn apply_probes(&self, provider_id: &str, models: &mut [ModelInfo]) {
+        let probes = self.tool_probes.lock().unwrap_or_else(|e| e.into_inner());
+        for m in models {
+            if let Some(ok) = probes.get(&probe_key(provider_id, &m.id)) {
+                m.supports_tools = Some(*ok);
+                m.verified = Some(true);
+            }
+        }
+    }
+
     /// Fill unknown fields of `info` from the catalog (with config overrides).
-    fn enrich(&self, cfg: &Config, catalog: &ModelCatalog, provider_id: &str, info: ModelInfo) -> ModelInfo {
+    fn enrich(
+        &self,
+        cfg: &Config,
+        catalog: &ModelCatalog,
+        provider_id: &str,
+        info: ModelInfo,
+    ) -> ModelInfo {
         let pc = cfg.providers.get(provider_id).cloned().unwrap_or_default();
-        let mut info = catalog.enrich(provider_id, &pc, vec![info]).pop().expect("one model in, one out");
+        let mut info = catalog
+            .enrich(provider_id, &pc, vec![info])
+            .pop()
+            .expect("one model in, one out");
         if info.provider_id.is_none() {
             info.provider_id = Some(provider_id.to_string());
         }
+        self.apply_probes(provider_id, std::slice::from_mut(&mut info));
         info
+    }
+
+    fn cached_model(&self, provider_id: &str, model: &str) -> Option<ModelInfo> {
+        let gen = self.generation(provider_id).unwrap_or(0);
+        let cache = self.models.lock().unwrap_or_else(|e| e.into_inner());
+        let c = cache.get(provider_id).filter(|c| c.generation == gen)?;
+        c.models.iter().find(|m| m.id == model).cloned()
+    }
+
+    /// Endpoint listing + native metadata + catalog, cached per generation.
+    async fn list_models(
+        &self,
+        provider_id: &str,
+        refresh: bool,
+    ) -> Result<Vec<ModelInfo>, ProviderErrorInfo> {
+        let cfg = self.config();
+        let pc = cfg.providers.get(provider_id).cloned().ok_or_else(|| {
+            ProviderErrorInfo::new(ErrorCode::UnknownProvider).with_provider(provider_id)
+        })?;
+        let gen = self.generation(provider_id).unwrap_or(0);
+        if !refresh {
+            let cache = self.models.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(c) = cache
+                .get(provider_id)
+                .filter(|c| c.generation == gen && c.at.elapsed() < MODELS_TTL)
+            {
+                return Ok(c.models.clone());
+            }
+        }
+        let provider = self.build(provider_id).map_err(|e| {
+            contextualize(
+                ProviderErrorInfo::new(ErrorCode::InvalidConfig).with_detail(format!("{e:#}")),
+                provider_id,
+                Some(&pc),
+            )
+        })?;
+        let listed = match tokio::time::timeout(LIST_TIMEOUT, provider.list_models()).await {
+            Ok(r) => r,
+            Err(_) => Err(ProviderError::Network(format!(
+                "listing models timed out after {}s",
+                LIST_TIMEOUT.as_secs()
+            ))),
+        };
+        let mut models = match listed {
+            Ok(m) => m,
+            // Anthropic-compatible endpoints often lack /v1/models: show the
+            // enabled models (display only; verification never does this).
+            Err(ProviderError::Http {
+                status: 404 | 405, ..
+            }) if pc.kind == ProviderKind::Anthropic && !pc.enabled_models.is_empty() => pc
+                .enabled_models
+                .iter()
+                .map(|id| ModelInfo {
+                    id: id.clone(),
+                    ..Default::default()
+                })
+                .collect(),
+            Err(e) => return Err(contextualize(e.info(), provider_id, Some(&pc))),
+        };
+        if pc.server.is_some() {
+            let key = self.api_key(&cfg, provider_id);
+            local::enrich_native(&pc, key.as_deref(), &mut models).await;
+        }
+        if let Some(md) = pc.models_dev_id() {
+            let _ = tokio::time::timeout(LIST_TIMEOUT, catalog::ensure_v2(&md)).await;
+        }
+        let catalog = ModelCatalog::shared().await;
+        let mut models = catalog.enrich(provider_id, &pc, models);
+        if pc.is_self_hosted_local() {
+            for m in &mut models {
+                m.input_price_per_mtok = Some(0.0);
+                m.output_price_per_mtok = Some(0.0);
+            }
+        }
+        self.apply_probes(provider_id, &mut models);
+        // Only cache if the config did not change meanwhile.
+        if self.generation(provider_id).unwrap_or(0) == gen {
+            self.models
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(
+                    provider_id.to_string(),
+                    CachedModels {
+                        generation: gen,
+                        at: Instant::now(),
+                        models: models.clone(),
+                    },
+                );
+        }
+        Ok(models)
+    }
+
+    fn load_probes(&self) {
+        let path = self.home.join("cache").join("tool-probes.json");
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if let Ok(map) = serde_json::from_str::<HashMap<String, bool>>(&text) {
+                *self.tool_probes.lock().unwrap_or_else(|e| e.into_inner()) = map;
+            }
+        }
+    }
+
+    fn save_probes(&self) {
+        let path = self.home.join("cache").join("tool-probes.json");
+        let map = self
+            .tool_probes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, serde_json::to_vec(&map).unwrap_or_default());
     }
 }
 
@@ -114,15 +448,75 @@ impl Services for Inner {
     fn provider(&self, provider_id: &str) -> anyhow::Result<Arc<dyn Provider>> {
         self.build(provider_id)
     }
+    fn current_config(&self) -> Option<Config> {
+        Some(self.config.read().unwrap_or_else(|e| e.into_inner()).clone())
+    }
+    fn provider_generation(&self, provider_id: &str) -> Option<u64> {
+        if !self
+            .config
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .providers
+            .contains_key(provider_id)
+        {
+            return None;
+        }
+        Some(self.generation(provider_id).unwrap_or(0))
+    }
+    fn provider_config(&self, provider_id: &str) -> Option<ProviderConfig> {
+        self.config
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .providers
+            .get(provider_id)
+            .cloned()
+    }
     async fn model_info(&self, provider_id: &str, model: &str) -> Option<ModelInfo> {
-        let catalog = self.catalog().await;
         let cfg = self.config();
-        let mut info = self.enrich(&cfg, &catalog, provider_id, ModelInfo { id: model.to_string(), ..Default::default() });
+        let pc = cfg.providers.get(provider_id).cloned();
+        let self_hosted = pc.as_ref().is_some_and(|p| p.server.is_some());
+        // Self-hosted: the server's own data (configured context) from the listing.
+        if self_hosted {
+            if let Some(m) = self.cached_model(provider_id, model) {
+                return Some(m);
+            }
+            if let Ok(list) = self.list_models(provider_id, false).await {
+                if let Some(m) = list.into_iter().find(|m| m.id == model) {
+                    return Some(m);
+                }
+            }
+        }
+        if let Some(md) = pc.as_ref().and_then(|p| p.models_dev_id()) {
+            let _ = tokio::time::timeout(LIST_TIMEOUT, catalog::ensure_v2(&md)).await;
+        }
+        let catalog = ModelCatalog::shared().await;
+        let mut info = self.enrich(
+            &cfg,
+            &catalog,
+            provider_id,
+            ModelInfo {
+                id: model.to_string(),
+                ..Default::default()
+            },
+        );
         if info.context_window.is_none() {
-            info.context_window = Some(DEFAULT_CONTEXT_WINDOW);
+            info.context_window = Some(if self_hosted {
+                SELF_HOSTED_FALLBACK_CONTEXT
+            } else {
+                DEFAULT_CONTEXT_WINDOW
+            });
+            info.context_source = Some("default".into());
+        }
+        if pc.as_ref().is_some_and(|p| p.is_self_hosted_local()) {
+            info.input_price_per_mtok = Some(0.0);
+            info.output_price_per_mtok = Some(0.0);
         }
         Some(info)
     }
+}
+
+fn info_err(code: ErrorCode, message: impl Into<String>) -> ProviderErrorInfo {
+    ProviderErrorInfo::new(code).with_message(message)
 }
 
 impl Engine {
@@ -133,7 +527,26 @@ impl Engine {
 
     /// Engine storing config/threads under `home` (`home/config.toml`, `home/threads/`).
     pub fn with_home(config: Config, home: PathBuf) -> Self {
-        Self::build(config, home, None, None, Some(agent::default_checkpoint_opener()))
+        Self::build(
+            config,
+            home,
+            None,
+            None,
+            Some(agent::default_checkpoint_opener()),
+            Arc::new(OsKeyring),
+        )
+    }
+
+    /// Like [`Engine::with_home`] with an explicit key store (tests: failing / in-memory keyrings).
+    pub fn with_home_and_keys(config: Config, home: PathBuf, keys: Arc<dyn KeyStore>) -> Self {
+        Self::build(
+            config,
+            home,
+            None,
+            None,
+            Some(agent::default_checkpoint_opener()),
+            keys,
+        )
     }
 
     /// Test/embedding hook: inject provider services, a tool registry and the
@@ -146,27 +559,46 @@ impl Engine {
         tools: ToolRegistry,
         checkpoints: Option<CheckpointOpener>,
     ) -> Self {
-        Self::build(config, home, Some(services), Some(tools), checkpoints)
+        Self::build(
+            config,
+            home,
+            Some(services),
+            Some(tools),
+            checkpoints,
+            Arc::new(OsKeyring),
+        )
     }
 
     fn build(
-        config: Config,
+        mut config: Config,
         home: PathBuf,
         services_override: Option<Arc<dyn Services>>,
         tools_override: Option<ToolRegistry>,
         checkpoints: Option<CheckpointOpener>,
+        keys: Arc<dyn KeyStore>,
     ) -> Self {
-        Self {
+        config.migrate();
+        let generations: HashMap<String, u64> =
+            config.providers.keys().map(|k| (k.clone(), 1)).collect();
+        let engine = Self {
             inner: Arc::new(Inner {
                 config: RwLock::new(config),
                 config_path: home.join("config.toml"),
+                home: home.clone(),
                 store: ThreadStore::new(&home),
                 providers: Mutex::new(HashMap::new()),
+                generations: Mutex::new(generations),
+                gen_counter: AtomicU64::new(1),
+                models: Mutex::new(HashMap::new()),
+                tool_probes: Mutex::new(HashMap::new()),
+                keys,
                 services_override,
                 tools_override,
                 checkpoints,
             }),
-        }
+        };
+        engine.inner.load_probes();
+        engine
     }
 
     /// Current config snapshot.
@@ -179,18 +611,59 @@ impl Engine {
         &self.inner.config_path
     }
 
-    /// Replace config and persist it to disk.
-    pub fn set_config(&self, config: Config) -> anyhow::Result<()> {
+    /// Replace config and persist it to disk (no validation; see
+    /// [`Engine::save_config`]). Bumps the generation of every provider whose
+    /// settings changed; returns the ids that changed.
+    pub fn set_config(&self, config: Config) -> anyhow::Result<Vec<String>> {
         config.save_to(&self.inner.config_path)?;
-        *self.inner.config.write().unwrap_or_else(|e| e.into_inner()) = config;
-        // Provider settings / keys may have changed.
-        self.inner.providers.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        Ok(())
+        let old = std::mem::replace(
+            &mut *self.inner.config.write().unwrap_or_else(|e| e.into_inner()),
+            config.clone(),
+        );
+        let mut changed = Vec::new();
+        for (id, pc) in &config.providers {
+            if old.providers.get(id) != Some(pc) {
+                self.inner.bump(id);
+                changed.push(id.clone());
+            }
+        }
+        for id in old
+            .providers
+            .keys()
+            .filter(|id| !config.providers.contains_key(*id))
+        {
+            self.inner.forget(id);
+            changed.push(id.clone());
+        }
+        Ok(changed)
+    }
+
+    /// Validate (normalise, check references) and persist. Dangling default
+    /// model / translator references are cleared (reported as warnings) so
+    /// configs from older UIs still save.
+    pub fn save_config(
+        &self,
+        mut next: Config,
+    ) -> Result<(Vec<ConfigWarning>, Vec<String>), ProviderErrorInfo> {
+        let mut warnings = next.repair_references();
+        warnings.extend(next.validate().map_err(|e| e.info())?);
+        let changed = self.set_config(next).map_err(|e| {
+            info_err(ErrorCode::Other, "Could not save the settings.").with_detail(format!("{e:#}"))
+        })?;
+        Ok((warnings, changed))
     }
 
     /// Drop cached provider adapters (e.g. after an API key changed in the keyring).
     pub fn invalidate_providers(&self) {
-        self.inner.providers.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        let ids: Vec<String> = self.config().providers.keys().cloned().collect();
+        for id in ids {
+            self.inner.bump(&id);
+        }
+    }
+
+    /// Current generation of a provider (`None`: not configured).
+    pub fn provider_generation(&self, id: &str) -> Option<u64> {
+        Services::provider_generation(&*self.inner, id)
     }
 
     fn services(&self) -> Arc<dyn Services> {
@@ -204,43 +677,64 @@ impl Engine {
         ThreadEnv {
             config: self.config(),
             services: self.services(),
-            tools: self.inner.tools_override.clone().unwrap_or_else(ToolRegistry::builtin),
+            tools: self
+                .inner
+                .tools_override
+                .clone()
+                .unwrap_or_else(ToolRegistry::builtin),
             store: Some(self.inner.store.clone()),
             checkpoints: self.inner.checkpoints.clone(),
         }
     }
 
-    /// Resolve provider and model for new threads (options -> config defaults).
-    pub fn resolve_model(&self, provider: Option<&str>, model: Option<&str>) -> anyhow::Result<(String, String)> {
+    /// Resolve provider and model for new threads: explicit options → the
+    /// default model (when it belongs to the chosen provider) → the provider's
+    /// first enabled model.
+    pub fn resolve_model(
+        &self,
+        provider: Option<&str>,
+        model: Option<&str>,
+    ) -> anyhow::Result<(String, String)> {
         let cfg = self.config();
-        let provider = match provider.map(str::to_string).or_else(|| cfg.default_provider.clone()) {
+        let default = cfg.default_model_ref().cloned();
+        let provider = match provider
+            .map(str::to_string)
+            .or_else(|| default.as_ref().map(|d| d.provider.clone()))
+        {
             Some(p) => p,
-            None => cfg.providers.keys().next().cloned().ok_or_else(|| anyhow!("no providers configured"))?,
+            None => cfg
+                .providers
+                .keys()
+                .next()
+                .cloned()
+                .ok_or_else(|| anyhow!("no providers configured"))?,
         };
         let pc = cfg.provider(&provider)?;
         let model = match model {
             Some(m) => m.to_string(),
-            None => {
-                let default_matches = cfg.default_provider.as_deref() == Some(provider.as_str());
-                match (default_matches, &cfg.default_model, pc.models.first()) {
-                    (true, Some(m), _) => m.clone(),
-                    (_, _, Some(m)) => m.clone(),
-                    (false, Some(m), None) => m.clone(),
-                    _ => bail!("no model specified for provider '{provider}' (set default_model or pin models)"),
-                }
-            }
+            None => match (&default, pc.enabled_models.first()) {
+                (Some(d), _) if d.provider == provider => d.model.clone(),
+                (_, Some(m)) => m.clone(),
+                _ => bail!("no model specified for provider '{provider}' (set a default model or enable models)"),
+            },
         };
         Ok((provider, model))
     }
 
     pub async fn spawn_thread(&self, opts: ThreadOptions) -> anyhow::Result<ThreadHandle> {
         let cfg = self.config();
-        let cwd = if opts.cwd.as_os_str().is_empty() { std::env::current_dir()? } else { opts.cwd.clone() };
-        let cwd = std::fs::canonicalize(&cwd).with_context(|| format!("working directory {}", cwd.display()))?;
+        let cwd = if opts.cwd.as_os_str().is_empty() {
+            std::env::current_dir()?
+        } else {
+            opts.cwd.clone()
+        };
+        let cwd = std::fs::canonicalize(&cwd)
+            .with_context(|| format!("working directory {}", cwd.display()))?;
         if !cwd.is_dir() {
             bail!("{} is not a directory", cwd.display());
         }
-        let (provider, model) = self.resolve_model(opts.provider.as_deref(), opts.model.as_deref())?;
+        let (provider, model) =
+            self.resolve_model(opts.provider.as_deref(), opts.model.as_deref())?;
         let record = agent::new_record(
             agent::new_id(),
             &cwd,
@@ -271,84 +765,541 @@ impl Engine {
         self.inner.store.delete(thread_id)
     }
 
-    /// Models from the provider endpoint, enriched with Models.dev data.
-    /// Pinned models from config are always included; if the endpoint fails
-    /// but models are pinned, the pinned list is returned.
+    /// Models from the provider endpoint, enriched with server metadata and
+    /// models.dev data. Cached per provider until its settings change.
     pub async fn list_models(&self, provider_id: &str) -> anyhow::Result<Vec<ModelInfo>> {
-        let cfg = self.config();
-        let pinned = cfg.provider(provider_id)?.models.clone();
-        let provider = self.services().provider(provider_id)?;
-        let listed = provider.list_models().await;
-        let catalog = self.inner.catalog().await;
-        let mut models = match listed {
+        self.list_models_info(provider_id, false)
+            .await
+            .map_err(|e| anyhow!("list models for '{provider_id}': {e}"))
+    }
+
+    /// Like [`Engine::list_models`] with a plain-language error; `refresh` skips the cache.
+    pub async fn list_models_info(
+        &self,
+        provider_id: &str,
+        refresh: bool,
+    ) -> Result<Vec<ModelInfo>, ProviderErrorInfo> {
+        if let Some(s) = &self.inner.services_override {
+            let p = s
+                .provider(provider_id)
+                .map_err(|e| info_err(ErrorCode::UnknownProvider, format!("{e:#}")))?;
+            return p
+                .list_models()
+                .await
+                .map_err(|e| contextualize(e.info(), provider_id, None));
+        }
+        self.inner.list_models(provider_id, refresh).await
+    }
+
+    /// Model info (context window, prices) from server metadata / Models.dev /
+    /// config overrides. Unknown cloud models get a 128k default context
+    /// window, unknown self-hosted ones 32k.
+    pub async fn model_info(&self, provider_id: &str, model: &str) -> Option<ModelInfo> {
+        match tokio::time::timeout(
+            LIST_TIMEOUT + Duration::from_secs(2),
+            self.services().model_info(provider_id, model),
+        )
+        .await
+        {
             Ok(m) => m,
-            Err(e) if pinned.is_empty() => return Err(anyhow!("list models for '{provider_id}': {e}")),
-            Err(e) => {
-                tracing::warn!("list_models({provider_id}) failed, using pinned models: {e}");
+            Err(_) => Some(ModelInfo {
+                id: model.to_string(),
+                provider_id: Some(provider_id.to_string()),
+                context_window: Some(DEFAULT_CONTEXT_WINDOW),
+                context_source: Some("default".into()),
+                ..Default::default()
+            }),
+        }
+    }
+
+    /// Legacy connection test (kept for `test_provider`): a model listing,
+    /// never falling back to configured models.
+    pub async fn test_provider(&self, provider_id: &str) -> ProviderTestResult {
+        let r = self
+            .verify_provider(provider_id, VerifyLevel::Quick, None)
+            .await;
+        ProviderTestResult {
+            ok: r.ok,
+            latency_ms: r.latency_ms,
+            model_count: r.model_count.unwrap_or(0),
+            error: r.error.as_ref().map(|e| e.to_string()),
+            error_info: r.error,
+        }
+    }
+
+    /// `quick`: fetch the model list (no cache, no fallback); endpoints without
+    /// a list (404) are checked with a 1-token request instead. `full`: also a
+    /// 1-token chat and a tool-call probe with `model` (default: the default
+    /// model / first enabled / first listed). Tool probe results are kept as
+    /// capability badges for the model.
+    pub async fn verify_provider(
+        &self,
+        provider_id: &str,
+        level: VerifyLevel,
+        model: Option<&str>,
+    ) -> VerifyResult {
+        let mut res = VerifyResult {
+            ok: false,
+            level,
+            latency_ms: 0,
+            method: "list".into(),
+            model_count: None,
+            model: None,
+            chat: None,
+            tools: None,
+            badges: vec![],
+            error: None,
+        };
+        let cfg = self.config();
+        let pc = cfg.providers.get(provider_id).cloned();
+        if pc.is_none() && self.inner.services_override.is_none() {
+            res.error =
+                Some(ProviderErrorInfo::new(ErrorCode::UnknownProvider).with_provider(provider_id));
+            return res;
+        }
+        let start = Instant::now();
+        let listed = self.list_models_info(provider_id, true).await;
+        res.latency_ms = start.elapsed().as_millis() as u64;
+        let pick = |listed: &[ModelInfo]| -> Option<String> {
+            model
+                .map(str::to_string)
+                .or_else(|| {
+                    cfg.default_model_ref()
+                        .filter(|d| d.provider == provider_id)
+                        .map(|d| d.model.clone())
+                })
+                .or_else(|| pc.as_ref().and_then(|p| p.enabled_models.first().cloned()))
+                .or_else(|| {
+                    listed
+                        .iter()
+                        .find(|m| m.outputs_image != Some(true))
+                        .map(|m| m.id.clone())
+                })
+        };
+        let models = match listed {
+            Ok(m) => {
+                res.ok = true;
+                res.model_count = Some(m.len());
+                res.badges.push("connected".into());
+                m
+            }
+            Err(e) if e.code == ErrorCode::NotFound => {
+                // No model listing on this endpoint: a real 1-token request decides.
+                res.method = "chat".into();
+                let Some(m) = pick(&[]) else {
+                    res.error = Some(e);
+                    return res;
+                };
+                let step = self.chat_step(provider_id, &m).await;
+                res.latency_ms = step.latency_ms;
+                res.ok = step.ok;
+                res.error = step.error.clone();
+                res.model = Some(m);
+                if step.ok {
+                    res.badges.push("connected".into());
+                    res.badges.push("chat".into());
+                }
+                res.chat = Some(step);
+                if !res.ok || level == VerifyLevel::Quick {
+                    return res;
+                }
                 vec![]
             }
+            Err(e) => {
+                res.error = Some(e);
+                return res;
+            }
         };
-        for id in pinned.iter().rev() {
-            if !models.iter().any(|m| &m.id == id) {
-                models.insert(0, ModelInfo { id: id.clone(), ..Default::default() });
+        if level == VerifyLevel::Quick {
+            return res;
+        }
+        let Some(m) = res.model.clone().or_else(|| pick(&models)) else {
+            res.ok = false;
+            res.error = Some(
+                info_err(ErrorCode::ModelNotFound, "No model to test with.")
+                    .with_provider(provider_id),
+            );
+            return res;
+        };
+        if let Some(listed) = Some(&models).filter(|l| !l.is_empty()) {
+            if !listed.iter().any(|x| x.id == m) {
+                let mut e = info_err(
+                    ErrorCode::ModelNotFound,
+                    format!("This provider has no model '{m}'."),
+                )
+                .with_provider(provider_id);
+                e.models = Some(listed.iter().take(30).map(|x| x.id.clone()).collect());
+                res.ok = false;
+                res.error = Some(e);
+                res.model = Some(m);
+                return res;
             }
         }
-        Ok(models.into_iter().map(|m| self.inner.enrich(&cfg, &catalog, provider_id, m)).collect())
+        res.model = Some(m.clone());
+        if res.chat.is_none() {
+            let step = self.chat_step(provider_id, &m).await;
+            if step.ok {
+                res.badges.push("chat".into());
+            } else {
+                res.ok = false;
+                res.error = step.error.clone();
+            }
+            res.chat = Some(step);
+        }
+        if res.chat.as_ref().is_some_and(|c| c.ok) {
+            let tools = self.tool_probe(provider_id, &m).await;
+            if tools {
+                res.badges.push("tools".into());
+            }
+            res.tools = Some(tools);
+            self.inner
+                .tool_probes
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(probe_key(provider_id, &m), tools);
+            self.inner.save_probes();
+            if let Some(c) = self
+                .inner
+                .models
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(provider_id)
+            {
+                for x in c.models.iter_mut().filter(|x| x.id == m) {
+                    x.supports_tools = Some(tools);
+                    x.verified = Some(true);
+                }
+            }
+        }
+        res
     }
 
-    /// Model info (context window, prices) from Models.dev / config overrides.
-    /// Unknown models get a 128k default context window.
-    pub async fn model_info(&self, provider_id: &str, model: &str) -> Option<ModelInfo> {
-        self.services().model_info(provider_id, model).await
-    }
-
-    pub async fn test_provider(&self, provider_id: &str) -> ProviderTestResult {
+    async fn chat_step(&self, provider_id: &str, model: &str) -> VerifyStep {
         let start = Instant::now();
-        let fail = |e: String, start: Instant| ProviderTestResult {
+        let fail = |e: ProviderErrorInfo, start: Instant| VerifyStep {
             ok: false,
             latency_ms: start.elapsed().as_millis() as u64,
-            model_count: 0,
             error: Some(e),
         };
+        let cfg = self.config();
+        let pc = cfg.providers.get(provider_id);
         let provider = match self.services().provider(provider_id) {
             Ok(p) => p,
-            Err(e) => return fail(format!("{e:#}"), start),
-        };
-        let list_err = match tokio::time::timeout(Duration::from_secs(30), provider.list_models()).await {
-            Ok(Ok(models)) => {
-                return ProviderTestResult { ok: true, latency_ms: start.elapsed().as_millis() as u64, model_count: models.len(), error: None }
+            Err(e) => {
+                return fail(
+                    info_err(ErrorCode::UnknownProvider, format!("{e:#}"))
+                        .with_provider(provider_id),
+                    start,
+                )
             }
-            Ok(Err(e)) => e.to_string(),
-            Err(_) => "listing models timed out".to_string(),
         };
-        // Listing is not supported everywhere: fall back to a 1-token chat.
-        let model = match self.resolve_model(Some(provider_id), None) {
-            Ok((_, m)) => m,
-            Err(_) => return fail(list_err, start),
-        };
-        let start = Instant::now();
         let req = ModelRequest {
-            model,
-            system: None,
-            messages: vec![Message::user_text("ping")],
-            tools: vec![],
+            model: model.to_string(),
+            messages: vec![Message::user_text("Reply with the single word: ok")],
             effort: Some(Effort::Off),
-            max_output_tokens: Some(1),
-            temperature: None,
-            reasoning: None,
+            max_output_tokens: Some(16),
+            ..Default::default()
         };
-        let chat = async {
+        let run = async {
             let mut s = provider.stream(req).await?;
             while let Some(ev) = s.next().await {
                 ev?;
             }
-            Ok::<_, crate::provider::ProviderError>(())
+            Ok::<_, ProviderError>(())
         };
-        match tokio::time::timeout(Duration::from_secs(60), chat).await {
-            Ok(Ok(())) => ProviderTestResult { ok: true, latency_ms: start.elapsed().as_millis() as u64, model_count: 0, error: None },
-            Ok(Err(e)) => fail(format!("{e} (model listing also failed: {list_err})"), start),
-            Err(_) => fail("chat request timed out".into(), start),
+        match tokio::time::timeout(Duration::from_secs(60), run).await {
+            Ok(Ok(())) => VerifyStep {
+                ok: true,
+                latency_ms: start.elapsed().as_millis() as u64,
+                error: None,
+            },
+            Ok(Err(e)) => {
+                let mut info = contextualize(e.info(), provider_id, pc);
+                if info.code == ErrorCode::ModelNotFound {
+                    info.models = self.inner.models.lock().ok().and_then(|c| {
+                        c.get(provider_id)
+                            .map(|c| c.models.iter().take(30).map(|m| m.id.clone()).collect())
+                    });
+                }
+                fail(info, start)
+            }
+            Err(_) => fail(
+                contextualize(ProviderErrorInfo::new(ErrorCode::Timeout), provider_id, pc),
+                start,
+            ),
         }
+    }
+
+    /// Ask the model to call a trivial tool; true when it does.
+    async fn tool_probe(&self, provider_id: &str, model: &str) -> bool {
+        let Ok(provider) = self.services().provider(provider_id) else {
+            return false;
+        };
+        let req = ModelRequest {
+            model: model.to_string(),
+            system: Some(
+                "You are a connectivity probe. Always answer by calling the provided tool.".into(),
+            ),
+            messages: vec![Message::user_text(
+                "Call the `ping` tool now with no arguments.",
+            )],
+            tools: vec![ToolSpec {
+                name: "ping".into(),
+                description: "Connectivity check. Call it when asked.".into(),
+                parameters: serde_json::json!({"type": "object", "properties": {}}),
+            }],
+            effort: Some(Effort::Off),
+            max_output_tokens: Some(256),
+            ..Default::default()
+        };
+        let run = async {
+            let mut s = provider.stream(req).await.ok()?;
+            while let Some(ev) = s.next().await {
+                match ev {
+                    Ok(StreamEvent::ToolCallStart { name, .. }) if name == "ping" => {
+                        return Some(true)
+                    }
+                    Ok(_) => {}
+                    Err(_) => return None,
+                }
+            }
+            Some(false)
+        };
+        matches!(
+            tokio::time::timeout(Duration::from_secs(60), run).await,
+            Ok(Some(true))
+        )
+    }
+
+    /// Preview what syncing the enabled models with the endpoint would change.
+    pub async fn sync_models(&self, provider_id: &str) -> Result<SyncPreview, ProviderErrorInfo> {
+        let cfg = self.config();
+        let pc = cfg.providers.get(provider_id).cloned().ok_or_else(|| {
+            ProviderErrorInfo::new(ErrorCode::UnknownProvider).with_provider(provider_id)
+        })?;
+        let remote = self.list_models_info(provider_id, true).await?;
+        let enabled: HashSet<&str> = pc.enabled_models.iter().map(String::as_str).collect();
+        let remote_ids: HashSet<&str> = remote.iter().map(|m| m.id.as_str()).collect();
+        let removed = pc
+            .enabled_models
+            .iter()
+            .filter(|m| !remote_ids.contains(m.as_str()))
+            .cloned()
+            .collect();
+        let (unchanged, added): (Vec<ModelInfo>, Vec<ModelInfo>) = remote
+            .iter()
+            .cloned()
+            .partition(|m| enabled.contains(m.id.as_str()));
+        let suggested = if pc.enabled_models.is_empty() {
+            suggest_models(&pc, &remote)
+        } else {
+            vec![]
+        };
+        Ok(SyncPreview {
+            added,
+            removed,
+            unchanged,
+            suggested,
+            total: remote.len(),
+        })
+    }
+
+    /// Create or update a provider; config and key are written together.
+    pub fn upsert_provider(&self, req: UpsertRequest) -> Result<UpsertResult, ProviderErrorInfo> {
+        let mut cfg = self.config();
+        let edit::Upserted {
+            id,
+            created,
+            warnings,
+        } = edit::upsert(&mut cfg, req.id.as_deref(), &req.provider)?;
+        // ── key + config, atomically ────────────────────────────────────
+        let keyring = self.inner.keys.enabled();
+        let mut rollback: Option<Option<String>> = None;
+        match req.api_key.as_deref() {
+            Some(k) if keyring => {
+                let previous = self.inner.keys.get(&id).ok().flatten();
+                let r = if k.is_empty() {
+                    self.inner.keys.delete(&id)
+                } else {
+                    self.inner.keys.set(&id, k.trim())
+                };
+                r.map_err(|e| e.info().with_provider(id.clone()))?;
+                rollback = Some(previous);
+                if let Some(p) = cfg.providers.get_mut(&id) {
+                    p.api_key = None;
+                }
+            }
+            Some(k) => {
+                if let Some(p) = cfg.providers.get_mut(&id) {
+                    p.api_key = (!k.trim().is_empty()).then(|| k.trim().to_string());
+                }
+            }
+            None if created && keyring => {
+                // A stale key from a deleted provider with the same id must not come back.
+                let _ = self.inner.keys.delete(&id);
+            }
+            None => {}
+        }
+        if let Err(e) = self.set_config(cfg.clone()) {
+            if let Some(prev) = rollback {
+                let _ = match prev {
+                    Some(k) => self.inner.keys.set(&id, &k),
+                    None => self.inner.keys.delete(&id),
+                };
+            }
+            return Err(info_err(ErrorCode::Other, "Could not save the settings.")
+                .with_detail(format!("{e:#}")));
+        }
+        if rollback.is_some() {
+            // Key-only change: still a new generation (adapters hold the key).
+            self.inner.bump(&id);
+        }
+        let generation = self.inner.generation(&id).unwrap_or(0);
+        let provider = cfg.providers.get(&id).cloned().unwrap_or_default();
+        Ok(UpsertResult {
+            id,
+            created,
+            provider,
+            generation,
+            warnings,
+        })
+    }
+
+    /// Delete a provider with its key; clear the default model / translator
+    /// pointing at it.
+    pub fn delete_provider(&self, id: &str) -> Result<DeleteResult, ProviderErrorInfo> {
+        let mut cfg = self.config();
+        if cfg.providers.remove(id).is_none() {
+            return Err(ProviderErrorInfo::new(ErrorCode::UnknownProvider).with_provider(id));
+        }
+        let mut cleared = vec!["config".to_string()];
+        if cfg.default.as_ref().is_some_and(|d| d.provider == id) {
+            cfg.default = None;
+            cleared.push("default_model".into());
+        }
+        if cfg.translator.as_ref().is_some_and(|t| t.provider == id) {
+            cfg.translator = None;
+            cleared.push("translator".into());
+        }
+        if self.inner.keys.enabled() {
+            let had = matches!(self.inner.keys.get(id), Ok(Some(_)));
+            self.inner
+                .keys
+                .delete(id)
+                .map_err(|e| e.info().with_provider(id))?;
+            if had {
+                cleared.push("api_key".into());
+            }
+        } else if self
+            .config()
+            .providers
+            .get(id)
+            .is_some_and(|p| p.api_key.is_some())
+        {
+            cleared.push("api_key".into());
+        }
+        self.set_config(cfg).map_err(|e| {
+            info_err(ErrorCode::Other, "Could not save the settings.").with_detail(format!("{e:#}"))
+        })?;
+        // Tool probe badges of the old provider.
+        self.inner
+            .tool_probes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|k, _| !k.starts_with(&format!("{id}\u{1f}")));
+        self.inner.save_probes();
+        Ok(DeleteResult {
+            id: id.to_string(),
+            cleared,
+        })
+    }
+
+    /// Store / delete (`""`) the key of a provider (keyring, or plaintext when
+    /// `PRISM_NO_KEYRING` is set).
+    pub fn set_api_key(&self, id: &str, key: &str) -> Result<u64, ProviderErrorInfo> {
+        let mut cfg = self.config();
+        if !cfg.providers.contains_key(id) {
+            return Err(ProviderErrorInfo::new(ErrorCode::UnknownProvider).with_provider(id));
+        }
+        if !self.inner.keys.enabled() {
+            if let Some(p) = cfg.providers.get_mut(id) {
+                p.api_key = (!key.is_empty()).then(|| key.to_string());
+            }
+            self.set_config(cfg).map_err(|e| {
+                info_err(ErrorCode::Other, "Could not save the settings.")
+                    .with_detail(format!("{e:#}"))
+            })?;
+        } else {
+            let r = if key.is_empty() {
+                self.inner.keys.delete(id)
+            } else {
+                self.inner.keys.set(id, key)
+            };
+            r.map_err(|e| e.info().with_provider(id))?;
+            // Drop any plaintext copy once the key is in the keyring.
+            if let Some(p) = cfg.providers.get_mut(id) {
+                if p.api_key.is_some() {
+                    p.api_key = None;
+                    self.set_config(cfg).map_err(|e| {
+                        info_err(ErrorCode::Other, "Could not save the settings.")
+                            .with_detail(format!("{e:#}"))
+                    })?;
+                }
+            }
+        }
+        Ok(self.inner.bump(id))
+    }
+
+    /// Set the default model (validated: the provider must exist).
+    pub fn set_default_model(&self, provider: &str, model: &str) -> Result<(), ProviderErrorInfo> {
+        let mut cfg = self.config();
+        cfg.default = Some(ModelRef {
+            provider: provider.to_string(),
+            model: model.trim().to_string(),
+        });
+        cfg.validate().map_err(|e| e.info())?;
+        self.set_config(cfg).map_err(|e| {
+            info_err(ErrorCode::Other, "Could not save the settings.").with_detail(format!("{e:#}"))
+        })?;
+        Ok(())
+    }
+
+    /// The engine's key store (OS keyring unless injected).
+    pub fn key_store(&self) -> &dyn KeyStore {
+        &*self.inner.keys
+    }
+
+    /// Where a provider's key comes from: `env` | `keyring` | `config` | `none`.
+    pub fn key_source(&self, id: &str) -> &'static str {
+        self.config().key_source_with(id, &*self.inner.keys)
+    }
+
+    /// The provider's API key (env → key store → plaintext). For engine-side
+    /// requests only; never send it to the UI.
+    pub fn resolve_api_key(&self, id: &str) -> Option<String> {
+        self.inner.api_key(&self.config(), id)
+    }
+
+    /// Probe a self-hosted endpoint before saving. Without `api_key` in the
+    /// request, the stored key of `provider_id` (if given) is used.
+    pub async fn check_endpoint(
+        &self,
+        mut req: local::CheckRequest,
+        provider_id: Option<&str>,
+    ) -> local::CheckResult {
+        if req.api_key.as_deref().is_none_or(str::is_empty) {
+            if let Some(id) = provider_id {
+                req.api_key = self.resolve_api_key(id);
+            }
+        }
+        local::check_endpoint(&req).await
+    }
+
+    /// Presets merged with live models.dev data and the user's config.
+    pub fn presets(&self, query: Option<&str>, include_hidden: bool) -> Vec<presets::Preset> {
+        let catalog = ModelCatalog::current();
+        let cfg = self.config();
+        presets::list(Some(&cfg), catalog.providers_meta(), query, include_hidden)
     }
 
     /// Translate reasoning text with the configured translator (thought translation).
@@ -359,11 +1310,16 @@ impl Engine {
         }
         let cfg = self.config();
         let (provider_id, model) = match &cfg.translator {
-            Some(t) => (t.provider.clone(), t.model.clone()),
-            None => self.resolve_model(None, None)?,
+            Some(t) if cfg.providers.contains_key(&t.provider) => {
+                (t.provider.clone(), t.model.clone())
+            }
+            _ => self.resolve_model(None, None)?,
         };
         let target = if target_language.is_empty() {
-            cfg.translator.as_ref().map(|t| t.target_language.clone()).unwrap_or_else(|| "zh-TW".into())
+            cfg.translator
+                .as_ref()
+                .map(|t| t.target_language.clone())
+                .unwrap_or_else(|| "zh-TW".into())
         } else {
             target_language.to_string()
         };
@@ -381,13 +1337,40 @@ impl Engine {
             messages: vec![Message::user_text(format!(
                 "Translate into '{target}':\n<source>\n{text}\n</source>"
             ))],
-            tools: vec![],
             effort: Some(Effort::Off),
-            max_output_tokens: None,
             temperature: Some(0.2),
-            reasoning: None,
+            ..Default::default()
         };
-        let (out, _) = agent::collect_text(provider, req).await.map_err(|e| anyhow!("translate: {e}"))?;
+        let (out, _) = agent::collect_text(provider, req)
+            .await
+            .map_err(|e| anyhow!("translate: {e}"))?;
         Ok(out.trim().to_string())
     }
+}
+
+/// A small default selection: self-hosted → everything (≤ 20, chat models);
+/// cloud → newest tool-capable models (≤ 8).
+pub fn suggest_models(pc: &ProviderConfig, remote: &[ModelInfo]) -> Vec<String> {
+    let chat: Vec<&ModelInfo> = remote
+        .iter()
+        .filter(|m| m.outputs_image != Some(true))
+        .collect();
+    if pc.server.is_some() {
+        return chat.iter().take(20).map(|m| m.id.clone()).collect();
+    }
+    let catalog = ModelCatalog::current();
+    let mut scored: Vec<(&ModelInfo, String)> = chat
+        .iter()
+        .map(|m| (*m, catalog.release_date(&m.id).unwrap_or("").to_string()))
+        .collect();
+    scored.sort_by(|a, b| {
+        let ta = a.0.supports_tools == Some(true);
+        let tb = b.0.supports_tools == Some(true);
+        tb.cmp(&ta).then(b.1.cmp(&a.1))
+    });
+    scored
+        .into_iter()
+        .take(8)
+        .map(|(m, _)| m.id.clone())
+        .collect()
 }

@@ -17,8 +17,9 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use prism_config::Config;
 use prism_protocol::{
-    AgentMode, ApprovalDecision, ApprovalPolicy, CheckpointInfo, Effort, Event, Message, ModelInfo, ModelRequest, Op,
-    Part, StreamEvent, Submission, ThreadRecord, Usage,
+    AgentMode, ApprovalDecision, ApprovalPolicy, CheckpointInfo, Effort, ErrorCode, Event, Message,
+    ModelInfo, ModelRequest, Op, Part, ProviderErrorInfo, StreamEvent, Submission, ThreadRecord,
+    Usage,
 };
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -53,7 +54,8 @@ impl Checkpointer for CheckpointStore {
 }
 
 /// Opens the checkpointer for a workspace (blocking; called via `spawn_blocking`).
-pub type CheckpointOpener = Arc<dyn Fn(&Path) -> anyhow::Result<Arc<dyn Checkpointer>> + Send + Sync>;
+pub type CheckpointOpener =
+    Arc<dyn Fn(&Path) -> anyhow::Result<Arc<dyn Checkpointer>> + Send + Sync>;
 
 /// The real hidden-git checkpoint store.
 pub fn default_checkpoint_opener() -> CheckpointOpener {
@@ -67,6 +69,22 @@ pub trait Services: Send + Sync {
     fn provider(&self, provider_id: &str) -> anyhow::Result<Arc<dyn Provider>>;
     /// Model metadata (context window, prices).
     async fn model_info(&self, provider_id: &str, model: &str) -> Option<ModelInfo>;
+    /// Current settings generation of a provider; `None` = the provider no
+    /// longer exists. Threads rebuild their adapter when it changes.
+    fn provider_generation(&self, _provider_id: &str) -> Option<u64> {
+        Some(0)
+    }
+    /// Provider config (for plain-language error context).
+    fn provider_config(&self, _provider_id: &str) -> Option<prism_config::ProviderConfig> {
+        None
+    }
+    /// The host's current settings. Threads re-read them before every model
+    /// request, so a change in Settings (step limit, shell rules, output limit,
+    /// compaction threshold) reaches conversations that are already open.
+    /// `None` = keep the snapshot the thread was built with.
+    fn current_config(&self) -> Option<Config> {
+        None
+    }
 }
 
 /// Everything a thread task is constructed with.
@@ -126,11 +144,18 @@ pub fn spawn_thread(env: ThreadEnv, record: ThreadRecord) -> ThreadHandle {
     let id = record.id.clone();
     let thread = Thread::new(env, record, op_rx, ev_tx);
     tokio::spawn(thread.run());
-    ThreadHandle { id, ops: op_tx, events: ev_rx }
+    ThreadHandle {
+        id,
+        ops: op_tx,
+        events: ev_rx,
+    }
 }
 
 /// Run a plain (tool-less) request and collect the visible text.
-pub async fn collect_text(provider: Arc<dyn Provider>, req: ModelRequest) -> Result<(String, Option<Usage>), ProviderError> {
+pub async fn collect_text(
+    provider: Arc<dyn Provider>,
+    req: ModelRequest,
+) -> Result<(String, Option<Usage>), ProviderError> {
     let mut stream = provider.stream(req).await?;
     let mut text = String::new();
     let mut usage = None;
@@ -166,6 +191,8 @@ pub(crate) struct Thread {
     rec: ThreadRecord,
     cwd: PathBuf,
     provider: Option<Arc<dyn Provider>>,
+    /// Generation the cached `provider` was built for.
+    provider_gen: Option<u64>,
     model_info: Option<ModelInfo>,
     session: SessionApprovals,
     cost: Option<f64>,
@@ -190,14 +217,27 @@ pub(crate) struct Thread {
 }
 
 impl Thread {
-    fn new(env: ThreadEnv, rec: ThreadRecord, ops: mpsc::UnboundedReceiver<Submission>, events: mpsc::UnboundedSender<Event>) -> Self {
+    fn new(
+        env: ThreadEnv,
+        rec: ThreadRecord,
+        ops: mpsc::UnboundedReceiver<Submission>,
+        events: mpsc::UnboundedSender<Event>,
+    ) -> Self {
         let (tool_events_tx, tool_events_rx) = mpsc::unbounded_channel();
         let cwd = PathBuf::from(&rec.cwd);
         // Without a recorded context size, estimate the whole history.
-        let msgs_at_usage = if rec.context_tokens > 0 { rec.messages.len() } else { 0 };
+        let msgs_at_usage = if rec.context_tokens > 0 {
+            rec.messages.len()
+        } else {
+            0
+        };
         let last_usage = Usage::default();
         // Count user turns in a resumed history so checkpoint turn indices keep increasing.
-        let turn_index = rec.messages.iter().filter(|m| m.role == prism_protocol::Role::User).count() as u32;
+        let turn_index = rec
+            .messages
+            .iter()
+            .filter(|m| m.role == prism_protocol::Role::User)
+            .count() as u32;
         Self {
             config: env.config,
             services: env.services,
@@ -209,6 +249,7 @@ impl Thread {
             rec,
             cwd,
             provider: None,
+            provider_gen: None,
             model_info: None,
             session: SessionApprovals::default(),
             cost: None,
@@ -234,11 +275,16 @@ impl Thread {
     }
 
     fn warn(&self, message: impl Into<String>) {
-        self.emit(Event::Warning { message: message.into() });
+        self.emit(Event::Warning {
+            message: message.into(),
+        });
     }
 
     fn context_window(&self) -> u64 {
-        self.model_info.as_ref().and_then(|m| m.context_window).unwrap_or(context::DEFAULT_CONTEXT_WINDOW)
+        self.model_info
+            .as_ref()
+            .and_then(|m| m.context_window)
+            .unwrap_or(context::DEFAULT_CONTEXT_WINDOW)
     }
 
     fn emit_session_configured(&self) {
@@ -277,26 +323,69 @@ impl Thread {
         }
     }
 
-    fn ensure_provider(&mut self) -> anyhow::Result<Arc<dyn Provider>> {
-        if let Some(p) = &self.provider {
-            return Ok(p.clone());
+    /// The provider adapter for the current thread provider. Rebuilt (and
+    /// model info refreshed, `ProviderUpdated` emitted) when the provider's
+    /// settings changed since it was built; a deleted provider is an error
+    /// with code `provider_deleted`.
+    pub(crate) async fn ensure_provider(&mut self) -> Result<Arc<dyn Provider>, ProviderErrorInfo> {
+        let id = self.rec.provider.clone();
+        let Some(gen) = self.services.provider_generation(&id) else {
+            self.provider = None;
+            self.provider_gen = None;
+            return Err(ProviderErrorInfo::new(ErrorCode::ProviderDeleted)
+                .with_message(format!(
+                    "The provider '{id}' was deleted. Pick another model to continue."
+                ))
+                .with_provider(id));
+        };
+        if let (Some(p), Some(g)) = (&self.provider, self.provider_gen) {
+            if g == gen {
+                return Ok(p.clone());
+            }
         }
-        let p = self.services.provider(&self.rec.provider)?;
+        let rebuilt = self.provider.is_some();
+        let p = self.services.provider(&id).map_err(|e| {
+            let info = ProviderErrorInfo::new(ErrorCode::InvalidConfig)
+                .with_message(format!("The provider '{id}' is not usable: {e:#}"))
+                .with_detail(format!("{e:#}"));
+            crate::provider::contextualize(info, &id, self.services.provider_config(&id).as_ref())
+        })?;
         self.provider = Some(p.clone());
+        self.provider_gen = Some(gen);
+        if rebuilt {
+            self.model_info = self.services.model_info(&id, &self.rec.model).await;
+            self.emit(Event::ProviderUpdated {
+                provider: id,
+                generation: gen,
+            });
+        }
         Ok(p)
     }
 
+    /// Emit a provider failure as a structured error event.
+    pub(crate) fn emit_provider_error(&self, info: ProviderErrorInfo) {
+        self.emit(Event::provider_error(info));
+    }
+
     async fn run(mut self) {
-        self.model_info = self.services.model_info(&self.rec.provider, &self.rec.model).await;
+        self.model_info = self
+            .services
+            .model_info(&self.rec.provider, &self.rec.model)
+            .await;
         if self.rec.total_usage.total() > 0 {
             self.cost = context::cost_usd(&self.rec.total_usage, self.model_info.as_ref());
         }
-        if let Err(e) = self.ensure_provider() {
-            self.warn(format!("provider '{}' unavailable: {e:#}", self.rec.provider));
+        if let Err(e) = self.ensure_provider().await {
+            self.warn(format!(
+                "provider '{}' unavailable: {}",
+                self.rec.provider, e.message
+            ));
         }
         self.emit_session_configured();
         if !self.rec.plan.is_empty() {
-            self.emit(Event::PlanUpdate { items: self.rec.plan.clone() });
+            self.emit(Event::PlanUpdate {
+                items: self.rec.plan.clone(),
+            });
         }
         if self.rec.context_tokens > 0 {
             self.emit_token_usage();
@@ -342,7 +431,11 @@ impl Thread {
                 self.save();
             }
             Op::RestoreCheckpoint { checkpoint_id } => self.restore_checkpoint(checkpoint_id).await,
-            Op::EditUserMessage { from_end, original, text } => self.edit_user_message(from_end, &original, text).await,
+            Op::EditUserMessage {
+                from_end,
+                original,
+                text,
+            } => self.edit_user_message(from_end, &original, text).await,
             Op::Shutdown => self.shutdown = true,
             other => self.apply_setting(other).await,
         }
@@ -360,7 +453,10 @@ impl Thread {
         match sub.op {
             Op::UserMessage { text, images } => self.pending_user.push(user_message(text, images)),
             Op::Interrupt => self.cancel.cancel(),
-            Op::Approval { request_id, decision } => {
+            Op::Approval {
+                request_id,
+                decision,
+            } => {
                 self.approvals.insert(request_id, decision);
             }
             Op::Shutdown => {
@@ -369,7 +465,9 @@ impl Thread {
             }
             op @ (Op::Compact | Op::RestoreCheckpoint { .. }) => self.deferred.push_back(op),
             Op::EditUserMessage { .. } => {
-                self.emit(Event::Error { message: "cannot edit a message while a turn is running".into() });
+                self.emit(Event::error(
+                    "cannot edit a message while a turn is running",
+                ));
             }
             other => self.apply_setting(other).await,
         }
@@ -379,18 +477,27 @@ impl Thread {
     async fn apply_setting(&mut self, op: Op) {
         match op {
             Op::SetModel { provider, model } => {
-                if provider != self.rec.provider || self.provider.is_none() {
-                    match self.services.provider(&provider) {
-                        Ok(p) => self.provider = Some(p),
-                        Err(e) => {
-                            self.emit(Event::Error { message: format!("cannot switch to provider '{provider}': {e:#}") });
-                            return;
-                        }
-                    }
+                // Always rebuild: the provider's settings may have changed.
+                let previous = (
+                    self.rec.provider.clone(),
+                    self.provider.take(),
+                    self.provider_gen.take(),
+                );
+                self.rec.provider = provider.clone();
+                if let Err(e) = self.ensure_provider().await {
+                    self.rec.provider = previous.0;
+                    self.provider = previous.1;
+                    self.provider_gen = previous.2;
+                    let mut e = e;
+                    e.message = format!("Cannot switch to provider '{provider}': {}", e.message);
+                    self.emit_provider_error(e);
+                    return;
                 }
-                self.rec.provider = provider;
                 self.rec.model = model;
-                self.model_info = self.services.model_info(&self.rec.provider, &self.rec.model).await;
+                self.model_info = self
+                    .services
+                    .model_info(&self.rec.provider, &self.rec.model)
+                    .await;
             }
             Op::SetEffort { effort } => self.rec.effort = effort,
             Op::SetMode { mode } => self.rec.mode = mode,
@@ -405,18 +512,23 @@ impl Thread {
     /// turn with the edited text (images from the original are kept).
     async fn edit_user_message(&mut self, from_end: usize, original: &str, text: String) {
         let Some(idx) = user_prompt_index(&self.rec.messages, from_end) else {
-            self.emit(Event::Error { message: "that message is no longer in the conversation history (it may have been compacted)".into() });
+            self.emit(Event::error("that message is no longer in the conversation history (it may have been compacted)"));
             return;
         };
         if self.rec.messages[idx].text().trim() != original.trim() {
-            self.emit(Event::Error { message: "the message to edit does not match the conversation history".into() });
+            self.emit(Event::error(
+                "the message to edit does not match the conversation history",
+            ));
             return;
         }
         let images = self.rec.messages[idx]
             .parts
             .iter()
             .filter_map(|p| match p {
-                Part::Image { mime, data } => Some(prism_protocol::ImageInput { mime: mime.clone(), data: data.clone() }),
+                Part::Image { mime, data } => Some(prism_protocol::ImageInput {
+                    mime: mime.clone(),
+                    data: data.clone(),
+                }),
                 _ => None,
             })
             .collect();
@@ -429,14 +541,19 @@ impl Thread {
         let cp = match self.open_checkpointer().await {
             Some(cp) => cp,
             None => {
-                self.emit(Event::Error { message: "checkpoints are not available for this workspace".into() });
+                self.emit(Event::error(
+                    "checkpoints are not available for this workspace",
+                ));
                 return;
             }
         };
         // Snapshot the current state first so the restore itself can be undone.
         {
             let cp = cp.clone();
-            let label = format!("before restore {}", &checkpoint_id[..checkpoint_id.len().min(12)]);
+            let label = format!(
+                "before restore {}",
+                &checkpoint_id[..checkpoint_id.len().min(12)]
+            );
             let turn = self.turn_index;
             match tokio::task::spawn_blocking(move || cp.snapshot(&label, turn)).await {
                 Ok(Ok(info)) => {
@@ -453,8 +570,8 @@ impl Thread {
                 self.emit(Event::CheckpointRestored { checkpoint_id });
                 self.save();
             }
-            Ok(Err(e)) => self.emit(Event::Error { message: format!("restore checkpoint failed: {e:#}") }),
-            Err(e) => self.emit(Event::Error { message: format!("restore checkpoint failed: {e}") }),
+            Ok(Err(e)) => self.emit(Event::error(format!("restore checkpoint failed: {e:#}"))),
+            Err(e) => self.emit(Event::error(format!("restore checkpoint failed: {e}"))),
         }
     }
 
@@ -511,7 +628,10 @@ impl Thread {
     }
 
     /// Wait for the answer to approval `request_id`, handling other ops meanwhile.
-    pub(crate) async fn wait_approval(&mut self, request_id: &str) -> Result<ApprovalDecision, Cancelled> {
+    pub(crate) async fn wait_approval(
+        &mut self,
+        request_id: &str,
+    ) -> Result<ApprovalDecision, Cancelled> {
         loop {
             if let Some(d) = self.approvals.remove(request_id) {
                 return Ok(d);
@@ -563,8 +683,14 @@ fn user_prompt_index(messages: &[Message], from_end: usize) -> Option<usize> {
 fn user_message(text: String, images: Vec<prism_protocol::ImageInput>) -> Message {
     let mut parts = Vec::with_capacity(1 + images.len());
     for img in images {
-        parts.push(Part::Image { mime: img.mime, data: img.data });
+        parts.push(Part::Image {
+            mime: img.mime,
+            data: img.data,
+        });
     }
     parts.insert(0, Part::Text { text });
-    Message { role: prism_protocol::Role::User, parts }
+    Message {
+        role: prism_protocol::Role::User,
+        parts,
+    }
 }

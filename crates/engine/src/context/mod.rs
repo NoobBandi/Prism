@@ -36,11 +36,15 @@ pub fn estimate_message_tokens(m: &Message) -> u64 {
             Part::Text { text } => estimate_text_tokens(text),
             Part::Image { .. } => 1_000,
             Part::Reasoning { text, signature } => {
-                estimate_text_tokens(text) + signature.as_ref().map(|s| (s.len() / 4) as u64).unwrap_or(0)
+                estimate_text_tokens(text)
+                    + signature
+                        .as_ref()
+                        .map(|s| (s.len() / 4) as u64)
+                        .unwrap_or(0)
             }
-            Part::ToolCall { name, arguments, .. } => {
-                8 + estimate_text_tokens(name) + estimate_text_tokens(&arguments.to_string())
-            }
+            Part::ToolCall {
+                name, arguments, ..
+            } => 8 + estimate_text_tokens(name) + estimate_text_tokens(&arguments.to_string()),
             Part::ToolResult { content, .. } => 8 + estimate_text_tokens(content),
         };
     }
@@ -56,7 +60,11 @@ pub fn estimate_request_tokens(system: Option<&str>, tools: &[ToolSpec], msgs: &
     let sys = system.map(estimate_text_tokens).unwrap_or(0);
     let tools: u64 = tools
         .iter()
-        .map(|t| 10 + estimate_text_tokens(&t.name) + estimate_text_tokens(&t.description) + estimate_text_tokens(&t.parameters.to_string()))
+        .map(|t| {
+            10 + estimate_text_tokens(&t.name)
+                + estimate_text_tokens(&t.description)
+                + estimate_text_tokens(&t.parameters.to_string())
+        })
         .sum();
     sys + tools + estimate_messages_tokens(msgs)
 }
@@ -97,7 +105,9 @@ pub fn truncate_output(s: &str, limit: usize) -> (String, bool) {
     let omitted_lines = s[head_end..tail_start].matches('\n').count();
     let mut out = String::with_capacity(limit + 16);
     out.push_str(&s[..head_end]);
-    out.push_str(&format!("\n\n[... output truncated: {omitted} bytes, {omitted_lines} lines omitted ...]\n\n"));
+    out.push_str(&format!(
+        "\n\n[... output truncated: {omitted} bytes, {omitted_lines} lines omitted ...]\n\n"
+    ));
     out.push_str(&s[tail_start..]);
     (out, true)
 }
@@ -143,8 +153,44 @@ pub fn load_agents_md(cwd: &Path) -> Option<String> {
 /// Title derived from the first user message: first non-empty line, at most 60 chars.
 pub fn title_from_message(text: &str) -> String {
     // Skip code-fence markers so a message that opens with ```lang is titled
-    // by its first real line instead.
-    let line = text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with("```")).unwrap_or("");
+    // by its first real line instead, and attached files (the UI wraps them in
+    // `<attachment name="…">…</attachment>`, see docs/BRIDGE.md): a message
+    // that is only attachments is titled by the first file's name.
+    let mut inside = false;
+    let mut first_file: Option<String> = None;
+    let mut line = "";
+    for l in text.lines().map(str::trim) {
+        if inside {
+            inside = l != "</attachment>";
+            continue;
+        }
+        if let Some(rest) = l.strip_prefix("<attachment ") {
+            if first_file.is_none() {
+                first_file = rest
+                    .split_once("name=\"")
+                    .and_then(|(_, r)| r.split_once('"'))
+                    .map(|(n, _)| {
+                        n.replace("&quot;", "\"")
+                            .replace("&lt;", "<")
+                            .replace("&gt;", ">")
+                            .replace("&amp;", "&")
+                    });
+            }
+            inside = !l.ends_with("/>");
+            continue;
+        }
+        if !l.is_empty() && !l.starts_with("```") {
+            line = l;
+            break;
+        }
+    }
+    let owned;
+    if line.is_empty() {
+        if let Some(f) = first_file {
+            owned = f;
+            line = &owned;
+        }
+    }
     let mut title: String = line.chars().take(60).collect();
     if line.chars().count() > 60 {
         title = title.trim_end().to_string();
@@ -196,6 +242,19 @@ mod tests {
     }
 
     #[test]
+    fn title_skips_attachments() {
+        let msg = "<attachment name=\"a &amp; b.pdf\" type=\"pdf\" pages=\"2\">\nsecret body\n</attachment>";
+        assert_eq!(title_from_message(msg), "a & b.pdf");
+        let msg =
+            "summarise this\n\n<attachment name=\"x.md\" type=\"text\">\n# head\n</attachment>";
+        assert_eq!(title_from_message(msg), "summarise this");
+        assert_eq!(
+            title_from_message("<attachment name=\"shot.png\" type=\"image\" />"),
+            "shot.png"
+        );
+    }
+
+    #[test]
     fn title() {
         assert_eq!(title_from_message("\n  fix the bug\nmore"), "fix the bug");
         let long = "x".repeat(100);
@@ -205,11 +264,27 @@ mod tests {
     #[test]
     fn usage_merge_and_cost() {
         let mut acc = None;
-        merge_usage(&mut acc, &Usage { input_tokens: 100, ..Default::default() });
-        merge_usage(&mut acc, &Usage { output_tokens: 20, ..Default::default() });
+        merge_usage(
+            &mut acc,
+            &Usage {
+                input_tokens: 100,
+                ..Default::default()
+            },
+        );
+        merge_usage(
+            &mut acc,
+            &Usage {
+                output_tokens: 20,
+                ..Default::default()
+            },
+        );
         let u = acc.unwrap();
         assert_eq!((u.input_tokens, u.output_tokens), (100, 20));
-        let info = ModelInfo { input_price_per_mtok: Some(1.0), output_price_per_mtok: Some(2.0), ..Default::default() };
+        let info = ModelInfo {
+            input_price_per_mtok: Some(1.0),
+            output_price_per_mtok: Some(2.0),
+            ..Default::default()
+        };
         let c = cost_usd(&u, Some(&info)).unwrap();
         assert!((c - (100.0 + 40.0) / 1e6).abs() < 1e-12);
         assert!(cost_usd(&u, None).is_none());

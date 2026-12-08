@@ -61,17 +61,53 @@ impl SessionApprovals {
 
     /// Whether a simple (non-compound) command starts with an approved prefix.
     pub fn allows_command(&self, analysis: &ShellAnalysis) -> bool {
-        let Some(words) = analysis.simple() else { return false };
-        self.command_prefixes.iter().any(|p| starts_with_words(words, p))
+        let Some(words) = analysis.simple() else {
+            return false;
+        };
+        self.command_prefixes
+            .iter()
+            .any(|p| starts_with_words(words, p))
     }
 }
 
 /// Programs whose first argument is a subcommand; session approval remembers
 /// two words for them (`git push`, `cargo test`, ...).
 const MULTI_WORD_PROGRAMS: &[&str] = &[
-    "git", "npm", "pnpm", "yarn", "bun", "npx", "bunx", "deno", "cargo", "rustup", "go", "docker", "podman", "kubectl",
-    "helm", "pip", "pip3", "uv", "poetry", "conda", "brew", "apt", "apt-get", "gh", "make", "just", "dotnet", "mvn",
-    "gradle", "swift", "composer", "terraform", "systemctl", "flutter", "dart",
+    "git",
+    "npm",
+    "pnpm",
+    "yarn",
+    "bun",
+    "npx",
+    "bunx",
+    "deno",
+    "cargo",
+    "rustup",
+    "go",
+    "docker",
+    "podman",
+    "kubectl",
+    "helm",
+    "pip",
+    "pip3",
+    "uv",
+    "poetry",
+    "conda",
+    "brew",
+    "apt",
+    "apt-get",
+    "gh",
+    "make",
+    "just",
+    "dotnet",
+    "mvn",
+    "gradle",
+    "swift",
+    "composer",
+    "terraform",
+    "systemctl",
+    "flutter",
+    "dart",
 ];
 
 /// Session-approval key for a shell command: first word, or first two words
@@ -94,14 +130,20 @@ fn starts_with_words(words: &[String], prefix: &str) -> bool {
 }
 
 /// `find` options that execute commands, delete or write files.
-const FIND_UNSAFE: &[&str] = &["-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"];
+const FIND_UNSAFE: &[&str] = &[
+    "-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls",
+];
 
 /// Whether `command` is a single simple command matching an allow-list entry
 /// (whole-word prefix match, no chaining/redirection/substitution).
 pub fn is_allow_listed(command: &str, rules: &ShellRules) -> bool {
     let a = analyze(command);
-    let Some(words) = a.simple() else { return false };
-    if words.first().map(String::as_str) == Some("find") && words.iter().any(|w| FIND_UNSAFE.contains(&w.as_str())) {
+    let Some(words) = a.simple() else {
+        return false;
+    };
+    if words.first().map(String::as_str) == Some("find")
+        && words.iter().any(|w| FIND_UNSAFE.contains(&w.as_str()))
+    {
         return false;
     }
     rules.allow.iter().any(|p| starts_with_words(words, p))
@@ -155,9 +197,35 @@ fn deny_match(hay: &str, pat: &str) -> bool {
 
 /// System locations whose recursive removal is always refused.
 const PROTECTED_RM_TARGETS: &[&str] = &[
-    "/", "/*", "~", "~/*", "$HOME", "${HOME}", "$HOME/*", "${HOME}/*", "/bin", "/boot", "/dev", "/etc", "/home", "/lib",
-    "/opt", "/proc", "/root", "/sbin", "/sys", "/usr", "/var", "/System", "/Library", "/Applications", "/Users",
-    "/Volumes", "/private", "C:\\", "C:/",
+    "/",
+    "/*",
+    "~",
+    "~/*",
+    "$HOME",
+    "${HOME}",
+    "$HOME/*",
+    "${HOME}/*",
+    "/bin",
+    "/boot",
+    "/dev",
+    "/etc",
+    "/home",
+    "/lib",
+    "/opt",
+    "/proc",
+    "/root",
+    "/sbin",
+    "/sys",
+    "/usr",
+    "/var",
+    "/System",
+    "/Library",
+    "/Applications",
+    "/Users",
+    "/Volumes",
+    "/private",
+    "C:\\",
+    "C:/",
 ];
 
 fn normalize_rm_target(t: &str) -> String {
@@ -184,7 +252,9 @@ fn normalize_rm_target(t: &str) -> String {
 fn catastrophic_rm(words: &[String]) -> Option<String> {
     // Find `rm` anywhere in the simple command (robust against unknown
     // wrapper options such as `sudo -S rm ...`; `echo rm -rf /` is refused too).
-    let pos = words.iter().position(|w| w.rsplit('/').next() == Some("rm"))?;
+    let pos = words
+        .iter()
+        .position(|w| w.rsplit('/').next() == Some("rm"))?;
     let w = &words[pos..];
     let mut recursive = false;
     let mut targets = Vec::new();
@@ -228,9 +298,20 @@ pub fn denied_reason(command: &str, rules: &ShellRules) -> Option<String> {
 }
 
 /// File names / directories that are sensitive to modify.
-const SENSITIVE_DIRS: &[&str] = &[".git", ".ssh", ".gnupg", ".aws", ".kube", ".docker", ".prism"];
-const SENSITIVE_FILES: &[&str] =
-    &[".npmrc", ".pypirc", ".netrc", ".git-credentials", ".bashrc", ".zshrc", ".profile", ".bash_profile", ".zprofile"];
+const SENSITIVE_DIRS: &[&str] = &[
+    ".git", ".ssh", ".gnupg", ".aws", ".kube", ".docker", ".prism",
+];
+const SENSITIVE_FILES: &[&str] = &[
+    ".npmrc",
+    ".pypirc",
+    ".netrc",
+    ".git-credentials",
+    ".bashrc",
+    ".zshrc",
+    ".profile",
+    ".bash_profile",
+    ".zprofile",
+];
 
 /// Whether a (workspace-relative) path is sensitive to modify.
 pub fn is_sensitive_path(path: &str) -> bool {
@@ -241,11 +322,19 @@ pub fn is_sensitive_path(path: &str) -> bool {
     if p.starts_with('/') || p.starts_with('~') {
         return true;
     }
-    let comps: Vec<&str> = p.split('/').filter(|c| !c.is_empty() && *c != ".").collect();
-    if comps.iter().any(|c| *c == ".." || SENSITIVE_DIRS.contains(c)) {
+    let comps: Vec<&str> = p
+        .split('/')
+        .filter(|c| !c.is_empty() && *c != ".")
+        .collect();
+    if comps
+        .iter()
+        .any(|c| *c == ".." || SENSITIVE_DIRS.contains(c))
+    {
         return true;
     }
-    let Some(name) = comps.last() else { return false };
+    let Some(name) = comps.last() else {
+        return false;
+    };
     name.starts_with(".env")
         || SENSITIVE_FILES.contains(name)
         || name.starts_with("id_rsa")

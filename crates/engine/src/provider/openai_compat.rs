@@ -1,73 +1,97 @@
 //! OpenAI Chat Completions compatible adapter (OpenAI, DashScope compatible-mode,
 //! DeepSeek, OpenRouter, Ollama, LM Studio, vLLM ...).
 //!
-//! `base_url` includes `/v1`; we append `/chat/completions` and `/models`.
+//! The adapter receives the request base (`…/v1`) and appends
+//! `/chat/completions` and `/models`.
 //!
-//! ## Effort mapping (decided by host, then model name)
+//! ## Reasoning parameters (no host sniffing)
+//! The request field comes from the preset's `quirks.reasoning_param`
+//! ([`CompatOptions`]); whether the model takes one at all comes from its
+//! reasoning capabilities (models.dev v2 / server metadata, `ModelRequest.reasoning`):
 //!
-//! | host                         | parameter(s)                                                        |
-//! |------------------------------|---------------------------------------------------------------------|
-//! | DashScope (`aliyuncs.com`, `dashscope`) | `enable_thinking` (false for `Off`) + `thinking_budget` (Low 1024 / Medium 8192 / High 32768) |
-//! | `api.openai.com` (reasoning models only: o1/o3/o4/gpt-5/gpt-oss) | `reasoning_effort` low/medium/high; `Off` → `minimal` (gpt-5) / `none` (gpt-5.x) / omitted (o-series) |
-//! | `openrouter.ai`              | `reasoning: {effort}`; `Off` → `reasoning: {enabled: false}`        |
-//! | `api.deepseek.com`           | `thinking: {type: enabled|disabled}`                                |
-//! | anything else (vLLM, Ollama, LM Studio ...) | `reasoning_effort` only when the model id is clearly an OpenAI-style reasoning model (o1/o3/o4/gpt-5/gpt-oss); otherwise nothing |
+//! | `reasoning_param` | sent |
+//! |---|---|
+//! | `reasoning_effort` (default) | `reasoning_effort: <level>` — only when the model's capabilities list reasoning levels |
+//! | `reasoning_object` (OpenRouter) | `reasoning: {effort}`; `Off` → `reasoning: {enabled:false}` |
+//! | `thinking_type` (DeepSeek, GLM) | `thinking: {type: enabled \| disabled}` |
+//! | `enable_thinking` (DashScope, SiliconFlow) | `enable_thinking` + `reasoning_effort` (graded levels) or `thinking_budget` |
+//! | `none` | nothing |
 //!
 //! `effort: None` in the request never sends any reasoning parameter.
+//! `max_tokens` vs `max_completion_tokens` comes from the model's
+//! `compat.max_tokens_field`, else the preset quirk, else `max_tokens`.
 //!
-//! Reasoning output is read from `delta.reasoning_content` (DashScope/Qwen,
-//! DeepSeek, vLLM) and `delta.reasoning` (OpenRouter, Ollama).
+//! ## Reasoning output and round-trip
+//! - Reasoning text is read from `delta.reasoning_content`, `delta.reasoning`
+//!   and `<think>…</think>` at the start of `content` (local R1-style models).
+//! - `reasoning_content` is sent back on assistant messages when the model's
+//!   `compat.reasoning_field` or the preset's `reasoning_echo` says so
+//!   (DeepSeek thinking mode with tools answers 400 otherwise).
+//! - OpenRouter `reasoning_details` are merged per index and stored as a
+//!   signature `"openrouter:" + JSON`; sent back verbatim, in order.
+//! - Gemini 3 thought signatures (`extra_content.google.thought_signature` on
+//!   tool calls or the message) are stored as `"gemini:" + sig` and re-attached
+//!   to the following tool call (or the message) when sent back.
+//!
+//! ## Tool-call streaming
+//! Fragments are assembled by `index`, else by `id`, else by position in the
+//! chunk; a whole call in one chunk (Ollama) is accepted.
+//!
+//! ## `stream_options`
+//! `stream_options.include_usage` is sent unless the preset says otherwise;
+//! when an endpoint rejects it with a 400 (some Azure deployments) the request
+//! is resent without it and the provider remembers that for the process.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::{Mutex, OnceLock};
 
 use async_trait::async_trait;
-use prism_config::ProviderConfig;
-use prism_protocol::{Effort, Message, ModelInfo, ModelRequest, Part, ReasoningCaps, Role, StopReason, StreamEvent, Usage};
+use prism_config::{ProviderConfig, ReasoningParam};
+use prism_protocol::{
+    Effort, Message, ModelInfo, ModelRequest, Part, ReasoningCaps, Role, StopReason, StreamEvent,
+    Usage,
+};
 use reqwest::header::HeaderMap;
 use serde_json::{json, Map, Value};
 
 use super::common::{
-    self, drive_parser, host_of, in_stream_error, join_url, send_checked, short_id, stream_with_retry,
-    tool_args_string, SseEvent, SseParser,
+    self, drive_parser, in_stream_error, join_url, send_checked, short_id, stream_with_retry,
+    tool_args_string, SseEvent, SseParser, GEMINI_SIG_PREFIX, OPENROUTER_DETAILS_PREFIX,
 };
 use super::{EventStream, Provider, ProviderError};
 
-/// Which API flavour a base URL points at (drives effort / token-limit params).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CompatHost {
-    DashScope,
-    OpenAi,
-    OpenRouter,
-    DeepSeek,
-    Other,
+/// Per-provider request options (from the preset quirks + config overrides).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CompatOptions {
+    pub reasoning_param: Option<ReasoningParam>,
+    pub max_tokens_field: Option<String>,
+    pub reasoning_echo: Option<String>,
+    /// Send `stream_options.include_usage` (default true).
+    pub stream_usage: bool,
 }
 
-impl CompatHost {
-    pub fn detect(base_url: &str) -> Self {
-        let h = host_of(base_url);
-        if h.ends_with("aliyuncs.com") || h.contains("dashscope") {
-            CompatHost::DashScope
-        } else if h == "api.openai.com" {
-            CompatHost::OpenAi
-        } else if h.ends_with("openrouter.ai") {
-            CompatHost::OpenRouter
-        } else if h.ends_with("deepseek.com") {
-            CompatHost::DeepSeek
-        } else {
-            CompatHost::Other
+impl CompatOptions {
+    pub fn new() -> Self {
+        Self {
+            stream_usage: true,
+            ..Default::default()
         }
     }
-}
 
-/// Bare model id without a `vendor/` prefix, lowercased.
-fn bare_model(model: &str) -> String {
-    model.rsplit('/').next().unwrap_or(model).to_ascii_lowercase()
-}
+    pub fn from_config(cfg: &ProviderConfig) -> Self {
+        let q = cfg.effective_quirks();
+        Self {
+            reasoning_param: q.reasoning_param,
+            max_tokens_field: q.max_tokens_field,
+            reasoning_echo: q.reasoning_echo,
+            stream_usage: q.stream_usage.unwrap_or(true),
+        }
+    }
 
-/// OpenAI-style reasoning model (accepts `reasoning_effort`).
-fn is_openai_reasoning_model(model: &str) -> bool {
-    let m = bare_model(model);
-    m.starts_with("o1") || m.starts_with("o3") || m.starts_with("o4") || m.starts_with("gpt-5") || m.starts_with("gpt-oss")
+    pub fn with_param(mut self, p: ReasoningParam) -> Self {
+        self.reasoning_param = Some(p);
+        self
+    }
 }
 
 fn effort_str(e: Effort) -> &'static str {
@@ -93,52 +117,57 @@ fn has_graded_levels(caps: Option<&ReasoningCaps>) -> bool {
     caps.is_some_and(|c| c.levels.iter().filter(|e| **e != Effort::Off).count() > 1)
 }
 
-fn apply_effort(body: &mut Map<String, Value>, host: CompatHost, model: &str, effort: Option<Effort>, caps: Option<&ReasoningCaps>) {
+fn apply_effort(
+    body: &mut Map<String, Value>,
+    opts: &CompatOptions,
+    effort: Option<Effort>,
+    caps: Option<&ReasoningCaps>,
+) {
     let Some(effort) = effort else { return };
-    match host {
-        CompatHost::DashScope => {
+    // A model known to have no reasoning controls gets nothing.
+    if caps.is_some_and(|c| c.levels.is_empty() && !c.budget) {
+        return;
+    }
+    match opts
+        .reasoning_param
+        .unwrap_or(ReasoningParam::ReasoningEffort)
+    {
+        ReasoningParam::None => {}
+        ReasoningParam::EnableThinking => {
             body.insert("enable_thinking".into(), json!(effort != Effort::Off));
             if effort == Effort::Off {
                 return;
             }
-            // DashScope accepts reasoning_effort none…max (verified); prefer it when
-            // the catalog lists graded levels for this model, else a token budget.
             if has_graded_levels(caps) {
                 body.insert("reasoning_effort".into(), json!(effort_str(effort)));
-            } else {
-                let b = dashscope_thinking_budget(effort).map(|b| caps.and_then(|c| c.budget_max).map_or(b, |m| b.min(m)));
-                if let Some(b) = b {
-                    body.insert("thinking_budget".into(), json!(b));
-                }
+            } else if let Some(b) = dashscope_thinking_budget(effort)
+                .map(|b| caps.and_then(|c| c.budget_max).map_or(b, |m| b.min(m)))
+            {
+                body.insert("thinking_budget".into(), json!(b));
             }
         }
-        CompatHost::OpenRouter => {
-            let r = if effort == Effort::Off { json!({"enabled": false}) } else { json!({"effort": effort_str(effort)}) };
+        ReasoningParam::ReasoningObject => {
+            let r = if effort == Effort::Off {
+                json!({"enabled": false})
+            } else {
+                json!({"effort": effort_str(effort)})
+            };
             body.insert("reasoning".into(), r);
         }
-        CompatHost::DeepSeek => {
-            let t = if effort == Effort::Off { "disabled" } else { "enabled" };
+        ReasoningParam::ThinkingType => {
+            let t = if effort == Effort::Off {
+                "disabled"
+            } else {
+                "enabled"
+            };
             body.insert("thinking".into(), json!({"type": t}));
         }
-        CompatHost::OpenAi | CompatHost::Other => {
-            if !is_openai_reasoning_model(model) {
-                return;
-            }
-            let m = bare_model(model);
-            let v = match effort {
-                // Engine already snapped to the catalog's levels when it had them.
-                e if caps.is_some_and(|c| c.levels.contains(&e)) => Some(effort_str(e)),
-                Effort::Off if m.starts_with("gpt-5.") => Some("none"),
-                Effort::Off if m.starts_with("gpt-5") => Some("minimal"),
-                Effort::Off => None,
-                Effort::Minimal if m.starts_with("gpt-5") && !m.starts_with("gpt-5.") => Some("minimal"),
-                Effort::Minimal => Some("low"),
-                Effort::XHigh if m.starts_with("gpt-5.") => Some("xhigh"),
-                Effort::XHigh | Effort::Max => Some("high"),
-                e => Some(effort_str(e)),
-            };
-            if let Some(v) = v {
-                body.insert("reasoning_effort".into(), json!(v));
+        ReasoningParam::ReasoningEffort => {
+            // Only when the model is known to take a reasoning level; the
+            // engine already snapped `effort` to one of its levels.
+            let Some(caps) = caps else { return };
+            if caps.levels.contains(&effort) {
+                body.insert("reasoning_effort".into(), json!(effort_str(effort)));
             }
         }
     }
@@ -148,8 +177,43 @@ fn data_url(mime: &str, data: &str) -> String {
     format!("data:{mime};base64,{data}")
 }
 
-/// Convert neutral messages to Chat Completions `messages`.
-pub fn convert_messages(system: Option<&str>, messages: &[Message]) -> Vec<Value> {
+/// Merge OpenRouter `reasoning_details` arrays from several signatures.
+fn openrouter_details(m: &Message) -> Vec<Value> {
+    let mut out = Vec::new();
+    for p in &m.parts {
+        if let Part::Reasoning {
+            signature: Some(sig),
+            ..
+        } = p
+        {
+            if let Some(json_text) = sig.strip_prefix(OPENROUTER_DETAILS_PREFIX) {
+                if let Ok(Value::Array(items)) = serde_json::from_str::<Value>(json_text) {
+                    out.extend(items);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn reasoning_text(m: &Message) -> String {
+    m.parts
+        .iter()
+        .filter_map(|p| match p {
+            Part::Reasoning { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+/// Convert neutral messages to Chat Completions `messages`. `echo` names the
+/// field reasoning text is sent back in (`reasoning_content`), if any.
+pub fn convert_messages(
+    system: Option<&str>,
+    messages: &[Message],
+    echo: Option<&str>,
+) -> Vec<Value> {
     let mut out = Vec::new();
     if let Some(s) = system.filter(|s| !s.is_empty()) {
         out.push(json!({"role": "system", "content": s}));
@@ -164,33 +228,84 @@ pub fn convert_messages(system: Option<&str>, messages: &[Message]) -> Vec<Value
             }
             Role::Assistant => {
                 let text = m.text();
-                let calls: Vec<Value> = m
-                    .tool_calls()
-                    .map(|(id, name, args)| {
-                        json!({"id": id, "type": "function", "function": {"name": name, "arguments": tool_args_string(args)}})
-                    })
-                    .collect();
+                // Tool calls, each with the Gemini thought signature that preceded it.
+                let mut calls: Vec<Value> = Vec::new();
+                let mut pending_sig: Option<String> = None;
+                for p in &m.parts {
+                    match p {
+                        Part::Reasoning {
+                            signature: Some(sig),
+                            ..
+                        } => {
+                            if let Some(s) = sig.strip_prefix(GEMINI_SIG_PREFIX) {
+                                pending_sig = Some(s.to_string());
+                            }
+                        }
+                        Part::ToolCall {
+                            id,
+                            name,
+                            arguments,
+                        } => {
+                            let mut call = json!({"id": id, "type": "function", "function": {"name": name, "arguments": tool_args_string(arguments)}});
+                            if let Some(s) = pending_sig.take() {
+                                call["extra_content"] = json!({"google": {"thought_signature": s}});
+                            }
+                            calls.push(call);
+                        }
+                        _ => {}
+                    }
+                }
                 if text.is_empty() && calls.is_empty() {
                     continue; // e.g. reasoning-only message: nothing to send
                 }
                 let mut msg = Map::new();
                 msg.insert("role".into(), json!("assistant"));
-                msg.insert("content".into(), if text.is_empty() { Value::Null } else { json!(text) });
+                msg.insert(
+                    "content".into(),
+                    if text.is_empty() {
+                        Value::Null
+                    } else {
+                        json!(text)
+                    },
+                );
                 if !calls.is_empty() {
                     msg.insert("tool_calls".into(), Value::Array(calls));
+                }
+                if let Some(s) = pending_sig {
+                    msg.insert(
+                        "extra_content".into(),
+                        json!({"google": {"thought_signature": s}}),
+                    );
+                }
+                if echo == Some("reasoning_content") {
+                    let r = reasoning_text(m);
+                    if !r.is_empty() {
+                        msg.insert("reasoning_content".into(), json!(r));
+                    }
+                }
+                let details = openrouter_details(m);
+                if !details.is_empty() {
+                    msg.insert("reasoning_details".into(), Value::Array(details));
                 }
                 out.push(Value::Object(msg));
             }
             Role::User | Role::Tool => {
                 // Tool results become one `role:"tool"` message each.
                 for p in &m.parts {
-                    if let Part::ToolResult { call_id, content, is_error } = p {
+                    if let Part::ToolResult {
+                        call_id,
+                        content,
+                        is_error,
+                    } = p
+                    {
                         let content = if *is_error && !content.starts_with("Error") {
                             format!("Error: {content}")
                         } else {
                             content.clone()
                         };
-                        out.push(json!({"role": "tool", "tool_call_id": call_id, "content": content}));
+                        out.push(
+                            json!({"role": "tool", "tool_call_id": call_id, "content": content}),
+                        );
                     }
                 }
                 // Remaining user-visible content (text / images) as a user message.
@@ -200,7 +315,8 @@ pub fn convert_messages(system: Option<&str>, messages: &[Message]) -> Vec<Value
                         .parts
                         .iter()
                         .filter_map(|p| match p {
-                            Part::Text { text } => Some(json!({"type": "text", "text": text})),
+                            // Some servers reject empty text parts (image-only messages).
+                            Part::Text { text } if !text.is_empty() => Some(json!({"type": "text", "text": text})),
                             Part::Image { mime, data } => {
                                 Some(json!({"type": "image_url", "image_url": {"url": data_url(mime, data)}}))
                             }
@@ -220,14 +336,23 @@ pub fn convert_messages(system: Option<&str>, messages: &[Message]) -> Vec<Value
     out
 }
 
-/// Build the full streaming request body for `base_url`.
-pub fn build_request_body(req: &ModelRequest, base_url: &str) -> Value {
-    let host = CompatHost::detect(base_url);
+/// Build the full streaming request body.
+pub fn build_request_body(req: &ModelRequest, opts: &CompatOptions) -> Value {
+    let compat = req.compat.clone().unwrap_or_default();
+    let echo = compat
+        .reasoning_field
+        .as_deref()
+        .or(opts.reasoning_echo.as_deref());
     let mut body = Map::new();
     body.insert("model".into(), json!(req.model));
-    body.insert("messages".into(), Value::Array(convert_messages(req.system.as_deref(), &req.messages)));
+    body.insert(
+        "messages".into(),
+        Value::Array(convert_messages(req.system.as_deref(), &req.messages, echo)),
+    );
     body.insert("stream".into(), json!(true));
-    body.insert("stream_options".into(), json!({"include_usage": true}));
+    if opts.stream_usage {
+        body.insert("stream_options".into(), json!({"include_usage": true}));
+    }
     if !req.tools.is_empty() {
         let tools: Vec<Value> = req
             .tools
@@ -239,14 +364,17 @@ pub fn build_request_body(req: &ModelRequest, base_url: &str) -> Value {
         body.insert("tools".into(), Value::Array(tools));
     }
     if let Some(n) = req.max_output_tokens {
-        // OpenAI deprecated `max_tokens` (rejected by reasoning models); others still expect it.
-        let key = if host == CompatHost::OpenAi { "max_completion_tokens" } else { "max_tokens" };
+        let key = compat
+            .max_tokens_field
+            .as_deref()
+            .or(opts.max_tokens_field.as_deref())
+            .unwrap_or("max_tokens");
         body.insert(key.into(), json!(n));
     }
     if let Some(t) = req.temperature {
         body.insert("temperature".into(), json!(t));
     }
-    apply_effort(&mut body, host, &req.model, req.effort, req.reasoning.as_ref());
+    apply_effort(&mut body, opts, req.effort, req.reasoning.as_ref());
     Value::Object(body)
 }
 
@@ -279,17 +407,108 @@ struct CallState {
     pending_args: String,
 }
 
+/// Splits `<think>…</think>` at the start of `content` into reasoning.
+#[derive(Debug, Default)]
+struct ThinkFilter {
+    state: ThinkState,
+    buf: String,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+enum ThinkState {
+    /// Nothing decided yet (buffering leading text).
+    #[default]
+    Start,
+    InThink,
+    Text,
+}
+
+const THINK_OPEN: &str = "<think>";
+const THINK_CLOSE: &str = "</think>";
+
+impl ThinkFilter {
+    fn feed(&mut self, s: &str, out: &mut Vec<StreamEvent>) {
+        match self.state {
+            ThinkState::Text => push_text(out, s),
+            ThinkState::Start => {
+                self.buf.push_str(s);
+                let t = self.buf.trim_start();
+                if let Some(rest) = t.strip_prefix(THINK_OPEN) {
+                    let rest = rest.to_string();
+                    self.buf.clear();
+                    self.state = ThinkState::InThink;
+                    self.feed(&rest, out);
+                } else if t.is_empty() || THINK_OPEN.starts_with(t) {
+                    // Could still become "<think>".
+                } else {
+                    self.state = ThinkState::Text;
+                    let all = std::mem::take(&mut self.buf);
+                    push_text(out, &all);
+                }
+            }
+            ThinkState::InThink => {
+                self.buf.push_str(s);
+                if let Some(i) = self.buf.find(THINK_CLOSE) {
+                    let reasoning = self.buf[..i].to_string();
+                    let rest = self.buf[i + THINK_CLOSE.len()..].trim_start().to_string();
+                    self.buf.clear();
+                    self.state = ThinkState::Text;
+                    push_reasoning(out, &reasoning);
+                    push_text(out, &rest);
+                } else {
+                    // Keep a tail that may be the start of "</think>".
+                    let mut keep = self.buf.len().saturating_sub(THINK_CLOSE.len() - 1);
+                    while !self.buf.is_char_boundary(keep) {
+                        keep -= 1;
+                    }
+                    let emit: String = self.buf.drain(..keep).collect();
+                    push_reasoning(out, &emit);
+                }
+            }
+        }
+    }
+
+    fn flush(&mut self, out: &mut Vec<StreamEvent>) {
+        let rest = std::mem::take(&mut self.buf);
+        match self.state {
+            ThinkState::InThink => push_reasoning(out, &rest),
+            _ => push_text(out, &rest),
+        }
+    }
+}
+
+fn push_text(out: &mut Vec<StreamEvent>, t: &str) {
+    if !t.is_empty() {
+        out.push(StreamEvent::TextDelta {
+            text: t.to_string(),
+        });
+    }
+}
+
+fn push_reasoning(out: &mut Vec<StreamEvent>, t: &str) {
+    if !t.is_empty() {
+        out.push(StreamEvent::ReasoningDelta {
+            text: t.to_string(),
+        });
+    }
+}
+
 /// Streaming parser for Chat Completions chunks.
 #[derive(Debug, Default)]
 pub struct OpenAiCompatParser {
     calls: BTreeMap<u64, CallState>,
-    /// remap of API index → our slot (handles providers reusing index 0 for several calls)
+    /// API index → our slot (handles providers reusing index 0 for several calls).
     slot_of: BTreeMap<u64, u64>,
+    /// Slots touched by the previous chunk, in order (positional fallback).
+    last_chunk_slots: Vec<u64>,
     next_slot: u64,
     finish: Option<StopReason>,
     usage: Option<Usage>,
     saw_done: bool,
     any_tool_call: bool,
+    think: ThinkFilter,
+    /// OpenRouter `reasoning_details`, merged by index.
+    details: Vec<Value>,
 }
 
 impl OpenAiCompatParser {
@@ -304,8 +523,14 @@ impl OpenAiCompatParser {
                 if c.id.is_empty() {
                     c.id = format!("call_{}", short_id());
                 }
-                out.push(StreamEvent::ToolCallStart { id: c.id.clone(), name: c.name.clone() });
-                out.push(StreamEvent::ToolCallArgsDelta { id: c.id.clone(), delta: std::mem::take(&mut c.pending_args) });
+                out.push(StreamEvent::ToolCallStart {
+                    id: c.id.clone(),
+                    name: c.name.clone(),
+                });
+                out.push(StreamEvent::ToolCallArgsDelta {
+                    id: c.id.clone(),
+                    delta: std::mem::take(&mut c.pending_args),
+                });
                 c.started = true;
             }
             if c.started && !c.ended {
@@ -315,31 +540,73 @@ impl OpenAiCompatParser {
         }
     }
 
-    fn on_tool_delta(&mut self, pos: usize, tc: &Value, out: &mut Vec<StreamEvent>) {
-        let api_index = tc.get("index").and_then(|i| i.as_u64()).unwrap_or(pos as u64);
-        let id = tc.get("id").and_then(|v| v.as_str()).unwrap_or("");
-        let func = tc.get("function");
-        let name = func.and_then(|f| f.get("name")).and_then(|v| v.as_str()).unwrap_or("");
-        let args = func.and_then(|f| f.get("arguments")).and_then(|v| v.as_str()).unwrap_or("");
+    fn new_slot(&mut self) -> u64 {
+        let s = self.next_slot;
+        self.next_slot += 1;
+        s
+    }
 
-        let mut slot = match self.slot_of.get(&api_index) {
-            Some(s) => *s,
-            None => {
-                let s = self.next_slot;
-                self.next_slot += 1;
-                self.slot_of.insert(api_index, s);
-                s
-            }
-        };
-        // A new, different id at an index already in use starts a new call.
-        if !id.is_empty() {
-            if let Some(c) = self.calls.get(&slot) {
-                if !c.id.is_empty() && c.id != id {
-                    slot = self.next_slot;
-                    self.next_slot += 1;
-                    self.slot_of.insert(api_index, slot);
+    /// Which call a fragment belongs to: by `index`, else by `id`, else by
+    /// its position within the chunk (matching the previous chunk's calls).
+    fn slot_for(&mut self, pos: usize, index: Option<u64>, id: &str) -> u64 {
+        if let Some(api_index) = index {
+            let mut slot = match self.slot_of.get(&api_index) {
+                Some(s) => *s,
+                None => {
+                    let s = self.new_slot();
+                    self.slot_of.insert(api_index, s);
+                    s
+                }
+            };
+            // A new, different id at an index already in use starts a new call.
+            if !id.is_empty() {
+                if let Some(c) = self.calls.get(&slot) {
+                    if !c.id.is_empty() && c.id != id {
+                        slot = self.new_slot();
+                        self.slot_of.insert(api_index, slot);
+                    }
                 }
             }
+            return slot;
+        }
+        if !id.is_empty() {
+            if let Some((s, _)) = self.calls.iter().find(|(_, c)| c.id == id) {
+                return *s;
+            }
+            return self.new_slot();
+        }
+        match self.last_chunk_slots.get(pos) {
+            Some(s) => *s,
+            None => self
+                .calls
+                .keys()
+                .next_back()
+                .copied()
+                .filter(|s| !self.calls[s].ended)
+                .unwrap_or_else(|| self.new_slot()),
+        }
+    }
+
+    fn on_tool_delta(&mut self, slot: u64, tc: &Value, out: &mut Vec<StreamEvent>) {
+        let id = tc.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        let func = tc.get("function");
+        let name = func
+            .and_then(|f| f.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        // Some servers send the arguments as an object instead of a string.
+        let args = match func.and_then(|f| f.get("arguments")) {
+            Some(Value::String(s)) => s.clone(),
+            Some(v @ Value::Object(_)) => v.to_string(),
+            _ => String::new(),
+        };
+        if let Some(sig) = tc
+            .pointer("/extra_content/google/thought_signature")
+            .and_then(|v| v.as_str())
+        {
+            out.push(StreamEvent::ReasoningSignature {
+                signature: format!("{GEMINI_SIG_PREFIX}{sig}"),
+            });
         }
         let c = self.calls.entry(slot).or_default();
         if c.id.is_empty() && !id.is_empty() {
@@ -354,16 +621,59 @@ impl OpenAiCompatParser {
             }
             c.started = true;
             self.any_tool_call = true;
-            out.push(StreamEvent::ToolCallStart { id: c.id.clone(), name: c.name.clone() });
+            out.push(StreamEvent::ToolCallStart {
+                id: c.id.clone(),
+                name: c.name.clone(),
+            });
             if !c.pending_args.is_empty() {
-                out.push(StreamEvent::ToolCallArgsDelta { id: c.id.clone(), delta: std::mem::take(&mut c.pending_args) });
+                out.push(StreamEvent::ToolCallArgsDelta {
+                    id: c.id.clone(),
+                    delta: std::mem::take(&mut c.pending_args),
+                });
             }
         }
         if !args.is_empty() {
             if c.started {
-                out.push(StreamEvent::ToolCallArgsDelta { id: c.id.clone(), delta: args.to_string() });
+                out.push(StreamEvent::ToolCallArgsDelta {
+                    id: c.id.clone(),
+                    delta: args,
+                });
             } else {
-                c.pending_args.push_str(args);
+                c.pending_args.push_str(&args);
+            }
+        }
+    }
+
+    /// Merge streamed `reasoning_details` fragments (by `index`, else append).
+    fn merge_details(&mut self, items: &[Value]) {
+        for item in items {
+            let Some(obj) = item.as_object() else {
+                continue;
+            };
+            let idx = obj.get("index").and_then(|i| i.as_u64());
+            let existing = idx.and_then(|i| {
+                self.details.iter_mut().find(|d| {
+                    d.get("index").and_then(|x| x.as_u64()) == Some(i)
+                        && d.get("type") == obj.get("type")
+                })
+            });
+            match existing {
+                Some(Value::Object(d)) => {
+                    for (k, v) in obj {
+                        match (k.as_str(), v, d.get_mut(k)) {
+                            (
+                                "text" | "summary" | "data",
+                                Value::String(add),
+                                Some(Value::String(cur)),
+                            ) => cur.push_str(add),
+                            (_, Value::Null, _) => {}
+                            _ => {
+                                d.insert(k.clone(), v.clone());
+                            }
+                        }
+                    }
+                }
+                _ => self.details.push(item.clone()),
             }
         }
     }
@@ -389,7 +699,8 @@ impl SseParser for OpenAiCompatParser {
             self.saw_done = true;
             return Ok(());
         }
-        let v: Value = serde_json::from_str(data).map_err(|e| ProviderError::Decode(format!("{e}: {data}")))?;
+        let v: Value = serde_json::from_str(data)
+            .map_err(|e| ProviderError::Decode(format!("{e}: {data}")))?;
         if v.get("error").is_some_and(|e| !e.is_null()) {
             return Err(in_stream_error(&v));
         }
@@ -399,23 +710,60 @@ impl SseParser for OpenAiCompatParser {
                 if choice.get("index").and_then(|i| i.as_u64()).unwrap_or(0) != 0 {
                     continue;
                 }
-                if let Some(delta) = choice.get("delta") {
+                // Some servers (Ollama non-stream fallbacks) send `message` instead of `delta`.
+                if let Some(delta) = choice.get("delta").or_else(|| choice.get("message")) {
+                    let mut saw_reasoning_text = false;
                     for key in ["reasoning_content", "reasoning"] {
                         if let Some(t) = delta.get(key).and_then(|x| x.as_str()) {
                             if !t.is_empty() {
-                                out.push(StreamEvent::ReasoningDelta { text: t.to_string() });
+                                saw_reasoning_text = true;
+                                out.push(StreamEvent::ReasoningDelta {
+                                    text: t.to_string(),
+                                });
                             }
                         }
                     }
+                    if let Some(items) = delta.get("reasoning_details").and_then(|x| x.as_array()) {
+                        if !saw_reasoning_text {
+                            for it in items {
+                                if let Some(t) = it
+                                    .get("text")
+                                    .or_else(|| it.get("summary"))
+                                    .and_then(|x| x.as_str())
+                                {
+                                    push_reasoning(out, t);
+                                }
+                            }
+                        }
+                        self.merge_details(items);
+                    }
+                    if let Some(sig) = delta
+                        .pointer("/extra_content/google/thought_signature")
+                        .and_then(|v| v.as_str())
+                    {
+                        out.push(StreamEvent::ReasoningSignature {
+                            signature: format!("{GEMINI_SIG_PREFIX}{sig}"),
+                        });
+                    }
                     if let Some(t) = delta.get("content").and_then(|x| x.as_str()) {
                         if !t.is_empty() {
-                            out.push(StreamEvent::TextDelta { text: t.to_string() });
+                            self.think.feed(t, out);
                         }
                     }
                     if let Some(tcs) = delta.get("tool_calls").and_then(|x| x.as_array()) {
+                        let mut touched = Vec::with_capacity(tcs.len());
                         for (pos, tc) in tcs.iter().enumerate() {
-                            self.on_tool_delta(pos, tc, out);
+                            let index = tc.get("index").and_then(|i| i.as_u64());
+                            let id = tc
+                                .get("id")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let slot = self.slot_for(pos, index, &id);
+                            touched.push(slot);
+                            self.on_tool_delta(slot, tc, out);
                         }
+                        self.last_chunk_slots = touched;
                     }
                 }
                 if let Some(fr) = choice.get("finish_reason").and_then(|x| x.as_str()) {
@@ -438,7 +786,16 @@ impl SseParser for OpenAiCompatParser {
 
     fn finish(&mut self, out: &mut Vec<StreamEvent>) -> Result<(), ProviderError> {
         if !self.saw_done && self.finish.is_none() {
-            return Err(ProviderError::Network("stream ended before completion".into()));
+            return Err(ProviderError::Network(
+                "stream ended before completion".into(),
+            ));
+        }
+        self.think.flush(out);
+        if !self.details.is_empty() {
+            let json = Value::Array(std::mem::take(&mut self.details)).to_string();
+            out.push(StreamEvent::ReasoningSignature {
+                signature: format!("{OPENROUTER_DETAILS_PREFIX}{json}"),
+            });
         }
         self.end_calls(out);
         if let Some(u) = self.usage.take() {
@@ -461,7 +818,12 @@ pub fn parse_sse(body: &str) -> Result<Vec<StreamEvent>, ProviderError> {
 
 /// Parse a `GET /models` response.
 pub fn parse_models(provider_id: &str, v: &Value) -> Vec<ModelInfo> {
-    let list = v.get("data").or_else(|| v.get("models")).and_then(|d| d.as_array()).cloned().unwrap_or_default();
+    let list = v
+        .get("data")
+        .or_else(|| v.get("models"))
+        .and_then(|d| d.as_array())
+        .cloned()
+        .unwrap_or_default();
     list.iter()
         .filter_map(|m| {
             let id = m.get("id").and_then(|x| x.as_str())?.to_string();
@@ -472,14 +834,22 @@ pub fn parse_models(provider_id: &str, v: &Value) -> Vec<ModelInfo> {
             let price = |k: &str| {
                 m.get("pricing")
                     .and_then(|p| p.get(k))
-                    .and_then(|x| x.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| x.as_f64()))
+                    .and_then(|x| {
+                        x.as_str()
+                            .and_then(|s| s.parse::<f64>().ok())
+                            .or_else(|| x.as_f64())
+                    })
                     .map(|p| p * 1_000_000.0)
             };
             Some(ModelInfo {
                 id,
-                name: m.get("name").and_then(|x| x.as_str()).map(|s| s.to_string()),
+                name: m
+                    .get("name")
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string()),
                 provider_id: Some(provider_id.to_string()),
                 context_window: ctx,
+                context_source: ctx.map(|_| "server".to_string()),
                 input_price_per_mtok: price("prompt"),
                 output_price_per_mtok: price("completion"),
                 ..Default::default()
@@ -488,50 +858,88 @@ pub fn parse_models(provider_id: &str, v: &Value) -> Vec<ModelInfo> {
         .collect()
 }
 
-pub(crate) fn pinned_models(provider_id: &str, pinned: &[String]) -> Vec<ModelInfo> {
-    pinned
-        .iter()
-        .map(|m| ModelInfo { id: m.clone(), provider_id: Some(provider_id.to_string()), ..Default::default() })
-        .collect()
+/// Providers (`id@base`) whose endpoint rejected `stream_options`.
+fn no_stream_usage() -> &'static Mutex<HashSet<String>> {
+    static CELL: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    CELL.get_or_init(Default::default)
 }
 
-/// Append pinned models that the endpoint did not report.
-pub(crate) fn merge_pinned(provider_id: &str, mut list: Vec<ModelInfo>, pinned: &[String]) -> Vec<ModelInfo> {
-    for p in pinned {
-        if !list.iter().any(|m| &m.id == p) {
-            list.push(ModelInfo { id: p.clone(), provider_id: Some(provider_id.to_string()), ..Default::default() });
+/// A 400 complaining about `stream_options` / `include_usage`.
+pub fn rejects_stream_options(err: &ProviderError) -> bool {
+    match err {
+        ProviderError::Http {
+            status: 400 | 422,
+            body,
+        } => {
+            let b = body.to_ascii_lowercase();
+            b.contains("stream_options") || b.contains("include_usage")
         }
+        _ => false,
     }
-    list
 }
 
 pub struct OpenAiCompatProvider {
     id: String,
     base_url: String,
     api_key: Option<String>,
+    auth: Option<prism_config::AuthType>,
     headers: HeaderMap,
-    pinned: Vec<String>,
+    opts: CompatOptions,
     client: reqwest::Client,
+    meta: reqwest::Client,
 }
 
 impl OpenAiCompatProvider {
+    /// `cfg.base_url` is the request base (see `build_provider`).
     pub fn new(id: &str, cfg: &ProviderConfig, api_key: Option<String>) -> Self {
         Self {
             id: id.to_string(),
             base_url: cfg.base_url.clone(),
             api_key: api_key.filter(|k| !k.is_empty()),
+            auth: cfg.effective_auth(),
             headers: common::extra_headers(&cfg.headers),
-            pinned: cfg.models.clone(),
+            opts: CompatOptions::from_config(cfg),
             client: common::http_client(),
+            meta: common::meta_client(),
         }
     }
 
-    fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
-        let mut rb = self.client.request(method, join_url(&self.base_url, path)).headers(self.headers.clone());
-        if let Some(k) = &self.api_key {
-            rb = rb.bearer_auth(k);
-        }
-        rb
+    fn usage_key(&self) -> String {
+        format!("{}@{}", self.id, self.base_url)
+    }
+
+    fn request(
+        &self,
+        client: &reqwest::Client,
+        method: reqwest::Method,
+        path: &str,
+    ) -> reqwest::RequestBuilder {
+        let rb = client
+            .request(method, join_url(&self.base_url, path))
+            .headers(self.headers.clone());
+        common::apply_auth(
+            rb,
+            self.auth,
+            &[prism_config::AuthType::Bearer],
+            self.api_key.as_deref(),
+        )
+    }
+
+    async fn send(&self, body: &Value) -> Result<EventStream, ProviderError> {
+        stream_with_retry(|| {
+            let rb = self
+                .request(&self.client, reqwest::Method::POST, "chat/completions")
+                .header("accept", "text/event-stream")
+                .json(body);
+            async move {
+                let resp = send_checked(rb).await?;
+                Ok(drive_parser(
+                    common::response_events(resp),
+                    OpenAiCompatParser::new(),
+                ))
+            }
+        })
+        .await
     }
 }
 
@@ -542,32 +950,50 @@ impl Provider for OpenAiCompatProvider {
     }
 
     async fn stream(&self, request: ModelRequest) -> Result<EventStream, ProviderError> {
-        let body = build_request_body(&request, &self.base_url);
-        stream_with_retry(|| {
-            let rb = self.request(reqwest::Method::POST, "chat/completions").header("accept", "text/event-stream").json(&body);
-            async move {
-                let resp = send_checked(rb).await?;
-                Ok(drive_parser(common::response_events(resp), OpenAiCompatParser::new()))
+        let mut opts = self.opts.clone();
+        let key = self.usage_key();
+        if no_stream_usage()
+            .lock()
+            .map(|s| s.contains(&key))
+            .unwrap_or(false)
+        {
+            opts.stream_usage = false;
+        }
+        let body = build_request_body(&request, &opts);
+        match self.send(&body).await {
+            Err(e) if opts.stream_usage && rejects_stream_options(&e) => {
+                tracing::info!(provider = %self.id, "endpoint rejected stream_options; resending without it");
+                if let Ok(mut s) = no_stream_usage().lock() {
+                    s.insert(key);
+                }
+                let mut body = body;
+                if let Some(o) = body.as_object_mut() {
+                    o.remove("stream_options");
+                }
+                self.send(&body).await
             }
-        })
-        .await
+            other => other,
+        }
     }
 
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
-        let res = async {
-            let resp = send_checked(self.request(reqwest::Method::GET, "models")).await?;
-            let v: Value = resp.json().await.map_err(|e| ProviderError::Decode(e.to_string()))?;
-            Ok::<_, ProviderError>(parse_models(&self.id, &v))
+        let rb = self
+            .request(&self.meta, reqwest::Method::GET, "models")
+            .timeout(common::LIST_TIMEOUT);
+        let resp = send_checked(rb).await?;
+        let v: Value = resp
+            .json()
+            .await
+            .map_err(|e| ProviderError::Decode(e.to_string()))?;
+        if v.get("data")
+            .or_else(|| v.get("models"))
+            .and_then(|d| d.as_array())
+            .is_none()
+        {
+            return Err(ProviderError::Decode(
+                "the /models response has no model list".into(),
+            ));
         }
-        .await;
-        match res {
-            Ok(list) => Ok(merge_pinned(&self.id, list, &self.pinned)),
-            Err(e @ ProviderError::Auth { .. }) => Err(e),
-            Err(e) if !self.pinned.is_empty() => {
-                tracing::warn!(provider = %self.id, error = %e, "list_models failed; using pinned models");
-                Ok(pinned_models(&self.id, &self.pinned))
-            }
-            Err(e) => Err(e),
-        }
+        Ok(parse_models(&self.id, &v))
     }
 }

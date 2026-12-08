@@ -40,15 +40,16 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use prism_config::ProviderConfig;
-use prism_protocol::{Effort, Message, ModelInfo, ModelRequest, Part, Role, StopReason, StreamEvent, Usage};
+use prism_protocol::{
+    Effort, Message, ModelInfo, ModelRequest, Part, Role, StopReason, StreamEvent, Usage,
+};
 use reqwest::header::HeaderMap;
 use serde_json::{json, Map, Value};
 
 use super::common::{
-    self, drive_parser, host_of, in_stream_error, join_url, send_checked, stream_with_retry, SseEvent,
-    SseParser,
+    self, drive_parser, host_of, in_stream_error, join_url, send_checked, stream_with_retry,
+    SseEvent, SseParser,
 };
-use super::openai_compat::{merge_pinned, pinned_models};
 use super::{EventStream, Provider, ProviderError};
 
 pub const ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -78,18 +79,30 @@ pub enum ThinkingStyle {
 /// including every third-party model — keeps the budget shape.
 pub fn thinking_style(model: &str) -> ThinkingStyle {
     let m = model.to_ascii_lowercase();
-    let Some(pos) = m.find("claude-") else { return ThinkingStyle::Budget };
+    let Some(pos) = m.find("claude-") else {
+        return ThinkingStyle::Budget;
+    };
     let tail = &m[pos + "claude-".len()..];
-    let parts: Vec<&str> = tail.split(|c: char| c == '-' || c == '.' || c == '@' || c == ':').collect();
+    let parts: Vec<&str> = tail
+        .split(|c: char| c == '-' || c == '.' || c == '@' || c == ':')
+        .collect();
     let family = parts.first().copied().unwrap_or("");
     if family == "fable" || family == "mythos" {
-        return ThinkingStyle::Adaptive { can_disable: false, display: true };
+        return ThinkingStyle::Adaptive {
+            can_disable: false,
+            display: true,
+        };
     }
     if !matches!(family, "opus" | "sonnet" | "haiku") {
         return ThinkingStyle::Budget; // e.g. claude-3-7-sonnet, claude-2.1
     }
-    let num = |s: Option<&&str>| s.filter(|x| !x.is_empty() && x.len() <= 2).and_then(|x| x.parse::<u32>().ok());
-    let Some(major) = num(parts.get(1)) else { return ThinkingStyle::Budget };
+    let num = |s: Option<&&str>| {
+        s.filter(|x| !x.is_empty() && x.len() <= 2)
+            .and_then(|x| x.parse::<u32>().ok())
+    };
+    let Some(major) = num(parts.get(1)) else {
+        return ThinkingStyle::Budget;
+    };
     let minor = num(parts.get(2)).unwrap_or(0);
     let v = major * 10 + minor;
     if v < 46 {
@@ -124,9 +137,14 @@ pub fn style_from_error(body: &str, current: ThinkingStyle) -> Option<ThinkingSt
     match current {
         ThinkingStyle::Budget if b.contains("adaptive") || b.contains("budget_tokens") => {
             // Can't tell whether `disabled` is allowed; assume not (effort low instead).
-            Some(ThinkingStyle::Adaptive { can_disable: !b.contains("disabled"), display: true })
+            Some(ThinkingStyle::Adaptive {
+                can_disable: !b.contains("disabled"),
+                display: true,
+            })
         }
-        ThinkingStyle::Adaptive { .. } if b.contains("adaptive") || b.contains("output_config") || b.contains("display") => {
+        ThinkingStyle::Adaptive { .. }
+            if b.contains("adaptive") || b.contains("output_config") || b.contains("display") =>
+        {
             Some(ThinkingStyle::Budget)
         }
         _ => None,
@@ -170,22 +188,34 @@ pub fn convert_messages(messages: &[Message]) -> (Vec<Value>, Vec<String>) {
                 let mut blocks = Vec::new();
                 for p in &m.parts {
                     match p {
-                        Part::Reasoning { text, signature: Some(sig) } if !sig.is_empty() => {
+                        Part::Reasoning {
+                            text,
+                            signature: Some(sig),
+                        } if !sig.is_empty() && !common::is_foreign_signature(sig) => {
                             if let Some(data) = sig.strip_prefix(REDACTED_PREFIX) {
                                 blocks.push(json!({"type": "redacted_thinking", "data": data}));
                             } else {
-                                blocks.push(json!({"type": "thinking", "thinking": text, "signature": sig}));
+                                blocks.push(
+                                    json!({"type": "thinking", "thinking": text, "signature": sig}),
+                                );
                             }
                         }
                         Part::Reasoning { .. } => {}
                         Part::Text { text } if !text.is_empty() => blocks.push(text_block(text)),
-                        Part::ToolCall { id, name, arguments } => {
-                            let input = if arguments.is_object() && arguments.get("_raw").is_none() {
+                        Part::ToolCall {
+                            id,
+                            name,
+                            arguments,
+                        } => {
+                            let input = if arguments.is_object() && arguments.get("_raw").is_none()
+                            {
                                 arguments.clone()
                             } else {
                                 json!({})
                             };
-                            blocks.push(json!({"type": "tool_use", "id": id, "name": name, "input": input}));
+                            blocks.push(
+                                json!({"type": "tool_use", "id": id, "name": name, "input": input}),
+                            );
                         }
                         _ => {}
                     }
@@ -196,7 +226,11 @@ pub fn convert_messages(messages: &[Message]) -> (Vec<Value>, Vec<String>) {
                 let mut blocks = Vec::new();
                 for p in &m.parts {
                     match p {
-                        Part::ToolResult { call_id, content, is_error } => {
+                        Part::ToolResult {
+                            call_id,
+                            content,
+                            is_error,
+                        } => {
                             let mut b = json!({
                                 "type": "tool_result",
                                 "tool_use_id": call_id,
@@ -261,14 +295,21 @@ pub fn build_request_body_with(req: &ModelRequest, base_url: &str, style: Thinki
     if !system_parts.is_empty() {
         let sys = system_parts.join("\n\n");
         if is_anthropic_cloud {
-            body.insert("system".into(), json!([{"type": "text", "text": sys, "cache_control": {"type": "ephemeral"}}]));
+            body.insert(
+                "system".into(),
+                json!([{"type": "text", "text": sys, "cache_control": {"type": "ephemeral"}}]),
+            );
         } else {
             body.insert("system".into(), json!(sys));
         }
     }
     if is_anthropic_cloud {
         // Prompt-cache breakpoint on the last block of the conversation.
-        if let Some(last) = messages.last_mut().and_then(|m| m["content"].as_array_mut()).and_then(|c| c.last_mut()) {
+        if let Some(last) = messages
+            .last_mut()
+            .and_then(|m| m["content"].as_array_mut())
+            .and_then(|c| c.last_mut())
+        {
             if last["type"] != "thinking" && last["type"] != "redacted_thinking" {
                 last["cache_control"] = json!({"type": "ephemeral"});
             }
@@ -288,7 +329,10 @@ pub fn build_request_body_with(req: &ModelRequest, base_url: &str, style: Thinki
     let mut max_tokens = req.max_output_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
     let mut thinking_on = false;
     match style {
-        ThinkingStyle::Adaptive { can_disable, display } => {
+        ThinkingStyle::Adaptive {
+            can_disable,
+            display,
+        } => {
             match req.effort {
                 None => {}
                 Some(Effort::Off) if can_disable => {
@@ -304,7 +348,10 @@ pub fn build_request_body_with(req: &ModelRequest, base_url: &str, style: Thinki
                         thinking["display"] = json!("summarized");
                     }
                     body.insert("thinking".into(), thinking);
-                    body.insert("output_config".into(), json!({"effort": effort_name(e, display)}));
+                    body.insert(
+                        "output_config".into(),
+                        json!({"effort": effort_name(e, display)}),
+                    );
                     // Adaptive thinking spends from max_tokens too; leave it room.
                     max_tokens = max_tokens.max(16_000);
                 }
@@ -322,7 +369,10 @@ pub fn build_request_body_with(req: &ModelRequest, base_url: &str, style: Thinki
                         if max_tokens <= budget {
                             max_tokens = budget + DEFAULT_MAX_TOKENS;
                         }
-                        body.insert("thinking".into(), json!({"type": "enabled", "budget_tokens": budget}));
+                        body.insert(
+                            "thinking".into(),
+                            json!({"type": "enabled", "budget_tokens": budget}),
+                        );
                         thinking_on = true;
                     }
                 }
@@ -343,7 +393,11 @@ enum Block {
     Text,
     Thinking,
     Redacted,
-    ToolUse { id: String, got_delta: bool, initial_input: Option<String> },
+    ToolUse {
+        id: String,
+        got_delta: bool,
+        initial_input: Option<String>,
+    },
     Other,
 }
 
@@ -370,11 +424,19 @@ impl AnthropicParser {
         let base_in = g("input_tokens");
         let cache_read = g("cache_read_input_tokens")
             .into_iter()
-            .chain(u.get("prompt_tokens_details").and_then(|d| d.get("cached_tokens")).and_then(|x| x.as_u64()))
+            .chain(
+                u.get("prompt_tokens_details")
+                    .and_then(|d| d.get("cached_tokens"))
+                    .and_then(|x| x.as_u64()),
+            )
             .max();
         let cache_create = g("cache_creation_input_tokens");
         if base_in.is_some() || cache_read.is_some() || cache_create.is_some() {
-            let base = base_in.unwrap_or(self.usage.input_tokens.saturating_sub(self.usage.cached_input_tokens));
+            let base = base_in.unwrap_or(
+                self.usage
+                    .input_tokens
+                    .saturating_sub(self.usage.cached_input_tokens),
+            );
             let cr = cache_read.unwrap_or(0);
             // Anthropic reports input_tokens *excluding* cache reads/writes; our
             // `input_tokens` is the total prompt size.
@@ -405,8 +467,12 @@ impl SseParser for AnthropicParser {
         if data.is_empty() || ev.event == "ping" {
             return Ok(());
         }
-        let v: Value = serde_json::from_str(data).map_err(|e| ProviderError::Decode(format!("{e}: {data}")))?;
-        let ty = v.get("type").and_then(|t| t.as_str()).unwrap_or(ev.event.as_str());
+        let v: Value = serde_json::from_str(data)
+            .map_err(|e| ProviderError::Decode(format!("{e}: {data}")))?;
+        let ty = v
+            .get("type")
+            .and_then(|t| t.as_str())
+            .unwrap_or(ev.event.as_str());
         match ty {
             "ping" => {}
             "error" => return Err(in_stream_error(&v)),
@@ -420,37 +486,76 @@ impl SseParser for AnthropicParser {
                 let cb = v.get("content_block").cloned().unwrap_or(Value::Null);
                 let block = match cb.get("type").and_then(|t| t.as_str()).unwrap_or("") {
                     "text" => {
-                        if let Some(t) = cb.get("text").and_then(|t| t.as_str()).filter(|t| !t.is_empty()) {
-                            out.push(StreamEvent::TextDelta { text: t.to_string() });
+                        if let Some(t) = cb
+                            .get("text")
+                            .and_then(|t| t.as_str())
+                            .filter(|t| !t.is_empty())
+                        {
+                            out.push(StreamEvent::TextDelta {
+                                text: t.to_string(),
+                            });
                         }
                         Block::Text
                     }
                     "thinking" => {
-                        if let Some(t) = cb.get("thinking").and_then(|t| t.as_str()).filter(|t| !t.is_empty()) {
-                            out.push(StreamEvent::ReasoningDelta { text: t.to_string() });
+                        if let Some(t) = cb
+                            .get("thinking")
+                            .and_then(|t| t.as_str())
+                            .filter(|t| !t.is_empty())
+                        {
+                            out.push(StreamEvent::ReasoningDelta {
+                                text: t.to_string(),
+                            });
                         }
-                        if let Some(s) = cb.get("signature").and_then(|t| t.as_str()).filter(|t| !t.is_empty()) {
-                            out.push(StreamEvent::ReasoningSignature { signature: s.to_string() });
+                        if let Some(s) = cb
+                            .get("signature")
+                            .and_then(|t| t.as_str())
+                            .filter(|t| !t.is_empty())
+                        {
+                            out.push(StreamEvent::ReasoningSignature {
+                                signature: s.to_string(),
+                            });
                         }
                         Block::Thinking
                     }
                     "redacted_thinking" => {
                         if let Some(d) = cb.get("data").and_then(|t| t.as_str()) {
-                            out.push(StreamEvent::ReasoningSignature { signature: format!("{REDACTED_PREFIX}{d}") });
+                            out.push(StreamEvent::ReasoningSignature {
+                                signature: format!("{REDACTED_PREFIX}{d}"),
+                            });
                         }
                         Block::Redacted
                     }
                     "tool_use" | "server_tool_use" => {
-                        let id = cb.get("id").and_then(|t| t.as_str()).unwrap_or_default().to_string();
-                        let id = if id.is_empty() { format!("toolu_{}", common::short_id()) } else { id };
-                        let name = cb.get("name").and_then(|t| t.as_str()).unwrap_or_default().to_string();
+                        let id = cb
+                            .get("id")
+                            .and_then(|t| t.as_str())
+                            .unwrap_or_default()
+                            .to_string();
+                        let id = if id.is_empty() {
+                            format!("toolu_{}", common::short_id())
+                        } else {
+                            id
+                        };
+                        let name = cb
+                            .get("name")
+                            .and_then(|t| t.as_str())
+                            .unwrap_or_default()
+                            .to_string();
                         let initial_input = cb
                             .get("input")
                             .filter(|i| i.as_object().map(|o| !o.is_empty()).unwrap_or(false))
                             .map(|i| i.to_string());
                         self.any_tool = true;
-                        out.push(StreamEvent::ToolCallStart { id: id.clone(), name });
-                        Block::ToolUse { id, got_delta: false, initial_input }
+                        out.push(StreamEvent::ToolCallStart {
+                            id: id.clone(),
+                            name,
+                        });
+                        Block::ToolUse {
+                            id,
+                            got_delta: false,
+                            initial_input,
+                        }
                     }
                     _ => Block::Other,
                 };
@@ -459,7 +564,13 @@ impl SseParser for AnthropicParser {
             "content_block_delta" => {
                 let idx = v.get("index").and_then(|i| i.as_u64()).unwrap_or(0);
                 let delta = v.get("delta").cloned().unwrap_or(Value::Null);
-                let s = |k: &str| delta.get(k).and_then(|t| t.as_str()).unwrap_or("").to_string();
+                let s = |k: &str| {
+                    delta
+                        .get(k)
+                        .and_then(|t| t.as_str())
+                        .unwrap_or("")
+                        .to_string()
+                };
                 match delta.get("type").and_then(|t| t.as_str()).unwrap_or("") {
                     "text_delta" => {
                         let t = s("text");
@@ -481,10 +592,15 @@ impl SseParser for AnthropicParser {
                     }
                     "input_json_delta" => {
                         let pj = s("partial_json");
-                        if let Some(Block::ToolUse { id, got_delta, .. }) = self.blocks.get_mut(&idx) {
+                        if let Some(Block::ToolUse { id, got_delta, .. }) =
+                            self.blocks.get_mut(&idx)
+                        {
                             if !pj.is_empty() {
                                 *got_delta = true;
-                                out.push(StreamEvent::ToolCallArgsDelta { id: id.clone(), delta: pj });
+                                out.push(StreamEvent::ToolCallArgsDelta {
+                                    id: id.clone(),
+                                    delta: pj,
+                                });
                             }
                         }
                     }
@@ -493,17 +609,29 @@ impl SseParser for AnthropicParser {
             }
             "content_block_stop" => {
                 let idx = v.get("index").and_then(|i| i.as_u64()).unwrap_or(0);
-                if let Some(Block::ToolUse { id, got_delta, initial_input }) = self.blocks.remove(&idx) {
+                if let Some(Block::ToolUse {
+                    id,
+                    got_delta,
+                    initial_input,
+                }) = self.blocks.remove(&idx)
+                {
                     if !got_delta {
                         if let Some(inp) = initial_input {
-                            out.push(StreamEvent::ToolCallArgsDelta { id: id.clone(), delta: inp });
+                            out.push(StreamEvent::ToolCallArgsDelta {
+                                id: id.clone(),
+                                delta: inp,
+                            });
                         }
                     }
                     out.push(StreamEvent::ToolCallEnd { id });
                 }
             }
             "message_delta" => {
-                if let Some(sr) = v.get("delta").and_then(|d| d.get("stop_reason")).and_then(|s| s.as_str()) {
+                if let Some(sr) = v
+                    .get("delta")
+                    .and_then(|d| d.get("stop_reason"))
+                    .and_then(|s| s.as_str())
+                {
                     self.stop = Some(map_stop(sr));
                 }
                 if let Some(u) = v.get("usage") {
@@ -522,7 +650,9 @@ impl SseParser for AnthropicParser {
 
     fn finish(&mut self, out: &mut Vec<StreamEvent>) -> Result<(), ProviderError> {
         if !self.finished && self.stop.is_none() {
-            return Err(ProviderError::Network("stream ended before message_stop".into()));
+            return Err(ProviderError::Network(
+                "stream ended before message_stop".into(),
+            ));
         }
         // Close any tool block left open by a truncated stream.
         let mut open: Vec<(u64, String)> = self
@@ -560,8 +690,9 @@ pub struct AnthropicProvider {
     base_url: String,
     api_key: Option<String>,
     headers: HeaderMap,
-    pinned: Vec<String>,
+    auth: Option<prism_config::AuthType>,
     client: reqwest::Client,
+    meta: reqwest::Client,
     /// Thinking shape learned from a 400 that named the other one, per model.
     learned: std::sync::Mutex<HashMap<String, ThinkingStyle>>,
 }
@@ -573,34 +704,53 @@ impl AnthropicProvider {
             base_url: cfg.base_url.clone(),
             api_key: api_key.filter(|k| !k.is_empty()),
             headers: common::extra_headers(&cfg.headers),
-            pinned: cfg.models.clone(),
+            auth: cfg.effective_auth(),
             client: common::http_client(),
+            meta: common::meta_client(),
             learned: std::sync::Mutex::new(HashMap::new()),
         }
     }
 
-    async fn send_stream(&self, request: &ModelRequest, style: ThinkingStyle) -> Result<EventStream, ProviderError> {
+    async fn send_stream(
+        &self,
+        request: &ModelRequest,
+        style: ThinkingStyle,
+    ) -> Result<EventStream, ProviderError> {
         let body = build_request_body_with(request, &self.base_url, style);
         stream_with_retry(|| {
-            let rb = self.request(reqwest::Method::POST, "v1/messages").header("accept", "text/event-stream").json(&body);
+            let rb = self
+                .request(&self.client, reqwest::Method::POST, "v1/messages")
+                .header("accept", "text/event-stream")
+                .json(&body);
             async move {
                 let resp = send_checked(rb).await?;
-                Ok(drive_parser(common::response_events(resp), AnthropicParser::new()))
+                Ok(drive_parser(
+                    common::response_events(resp),
+                    AnthropicParser::new(),
+                ))
             }
         })
         .await
     }
 
-    fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
-        let mut rb = self
-            .client
+    fn request(
+        &self,
+        client: &reqwest::Client,
+        method: reqwest::Method,
+        path: &str,
+    ) -> reqwest::RequestBuilder {
+        let rb = client
             .request(method, join_url(&self.base_url, path))
             .header("anthropic-version", ANTHROPIC_VERSION)
             .headers(self.headers.clone());
-        if let Some(k) = &self.api_key {
-            rb = rb.header("x-api-key", k).bearer_auth(k);
-        }
-        rb
+        // Legacy configs (no preset / auth) send both: compatible endpoints differ.
+        use prism_config::AuthType;
+        common::apply_auth(
+            rb,
+            self.auth,
+            &[AuthType::XApiKey, AuthType::Bearer],
+            self.api_key.as_deref(),
+        )
     }
 }
 
@@ -611,63 +761,58 @@ impl Provider for AnthropicProvider {
     }
 
     async fn stream(&self, request: ModelRequest) -> Result<EventStream, ProviderError> {
-        let learned = self.learned.lock().ok().and_then(|m| m.get(&request.model).copied());
+        let learned = self
+            .learned
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&request.model).copied());
         let style = learned.unwrap_or_else(|| thinking_style(&request.model));
         match self.send_stream(&request, style).await {
             // The endpoint told us the other thinking shape is required: resend once, remember it.
-            Err(ProviderError::Http { status: 400, body }) if request.effort.is_some() => match style_from_error(&body, style) {
-                Some(next) => {
-                    tracing::info!(provider = %self.id, model = %request.model, ?next, "switching thinking request shape after 400");
-                    let res = self.send_stream(&request, next).await;
-                    if res.is_ok() {
-                        if let Ok(mut m) = self.learned.lock() {
-                            m.insert(request.model.clone(), next);
+            Err(ProviderError::Http { status: 400, body }) if request.effort.is_some() => {
+                match style_from_error(&body, style) {
+                    Some(next) => {
+                        tracing::info!(provider = %self.id, model = %request.model, ?next, "switching thinking request shape after 400");
+                        let res = self.send_stream(&request, next).await;
+                        if res.is_ok() {
+                            if let Ok(mut m) = self.learned.lock() {
+                                m.insert(request.model.clone(), next);
+                            }
                         }
+                        res
                     }
-                    res
+                    None => Err(ProviderError::Http { status: 400, body }),
                 }
-                None => Err(ProviderError::Http { status: 400, body }),
-            },
+            }
             other => other,
         }
     }
 
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
-        let res = async {
-            let resp = send_checked(self.request(reqwest::Method::GET, "v1/models?limit=1000")).await?;
-            let v: Value = resp.json().await.map_err(|e| ProviderError::Decode(e.to_string()))?;
-            let list = v
-                .get("data")
-                .and_then(|d| d.as_array())
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|m| {
-                            Some(ModelInfo {
-                                id: m.get("id")?.as_str()?.to_string(),
-                                name: m.get("display_name").and_then(|x| x.as_str()).map(|s| s.to_string()),
-                                provider_id: Some(self.id.clone()),
-                                ..Default::default()
-                            })
-                        })
-                        .collect::<Vec<_>>()
+        let rb = self
+            .request(&self.meta, reqwest::Method::GET, "v1/models?limit=1000")
+            .timeout(common::LIST_TIMEOUT);
+        let resp = send_checked(rb).await?;
+        let v: Value = resp
+            .json()
+            .await
+            .map_err(|e| ProviderError::Decode(e.to_string()))?;
+        let data = v.get("data").and_then(|d| d.as_array()).ok_or_else(|| {
+            ProviderError::Decode("the /v1/models response has no model list".into())
+        })?;
+        Ok(data
+            .iter()
+            .filter_map(|m| {
+                Some(ModelInfo {
+                    id: m.get("id")?.as_str()?.to_string(),
+                    name: m
+                        .get("display_name")
+                        .and_then(|x| x.as_str())
+                        .map(|s| s.to_string()),
+                    provider_id: Some(self.id.clone()),
+                    ..Default::default()
                 })
-                .unwrap_or_default();
-            Ok::<_, ProviderError>(list)
-        }
-        .await;
-        match res {
-            Ok(list) if !list.is_empty() => Ok(merge_pinned(&self.id, list, &self.pinned)),
-            Ok(_) => Ok(pinned_models(&self.id, &self.pinned)),
-            Err(e @ ProviderError::Auth { .. }) => Err(e),
-            Err(e) => {
-                // Many Anthropic-compatible endpoints (e.g. DashScope) don't implement /v1/models.
-                tracing::info!(provider = %self.id, error = %e, "list_models unavailable; using pinned models");
-                if self.pinned.is_empty() {
-                    Err(e)
-                } else {
-                    Ok(pinned_models(&self.id, &self.pinned))
-                }
-            }
-        }
+            })
+            .collect())
     }
 }

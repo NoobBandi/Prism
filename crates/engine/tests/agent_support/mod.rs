@@ -99,6 +99,8 @@ pub fn calls(cs: &[(&str, &str, &str)]) -> Vec<StreamEvent> {
 pub struct MockServices {
     pub provider: Arc<MockProvider>,
     pub window: u64,
+    /// Settings as the host sees them now (None = threads keep their snapshot).
+    pub live_config: Option<Arc<std::sync::Mutex<Config>>>,
 }
 
 #[async_trait]
@@ -108,6 +110,9 @@ impl Services for MockServices {
             anyhow::bail!("unknown provider 'missing'");
         }
         Ok(self.provider.clone())
+    }
+    fn current_config(&self) -> Option<Config> {
+        self.live_config.as_ref().map(|c| c.lock().unwrap().clone())
     }
     async fn model_info(&self, provider_id: &str, model: &str) -> Option<ModelInfo> {
         Some(ModelInfo {
@@ -320,11 +325,12 @@ pub struct Opts {
     pub window: u64,
     pub config: Config,
     pub messages: Vec<Message>,
+    pub live_config: Option<Arc<std::sync::Mutex<Config>>>,
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Self { policy: ApprovalPolicy::AlwaysAsk, mode: AgentMode::Build, window: 100_000, config: Config::default(), messages: vec![] }
+        Self { policy: ApprovalPolicy::AlwaysAsk, mode: AgentMode::Build, window: 100_000, config: Config::default(), messages: vec![], live_config: None }
     }
 }
 
@@ -336,7 +342,7 @@ pub fn start(steps: Vec<Step>, o: Opts) -> Harness {
     let cps = checkpoints.clone();
     let env = ThreadEnv {
         config: o.config,
-        services: Arc::new(MockServices { provider: provider.clone(), window: o.window }),
+        services: Arc::new(MockServices { provider: provider.clone(), window: o.window, live_config: o.live_config.clone() }),
         tools: registry(writer.clone()),
         store: Some(prism_engine::store::ThreadStore::new(dir.path())),
         checkpoints: Some(Arc::new(move |_p: &Path| Ok(cps.clone() as Arc<dyn Checkpointer>))),

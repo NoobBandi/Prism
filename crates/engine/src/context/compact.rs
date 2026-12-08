@@ -31,7 +31,10 @@ pub fn trim_old_tool_outputs(msgs: &mut [Message], protect_tokens: u64) -> bool 
             if let Part::ToolResult { content, .. } = p {
                 let t = estimate_text_tokens(content);
                 seen += t;
-                if seen <= protect_tokens || content.len() < TRIM_MIN_CHARS || content.ends_with(TRIM_MARKER) {
+                if seen <= protect_tokens
+                    || content.len() < TRIM_MIN_CHARS
+                    || content.ends_with(TRIM_MARKER)
+                {
                     continue;
                 }
                 let head: String = content.chars().take(TRIM_KEEP_CHARS).collect();
@@ -53,7 +56,9 @@ pub fn choose_boundary(msgs: &[Message], keep_budget: u64) -> Option<usize> {
     if msgs.len() < 2 {
         return None;
     }
-    let candidates: Vec<usize> = (1..msgs.len()).filter(|&i| matches!(msgs[i].role, Role::User | Role::Assistant)).collect();
+    let candidates: Vec<usize> = (1..msgs.len())
+        .filter(|&i| matches!(msgs[i].role, Role::User | Role::Assistant))
+        .collect();
     if candidates.is_empty() {
         return None;
     }
@@ -62,8 +67,14 @@ pub fn choose_boundary(msgs: &[Message], keep_budget: u64) -> Option<usize> {
     for i in (0..msgs.len()).rev() {
         suffix[i] = suffix[i + 1] + estimate_message_tokens(&msgs[i]);
     }
-    let earliest_fitting = candidates.iter().copied().find(|&i| suffix[i] <= keep_budget).unwrap_or(*candidates.last().unwrap());
-    let user_idx: Vec<usize> = (0..msgs.len()).filter(|&i| msgs[i].role == Role::User).collect();
+    let earliest_fitting = candidates
+        .iter()
+        .copied()
+        .find(|&i| suffix[i] <= keep_budget)
+        .unwrap_or(*candidates.last().unwrap());
+    let user_idx: Vec<usize> = (0..msgs.len())
+        .filter(|&i| msgs[i].role == Role::User)
+        .collect();
     if user_idx.len() < 2 && suffix[0] <= keep_budget {
         // A single turn that already fits: summarizing it would gain nothing.
         return None;
@@ -102,13 +113,21 @@ pub fn render_transcript(msgs: &[Message], max_chars: usize) -> String {
                 }
                 Part::Image { mime, .. } => out.push_str(&format!("{who}: [image {mime}]\n\n")),
                 Part::Reasoning { .. } => {}
-                Part::ToolCall { name, arguments, .. } => {
+                Part::ToolCall {
+                    name, arguments, ..
+                } => {
                     let args = truncate_output(&arguments.to_string(), 600).0;
                     out.push_str(&format!("ASSISTANT called tool {name}({args})\n\n"));
                 }
-                Part::ToolResult { content, is_error, .. } => {
+                Part::ToolResult {
+                    content, is_error, ..
+                } => {
                     let c = truncate_output(content, 1500).0;
-                    let tag = if *is_error { "TOOL ERROR" } else { "TOOL RESULT" };
+                    let tag = if *is_error {
+                        "TOOL ERROR"
+                    } else {
+                        "TOOL RESULT"
+                    };
                     out.push_str(&format!("{tag}:\n{c}\n\n"));
                 }
             }
@@ -119,7 +138,10 @@ pub fn render_transcript(msgs: &[Message], max_chars: usize) -> String {
         while !out.is_char_boundary(start) {
             start += 1;
         }
-        out = format!("[... oldest part of the transcript omitted ...]\n{}", &out[start..]);
+        out = format!(
+            "[... oldest part of the transcript omitted ...]\n{}",
+            &out[start..]
+        );
     }
     out
 }
@@ -144,6 +166,7 @@ pub fn summary_request(model: &str, old: &[Message], max_transcript_chars: usize
         max_output_tokens: Some(4096),
         temperature: None,
         reasoning: None,
+        compat: None,
     }
 }
 
@@ -151,7 +174,10 @@ pub fn summary_request(model: &str, old: &[Message], max_transcript_chars: usize
 pub fn apply_summary(msgs: &[Message], boundary: usize, summary: &str) -> Vec<Message> {
     let tail = &msgs[boundary.min(msgs.len())..];
     let mut out = Vec::with_capacity(tail.len() + 2);
-    out.push(Message::user_text(format!("{SUMMARY_PREFIX}{}", summary.trim())));
+    out.push(Message::user_text(format!(
+        "{SUMMARY_PREFIX}{}",
+        summary.trim()
+    )));
     if tail.first().map(|m| m.role == Role::User).unwrap_or(false) {
         out.push(Message::assistant_text(SUMMARY_ACK));
     }
@@ -172,11 +198,22 @@ mod tests {
     fn call(id: &str) -> Message {
         Message {
             role: Role::Assistant,
-            parts: vec![Part::ToolCall { id: id.into(), name: "read_file".into(), arguments: json!({"path": "a"}) }],
+            parts: vec![Part::ToolCall {
+                id: id.into(),
+                name: "read_file".into(),
+                arguments: json!({"path": "a"}),
+            }],
         }
     }
     fn result(id: &str, content: &str) -> Message {
-        Message { role: Role::Tool, parts: vec![Part::ToolResult { call_id: id.into(), content: content.into(), is_error: false }] }
+        Message {
+            role: Role::Tool,
+            parts: vec![Part::ToolResult {
+                call_id: id.into(),
+                content: content.into(),
+                is_error: false,
+            }],
+        }
     }
 
     fn history() -> Vec<Message> {
@@ -226,7 +263,10 @@ mod tests {
         let h = vec![Message::user_text("hi"), Message::assistant_text("hello")];
         assert_eq!(choose_boundary(&h, 1_000), None);
         let big = history()[..4].to_vec();
-        assert!(choose_boundary(&big, 10).is_some(), "one huge turn can still be split");
+        assert!(
+            choose_boundary(&big, 10).is_some(),
+            "one huge turn can still be split"
+        );
     }
 
     #[test]

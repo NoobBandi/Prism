@@ -24,14 +24,17 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use prism_config::ProviderConfig;
-use prism_protocol::{Effort, Message, ModelInfo, ModelRequest, Part, ReasoningCaps, Role, StopReason, StreamEvent, Usage};
+use prism_protocol::{
+    Effort, Message, ModelInfo, ModelRequest, Part, ReasoningCaps, Role, StopReason, StreamEvent,
+    Usage,
+};
 use reqwest::header::HeaderMap;
 use serde_json::{json, Map, Value};
 
 use super::common::{
-    self, drive_parser, in_stream_error, join_url, send_checked, stream_with_retry, SseEvent, SseParser,
+    self, drive_parser, in_stream_error, join_url, send_checked, stream_with_retry, SseEvent,
+    SseParser,
 };
-use super::openai_compat::{merge_pinned, pinned_models};
 use super::{EventStream, Provider, ProviderError};
 
 pub const SIGNATURE_PREFIX: &str = "gemini:";
@@ -68,7 +71,9 @@ const SCHEMA_KEYS: &[&str] = &[
 
 /// Reduce a JSON Schema to the subset Gemini accepts (unknown keys are rejected).
 pub fn sanitize_schema(v: &Value) -> Value {
-    let Some(obj) = v.as_object() else { return v.clone() };
+    let Some(obj) = v.as_object() else {
+        return v.clone();
+    };
     let mut out = Map::new();
     for (k, val) in obj {
         if !SCHEMA_KEYS.contains(&k.as_str()) {
@@ -78,7 +83,11 @@ pub fn sanitize_schema(v: &Value) -> Value {
             "properties" => {
                 let props = val
                     .as_object()
-                    .map(|p| p.iter().map(|(name, s)| (name.clone(), sanitize_schema(s))).collect::<Map<_, _>>())
+                    .map(|p| {
+                        p.iter()
+                            .map(|(name, s)| (name.clone(), sanitize_schema(s)))
+                            .collect::<Map<_, _>>()
+                    })
                     .unwrap_or_default();
                 out.insert(k.clone(), Value::Object(props));
             }
@@ -86,13 +95,17 @@ pub fn sanitize_schema(v: &Value) -> Value {
                 out.insert(k.clone(), sanitize_schema(val));
             }
             "anyOf" => {
-                let arr = val.as_array().map(|a| a.iter().map(sanitize_schema).collect()).unwrap_or_default();
+                let arr = val
+                    .as_array()
+                    .map(|a| a.iter().map(sanitize_schema).collect())
+                    .unwrap_or_default();
                 out.insert(k.clone(), Value::Array(arr));
             }
             "type" => {
                 // JSON Schema `["string","null"]` → `type: string, nullable: true`.
                 if let Some(arr) = val.as_array() {
-                    let non_null: Vec<&Value> = arr.iter().filter(|t| t.as_str() != Some("null")).collect();
+                    let non_null: Vec<&Value> =
+                        arr.iter().filter(|t| t.as_str() != Some("null")).collect();
                     if non_null.len() < arr.len() {
                         out.insert("nullable".into(), json!(true));
                     }
@@ -136,7 +149,9 @@ pub fn convert_messages(messages: &[Message]) -> (Vec<Value>, Vec<String>) {
                     .parts
                     .iter()
                     .filter_map(|p| match p {
-                        Part::Reasoning { signature: Some(s), .. } => s.strip_prefix(SIGNATURE_PREFIX).map(|s| s.to_string()),
+                        Part::Reasoning {
+                            signature: Some(s), ..
+                        } => s.strip_prefix(SIGNATURE_PREFIX).map(|s| s.to_string()),
                         _ => None,
                     })
                     .collect();
@@ -154,7 +169,9 @@ pub fn convert_messages(messages: &[Message]) -> (Vec<Value>, Vec<String>) {
                             }
                             parts.push(part);
                         }
-                        Part::ToolCall { name, arguments, .. } => {
+                        Part::ToolCall {
+                            name, arguments, ..
+                        } => {
                             let args = if arguments.is_object() && arguments.get("_raw").is_none() {
                                 arguments.clone()
                             } else {
@@ -175,13 +192,27 @@ pub fn convert_messages(messages: &[Message]) -> (Vec<Value>, Vec<String>) {
                 let mut parts = Vec::new();
                 for p in &m.parts {
                     match p {
-                        Part::ToolResult { call_id, content, is_error } => {
+                        Part::ToolResult {
+                            call_id,
+                            content,
+                            is_error,
+                        } => {
                             let name = names.get(call_id.as_str()).copied().unwrap_or("unknown");
-                            let response = if *is_error { json!({"error": content}) } else { json!({"content": content}) };
-                            parts.push(json!({"functionResponse": {"name": name, "response": response}}));
+                            let response = if *is_error {
+                                json!({"error": content})
+                            } else {
+                                json!({"content": content})
+                            };
+                            parts.push(
+                                json!({"functionResponse": {"name": name, "response": response}}),
+                            );
                         }
-                        Part::Text { text } if !text.is_empty() => parts.push(json!({"text": text})),
-                        Part::Image { mime, data } => parts.push(json!({"inlineData": {"mimeType": mime, "data": data}})),
+                        Part::Text { text } if !text.is_empty() => {
+                            parts.push(json!({"text": text}))
+                        }
+                        Part::Image { mime, data } => {
+                            parts.push(json!({"inlineData": {"mimeType": mime, "data": data}}))
+                        }
                         _ => {}
                     }
                 }
@@ -196,7 +227,10 @@ pub fn convert_messages(messages: &[Message]) -> (Vec<Value>, Vec<String>) {
             _ => out.push((role, parts)),
         }
     }
-    let contents = out.into_iter().map(|(role, parts)| json!({"role": role, "parts": parts})).collect();
+    let contents = out
+        .into_iter()
+        .map(|(role, parts)| json!({"role": role, "parts": parts}))
+        .collect();
     (contents, system)
 }
 
@@ -234,12 +268,20 @@ fn thinking_config(model: &str, effort: Effort, caps: Option<&ReasoningCaps>) ->
 /// Build the `streamGenerateContent` request body.
 pub fn build_request_body(req: &ModelRequest) -> Value {
     let (contents, extra_system) = convert_messages(&req.messages);
-    let mut system: Vec<String> = req.system.iter().filter(|s| !s.is_empty()).cloned().collect();
+    let mut system: Vec<String> = req
+        .system
+        .iter()
+        .filter(|s| !s.is_empty())
+        .cloned()
+        .collect();
     system.extend(extra_system);
     let mut body = Map::new();
     body.insert("contents".into(), Value::Array(contents));
     if !system.is_empty() {
-        body.insert("systemInstruction".into(), json!({"parts": [{"text": system.join("\n\n")}]}));
+        body.insert(
+            "systemInstruction".into(),
+            json!({"parts": [{"text": system.join("\n\n")}]}),
+        );
     }
     if !req.tools.is_empty() {
         let decls: Vec<Value> = req
@@ -249,7 +291,11 @@ pub fn build_request_body(req: &ModelRequest) -> Value {
                 let mut d = json!({"name": t.name, "description": t.description});
                 let params = sanitize_schema(&t.parameters);
                 // Gemini rejects an object schema with empty `properties`.
-                let empty_obj = params.get("properties").and_then(|p| p.as_object()).map(|p| p.is_empty()).unwrap_or(true);
+                let empty_obj = params
+                    .get("properties")
+                    .and_then(|p| p.as_object())
+                    .map(|p| p.is_empty())
+                    .unwrap_or(true);
                 if !empty_obj {
                     d["parameters"] = params;
                 }
@@ -266,7 +312,10 @@ pub fn build_request_body(req: &ModelRequest) -> Value {
         gen.insert("temperature".into(), json!(t));
     }
     if let Some(e) = req.effort {
-        gen.insert("thinkingConfig".into(), thinking_config(&req.model, e, req.reasoning.as_ref()));
+        gen.insert(
+            "thinkingConfig".into(),
+            thinking_config(&req.model, e, req.reasoning.as_ref()),
+        );
     }
     if !gen.is_empty() {
         body.insert("generationConfig".into(), Value::Object(gen));
@@ -292,7 +341,9 @@ fn map_finish(s: &str) -> StopReason {
     match s {
         "STOP" => StopReason::EndTurn,
         "MAX_TOKENS" => StopReason::MaxTokens,
-        "SAFETY" | "RECITATION" | "BLOCKLIST" | "PROHIBITED_CONTENT" | "SPII" | "IMAGE_SAFETY" => StopReason::ContentFilter,
+        "SAFETY" | "RECITATION" | "BLOCKLIST" | "PROHIBITED_CONTENT" | "SPII" | "IMAGE_SAFETY" => {
+            StopReason::ContentFilter
+        }
         _ => StopReason::Other,
     }
 }
@@ -303,15 +354,30 @@ impl SseParser for GeminiParser {
         if data.is_empty() {
             return Ok(());
         }
-        let v: Value = serde_json::from_str(data).map_err(|e| ProviderError::Decode(format!("{e}: {data}")))?;
+        let v: Value = serde_json::from_str(data)
+            .map_err(|e| ProviderError::Decode(format!("{e}: {data}")))?;
         if v.get("error").is_some() {
             return Err(in_stream_error(&v));
         }
-        if let Some(c) = v.get("candidates").and_then(|c| c.as_array()).and_then(|a| a.first()) {
-            if let Some(parts) = c.get("content").and_then(|c| c.get("parts")).and_then(|p| p.as_array()) {
+        if let Some(c) = v
+            .get("candidates")
+            .and_then(|c| c.as_array())
+            .and_then(|a| a.first())
+        {
+            if let Some(parts) = c
+                .get("content")
+                .and_then(|c| c.get("parts"))
+                .and_then(|p| p.as_array())
+            {
                 for p in parts {
-                    if let Some(sig) = p.get("thoughtSignature").and_then(|s| s.as_str()).filter(|s| !s.is_empty()) {
-                        out.push(StreamEvent::ReasoningSignature { signature: format!("{SIGNATURE_PREFIX}{sig}") });
+                    if let Some(sig) = p
+                        .get("thoughtSignature")
+                        .and_then(|s| s.as_str())
+                        .filter(|s| !s.is_empty())
+                    {
+                        out.push(StreamEvent::ReasoningSignature {
+                            signature: format!("{SIGNATURE_PREFIX}{sig}"),
+                        });
                     }
                     if let Some(fc) = p.get("functionCall") {
                         let id = fc
@@ -320,17 +386,35 @@ impl SseParser for GeminiParser {
                             .filter(|s| !s.is_empty())
                             .map(|s| s.to_string())
                             .unwrap_or_else(|| format!("call_{}", common::short_id()));
-                        let name = fc.get("name").and_then(|s| s.as_str()).unwrap_or_default().to_string();
+                        let name = fc
+                            .get("name")
+                            .and_then(|s| s.as_str())
+                            .unwrap_or_default()
+                            .to_string();
                         let args = fc.get("args").cloned().unwrap_or_else(|| json!({}));
                         self.any_tool = true;
-                        out.push(StreamEvent::ToolCallStart { id: id.clone(), name });
-                        out.push(StreamEvent::ToolCallArgsDelta { id: id.clone(), delta: args.to_string() });
+                        out.push(StreamEvent::ToolCallStart {
+                            id: id.clone(),
+                            name,
+                        });
+                        out.push(StreamEvent::ToolCallArgsDelta {
+                            id: id.clone(),
+                            delta: args.to_string(),
+                        });
                         out.push(StreamEvent::ToolCallEnd { id });
-                    } else if let Some(t) = p.get("text").and_then(|t| t.as_str()).filter(|t| !t.is_empty()) {
+                    } else if let Some(t) = p
+                        .get("text")
+                        .and_then(|t| t.as_str())
+                        .filter(|t| !t.is_empty())
+                    {
                         if p.get("thought").and_then(|b| b.as_bool()).unwrap_or(false) {
-                            out.push(StreamEvent::ReasoningDelta { text: t.to_string() });
+                            out.push(StreamEvent::ReasoningDelta {
+                                text: t.to_string(),
+                            });
                         } else {
-                            out.push(StreamEvent::TextDelta { text: t.to_string() });
+                            out.push(StreamEvent::TextDelta {
+                                text: t.to_string(),
+                            });
                         }
                     }
                 }
@@ -338,7 +422,11 @@ impl SseParser for GeminiParser {
             if let Some(fr) = c.get("finishReason").and_then(|s| s.as_str()) {
                 self.stop = Some(map_finish(fr));
             }
-        } else if v.get("promptFeedback").and_then(|f| f.get("blockReason")).is_some() {
+        } else if v
+            .get("promptFeedback")
+            .and_then(|f| f.get("blockReason"))
+            .is_some()
+        {
             self.stop = Some(StopReason::ContentFilter);
         }
         if let Some(u) = v.get("usageMetadata") {
@@ -360,7 +448,9 @@ impl SseParser for GeminiParser {
 
     fn finish(&mut self, out: &mut Vec<StreamEvent>) -> Result<(), ProviderError> {
         let Some(mut stop) = self.stop else {
-            return Err(ProviderError::Network("stream ended without finishReason".into()));
+            return Err(ProviderError::Network(
+                "stream ended without finishReason".into(),
+            ));
         };
         if let Some(u) = self.usage.take() {
             out.push(StreamEvent::Usage { usage: u });
@@ -383,8 +473,9 @@ pub struct GeminiProvider {
     base_url: String,
     api_key: Option<String>,
     headers: HeaderMap,
-    pinned: Vec<String>,
+    auth: Option<prism_config::AuthType>,
     client: reqwest::Client,
+    meta: reqwest::Client,
 }
 
 impl GeminiProvider {
@@ -394,17 +485,27 @@ impl GeminiProvider {
             base_url: cfg.base_url.clone(),
             api_key: api_key.filter(|k| !k.is_empty()),
             headers: common::extra_headers(&cfg.headers),
-            pinned: cfg.models.clone(),
+            auth: cfg.effective_auth(),
             client: common::http_client(),
+            meta: common::meta_client(),
         }
     }
 
-    fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
-        let mut rb = self.client.request(method, join_url(&self.base_url, path)).headers(self.headers.clone());
-        if let Some(k) = &self.api_key {
-            rb = rb.header("x-goog-api-key", k);
-        }
-        rb
+    fn request(
+        &self,
+        client: &reqwest::Client,
+        method: reqwest::Method,
+        path: &str,
+    ) -> reqwest::RequestBuilder {
+        let rb = client
+            .request(method, join_url(&self.base_url, path))
+            .headers(self.headers.clone());
+        common::apply_auth(
+            rb,
+            self.auth,
+            &[prism_config::AuthType::XGoogApiKey],
+            self.api_key.as_deref(),
+        )
     }
 }
 
@@ -416,12 +517,20 @@ impl Provider for GeminiProvider {
 
     async fn stream(&self, request: ModelRequest) -> Result<EventStream, ProviderError> {
         let body = build_request_body(&request);
-        let path = format!("models/{}:streamGenerateContent?alt=sse", bare_model(&request.model));
+        let path = format!(
+            "models/{}:streamGenerateContent?alt=sse",
+            bare_model(&request.model)
+        );
         stream_with_retry(|| {
-            let rb = self.request(reqwest::Method::POST, &path).json(&body);
+            let rb = self
+                .request(&self.client, reqwest::Method::POST, &path)
+                .json(&body);
             async move {
                 let resp = send_checked(rb).await?;
-                Ok(drive_parser(common::response_events(resp), GeminiParser::new()))
+                Ok(drive_parser(
+                    common::response_events(resp),
+                    GeminiParser::new(),
+                ))
             }
         })
         .await
@@ -429,8 +538,14 @@ impl Provider for GeminiProvider {
 
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
         let res = async {
-            let resp = send_checked(self.request(reqwest::Method::GET, "models?pageSize=1000")).await?;
-            let v: Value = resp.json().await.map_err(|e| ProviderError::Decode(e.to_string()))?;
+            let rb = self
+                .request(&self.meta, reqwest::Method::GET, "models?pageSize=1000")
+                .timeout(common::LIST_TIMEOUT);
+            let resp = send_checked(rb).await?;
+            let v: Value = resp
+                .json()
+                .await
+                .map_err(|e| ProviderError::Decode(e.to_string()))?;
             let list = v
                 .get("models")
                 .and_then(|m| m.as_array())
@@ -446,10 +561,15 @@ impl Provider for GeminiProvider {
                             let id = bare_model(m.get("name")?.as_str()?).to_string();
                             Some(ModelInfo {
                                 id,
-                                name: m.get("displayName").and_then(|x| x.as_str()).map(|s| s.to_string()),
+                                name: m
+                                    .get("displayName")
+                                    .and_then(|x| x.as_str())
+                                    .map(|s| s.to_string()),
                                 provider_id: Some(self.id.clone()),
                                 context_window: m.get("inputTokenLimit").and_then(|x| x.as_u64()),
-                                max_output_tokens: m.get("outputTokenLimit").and_then(|x| x.as_u64()),
+                                max_output_tokens: m
+                                    .get("outputTokenLimit")
+                                    .and_then(|x| x.as_u64()),
                                 supports_tools: Some(true),
                                 supports_reasoning: m.get("thinking").and_then(|x| x.as_bool()),
                                 ..Default::default()
@@ -461,14 +581,6 @@ impl Provider for GeminiProvider {
             Ok::<_, ProviderError>(list)
         }
         .await;
-        match res {
-            Ok(list) => Ok(merge_pinned(&self.id, list, &self.pinned)),
-            Err(e @ ProviderError::Auth { .. }) => Err(e),
-            Err(e) if !self.pinned.is_empty() => {
-                tracing::warn!(provider = %self.id, error = %e, "list_models failed; using pinned models");
-                Ok(pinned_models(&self.id, &self.pinned))
-            }
-            Err(e) => Err(e),
-        }
+        res
     }
 }

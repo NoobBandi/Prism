@@ -1,0 +1,948 @@
+# Prism provider presets — layer 2 of 3 (models.dev v2 → this file → config.toml).
+#
+# Parsed by `prism_config::presets` (shared by the engine, the CLI and the mock
+# bridge). Entries here override the models.dev data with the same
+# `models_dev` id; models.dev providers not listed here appear in the "more"
+# group of `provider_presets`.
+#
+# Conventions
+# - `base_url` is stored at the API root: a path that is exactly `/v1`
+#   (openai_compat / openai_responses / anthropic) or `/v1beta` (gemini) is
+#   implied and added when requests are sent. Other paths (`/api/paas/v4`,
+#   `/compatible-mode/v1` ...) are kept as written.
+# - `auth`: bearer | x-api-key | api-key | x-goog-api-key | none.
+# - `group`: popular | advanced | self_hosted | more | custom.
+# - `variants` merge several endpoints of one vendor into one card
+#   (international / China, pay-as-you-go / Coding Plan). `separate_key = true`
+#   means a key of this variant does not work on the others.
+# - `quirks.reasoning_param` picks the request field for reasoning effort:
+#   reasoning_effort | reasoning_object | thinking_type | enable_thinking | none.
+#   `quirks.reasoning_echo` sends reasoning back on assistant messages
+#   (reasoning_content | reasoning_details).
+# - Self-hosted presets set `server`; ports and API paths live in
+#   `prism_config::servers` (one table, used by host normalisation too).
+# - Template variables (`{resource}`) are filled from `vars` when the
+#   provider is saved.
+
+version = 1
+
+# ───────────────────────────────────────────────────────────── popular cloud
+
+[[presets]]
+id = "openai"
+name = "OpenAI"
+group = "popular"
+featured = true
+order = 10
+logo = "openai"
+kind = "openai_compat"
+base_url = "https://api.openai.com"
+auth = "bearer"
+env = "OPENAI_API_KEY"
+key_url = "https://platform.openai.com/api-keys"
+docs_url = "https://platform.openai.com/docs/models"
+models_dev = "openai"
+aliases = ["gpt", "chatgpt"]
+endpoints = { openai_responses = "https://api.openai.com" }
+quirks = { reasoning_param = "reasoning_effort", max_tokens_field = "max_completion_tokens" }
+
+[[presets]]
+id = "anthropic"
+name = "Anthropic"
+group = "popular"
+featured = true
+order = 20
+logo = "claude"
+kind = "anthropic"
+base_url = "https://api.anthropic.com"
+auth = "x-api-key"
+env = "ANTHROPIC_API_KEY"
+key_url = "https://console.anthropic.com/settings/keys"
+docs_url = "https://docs.anthropic.com/en/docs/about-claude/models"
+models_dev = "anthropic"
+aliases = ["claude"]
+
+[[presets]]
+id = "gemini"
+name = "Google Gemini"
+group = "popular"
+featured = true
+order = 30
+logo = "gemini"
+kind = "gemini"
+base_url = "https://generativelanguage.googleapis.com"
+auth = "x-goog-api-key"
+env = "GEMINI_API_KEY"
+key_url = "https://aistudio.google.com/apikey"
+docs_url = "https://ai.google.dev/gemini-api/docs/models"
+models_dev = "google"
+aliases = ["google", "ai studio"]
+endpoints = { openai_compat = "https://generativelanguage.googleapis.com/v1beta/openai" }
+
+[[presets]]
+id = "deepseek"
+name = "DeepSeek"
+group = "popular"
+featured = true
+order = 40
+logo = "deepseek"
+kind = "openai_compat"
+base_url = "https://api.deepseek.com"
+auth = "bearer"
+env = "DEEPSEEK_API_KEY"
+key_url = "https://platform.deepseek.com/api_keys"
+docs_url = "https://api-docs.deepseek.com/"
+models_dev = "deepseek"
+domains = ["deepseek.com"]
+endpoints = { anthropic = "https://api.deepseek.com/anthropic" }
+quirks = { reasoning_param = "thinking_type", reasoning_echo = "reasoning_content" }
+
+[[presets]]
+id = "openrouter"
+name = "OpenRouter"
+group = "popular"
+featured = true
+order = 50
+logo = "openrouter"
+kind = "openai_compat"
+base_url = "https://openrouter.ai/api/v1"
+auth = "bearer"
+env = "OPENROUTER_API_KEY"
+key_url = "https://openrouter.ai/settings/keys"
+docs_url = "https://openrouter.ai/docs/quickstart"
+models_dev = "openrouter"
+quirks = { reasoning_param = "reasoning_object", reasoning_echo = "reasoning_details" }
+
+[[presets]]
+id = "qwen"
+name = "Qwen / DashScope"
+group = "popular"
+featured = true
+order = 60
+logo = "qwen"
+kind = "openai_compat"
+base_url = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+auth = "bearer"
+env = "DASHSCOPE_API_KEY"
+key_url = "https://modelstudio.console.alibabacloud.com/?tab=playground#/api-key"
+docs_url = "https://www.alibabacloud.com/help/en/model-studio/models"
+models_dev = "alibaba"
+aliases = ["dashscope", "alibaba", "aliyun", "bailian", "model studio", "通義", "百煉"]
+domains = ["aliyuncs.com", "qwencloudapi.com", "qianwenaiapi.com"]
+image_generation = "dashscope"
+quirks = { reasoning_param = "enable_thinking" }
+
+[[presets.variants]]
+id = "intl"
+label = "International"
+region = "intl"
+plan = "payg"
+default = true
+base_url = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+key_url = "https://modelstudio.console.alibabacloud.com/?tab=playground#/api-key"
+models_dev = "alibaba"
+endpoints = { anthropic = "https://dashscope-intl.aliyuncs.com/apps/anthropic" }
+
+[[presets.variants]]
+id = "cn"
+label = "China (Beijing)"
+region = "cn"
+plan = "payg"
+base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+key_url = "https://bailian.console.aliyun.com/?tab=model#/api-key"
+models_dev = "alibaba-cn"
+endpoints = { anthropic = "https://dashscope.aliyuncs.com/apps/anthropic" }
+
+[[presets.variants]]
+id = "coding-intl"
+label = "Coding Plan (International)"
+region = "intl"
+plan = "coding"
+separate_key = true
+base_url = "https://coding-intl.dashscope.aliyuncs.com"
+key_url = "https://www.alibabacloud.com/help/en/model-studio/coding-plan"
+models_dev = "alibaba-coding-plan"
+endpoints = { anthropic = "https://coding-intl.dashscope.aliyuncs.com/apps/anthropic" }
+
+[[presets.variants]]
+id = "coding-cn"
+label = "Coding Plan (China)"
+region = "cn"
+plan = "coding"
+separate_key = true
+base_url = "https://coding.dashscope.aliyuncs.com"
+key_url = "https://help.aliyun.com/zh/model-studio/coding-plan"
+models_dev = "alibaba-coding-plan-cn"
+endpoints = { anthropic = "https://coding.dashscope.aliyuncs.com/apps/anthropic" }
+
+[[presets.variants]]
+id = "token-plan-intl"
+label = "Token Plan (International)"
+region = "intl"
+plan = "coding"
+separate_key = true
+base_url = "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1"
+key_url = "https://www.alibabacloud.com/help/en/model-studio/token-plan-overview"
+models_dev = "alibaba-token-plan"
+endpoints = { anthropic = "https://token-plan.maas.qwencloudapi.com/apps/anthropic" }
+
+[[presets.variants]]
+id = "token-plan-cn"
+label = "Token Plan (China)"
+region = "cn"
+plan = "coding"
+separate_key = true
+base_url = "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1"
+key_url = "https://www.alibabacloud.com/help/zh/model-studio/token-plan-overview"
+models_dev = "alibaba-token-plan-cn"
+endpoints = { anthropic = "https://token-plan.maas.qianwenaiapi.com/apps/anthropic" }
+
+[[presets]]
+id = "kimi"
+name = "Moonshot Kimi"
+group = "popular"
+featured = true
+order = 70
+logo = "kimi"
+kind = "openai_compat"
+base_url = "https://api.moonshot.ai"
+auth = "bearer"
+env = "MOONSHOT_API_KEY"
+key_url = "https://platform.moonshot.ai/console/api-keys"
+docs_url = "https://platform.moonshot.ai/docs"
+models_dev = "moonshotai"
+aliases = ["moonshot", "月之暗面"]
+domains = ["moonshot.ai", "moonshot.cn", "kimi.com", "kimi.ai"]
+quirks = { reasoning_echo = "reasoning_content" }
+
+[[presets.variants]]
+id = "intl"
+label = "International"
+region = "intl"
+plan = "payg"
+default = true
+base_url = "https://api.moonshot.ai"
+key_url = "https://platform.moonshot.ai/console/api-keys"
+models_dev = "moonshotai"
+endpoints = { anthropic = "https://api.moonshot.ai/anthropic" }
+
+[[presets.variants]]
+id = "cn"
+label = "China"
+region = "cn"
+plan = "payg"
+base_url = "https://api.moonshot.cn"
+key_url = "https://platform.moonshot.cn/console/api-keys"
+models_dev = "moonshotai-cn"
+endpoints = { anthropic = "https://api.moonshot.cn/anthropic" }
+
+[[presets.variants]]
+id = "coding-intl"
+label = "Kimi for Coding (kimi.ai)"
+region = "intl"
+plan = "coding"
+separate_key = true
+base_url = "https://api.kimi.ai/coding/v1"
+key_url = "https://www.kimi.com/code/docs/en/kimi-code/models.html"
+models_dev = "kimi-code-plan-global"
+
+[[presets.variants]]
+id = "coding-cn"
+label = "Kimi for Coding (kimi.com)"
+region = "cn"
+plan = "coding"
+separate_key = true
+base_url = "https://api.kimi.com/coding/v1"
+key_url = "https://www.kimi.com/code/docs/en/kimi-code/models.html"
+models_dev = "kimi-code-plan-cn"
+
+[[presets]]
+id = "zai"
+name = "Z.ai / Zhipu GLM"
+group = "popular"
+featured = true
+order = 80
+logo = "zhipu"
+kind = "openai_compat"
+base_url = "https://api.z.ai/api/paas/v4"
+auth = "bearer"
+env = "ZHIPU_API_KEY"
+key_url = "https://z.ai/manage-apikey/apikey-list"
+docs_url = "https://docs.z.ai/guides/overview/quick-start"
+models_dev = "zai"
+aliases = ["zhipu", "glm", "bigmodel", "智譜", "智谱"]
+domains = ["z.ai", "bigmodel.cn"]
+quirks = { reasoning_param = "thinking_type" }
+
+[[presets.variants]]
+id = "intl"
+label = "Z.ai (International)"
+region = "intl"
+plan = "payg"
+default = true
+base_url = "https://api.z.ai/api/paas/v4"
+key_url = "https://z.ai/manage-apikey/apikey-list"
+models_dev = "zai"
+endpoints = { anthropic = "https://api.z.ai/api/anthropic" }
+
+[[presets.variants]]
+id = "coding-intl"
+label = "GLM Coding Plan (Z.ai)"
+region = "intl"
+plan = "coding"
+base_url = "https://api.z.ai/api/coding/paas/v4"
+key_url = "https://z.ai/manage-apikey/apikey-list"
+models_dev = "zai-coding-plan"
+endpoints = { anthropic = "https://api.z.ai/api/anthropic" }
+
+[[presets.variants]]
+id = "cn"
+label = "智譜 BigModel (China)"
+region = "cn"
+plan = "payg"
+base_url = "https://open.bigmodel.cn/api/paas/v4"
+key_url = "https://bigmodel.cn/usercenter/proj-mgmt/apikeys"
+models_dev = "zhipuai"
+endpoints = { anthropic = "https://open.bigmodel.cn/api/anthropic" }
+
+[[presets.variants]]
+id = "coding-cn"
+label = "GLM Coding Plan (China)"
+region = "cn"
+plan = "coding"
+base_url = "https://open.bigmodel.cn/api/coding/paas/v4"
+key_url = "https://bigmodel.cn/usercenter/proj-mgmt/apikeys"
+models_dev = "zhipuai-coding-plan"
+endpoints = { anthropic = "https://open.bigmodel.cn/api/anthropic" }
+
+[[presets]]
+id = "minimax"
+name = "MiniMax"
+group = "popular"
+featured = true
+order = 90
+logo = "minimax"
+kind = "openai_compat"
+base_url = "https://api.minimax.io"
+auth = "bearer"
+env = "MINIMAX_API_KEY"
+key_url = "https://platform.minimax.io/user-center/basic-information/interface-key"
+docs_url = "https://platform.minimax.io/docs/guides/quickstart"
+models_dev = "minimax"
+
+[[presets.variants]]
+id = "intl"
+label = "International (minimax.io)"
+region = "intl"
+plan = "payg"
+default = true
+base_url = "https://api.minimax.io"
+key_url = "https://platform.minimax.io/user-center/basic-information/interface-key"
+models_dev = "minimax"
+endpoints = { anthropic = "https://api.minimax.io/anthropic" }
+
+[[presets.variants]]
+id = "cn"
+label = "China (minimax.cn)"
+region = "cn"
+plan = "payg"
+base_url = "https://api.minimax.cn"
+key_url = "https://platform.minimaxi.com/user-center/basic-information/interface-key"
+models_dev = "minimax-cn"
+endpoints = { anthropic = "https://api.minimax.cn/anthropic" }
+
+[[presets.variants]]
+id = "coding-intl"
+label = "Token Plan (minimax.io)"
+region = "intl"
+plan = "coding"
+separate_key = true
+base_url = "https://api.minimax.io"
+key_url = "https://platform.minimax.io/docs/token-plan/intro"
+models_dev = "minimax-coding-plan"
+endpoints = { anthropic = "https://api.minimax.io/anthropic" }
+
+[[presets.variants]]
+id = "coding-cn"
+label = "Token Plan (minimax.cn)"
+region = "cn"
+plan = "coding"
+separate_key = true
+base_url = "https://api.minimax.cn"
+key_url = "https://platform.minimaxi.com/docs/token-plan/intro"
+models_dev = "minimax-cn-coding-plan"
+endpoints = { anthropic = "https://api.minimax.cn/anthropic" }
+
+[[presets]]
+id = "xai"
+name = "xAI Grok"
+group = "popular"
+featured = true
+order = 100
+logo = "grok"
+kind = "openai_compat"
+base_url = "https://api.x.ai"
+auth = "bearer"
+env = "XAI_API_KEY"
+key_url = "https://console.x.ai"
+docs_url = "https://docs.x.ai/docs/models"
+models_dev = "xai"
+aliases = ["grok"]
+endpoints = { openai_responses = "https://api.x.ai" }
+quirks = { reasoning_param = "reasoning_effort" }
+
+[[presets]]
+id = "groq"
+name = "Groq"
+group = "popular"
+featured = true
+order = 110
+kind = "openai_compat"
+base_url = "https://api.groq.com/openai/v1"
+auth = "bearer"
+env = "GROQ_API_KEY"
+key_url = "https://console.groq.com/keys"
+docs_url = "https://console.groq.com/docs/models"
+models_dev = "groq"
+quirks = { reasoning_param = "reasoning_effort" }
+
+[[presets]]
+id = "mistral"
+name = "Mistral"
+group = "popular"
+featured = true
+order = 120
+logo = "mistral"
+kind = "openai_compat"
+base_url = "https://api.mistral.ai"
+auth = "bearer"
+env = "MISTRAL_API_KEY"
+key_url = "https://console.mistral.ai/api-keys"
+docs_url = "https://docs.mistral.ai/getting-started/models/"
+models_dev = "mistral"
+
+[[presets]]
+id = "siliconflow"
+name = "SiliconFlow"
+group = "popular"
+featured = true
+order = 130
+kind = "openai_compat"
+base_url = "https://api.siliconflow.com"
+auth = "bearer"
+env = "SILICONFLOW_API_KEY"
+key_url = "https://cloud.siliconflow.com/account/ak"
+docs_url = "https://docs.siliconflow.com/"
+models_dev = "siliconflow"
+aliases = ["硅基流動", "硅基流动"]
+quirks = { reasoning_param = "enable_thinking" }
+
+[[presets.variants]]
+id = "intl"
+label = "International"
+region = "intl"
+plan = "payg"
+default = true
+base_url = "https://api.siliconflow.com"
+key_url = "https://cloud.siliconflow.com/account/ak"
+models_dev = "siliconflow"
+
+[[presets.variants]]
+id = "cn"
+label = "China"
+region = "cn"
+plan = "payg"
+base_url = "https://api.siliconflow.cn"
+key_url = "https://cloud.siliconflow.cn/account/ak"
+models_dev = "siliconflow-cn"
+
+[[presets]]
+id = "together"
+name = "Together AI"
+group = "popular"
+featured = true
+order = 140
+kind = "openai_compat"
+base_url = "https://api.together.xyz"
+auth = "bearer"
+env = "TOGETHER_API_KEY"
+key_url = "https://api.together.ai/settings/api-keys"
+docs_url = "https://docs.together.ai/docs/serverless-models"
+models_dev = "togetherai"
+
+[[presets]]
+id = "fireworks"
+name = "Fireworks AI"
+group = "popular"
+featured = true
+order = 150
+kind = "openai_compat"
+base_url = "https://api.fireworks.ai/inference/v1"
+auth = "bearer"
+env = "FIREWORKS_API_KEY"
+key_url = "https://app.fireworks.ai/settings/users/api-keys"
+docs_url = "https://fireworks.ai/docs/"
+models_dev = "fireworks-ai"
+
+[[presets]]
+id = "cerebras"
+name = "Cerebras"
+group = "popular"
+featured = true
+order = 160
+kind = "openai_compat"
+base_url = "https://api.cerebras.ai"
+auth = "bearer"
+env = "CEREBRAS_API_KEY"
+key_url = "https://cloud.cerebras.ai/platform"
+docs_url = "https://inference-docs.cerebras.ai/models/overview"
+models_dev = "cerebras"
+quirks = { reasoning_param = "reasoning_effort" }
+
+# ───────────────────────────────────────────────────────────── advanced
+
+[[presets]]
+id = "azure-openai"
+name = "Azure OpenAI"
+group = "advanced"
+order = 200
+logo = "microsoft"
+kind = "openai_compat"
+base_url = "https://{resource}.openai.azure.com/openai/v1"
+auth = "api-key"
+env = "AZURE_API_KEY"
+key_url = "https://portal.azure.com/#view/Microsoft_Azure_ProjectOxford/CognitiveServicesHub/~/OpenAI"
+docs_url = "https://learn.microsoft.com/en-us/azure/ai-foundry/openai/api-version-lifecycle"
+models_dev = "azure"
+note = "model_is_deployment"
+vars = [{ name = "resource", label = "Resource name", example = "my-openai" }]
+endpoints = { openai_responses = "https://{resource}.openai.azure.com/openai/v1" }
+quirks = { reasoning_param = "reasoning_effort", max_tokens_field = "max_completion_tokens" }
+
+[[presets]]
+id = "vercel"
+name = "Vercel AI Gateway"
+group = "advanced"
+order = 210
+kind = "openai_compat"
+base_url = "https://ai-gateway.vercel.sh"
+auth = "bearer"
+env = "AI_GATEWAY_API_KEY"
+key_url = "https://vercel.com/docs/ai-gateway/authentication"
+docs_url = "https://vercel.com/docs/ai-gateway"
+models_dev = "vercel"
+
+[[presets]]
+id = "huggingface"
+name = "Hugging Face"
+group = "advanced"
+order = 220
+logo = "huggingface"
+kind = "openai_compat"
+base_url = "https://router.huggingface.co"
+auth = "bearer"
+env = "HF_TOKEN"
+key_url = "https://huggingface.co/settings/tokens"
+docs_url = "https://huggingface.co/docs/inference-providers"
+models_dev = "huggingface"
+aliases = ["hf"]
+
+[[presets]]
+id = "nvidia"
+name = "NVIDIA NIM"
+group = "advanced"
+order = 230
+logo = "nvidia"
+kind = "openai_compat"
+base_url = "https://integrate.api.nvidia.com"
+auth = "bearer"
+env = "NVIDIA_API_KEY"
+key_url = "https://build.nvidia.com/settings/api-keys"
+docs_url = "https://docs.api.nvidia.com/nim/"
+models_dev = "nvidia"
+aliases = ["nim"]
+
+# ───────────────────────────────────────────────────────────── self-hosted
+
+[[presets]]
+id = "ollama"
+name = "Ollama"
+group = "self_hosted"
+featured = true
+order = 300
+logo = "ollama"
+kind = "openai_compat"
+server = "ollama"
+auth = "none"
+docs_url = "https://docs.ollama.com/api/openai-compatibility"
+locations = ["local", "lan", "cloud"]
+quirks = { reasoning_param = "reasoning_effort" }
+
+[presets.cloud]
+name = "Ollama Cloud"
+base_url = "https://ollama.com"
+auth = "bearer"
+env = "OLLAMA_API_KEY"
+key_url = "https://ollama.com/settings/keys"
+docs_url = "https://docs.ollama.com/cloud"
+models_dev = "ollama-cloud"
+
+[[presets]]
+id = "lmstudio"
+name = "LM Studio"
+group = "self_hosted"
+featured = true
+order = 310
+kind = "openai_compat"
+server = "lmstudio"
+auth = "none"
+docs_url = "https://lmstudio.ai/docs/developer/rest/list"
+locations = ["local", "lan"]
+quirks = { reasoning_param = "reasoning_effort" }
+
+[[presets]]
+id = "llamacpp"
+name = "llama.cpp"
+group = "self_hosted"
+featured = true
+order = 320
+logo = "meta"
+kind = "openai_compat"
+server = "llamacpp"
+auth = "none"
+docs_url = "https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md"
+locations = ["local", "lan"]
+aliases = ["llama-server", "llama.cpp server"]
+quirks = { reasoning_param = "reasoning_effort" }
+
+[[presets]]
+id = "vllm"
+name = "vLLM"
+group = "self_hosted"
+featured = true
+order = 330
+kind = "openai_compat"
+server = "vllm"
+auth = "none"
+docs_url = "https://docs.vllm.ai/en/latest/serving/online_serving/"
+locations = ["local", "lan"]
+quirks = { reasoning_param = "reasoning_effort" }
+
+[[presets]]
+id = "jan"
+name = "Jan"
+group = "self_hosted"
+order = 340
+kind = "openai_compat"
+server = "jan"
+auth = "none"
+docs_url = "https://jan.ai/docs/desktop/api-server"
+locations = ["local", "lan"]
+
+[[presets]]
+id = "localai"
+name = "LocalAI"
+group = "self_hosted"
+order = 350
+kind = "openai_compat"
+server = "localai"
+auth = "none"
+docs_url = "https://localai.io/"
+locations = ["local", "lan"]
+
+[[presets]]
+id = "koboldcpp"
+name = "KoboldCpp"
+group = "self_hosted"
+order = 360
+kind = "openai_compat"
+server = "koboldcpp"
+auth = "none"
+docs_url = "https://github.com/LostRuins/koboldcpp/wiki"
+locations = ["local", "lan"]
+
+[[presets]]
+id = "lemonade"
+name = "Lemonade"
+group = "self_hosted"
+order = 370
+kind = "openai_compat"
+server = "lemonade"
+auth = "none"
+docs_url = "https://lemonade-server.ai/docs/api/"
+locations = ["local", "lan"]
+
+[[presets]]
+id = "docker-model-runner"
+name = "Docker Model Runner"
+group = "self_hosted"
+order = 380
+kind = "openai_compat"
+server = "docker"
+auth = "none"
+docs_url = "https://docs.docker.com/ai/model-runner/api-reference/"
+locations = ["local", "lan"]
+aliases = ["docker"]
+
+[[presets]]
+id = "mlx-lm"
+name = "mlx-lm"
+group = "self_hosted"
+order = 390
+kind = "openai_compat"
+server = "mlx-lm"
+auth = "none"
+docs_url = "https://github.com/ml-explore/mlx-lm/blob/main/mlx_lm/SERVER.md"
+locations = ["local", "lan"]
+aliases = ["mlx", "apple"]
+
+[[presets]]
+id = "sglang"
+name = "SGLang"
+group = "self_hosted"
+order = 395
+kind = "openai_compat"
+server = "sglang"
+auth = "none"
+docs_url = "https://docs.sglang.ai/"
+locations = ["local", "lan"]
+
+[[presets]]
+id = "openai-compatible-server"
+name = "Other OpenAI-compatible server"
+group = "self_hosted"
+order = 399
+kind = "openai_compat"
+server = "openai-compatible"
+auth = "none"
+locations = ["local", "lan"]
+aliases = ["text-generation-webui", "gpt4all", "tabbyapi", "custom"]
+
+# ───────────────────────────────────────────────────────────── more (curated)
+
+[[presets]]
+id = "perplexity"
+name = "Perplexity"
+group = "more"
+order = 400
+logo = "perplexity"
+kind = "openai_compat"
+base_url = "https://api.perplexity.ai"
+api_path = ""
+auth = "bearer"
+env = "PERPLEXITY_API_KEY"
+key_url = "https://www.perplexity.ai/account/api/keys"
+docs_url = "https://docs.perplexity.ai"
+models_dev = "perplexity"
+
+[[presets]]
+id = "cohere"
+name = "Cohere"
+group = "more"
+order = 410
+logo = "cohere"
+kind = "openai_compat"
+base_url = "https://api.cohere.ai/compatibility/v1"
+auth = "bearer"
+env = "COHERE_API_KEY"
+key_url = "https://dashboard.cohere.com/api-keys"
+docs_url = "https://docs.cohere.com/docs/compatibility-api"
+models_dev = "cohere"
+
+[[presets]]
+id = "deepinfra"
+name = "Deep Infra"
+group = "more"
+order = 420
+kind = "openai_compat"
+base_url = "https://api.deepinfra.com/v1/openai"
+auth = "bearer"
+env = "DEEPINFRA_API_KEY"
+key_url = "https://deepinfra.com/dash/api_keys"
+docs_url = "https://deepinfra.com/docs"
+models_dev = "deepinfra"
+
+[[presets]]
+id = "novita"
+name = "Novita AI"
+group = "more"
+order = 430
+kind = "openai_compat"
+base_url = "https://api.novita.ai/openai"
+auth = "bearer"
+env = "NOVITA_API_KEY"
+key_url = "https://novita.ai/settings/key-management"
+docs_url = "https://novita.ai/docs/guides/introduction"
+models_dev = "novita-ai"
+
+[[presets]]
+id = "baseten"
+name = "Baseten"
+group = "more"
+order = 440
+kind = "openai_compat"
+base_url = "https://inference.baseten.co"
+auth = "bearer"
+env = "BASETEN_API_KEY"
+key_url = "https://app.baseten.co/settings/api_keys"
+docs_url = "https://docs.baseten.co/inference/model-apis/overview"
+models_dev = "baseten"
+
+[[presets]]
+id = "volcengine"
+name = "Volcengine Ark (Doubao)"
+group = "more"
+order = 450
+logo = "doubao"
+kind = "openai_compat"
+base_url = "https://ark.cn-beijing.volces.com/api/v3"
+auth = "bearer"
+env = "ARK_API_KEY"
+key_url = "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey"
+docs_url = "https://www.volcengine.com/docs/82379"
+models_dev = "volcengine"
+aliases = ["doubao", "ark", "火山", "豆包"]
+quirks = { reasoning_param = "thinking_type" }
+
+[[presets.variants]]
+id = "cn"
+label = "Pay as you go"
+region = "cn"
+plan = "payg"
+default = true
+base_url = "https://ark.cn-beijing.volces.com/api/v3"
+key_url = "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey"
+models_dev = "volcengine"
+
+[[presets.variants]]
+id = "coding-cn"
+label = "Coding Plan"
+region = "cn"
+plan = "coding"
+separate_key = true
+base_url = "https://ark.cn-beijing.volces.com/api/coding/v3"
+key_url = "https://www.volcengine.com/docs/82379/1928261"
+models_dev = "volcengine-coding-plan"
+
+[[presets]]
+id = "stepfun"
+name = "StepFun"
+group = "more"
+order = 460
+logo = "stepfun"
+kind = "openai_compat"
+base_url = "https://api.stepfun.com"
+auth = "bearer"
+env = "STEPFUN_API_KEY"
+key_url = "https://platform.stepfun.com/interface-key"
+docs_url = "https://platform.stepfun.com/docs"
+models_dev = "stepfun"
+
+[[presets]]
+id = "sambanova"
+name = "SambaNova"
+group = "more"
+order = 470
+kind = "openai_compat"
+base_url = "https://api.sambanova.ai"
+auth = "bearer"
+env = "SAMBANOVA_API_KEY"
+key_url = "https://cloud.sambanova.ai/apis"
+docs_url = "https://docs.sambanova.ai/"
+models_dev = "sambanova"
+
+# ───────────────────────────────────────────────────────────── deferred / excluded
+
+[[presets]]
+id = "bedrock"
+name = "AWS Bedrock"
+group = "advanced"
+hidden = true
+deferred = true
+order = 900
+logo = "nova"
+kind = "openai_compat"
+base_url = "https://bedrock-mantle.{region}.api.aws"
+auth = "bearer"
+env = "AWS_BEARER_TOKEN_BEDROCK"
+models_dev = "amazon-bedrock"
+note = "needs_sigv4"
+vars = [{ name = "region", label = "Region", example = "us-east-1" }]
+
+[[presets]]
+id = "vertex"
+name = "Google Vertex AI"
+group = "advanced"
+hidden = true
+deferred = true
+order = 910
+logo = "gemini"
+kind = "gemini"
+base_url = "https://aiplatform.googleapis.com"
+auth = "none"
+models_dev = "google-vertex"
+note = "needs_oauth"
+
+[[presets]]
+id = "github-copilot"
+name = "GitHub Copilot"
+group = "advanced"
+hidden = true
+deferred = true
+order = 920
+kind = "openai_compat"
+base_url = "https://api.githubcopilot.com"
+auth = "bearer"
+models_dev = "github-copilot"
+note = "unofficial_api"
+
+[[presets]]
+id = "github-models"
+name = "GitHub Models"
+group = "more"
+hidden = true
+excluded = true
+order = 930
+kind = "openai_compat"
+base_url = "https://models.github.ai/inference"
+auth = "bearer"
+models_dev = "github-models"
+note = "retired_2026_07_30"
+
+# ───────────────────────────────────────────────────────────── custom endpoints
+
+[[presets]]
+id = "custom-openai"
+name = "OpenAI-compatible endpoint"
+group = "custom"
+custom = true
+order = 1000
+kind = "openai_compat"
+auth = "bearer"
+
+[[presets]]
+id = "custom-anthropic"
+name = "Anthropic-compatible endpoint"
+group = "custom"
+custom = true
+order = 1010
+kind = "anthropic"
+auth = "x-api-key"
+
+[[presets]]
+id = "custom-gemini"
+name = "Gemini-compatible endpoint"
+group = "custom"
+custom = true
+order = 1020
+kind = "gemini"
+auth = "x-goog-api-key"
+
+[[presets]]
+id = "custom-responses"
+name = "OpenAI Responses endpoint"
+group = "custom"
+custom = true
+order = 1030
+kind = "openai_responses"
+auth = "bearer"

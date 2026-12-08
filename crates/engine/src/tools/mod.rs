@@ -40,10 +40,16 @@ pub struct ToolOutput {
 
 impl ToolOutput {
     pub fn ok(content: impl Into<String>) -> Self {
-        Self { content: content.into(), is_error: false }
+        Self {
+            content: content.into(),
+            is_error: false,
+        }
     }
     pub fn err(content: impl Into<String>) -> Self {
-        Self { content: content.into(), is_error: true }
+        Self {
+            content: content.into(),
+            is_error: true,
+        }
     }
 }
 
@@ -58,11 +64,23 @@ pub trait Tool: Send + Sync {
     fn is_read_only(&self) -> bool;
     /// Describe the effect of this call for an approval dialog (diff preview,
     /// command line ...). Called only for non-read-only tools.
-    async fn describe(&self, args: &serde_json::Value, ctx: &ToolContext) -> Result<ApprovalKind, ToolError>;
-    async fn run(&self, args: serde_json::Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError>;
+    async fn describe(
+        &self,
+        args: &serde_json::Value,
+        ctx: &ToolContext,
+    ) -> Result<ApprovalKind, ToolError>;
+    async fn run(
+        &self,
+        args: serde_json::Value,
+        ctx: &ToolContext,
+    ) -> Result<ToolOutput, ToolError>;
 
     fn spec(&self) -> ToolSpec {
-        ToolSpec { name: self.name().to_string(), description: self.description().to_string(), parameters: self.parameters() }
+        ToolSpec {
+            name: self.name().to_string(),
+            description: self.description().to_string(),
+            parameters: self.parameters(),
+        }
     }
 }
 

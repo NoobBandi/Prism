@@ -12,19 +12,25 @@ use prism_engine::{Engine, ThreadHandle, ThreadOptions};
 use support::*;
 
 fn config() -> Config {
-    let mut c = Config::default();
-    c.default_provider = Some("mock".into());
-    c.default_model = Some("mock-model".into());
+    let mut c = Config {
+        default_provider: Some("mock".into()),
+        default_model: Some("mock-model".into()),
+        ..Default::default()
+    };
     c.providers.insert(
         "mock".into(),
-        ProviderConfig { kind: ProviderKind::OpenaiCompat, base_url: "http://127.0.0.1:9/v1".into(), ..Default::default() },
+        ProviderConfig {
+            kind: ProviderKind::OpenaiCompat,
+            base_url: "http://127.0.0.1:9/v1".into(),
+            ..Default::default()
+        },
     );
     c.providers.insert(
         "other".into(),
         ProviderConfig {
             kind: ProviderKind::OpenaiCompat,
             base_url: "http://127.0.0.1:9/v1".into(),
-            models: vec!["o1".into(), "o2".into()],
+            enabled_models: vec!["o1".into(), "o2".into()],
             ..Default::default()
         },
     );
@@ -33,13 +39,26 @@ fn config() -> Config {
 
 fn engine(provider: Arc<MockProvider>, home: &std::path::Path) -> Engine {
     let writer = Arc::new(Writer::default());
-    Engine::with_services(config(), home.to_path_buf(), Arc::new(MockServices { provider, window: 50_000 }), registry(writer), None)
+    Engine::with_services(
+        config(),
+        home.to_path_buf(),
+        Arc::new(MockServices {
+            provider,
+            window: 50_000,
+            live_config: None,
+        }),
+        registry(writer),
+        None,
+    )
 }
 
 async fn until_complete(h: &mut ThreadHandle) -> Vec<Event> {
     let mut v = vec![];
     loop {
-        let e = tokio::time::timeout(Duration::from_secs(5), h.events.recv()).await.unwrap().unwrap();
+        let e = tokio::time::timeout(Duration::from_secs(5), h.events.recv())
+            .await
+            .unwrap()
+            .unwrap();
         let done = matches!(e, Event::TurnComplete { .. });
         v.push(e);
         if done {
@@ -52,22 +71,41 @@ async fn until_complete(h: &mut ThreadHandle) -> Vec<Event> {
 async fn spawn_persist_list_resume_delete() {
     let home = tempfile::tempdir().unwrap();
     let ws = tempfile::tempdir().unwrap();
-    let provider = MockProvider::new(vec![Step::Events(text("first answer")), Step::Events(text("second answer"))]);
+    let provider = MockProvider::new(vec![
+        Step::Events(text("first answer")),
+        Step::Events(text("second answer")),
+    ]);
     let eng = engine(provider.clone(), home.path());
     assert!(eng.list_threads().unwrap().is_empty());
 
     let mut h = eng
-        .spawn_thread(ThreadOptions { cwd: ws.path().to_path_buf(), effort: Some(Effort::High), ..Default::default() })
+        .spawn_thread(ThreadOptions {
+            cwd: ws.path().to_path_buf(),
+            effort: Some(Effort::High),
+            ..Default::default()
+        })
         .await
         .unwrap();
     match h.events.recv().await.unwrap() {
-        Event::SessionConfigured { provider, model, effort, context_window, .. } => {
-            assert_eq!((provider.as_str(), model.as_str(), effort), ("mock", "mock-model", Effort::High));
+        Event::SessionConfigured {
+            provider,
+            model,
+            effort,
+            context_window,
+            ..
+        } => {
+            assert_eq!(
+                (provider.as_str(), model.as_str(), effort),
+                ("mock", "mock-model", Effort::High)
+            );
             assert_eq!(context_window, Some(50_000));
         }
         e => panic!("{e:?}"),
     }
-    h.submit(Op::UserMessage { text: "remember 42".into(), images: vec![] });
+    h.submit(Op::UserMessage {
+        text: "remember 42".into(),
+        images: vec![],
+    });
     until_complete(&mut h).await;
     let id = h.id.clone();
 
@@ -78,16 +116,34 @@ async fn spawn_persist_list_resume_delete() {
     assert_eq!(list[0].message_count, 2);
     let rec = eng.get_thread(&id).unwrap();
     assert_eq!(rec.effort, Effort::High);
-    assert_eq!(rec.cwd, std::fs::canonicalize(ws.path()).unwrap().display().to_string());
+    assert_eq!(
+        rec.cwd,
+        std::fs::canonicalize(ws.path())
+            .unwrap()
+            .display()
+            .to_string()
+    );
 
     h.submit(Op::Shutdown);
     drop(h);
 
     let mut h2 = eng.resume_thread(&id).await.unwrap();
-    assert!(matches!(h2.events.recv().await.unwrap(), Event::SessionConfigured { effort: Effort::High, .. }));
+    assert!(matches!(
+        h2.events.recv().await.unwrap(),
+        Event::SessionConfigured {
+            effort: Effort::High,
+            ..
+        }
+    ));
     // Resumed thread re-announces its context usage.
-    assert!(matches!(h2.events.recv().await.unwrap(), Event::TokenUsage { .. }));
-    h2.submit(Op::UserMessage { text: "what number?".into(), images: vec![] });
+    assert!(matches!(
+        h2.events.recv().await.unwrap(),
+        Event::TokenUsage { .. }
+    ));
+    h2.submit(Op::UserMessage {
+        text: "what number?".into(),
+        images: vec![],
+    });
     until_complete(&mut h2).await;
     let reqs = provider.requests();
     let msgs = &reqs[1].messages;
@@ -107,10 +163,20 @@ async fn spawn_errors() {
     let home = tempfile::tempdir().unwrap();
     let eng = engine(MockProvider::new(vec![]), home.path());
     let missing = home.path().join("nope");
-    assert!(eng.spawn_thread(ThreadOptions { cwd: missing, ..Default::default() }).await.is_err());
+    assert!(eng
+        .spawn_thread(ThreadOptions {
+            cwd: missing,
+            ..Default::default()
+        })
+        .await
+        .is_err());
     let ws = tempfile::tempdir().unwrap();
     assert!(eng
-        .spawn_thread(ThreadOptions { cwd: ws.path().into(), provider: Some("unknown".into()), ..Default::default() })
+        .spawn_thread(ThreadOptions {
+            cwd: ws.path().into(),
+            provider: Some("unknown".into()),
+            ..Default::default()
+        })
         .await
         .is_err());
 }
@@ -119,9 +185,18 @@ async fn spawn_errors() {
 fn resolve_model_defaults() {
     let home = tempfile::tempdir().unwrap();
     let eng = engine(MockProvider::new(vec![]), home.path());
-    assert_eq!(eng.resolve_model(None, None).unwrap(), ("mock".into(), "mock-model".into()));
-    assert_eq!(eng.resolve_model(Some("other"), None).unwrap(), ("other".into(), "o1".into()));
-    assert_eq!(eng.resolve_model(Some("other"), Some("o2")).unwrap(), ("other".into(), "o2".into()));
+    assert_eq!(
+        eng.resolve_model(None, None).unwrap(),
+        ("mock".into(), "mock-model".into())
+    );
+    assert_eq!(
+        eng.resolve_model(Some("other"), None).unwrap(),
+        ("other".into(), "o1".into())
+    );
+    assert_eq!(
+        eng.resolve_model(Some("other"), Some("o2")).unwrap(),
+        ("other".into(), "o2".into())
+    );
 }
 
 #[test]
@@ -159,11 +234,18 @@ async fn translate_and_test_provider_use_services() {
 async fn real_engine_model_info_uses_overrides_and_default_window() {
     let home = tempfile::tempdir().unwrap();
     let mut c = config();
-    c.providers.get_mut("mock").unwrap().context_windows.insert("big-model".into(), 1_000_000);
+    c.providers
+        .get_mut("mock")
+        .unwrap()
+        .context_windows
+        .insert("big-model".into(), 1_000_000);
     let eng = Engine::with_home(c, home.path().to_path_buf());
     let info = eng.model_info("mock", "big-model").await.unwrap();
     assert_eq!(info.context_window, Some(1_000_000));
-    let info = eng.model_info("mock", "totally-unknown-model-xyz").await.unwrap();
+    let info = eng
+        .model_info("mock", "totally-unknown-model-xyz")
+        .await
+        .unwrap();
     assert!(info.context_window.unwrap() > 0);
     // Nothing panics on a fresh engine.
     assert!(eng.list_threads().unwrap().is_empty());

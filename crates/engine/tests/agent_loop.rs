@@ -17,7 +17,12 @@ async fn simple_text_turn() {
     let mut h = start(vec![Step::Events(text("Hello there"))], Opts::default());
     let first = h.next().await;
     match first {
-        Event::SessionConfigured { thread_id, model, context_window, .. } => {
+        Event::SessionConfigured {
+            thread_id,
+            model,
+            context_window,
+            ..
+        } => {
             assert_eq!(thread_id, "t1");
             assert_eq!(model, "mock-model");
             assert_eq!(context_window, Some(100_000));
@@ -28,11 +33,23 @@ async fn simple_text_turn() {
     let (evs, reason) = h.until_turn_complete().await;
     assert_eq!(reason, TurnEndReason::Completed);
     assert!(matches!(evs[0], Event::TurnStarted { .. }));
-    assert!(evs.iter().any(|e| matches!(e, Event::TitleChanged { title } if title == "Say hello")));
-    assert!(evs.iter().any(|e| matches!(e, Event::TextDelta { delta } if delta == "Hello there")));
-    assert!(evs.iter().any(|e| matches!(e, Event::AssistantMessageComplete { text } if text == "Hello there")));
+    assert!(evs
+        .iter()
+        .any(|e| matches!(e, Event::TitleChanged { title } if title == "Say hello")));
+    assert!(evs
+        .iter()
+        .any(|e| matches!(e, Event::TextDelta { delta } if delta == "Hello there")));
+    assert!(evs
+        .iter()
+        .any(|e| matches!(e, Event::AssistantMessageComplete { text } if text == "Hello there")));
     let usage = evs.iter().find_map(|e| match e {
-        Event::TokenUsage { last, total, context_tokens, cost_usd, .. } => Some((*last, *total, *context_tokens, *cost_usd)),
+        Event::TokenUsage {
+            last,
+            total,
+            context_tokens,
+            cost_usd,
+            ..
+        } => Some((*last, *total, *context_tokens, *cost_usd)),
         _ => None,
     });
     let (last, total, ctx, cost) = usage.expect("TokenUsage");
@@ -45,7 +62,11 @@ async fn simple_text_turn() {
     assert!(req.system.as_ref().unwrap().contains("BUILD"));
     assert_eq!(req.tools.len(), 6);
     assert_eq!(req.effort, Some(Effort::Medium));
-    assert_eq!(req.max_output_tokens, Some(32_768), "catalog output limit, capped");
+    assert_eq!(
+        req.max_output_tokens,
+        Some(32_768),
+        "catalog output limit, capped"
+    );
 
     let rec = h.record();
     assert_eq!(rec.messages.len(), 2);
@@ -69,9 +90,35 @@ async fn read_only_tools_run_in_parallel_and_results_keep_order() {
     let t0 = Instant::now();
     let (evs, reason) = h.until_turn_complete().await;
     assert_eq!(reason, TurnEndReason::Completed);
-    assert!(t0.elapsed() < Duration::from_millis(550), "parallel run took {:?}", t0.elapsed());
-    let begins = evs.iter().filter(|e| matches!(e, Event::ToolCallBegin { read_only: true, .. })).count();
-    let ends = evs.iter().filter(|e| matches!(e, Event::ToolCallEnd { is_error: false, .. })).count();
+    assert!(
+        t0.elapsed() < Duration::from_millis(550),
+        "parallel run took {:?}",
+        t0.elapsed()
+    );
+    let begins = evs
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                Event::ToolCallBegin {
+                    read_only: true,
+                    ..
+                }
+            )
+        })
+        .count();
+    let ends = evs
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                Event::ToolCallEnd {
+                    is_error: false,
+                    ..
+                }
+            )
+        })
+        .count();
     assert_eq!((begins, ends), (2, 2));
     let reqs = h.provider.requests();
     assert_eq!(reqs.len(), 2);
@@ -86,42 +133,87 @@ async fn read_only_tools_run_in_parallel_and_results_keep_order() {
 #[tokio::test]
 async fn approval_approve_checkpoints_then_runs() {
     let mut h = start(
-        vec![Step::Events(calls(&[("c1", "write_file", r#"{"path":"a.txt","content":"x"}"#)])), Step::Events(text("ok"))],
+        vec![
+            Step::Events(calls(&[(
+                "c1",
+                "write_file",
+                r#"{"path":"a.txt","content":"x"}"#,
+            )])),
+            Step::Events(text("ok")),
+        ],
         Opts::default(),
     );
     h.say("write it");
-    let evs = h.until(|e| matches!(e, Event::ApprovalRequest { .. })).await;
+    let evs = h
+        .until(|e| matches!(e, Event::ApprovalRequest { .. }))
+        .await;
     let (request_id, approval) = match evs.last().unwrap() {
-        Event::ApprovalRequest { request_id, approval, tool, call_id } => {
+        Event::ApprovalRequest {
+            request_id,
+            approval,
+            tool,
+            call_id,
+        } => {
             assert_eq!(tool, "write_file");
             assert_eq!(call_id, "c1");
             (request_id.clone(), approval.clone())
         }
         _ => unreachable!(),
     };
-    assert_eq!(approval, ApprovalKind::FileChange { path: "a.txt".into(), diff: "+x".into() });
-    assert!(h.writer.writes.lock().unwrap().is_empty(), "must not run before approval");
-    h.send(Op::Approval { request_id, decision: ApprovalDecision::Approve });
+    assert_eq!(
+        approval,
+        ApprovalKind::FileChange {
+            path: "a.txt".into(),
+            diff: "+x".into()
+        }
+    );
+    assert!(
+        h.writer.writes.lock().unwrap().is_empty(),
+        "must not run before approval"
+    );
+    h.send(Op::Approval {
+        request_id,
+        decision: ApprovalDecision::Approve,
+    });
     let (evs, reason) = h.until_turn_complete().await;
     assert_eq!(reason, TurnEndReason::Completed);
-    let cp_idx = evs.iter().position(|e| matches!(e, Event::CheckpointCreated { .. })).expect("checkpoint");
-    let end_idx = evs.iter().position(|e| matches!(e, Event::ToolCallEnd { .. })).unwrap();
+    let cp_idx = evs
+        .iter()
+        .position(|e| matches!(e, Event::CheckpointCreated { .. }))
+        .expect("checkpoint");
+    let end_idx = evs
+        .iter()
+        .position(|e| matches!(e, Event::ToolCallEnd { .. }))
+        .unwrap();
     assert!(cp_idx < end_idx);
     assert_eq!(*h.writer.writes.lock().unwrap(), vec!["a.txt".to_string()]);
-    assert_eq!(*h.checkpoints.labels.lock().unwrap(), vec!["before write_file a.txt".to_string()]);
+    assert_eq!(
+        *h.checkpoints.labels.lock().unwrap(),
+        vec!["before write_file a.txt".to_string()]
+    );
     assert_eq!(h.record().checkpoints.len(), 1);
 }
 
 #[tokio::test]
 async fn approval_deny_returns_error_to_model() {
     let mut h = start(
-        vec![Step::Events(calls(&[("c1", "write_file", r#"{"path":"a.txt"}"#)])), Step::Events(text("ok, not writing"))],
+        vec![
+            Step::Events(calls(&[("c1", "write_file", r#"{"path":"a.txt"}"#)])),
+            Step::Events(text("ok, not writing")),
+        ],
         Opts::default(),
     );
     h.say("write it");
-    let evs = h.until(|e| matches!(e, Event::ApprovalRequest { .. })).await;
-    let Event::ApprovalRequest { request_id, .. } = evs.last().unwrap().clone() else { unreachable!() };
-    h.send(Op::Approval { request_id, decision: ApprovalDecision::Deny });
+    let evs = h
+        .until(|e| matches!(e, Event::ApprovalRequest { .. }))
+        .await;
+    let Event::ApprovalRequest { request_id, .. } = evs.last().unwrap().clone() else {
+        unreachable!()
+    };
+    h.send(Op::Approval {
+        request_id,
+        decision: ApprovalDecision::Deny,
+    });
     let (evs, reason) = h.until_turn_complete().await;
     assert_eq!(reason, TurnEndReason::Completed);
     assert!(evs.iter().any(|e| matches!(e, Event::ToolCallEnd { is_error: true, output, .. } if output.contains("denied"))));
@@ -143,25 +235,42 @@ async fn approve_for_session_skips_later_prompts() {
         Opts::default(),
     );
     h.say("write both");
-    let evs = h.until(|e| matches!(e, Event::ApprovalRequest { .. })).await;
-    let Event::ApprovalRequest { request_id, .. } = evs.last().unwrap().clone() else { unreachable!() };
-    h.send(Op::Approval { request_id, decision: ApprovalDecision::ApproveForSession });
+    let evs = h
+        .until(|e| matches!(e, Event::ApprovalRequest { .. }))
+        .await;
+    let Event::ApprovalRequest { request_id, .. } = evs.last().unwrap().clone() else {
+        unreachable!()
+    };
+    h.send(Op::Approval {
+        request_id,
+        decision: ApprovalDecision::ApproveForSession,
+    });
     let (evs, reason) = h.until_turn_complete().await;
     assert_eq!(reason, TurnEndReason::Completed);
-    assert!(!evs.iter().any(|e| matches!(e, Event::ApprovalRequest { .. })));
+    assert!(!evs
+        .iter()
+        .any(|e| matches!(e, Event::ApprovalRequest { .. })));
     assert_eq!(h.writer.writes.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
 async fn full_auto_runs_without_asking() {
     let mut h = start(
-        vec![Step::Events(calls(&[("c1", "write_file", r#"{"path":"a.txt"}"#)])), Step::Events(text("done"))],
-        Opts { policy: ApprovalPolicy::FullAuto, ..Default::default() },
+        vec![
+            Step::Events(calls(&[("c1", "write_file", r#"{"path":"a.txt"}"#)])),
+            Step::Events(text("done")),
+        ],
+        Opts {
+            policy: ApprovalPolicy::FullAuto,
+            ..Default::default()
+        },
     );
     h.say("write");
     let (evs, reason) = h.until_turn_complete().await;
     assert_eq!(reason, TurnEndReason::Completed);
-    assert!(!evs.iter().any(|e| matches!(e, Event::ApprovalRequest { .. })));
+    assert!(!evs
+        .iter()
+        .any(|e| matches!(e, Event::ApprovalRequest { .. })));
     assert_eq!(h.writer.writes.lock().unwrap().len(), 1);
 }
 
@@ -170,8 +279,12 @@ async fn interrupt_during_streaming_keeps_partial_text() {
     let mut h = start(
         vec![
             Step::EventsThenHang(vec![
-                StreamEvent::ReasoningDelta { text: "thinking".into() },
-                StreamEvent::TextDelta { text: "partial ans".into() },
+                StreamEvent::ReasoningDelta {
+                    text: "thinking".into(),
+                },
+                StreamEvent::TextDelta {
+                    text: "partial ans".into(),
+                },
             ]),
             Step::Events(text("second")),
         ],
@@ -184,7 +297,9 @@ async fn interrupt_during_streaming_keeps_partial_text() {
     let (evs, reason) = h.until_turn_complete().await;
     assert_eq!(reason, TurnEndReason::Interrupted);
     assert!(t0.elapsed() < Duration::from_millis(500));
-    assert!(evs.iter().any(|e| matches!(e, Event::AssistantMessageComplete { text } if text == "partial ans")));
+    assert!(evs
+        .iter()
+        .any(|e| matches!(e, Event::AssistantMessageComplete { text } if text == "partial ans")));
     // Thread is still usable and history contains the partial answer (text only).
     h.say("continue");
     let (_, reason) = h.until_turn_complete().await;
@@ -192,7 +307,12 @@ async fn interrupt_during_streaming_keeps_partial_text() {
     let reqs = h.provider.requests();
     let msgs = &reqs[1].messages;
     assert_eq!(msgs.len(), 3);
-    assert_eq!(msgs[1].parts, vec![Part::Text { text: "partial ans".into() }]);
+    assert_eq!(
+        msgs[1].parts,
+        vec![Part::Text {
+            text: "partial ans".into()
+        }]
+    );
     assert_eq!(msgs[2].text(), "continue");
 }
 
@@ -200,16 +320,31 @@ async fn interrupt_during_streaming_keeps_partial_text() {
 async fn interrupt_while_waiting_for_approval_cancels_dangling_calls() {
     let mut h = start(
         vec![
-            Step::Events(calls(&[("c1", "write_file", r#"{"path":"a.txt"}"#), ("c2", "echo", r#"{"text":"x"}"#)])),
+            Step::Events(calls(&[
+                ("c1", "write_file", r#"{"path":"a.txt"}"#),
+                ("c2", "echo", r#"{"text":"x"}"#),
+            ])),
             Step::Events(text("next")),
         ],
         Opts::default(),
     );
     h.say("do it");
-    h.until(|e| matches!(e, Event::ApprovalRequest { .. })).await;
+    h.until(|e| matches!(e, Event::ApprovalRequest { .. }))
+        .await;
     // Other ops while waiting are handled (setting change re-emits SessionConfigured).
-    h.send(Op::SetEffort { effort: Effort::High });
-    h.until(|e| matches!(e, Event::SessionConfigured { effort: Effort::High, .. })).await;
+    h.send(Op::SetEffort {
+        effort: Effort::High,
+    });
+    h.until(|e| {
+        matches!(
+            e,
+            Event::SessionConfigured {
+                effort: Effort::High,
+                ..
+            }
+        )
+    })
+    .await;
     h.send(Op::Interrupt);
     let (evs, reason) = h.until_turn_complete().await;
     assert_eq!(reason, TurnEndReason::Interrupted);
@@ -234,7 +369,10 @@ async fn interrupt_while_waiting_for_approval_cancels_dangling_calls() {
 async fn interrupt_during_tool_run() {
     let mut h = start(
         vec![Step::Events(calls(&[("c1", "slow", "{}")]))],
-        Opts { policy: ApprovalPolicy::FullAuto, ..Default::default() },
+        Opts {
+            policy: ApprovalPolicy::FullAuto,
+            ..Default::default()
+        },
     );
     h.say("slow");
     h.until(|e| matches!(e, Event::ToolCallBegin { .. })).await;
@@ -250,7 +388,10 @@ async fn interrupt_during_tool_run() {
 #[tokio::test]
 async fn interjection_is_appended_before_next_request() {
     let mut h = start(
-        vec![Step::Events(calls(&[("c1", "echo", r#"{"text":"x","delay_ms":300}"#)])), Step::Events(text("ok"))],
+        vec![
+            Step::Events(calls(&[("c1", "echo", r#"{"text":"x","delay_ms":300}"#)])),
+            Step::Events(text("ok")),
+        ],
         Opts::default(),
     );
     h.say("first");
@@ -268,13 +409,22 @@ async fn interjection_is_appended_before_next_request() {
 
 #[tokio::test]
 async fn interjection_after_final_answer_continues_turn() {
-    let mut h = start(vec![Step::Delayed(text("answer"), 300), Step::Events(text("handled"))], Opts::default());
+    let mut h = start(
+        vec![
+            Step::Delayed(text("answer"), 300),
+            Step::Events(text("handled")),
+        ],
+        Opts::default(),
+    );
     h.say("first");
     h.until(|e| matches!(e, Event::TextDelta { .. })).await;
     h.say("one more thing");
     let (evs, reason) = h.until_turn_complete().await;
     assert_eq!(reason, TurnEndReason::Completed);
-    assert!(!evs.iter().any(|e| matches!(e, Event::TurnStarted { .. })), "same turn");
+    assert!(
+        !evs.iter().any(|e| matches!(e, Event::TurnStarted { .. })),
+        "same turn"
+    );
     let reqs = h.provider.requests();
     assert_eq!(reqs.len(), 2);
     let msgs = &reqs[1].messages;
@@ -295,7 +445,12 @@ async fn invalid_json_and_unknown_tool_get_error_results() {
     h.say("x");
     let (evs, reason) = h.until_turn_complete().await;
     assert_eq!(reason, TurnEndReason::Completed);
-    assert_eq!(evs.iter().filter(|e| matches!(e, Event::ToolCallBegin { .. })).count(), 2);
+    assert_eq!(
+        evs.iter()
+            .filter(|e| matches!(e, Event::ToolCallBegin { .. }))
+            .count(),
+        2
+    );
     let reqs = h.provider.requests();
     let msgs = &reqs[1].messages;
     // Raw arguments preserved in the assistant message.
@@ -309,8 +464,15 @@ async fn invalid_json_and_unknown_tool_get_error_results() {
 #[tokio::test]
 async fn plan_mode_exposes_read_only_tools_and_rejects_writes() {
     let mut h = start(
-        vec![Step::Events(calls(&[("c1", "write_file", r#"{"path":"a"}"#)])), Step::Events(text("plan"))],
-        Opts { mode: AgentMode::Plan, policy: ApprovalPolicy::FullAuto, ..Default::default() },
+        vec![
+            Step::Events(calls(&[("c1", "write_file", r#"{"path":"a"}"#)])),
+            Step::Events(text("plan")),
+        ],
+        Opts {
+            mode: AgentMode::Plan,
+            policy: ApprovalPolicy::FullAuto,
+            ..Default::default()
+        },
     );
     h.say("plan it");
     let (_, reason) = h.until_turn_complete().await;
@@ -327,15 +489,20 @@ async fn plan_mode_exposes_read_only_tools_and_rejects_writes() {
 
 #[tokio::test]
 async fn step_limit() {
-    let mut config = prism_engine::config::Config::default();
-    config.max_steps = 2;
+    let config = prism_engine::config::Config {
+        max_steps: 2,
+        ..Default::default()
+    };
     let mut h = start(
         vec![
             Step::Events(calls(&[("c1", "echo", r#"{"text":"1"}"#)])),
             Step::Events(calls(&[("c2", "echo", r#"{"text":"2"}"#)])),
             Step::Events(calls(&[("c3", "echo", r#"{"text":"3"}"#)])),
         ],
-        Opts { config, ..Default::default() },
+        Opts {
+            config,
+            ..Default::default()
+        },
     );
     h.say("loop");
     let (_, reason) = h.until_turn_complete().await;
@@ -344,13 +511,56 @@ async fn step_limit() {
     assert_history_valid(&h.record().messages);
 }
 
+/// Changing the step limit in Settings reaches a conversation that is already
+/// open: the thread re-reads the host's settings before every model request.
+#[tokio::test]
+async fn step_limit_follows_settings_changed_mid_conversation() {
+    let start_cfg = prism_engine::config::Config {
+        max_steps: 2,
+        ..Default::default()
+    };
+    let live = std::sync::Arc::new(std::sync::Mutex::new(start_cfg.clone()));
+    let mut h = start(
+        vec![
+            Step::Events(calls(&[("c1", "echo", r#"{"text":"1"}"#)])),
+            Step::Events(calls(&[("c2", "echo", r#"{"text":"2"}"#)])),
+            Step::Events(calls(&[("c3", "echo", r#"{"text":"3"}"#)])),
+            Step::Events(calls(&[("c4", "echo", r#"{"text":"4"}"#)])),
+            Step::Events(text("done")),
+        ],
+        Opts {
+            config: start_cfg,
+            policy: ApprovalPolicy::FullAuto,
+            live_config: Some(live.clone()),
+            ..Default::default()
+        },
+    );
+    h.say("loop");
+    let (_, reason) = h.until_turn_complete().await;
+    assert_eq!(reason, TurnEndReason::MaxSteps);
+    assert_eq!(h.provider.requests().len(), 2);
+
+    // The user raises the limit in Settings; the same conversation continues.
+    live.lock().unwrap().max_steps = 10;
+    h.say("keep going");
+    let (_, reason) = h.until_turn_complete().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    assert_eq!(h.provider.requests().len(), 5);
+    assert_history_valid(&h.record().messages);
+}
+
 #[tokio::test]
 async fn provider_error_keeps_thread_usable() {
-    let mut h = start(vec![Step::HttpError, Step::Events(text("recovered"))], Opts::default());
+    let mut h = start(
+        vec![Step::HttpError, Step::Events(text("recovered"))],
+        Opts::default(),
+    );
     h.say("x");
     let (evs, reason) = h.until_turn_complete().await;
     assert_eq!(reason, TurnEndReason::Error);
-    assert!(evs.iter().any(|e| matches!(e, Event::Error { message } if message.contains("bad request"))));
+    assert!(evs
+        .iter()
+        .any(|e| matches!(e, Event::Error { message, .. } if message.contains("bad request"))));
     h.say("y");
     let (_, reason) = h.until_turn_complete().await;
     assert_eq!(reason, TurnEndReason::Completed);
@@ -358,15 +568,28 @@ async fn provider_error_keeps_thread_usable() {
 
 #[tokio::test]
 async fn tool_output_is_truncated() {
-    let mut config = prism_engine::config::Config::default();
-    config.tool_output_limit = 1000;
-    let mut h = start(vec![Step::Events(calls(&[("c1", "big", "{}")])), Step::Events(text("ok"))], Opts { config, ..Default::default() });
+    let config = prism_engine::config::Config {
+        tool_output_limit: 1000,
+        ..Default::default()
+    };
+    let mut h = start(
+        vec![
+            Step::Events(calls(&[("c1", "big", "{}")])),
+            Step::Events(text("ok")),
+        ],
+        Opts {
+            config,
+            ..Default::default()
+        },
+    );
     h.say("big");
     let (evs, _) = h.until_turn_complete().await;
     let (out, truncated) = evs
         .iter()
         .find_map(|e| match e {
-            Event::ToolCallEnd { output, truncated, .. } => Some((output.clone(), *truncated)),
+            Event::ToolCallEnd {
+                output, truncated, ..
+            } => Some((output.clone(), *truncated)),
             _ => None,
         })
         .unwrap();
@@ -379,11 +602,23 @@ async fn tool_output_is_truncated() {
 
 #[tokio::test]
 async fn plan_update_from_tool_is_forwarded_and_saved() {
-    let mut h = start(vec![Step::Events(calls(&[("c1", "update_plan", "{}")])), Step::Events(text("ok"))], Opts::default());
+    let mut h = start(
+        vec![
+            Step::Events(calls(&[("c1", "update_plan", "{}")])),
+            Step::Events(text("ok")),
+        ],
+        Opts::default(),
+    );
     h.say("plan");
     let (evs, _) = h.until_turn_complete().await;
-    let pu = evs.iter().position(|e| matches!(e, Event::PlanUpdate { .. })).expect("plan update");
-    let end = evs.iter().position(|e| matches!(e, Event::ToolCallEnd { .. })).unwrap();
+    let pu = evs
+        .iter()
+        .position(|e| matches!(e, Event::PlanUpdate { .. }))
+        .expect("plan update");
+    let end = evs
+        .iter()
+        .position(|e| matches!(e, Event::ToolCallEnd { .. }))
+        .unwrap();
     assert!(pu < end);
     assert_eq!(h.record().plan.len(), 1);
 }
@@ -392,16 +627,48 @@ async fn plan_update_from_tool_is_forwarded_and_saved() {
 async fn settings_ops_reemit_session_and_apply() {
     let mut h = start(vec![], Opts::default());
     h.next().await;
-    h.send(Op::SetModel { provider: "mock2".into(), model: "other".into() });
+    h.send(Op::SetModel {
+        provider: "mock2".into(),
+        model: "other".into(),
+    });
     let e = h.next().await;
-    assert!(matches!(e, Event::SessionConfigured { ref provider, ref model, .. } if provider == "mock2" && model == "other"));
-    h.send(Op::SetMode { mode: AgentMode::Plan });
-    assert!(matches!(h.next().await, Event::SessionConfigured { mode: AgentMode::Plan, .. }));
-    h.send(Op::SetApprovalPolicy { policy: ApprovalPolicy::FullAuto });
-    assert!(matches!(h.next().await, Event::SessionConfigured { approval_policy: ApprovalPolicy::FullAuto, .. }));
-    h.send(Op::SetEffort { effort: Effort::Off });
-    assert!(matches!(h.next().await, Event::SessionConfigured { effort: Effort::Off, .. }));
-    h.send(Op::SetModel { provider: "missing".into(), model: "x".into() });
+    assert!(
+        matches!(e, Event::SessionConfigured { ref provider, ref model, .. } if provider == "mock2" && model == "other")
+    );
+    h.send(Op::SetMode {
+        mode: AgentMode::Plan,
+    });
+    assert!(matches!(
+        h.next().await,
+        Event::SessionConfigured {
+            mode: AgentMode::Plan,
+            ..
+        }
+    ));
+    h.send(Op::SetApprovalPolicy {
+        policy: ApprovalPolicy::FullAuto,
+    });
+    assert!(matches!(
+        h.next().await,
+        Event::SessionConfigured {
+            approval_policy: ApprovalPolicy::FullAuto,
+            ..
+        }
+    ));
+    h.send(Op::SetEffort {
+        effort: Effort::Off,
+    });
+    assert!(matches!(
+        h.next().await,
+        Event::SessionConfigured {
+            effort: Effort::Off,
+            ..
+        }
+    ));
+    h.send(Op::SetModel {
+        provider: "missing".into(),
+        model: "x".into(),
+    });
     assert!(matches!(h.next().await, Event::Error { .. }));
     h.say("hi");
     h.until_turn_complete().await;
@@ -409,23 +676,39 @@ async fn settings_ops_reemit_session_and_apply() {
     assert_eq!(req.model, "other");
     assert_eq!(req.effort, Some(Effort::Off));
     let rec = h.record();
-    assert_eq!((rec.provider.as_str(), rec.mode), ("mock2", AgentMode::Plan));
+    assert_eq!(
+        (rec.provider.as_str(), rec.mode),
+        ("mock2", AgentMode::Plan)
+    );
 }
 
 #[tokio::test]
 async fn restore_checkpoint_op() {
     let mut h = start(vec![], Opts::default());
     h.next().await;
-    h.send(Op::RestoreCheckpoint { checkpoint_id: "cp9".into() });
-    assert!(matches!(h.next().await, Event::CheckpointCreated { checkpoint } if checkpoint.label.starts_with("before restore")));
-    assert!(matches!(h.next().await, Event::CheckpointRestored { checkpoint_id } if checkpoint_id == "cp9"));
-    assert_eq!(*h.checkpoints.restored.lock().unwrap(), vec!["cp9".to_string()]);
+    h.send(Op::RestoreCheckpoint {
+        checkpoint_id: "cp9".into(),
+    });
+    assert!(
+        matches!(h.next().await, Event::CheckpointCreated { checkpoint } if checkpoint.label.starts_with("before restore"))
+    );
+    assert!(
+        matches!(h.next().await, Event::CheckpointRestored { checkpoint_id } if checkpoint_id == "cp9")
+    );
+    assert_eq!(
+        *h.checkpoints.restored.lock().unwrap(),
+        vec!["cp9".to_string()]
+    );
 }
 
 #[tokio::test]
 async fn agents_md_is_in_system_prompt() {
     let mut h = start(vec![], Opts::default());
-    std::fs::write(h.dir.path().join("AGENTS.md"), "Always use tabs for indentation.").unwrap();
+    std::fs::write(
+        h.dir.path().join("AGENTS.md"),
+        "Always use tabs for indentation.",
+    )
+    .unwrap();
     h.say("hi");
     h.until_turn_complete().await;
     let sys = h.provider.requests()[0].system.clone().unwrap();
@@ -450,26 +733,56 @@ async fn allow_listed_shell_runs_without_approval_or_checkpoint() {
     let mut h = start(
         vec![
             Step::Events(calls(&[("c1", "shell", r#"{"command":"ls -la"}"#)])),
-            Step::Events(calls(&[("c2", "shell", r#"{"command":"python3 -m unittest"}"#)])),
+            Step::Events(calls(&[(
+                "c2",
+                "shell",
+                r#"{"command":"python3 -m unittest"}"#,
+            )])),
             Step::Events(text("ok")),
         ],
         Opts::default(),
     );
     h.say("look");
-    let evs = h.until(|e| matches!(e, Event::ApprovalRequest { .. })).await;
-    assert_eq!(evs.iter().filter(|e| matches!(e, Event::ApprovalRequest { .. })).count(), 1);
-    let Event::ApprovalRequest { request_id, approval, .. } = evs.last().unwrap().clone() else { unreachable!() };
-    assert!(matches!(approval, ApprovalKind::Command { ref command, .. } if command == "python3 -m unittest"));
-    h.send(Op::Approval { request_id, decision: ApprovalDecision::Approve });
+    let evs = h
+        .until(|e| matches!(e, Event::ApprovalRequest { .. }))
+        .await;
+    assert_eq!(
+        evs.iter()
+            .filter(|e| matches!(e, Event::ApprovalRequest { .. }))
+            .count(),
+        1
+    );
+    let Event::ApprovalRequest {
+        request_id,
+        approval,
+        ..
+    } = evs.last().unwrap().clone()
+    else {
+        unreachable!()
+    };
+    assert!(
+        matches!(approval, ApprovalKind::Command { ref command, .. } if command == "python3 -m unittest")
+    );
+    h.send(Op::Approval {
+        request_id,
+        decision: ApprovalDecision::Approve,
+    });
     let (_, reason) = h.until_turn_complete().await;
     assert_eq!(reason, TurnEndReason::Completed);
-    assert_eq!(*h.checkpoints.labels.lock().unwrap(), vec!["before shell: python3 -m unittest".to_string()]);
+    assert_eq!(
+        *h.checkpoints.labels.lock().unwrap(),
+        vec!["before shell: python3 -m unittest".to_string()]
+    );
 }
 
 #[tokio::test]
 async fn edit_user_message_truncates_and_reruns() {
     let mut h = start(
-        vec![Step::Events(text("one")), Step::Events(text("two")), Step::Events(text("edited answer"))],
+        vec![
+            Step::Events(text("one")),
+            Step::Events(text("two")),
+            Step::Events(text("edited answer")),
+        ],
         Opts::default(),
     );
     h.next().await;
@@ -480,13 +793,21 @@ async fn edit_user_message_truncates_and_reruns() {
     assert_eq!(h.record().messages.len(), 4);
 
     // Mismatched original text is rejected and history is untouched.
-    h.send(Op::EditUserMessage { from_end: 1, original: "something else".into(), text: "x".into() });
+    h.send(Op::EditUserMessage {
+        from_end: 1,
+        original: "something else".into(),
+        text: "x".into(),
+    });
     let evs = h.until(|e| matches!(e, Event::Error { .. })).await;
     assert!(matches!(evs.last(), Some(Event::Error { .. })));
     assert_eq!(h.record().messages.len(), 4);
 
     // Editing the first prompt drops everything after it and reruns.
-    h.send(Op::EditUserMessage { from_end: 1, original: "first question".into(), text: "first, edited".into() });
+    h.send(Op::EditUserMessage {
+        from_end: 1,
+        original: "first question".into(),
+        text: "first, edited".into(),
+    });
     let (_, reason) = h.until_turn_complete().await;
     assert_eq!(reason, TurnEndReason::Completed);
     let rec = h.record();
@@ -494,10 +815,18 @@ async fn edit_user_message_truncates_and_reruns() {
     assert_eq!(rec.messages[0].text(), "first, edited");
     assert_eq!(rec.messages[1].text(), "edited answer");
     let last_req = h.provider.requests().pop().unwrap();
-    assert_eq!(last_req.messages.len(), 1, "the model only sees the edited prompt");
+    assert_eq!(
+        last_req.messages.len(),
+        1,
+        "the model only sees the edited prompt"
+    );
 
     // Out-of-range index is an error, not a panic.
-    h.send(Op::EditUserMessage { from_end: 5, original: "first, edited".into(), text: "y".into() });
+    h.send(Op::EditUserMessage {
+        from_end: 5,
+        original: "first, edited".into(),
+        text: "y".into(),
+    });
     let evs = h.until(|e| matches!(e, Event::Error { .. })).await;
     assert!(matches!(evs.last(), Some(Event::Error { .. })));
 }

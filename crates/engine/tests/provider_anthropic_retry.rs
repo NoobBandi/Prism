@@ -25,7 +25,9 @@ async fn serve(bodies: Arc<Mutex<Vec<String>>>) -> String {
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
         loop {
-            let Ok((mut sock, _)) = listener.accept().await else { return };
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
             let bodies = bodies.clone();
             tokio::spawn(async move {
                 let mut buf = Vec::new();
@@ -41,10 +43,15 @@ async fn serve(bodies: Arc<Mutex<Vec<String>>>) -> String {
                     if let Some(h) = text.find("\r\n\r\n") {
                         let len = text[..h]
                             .lines()
-                            .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                            })
                             .unwrap_or(0);
                         if buf.len() >= h + 4 + len {
-                            let body = String::from_utf8_lossy(&buf[h + 4..h + 4 + len]).to_string();
+                            let body =
+                                String::from_utf8_lossy(&buf[h + 4..h + 4 + len]).to_string();
                             let reject = body.contains("budget_tokens");
                             bodies.lock().unwrap().push(body);
                             let resp = if reject {
@@ -68,12 +75,18 @@ fn req() -> ModelRequest {
         // Not a Claude id, so the adapter starts with the budget shape.
         model: "proxy-claude-alias".into(),
         system: None,
-        messages: vec![Message { role: Role::User, parts: vec![Part::Text { text: "hello".into() }] }],
+        messages: vec![Message {
+            role: Role::User,
+            parts: vec![Part::Text {
+                text: "hello".into(),
+            }],
+        }],
         tools: vec![],
         effort: Some(Effort::High),
         max_output_tokens: Some(4096),
         temperature: None,
         reasoning: None,
+        compat: None,
     }
 }
 
@@ -92,7 +105,11 @@ async fn text_of(p: &AnthropicProvider) -> String {
 async fn switches_to_adaptive_after_400_and_remembers() {
     let bodies = Arc::new(Mutex::new(Vec::new()));
     let base = serve(bodies.clone()).await;
-    let cfg = ProviderConfig { kind: ProviderKind::Anthropic, base_url: base, ..Default::default() };
+    let cfg = ProviderConfig {
+        kind: ProviderKind::Anthropic,
+        base_url: base,
+        ..Default::default()
+    };
     let p = AnthropicProvider::new("t", &cfg, Some("k".into()));
 
     assert_eq!(text_of(&p).await, "hi");
@@ -100,7 +117,11 @@ async fn switches_to_adaptive_after_400_and_remembers() {
         let b = bodies.lock().unwrap();
         assert_eq!(b.len(), 2, "rejected once, resent once");
         assert!(b[0].contains("budget_tokens"));
-        assert!(b[1].contains("\"adaptive\"") && b[1].contains("output_config") && !b[1].contains("budget_tokens"));
+        assert!(
+            b[1].contains("\"adaptive\"")
+                && b[1].contains("output_config")
+                && !b[1].contains("budget_tokens")
+        );
     }
     // Second turn goes straight to the learned shape.
     assert_eq!(text_of(&p).await, "hi");
