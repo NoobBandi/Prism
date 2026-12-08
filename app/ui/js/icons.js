@@ -56,6 +56,7 @@ const EXTRA = {
   info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.2M12 7.8h.01"/>',
   bolt: '<path d="M13.2 2.8 4.8 13.4h6.3L10.3 21.2l8.9-10.6h-6.3l.3-7.8Z"/>',
   sparkle: '<path d="M12 3.5c.5 3.9 2.6 6 6.5 6.5-3.9.5-6 2.6-6.5 6.5-.5-3.9-2.6-6-6.5-6.5 3.9-.5 6-2.6 6.5-6.5Z"/><path d="M18.5 15.5c.2 1.6 1 2.4 2.5 2.5-1.6.2-2.4 1-2.5 2.5-.2-1.6-1-2.4-2.5-2.5 1.6-.1 2.4-.9 2.5-2.5Z"/>',
+  message: '<path d="M20.5 14.5a2 2 0 0 1-2 2H8l-4.5 4V5.5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2Z"/>',
   sprout: '<path d="M12 20.5v-7.5"/><path d="M12 13C12 9.5 9.2 7 5.5 7 5.5 10.5 8.3 13 12 13Z"/><path d="M12 11.5c0-3 2.4-5.5 5.5-5.5C17.5 9 15.1 11.5 12 11.5Z"/>',
   'arrow-left': '<path d="M19 12H5"/><path d="m11 6-6 6 6 6"/>',
   globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.4 3.5 5.2 3.5 8.5s-1.1 6.1-3.5 8.5c-2.4-2.4-3.5-5.2-3.5-8.5s1.1-6.1 3.5-8.5Z"/>',
@@ -65,6 +66,7 @@ const EXTRA = {
   'chevron-up': '<path d="m6 15 6-6 6 6"/>',
   'chevron-down': '<path d="m6 9 6 6 6-6"/>',
   'chevron-right': '<path d="m9 6 6 6-6 6"/>',
+  'chevron-left': '<path d="m15 6-6 6 6 6"/>',
   stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2.2" fill="currentColor" stroke="none"/>',
   'panel-right': '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M14.8 4v16"/>',
   'external': '<path d="M14 4.5h5.5V10"/><path d="m19.5 4.5-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
@@ -111,37 +113,102 @@ export function modelGlyph(brand, size = 14) {
 
 // ── Model family logos ──────────────────────────────────────────────────────
 
+// Aggregators and hosts (OpenRouter, NVIDIA NIM, Together, Hugging Face…) name
+// models "<vendor>/<model>". The vendor is the most reliable signal, so it is
+// checked first: "nvidia/llama-3.1-nemotron-70b" is NVIDIA's model even though
+// its name contains "llama", and "deepseek-ai/deepseek-r1-distill-qwen-32b" is
+// DeepSeek's even though it contains "qwen".
+const VENDOR_FAMILY = {
+  anthropic: 'claude', openai: 'openai', google: 'gemini', 'x-ai': 'grok', xai: 'grok',
+  'meta-llama': 'meta', meta: 'meta', facebook: 'meta', mistralai: 'mistral', mistral: 'mistral',
+  qwen: 'qwen', alibaba: 'qwen', 'alibaba-nlp': 'qwen', deepseek: 'deepseek', 'deepseek-ai': 'deepseek',
+  moonshotai: 'kimi', moonshot: 'kimi', 'z-ai': 'zhipu', zai: 'zhipu', 'zai-org': 'zhipu', thudm: 'zhipu', zhipuai: 'zhipu',
+  minimax: 'minimax', minimaxai: 'minimax', cohere: 'cohere', coherelabs: 'cohere', tencent: 'hunyuan',
+  'stepfun-ai': 'stepfun', stepfun: 'stepfun', '01-ai': 'yi', nvidia: 'nvidia', microsoft: 'microsoft',
+  ibm: 'ibm', 'ibm-granite': 'ibm', amazon: 'nova', perplexity: 'perplexity', nousresearch: 'nous',
+  ai21: 'ai21', ai21labs: 'ai21', baidu: 'ernie', bytedance: 'bytedance', 'bytedance-seed': 'bytedance',
+  liquid: 'liquid', liquidai: 'liquid', xiaomi: 'mimo', xiaomimimo: 'mimo', internlm: 'internlm',
+  'shanghai-ai-lab': 'internlm', baichuan: 'baichuan', 'baichuan-inc': 'baichuan', upstage: 'upstage',
+  openrouter: 'openrouter', huggingfaceh4: 'huggingface', huggingfacetb: 'huggingface', 'arcee-ai': 'arcee',
+  rekaai: 'reka', inflection: 'inflection',
+};
+
+// Fine-tunes named after their base model: these win over the base's keyword
+// ("llama-3.1-nemotron" is NVIDIA's, "hermes-3-llama" is Nous Research's).
+const DERIVED_RULES = [
+  ['nvidia', /nemotron/],
+  ['nous', /hermes/],
+  ['perplexity', /sonar/],
+];
+
+// Keywords in the model name. When several match, the one that appears first
+// in the name wins ("deepseek-r1-distill-qwen" → DeepSeek).
 const FAMILY_RULES = [
   ['qwen', /qwen|qwq|qvq/],
   ['deepseek', /deepseek/],
   ['zhipu', /glm|zhipu/],
   ['alibaba', /(^|\/)wan[\d.x-]|wanx|tongyi/],
   ['claude', /claude/],
-  ['gemini', /gemini|gemma/],
+  ['gemma', /gemma/],
+  ['gemini', /gemini/],
   ['openai', /gpt|chatgpt|codex|(^|\/)o\d(-|$)/],
   ['grok', /grok/],
-  ['mistral', /mistral|codestral|devstral|magistral|ministral|pixtral/],
+  ['mistral', /mistral|mixtral|codestral|devstral|magistral|ministral|pixtral/],
   ['meta', /llama/],
   ['kimi', /kimi|moonshot/],
   ['minimax', /minimax|abab/],
   ['doubao', /doubao/],
   ['hunyuan', /hunyuan/],
   ['yi', /(^|\/)yi-/],
-  ['stepfun', /(^|\/)step-/],
-  ['cohere', /command-|cohere/],
+  ['stepfun', /(^|\/)step-?\d/],
+  ['cohere', /command-|cohere|(^|\/)aya-/],
+  ['microsoft', /(^|\/)phi-?\d|wizardlm/],
+  ['ibm', /granite/],
+  ['nova', /(^|\/)nova-/],
+  ['ai21', /jamba/],
+  ['ernie', /ernie/],
+  ['bytedance', /(^|\/)seed-|seed-oss/],
+  ['liquid', /(^|\/)lfm/],
+  ['mimo', /(^|\/)mimo/],
+  ['internlm', /internlm|intern-?s1/],
+  ['baichuan', /baichuan/],
+  ['upstage', /(^|\/)solar/],
+  ['huggingface', /smollm/],
+  ['reka', /(^|\/)reka/],
 ];
 
 export const FAMILY_NAME = {
-  qwen: 'Qwen', deepseek: 'DeepSeek', zhipu: 'GLM', alibaba: 'Wan', claude: 'Claude', gemini: 'Gemini', openai: 'OpenAI',
-  grok: 'Grok', mistral: 'Mistral', meta: 'Llama', kimi: 'Kimi', minimax: 'MiniMax', doubao: 'Doubao', hunyuan: 'Hunyuan',
-  yi: 'Yi', stepfun: 'Step', cohere: 'Cohere', other: 'Other',
+  qwen: 'Qwen', deepseek: 'DeepSeek', zhipu: 'GLM', alibaba: 'Wan', claude: 'Claude', gemini: 'Gemini', gemma: 'Gemma',
+  openai: 'OpenAI', grok: 'Grok', mistral: 'Mistral', meta: 'Llama', kimi: 'Kimi', minimax: 'MiniMax', doubao: 'Doubao',
+  hunyuan: 'Hunyuan', yi: 'Yi', stepfun: 'Step', cohere: 'Cohere', nvidia: 'NVIDIA', microsoft: 'Microsoft', ibm: 'IBM',
+  nova: 'Amazon Nova', perplexity: 'Perplexity', nous: 'Nous', ai21: 'AI21', ernie: 'ERNIE', bytedance: 'Seed',
+  liquid: 'Liquid', mimo: 'MiMo', internlm: 'InternLM', baichuan: 'Baichuan', upstage: 'Upstage', openrouter: 'OpenRouter',
+  huggingface: 'Hugging Face', arcee: 'Arcee', reka: 'Reka', inflection: 'Inflection', other: 'Other',
 };
 
-/** Model family key from a model id (e.g. "qwen4-max" → "qwen"), or "other". */
+/** Model family key from a model id (e.g. "qwen4-max" → "qwen",
+ *  "nvidia/llama-3.1-nemotron-70b-instruct" → "nvidia"), or "other". */
 export function modelFamily(modelId) {
-  const id = String(modelId || '').toLowerCase();
-  for (const [fam, re] of FAMILY_RULES) if (re.test(id)) return fam;
-  return 'other';
+  const id = String(modelId || '').toLowerCase().trim().replace(/^~/, '');
+  const slash = id.lastIndexOf('/');
+  const name = slash >= 0 ? id.slice(slash + 1) : id;
+  // "<vendor>/<model>": the vendor decides when it is a known model maker.
+  // Only the segment right before the name counts, so routing prefixes such as
+  // "accounts/fireworks/models/" fall through to the name.
+  if (slash > 0) {
+    const vendor = id.slice(0, slash).split('/').pop();
+    const fam = VENDOR_FAMILY[vendor];
+    if (fam === 'gemini' && /gemma/.test(name)) return 'gemma';
+    if (fam) return fam;
+  }
+  for (const [fam, re] of DERIVED_RULES) if (re.test(name)) return fam;
+  let best = 'other';
+  let at = Infinity;
+  for (const [fam, re] of FAMILY_RULES) {
+    const m = re.exec(name);
+    if (m && m.index < at) { best = fam; at = m.index; }
+  }
+  return best;
 }
 
 /** The family's logo as inline SVG; Prism's sparkle when the family is unknown. */
