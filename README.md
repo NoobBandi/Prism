@@ -154,6 +154,11 @@ npx tauri dev            # run in development
 npx tauri build          # release bundle in target/release/bundle/
 cd ..
 
+# macOS: sign local builds with one self-signed certificate so the keychain
+# stops asking for your password after every rebuild (setup once, then build)
+scripts/macos-dev-signing.sh setup
+scripts/macos-dev-signing.sh build
+
 # Browser UI against the real engine: http://127.0.0.1:7878/
 cargo run -p prism-bridge --bin prism-devserver
 # …or against scripted mock events (no provider needed)
