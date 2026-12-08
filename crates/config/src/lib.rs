@@ -996,7 +996,8 @@ pub trait KeyStore: Send + Sync {
     fn delete(&self, provider_id: &str) -> Result<()>;
 }
 
-/// The OS keyring (service `prism`, account `provider:<id>`).
+/// The OS keyring: one item (service `prism`, account `providers`) holds
+/// every key, see [`get_keyring_key`].
 pub struct OsKeyring;
 
 impl KeyStore for OsKeyring {
@@ -1011,61 +1012,170 @@ impl KeyStore for OsKeyring {
     }
 }
 
-fn entry(provider_id: &str) -> Result<keyring::Entry> {
-    keyring::Entry::new(KEYRING_SERVICE, &format!("provider:{provider_id}"))
-        .map_err(|e| ConfigError::Keyring(e.to_string()))
+// ── One keychain item for every key ────────────────────────────────────────
+//
+// All provider keys live in a single keychain item (service `prism`, account
+// `providers`, JSON). On macOS an app that isn't on an item's access list is
+// asked for the password once per item, so one item means at most one prompt
+// per launch, however many providers have keys.
+//
+// Keys saved by earlier versions (one item per provider, account
+// `provider:<id>`) are moved in the first time they're needed. The old item
+// is only read, not deleted then (that could ask again); the provider is
+// recorded as migrated so it's never read again, and the old item goes when
+// the provider's key is removed.
+
+const VAULT_ACCOUNT: &str = "providers";
+
+fn legacy_account(provider_id: &str) -> String {
+    format!("provider:{provider_id}")
 }
 
-/// Per-process cache of keychain lookups. On macOS every keychain read by a
-/// binary that is not on the item's access list shows a password prompt, so
-/// read each provider's key at most once per launch.
-fn key_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, Option<String>>> {
-    static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<String, Option<String>>>,
-    > = std::sync::OnceLock::new();
-    CACHE.get_or_init(Default::default)
+/// Raw keychain items by account (the OS keyring in production).
+trait RawItems {
+    fn read(&self, account: &str) -> Result<Option<String>>;
+    fn write(&self, account: &str, value: &str) -> Result<()>;
+    fn remove(&self, account: &str) -> Result<()>;
+}
+
+struct SystemItems;
+
+impl SystemItems {
+    fn entry(account: &str) -> Result<keyring::Entry> {
+        keyring::Entry::new(KEYRING_SERVICE, account).map_err(|e| ConfigError::Keyring(e.to_string()))
+    }
+}
+
+impl RawItems for SystemItems {
+    fn read(&self, account: &str) -> Result<Option<String>> {
+        match Self::entry(account)?.get_password() {
+            Ok(p) => Ok(Some(p)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(ConfigError::Keyring(e.to_string())),
+        }
+    }
+    fn write(&self, account: &str, value: &str) -> Result<()> {
+        Self::entry(account)?
+            .set_password(value)
+            .map_err(|e| ConfigError::Keyring(e.to_string()))
+    }
+    fn remove(&self, account: &str) -> Result<()> {
+        match Self::entry(account)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(ConfigError::Keyring(e.to_string())),
+        }
+    }
+}
+
+/// The JSON kept in the `providers` item.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+struct VaultData {
+    #[serde(default)]
+    version: u32,
+    #[serde(default)]
+    keys: BTreeMap<String, String>,
+    /// Providers whose per-provider item from an earlier version was handled.
+    #[serde(default)]
+    migrated: std::collections::BTreeSet<String>,
+}
+
+/// In-process copy of the vault (read once per launch).
+#[derive(Default)]
+struct Vault {
+    data: Option<VaultData>,
+}
+
+impl Vault {
+    fn load(&mut self, raw: &dyn RawItems) -> Result<&mut VaultData> {
+        if self.data.is_none() {
+            let data = match raw.read(VAULT_ACCOUNT)? {
+                // Unreadable JSON is an error, not an empty vault: saving over
+                // it would lose every key.
+                Some(text) => serde_json::from_str(&text)
+                    .map_err(|e| ConfigError::Keyring(format!("the saved keys can't be read: {e}")))?,
+                None => VaultData { version: 1, ..Default::default() },
+            };
+            self.data = Some(data);
+        }
+        Ok(self.data.as_mut().expect("loaded"))
+    }
+
+    fn save(&self, raw: &dyn RawItems) -> Result<()> {
+        let data = self.data.as_ref().expect("loaded before saving");
+        let text = serde_json::to_string(data).map_err(|e| ConfigError::Keyring(e.to_string()))?;
+        raw.write(VAULT_ACCOUNT, &text)
+    }
+
+    fn get(&mut self, raw: &dyn RawItems, id: &str) -> Result<Option<String>> {
+        let data = self.load(raw)?;
+        if let Some(k) = data.keys.get(id) {
+            return Ok(Some(k.clone()));
+        }
+        if data.migrated.contains(id) {
+            return Ok(None);
+        }
+        let old = raw.read(&legacy_account(id))?;
+        let data = self.load(raw)?;
+        data.migrated.insert(id.to_string());
+        if let Some(k) = &old {
+            data.keys.insert(id.to_string(), k.clone());
+        }
+        // Without an old item there is nothing to record durably: keep the
+        // note in memory only, so a provider without a key costs no write.
+        if old.is_some() {
+            self.save(raw)?;
+        }
+        Ok(old)
+    }
+
+    fn set(&mut self, raw: &dyn RawItems, id: &str, key: &str) -> Result<()> {
+        let data = self.load(raw)?;
+        let before = data.clone();
+        data.keys.insert(id.to_string(), key.to_string());
+        data.migrated.insert(id.to_string());
+        if let Err(e) = self.save(raw) {
+            self.data = Some(before);
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    fn delete(&mut self, raw: &dyn RawItems, id: &str) -> Result<()> {
+        let data = self.load(raw)?;
+        let before = data.clone();
+        let had = data.keys.remove(id).is_some();
+        data.migrated.insert(id.to_string());
+        if had {
+            if let Err(e) = self.save(raw) {
+                self.data = Some(before);
+                return Err(e);
+            }
+        }
+        // Also the per-provider item an earlier version may have left.
+        raw.remove(&legacy_account(id))
+    }
+}
+
+fn vault() -> &'static std::sync::Mutex<Vault> {
+    static VAULT: std::sync::OnceLock<std::sync::Mutex<Vault>> = std::sync::OnceLock::new();
+    VAULT.get_or_init(Default::default)
+}
+
+fn with_vault<T>(f: impl FnOnce(&mut Vault, &dyn RawItems) -> Result<T>) -> Result<T> {
+    let mut v = vault().lock().unwrap_or_else(|e| e.into_inner());
+    f(&mut v, &SystemItems)
 }
 
 pub fn get_keyring_key(provider_id: &str) -> Result<Option<String>> {
-    if let Some(hit) = key_cache()
-        .lock()
-        .ok()
-        .and_then(|c| c.get(provider_id).cloned())
-    {
-        return Ok(hit);
-    }
-    let found = match entry(provider_id)?.get_password() {
-        Ok(p) => Some(p),
-        Err(keyring::Error::NoEntry) => None,
-        // Denied / other errors are not cached so the user can retry.
-        Err(e) => return Err(ConfigError::Keyring(e.to_string())),
-    };
-    if let Ok(mut c) = key_cache().lock() {
-        c.insert(provider_id.to_string(), found.clone());
-    }
-    Ok(found)
+    with_vault(|v, raw| v.get(raw, provider_id))
 }
 
 pub fn set_keyring_key(provider_id: &str, key: &str) -> Result<()> {
-    entry(provider_id)?
-        .set_password(key)
-        .map_err(|e| ConfigError::Keyring(e.to_string()))?;
-    if let Ok(mut c) = key_cache().lock() {
-        c.insert(provider_id.to_string(), Some(key.to_string()));
-    }
-    Ok(())
+    with_vault(|v, raw| v.set(raw, provider_id, key))
 }
 
 pub fn delete_keyring_key(provider_id: &str) -> Result<()> {
-    match entry(provider_id)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => {
-            if let Ok(mut c) = key_cache().lock() {
-                c.insert(provider_id.to_string(), None);
-            }
-            Ok(())
-        }
-        Err(e) => Err(ConfigError::Keyring(e.to_string())),
-    }
+    with_vault(|v, raw| v.delete(raw, provider_id))
 }
 
 /// Mask a secret for logs: keeps first 4 and last 2 chars.
@@ -1082,6 +1192,75 @@ pub fn mask_secret(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// In-memory keychain items that count reads.
+    #[derive(Default)]
+    struct MemItems {
+        items: std::sync::Mutex<BTreeMap<String, String>>,
+        reads: std::sync::Mutex<Vec<String>>,
+    }
+    impl RawItems for MemItems {
+        fn read(&self, account: &str) -> Result<Option<String>> {
+            self.reads.lock().unwrap().push(account.to_string());
+            Ok(self.items.lock().unwrap().get(account).cloned())
+        }
+        fn write(&self, account: &str, value: &str) -> Result<()> {
+            self.items.lock().unwrap().insert(account.to_string(), value.to_string());
+            Ok(())
+        }
+        fn remove(&self, account: &str) -> Result<()> {
+            self.items.lock().unwrap().remove(account);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn keys_share_one_keychain_item_and_old_items_move_in_once() {
+        let raw = MemItems::default();
+        raw.write("provider:claude", "sk-old-claude").unwrap();
+        raw.write("provider:qwen", "sk-old-qwen").unwrap();
+
+        // First launch after the update: each old item is read once.
+        let mut v = Vault::default();
+        assert_eq!(v.get(&raw, "claude").unwrap().as_deref(), Some("sk-old-claude"));
+        assert_eq!(v.get(&raw, "qwen").unwrap().as_deref(), Some("sk-old-qwen"));
+        assert_eq!(v.get(&raw, "ollama").unwrap(), None);
+        assert_eq!(v.get(&raw, "claude").unwrap().as_deref(), Some("sk-old-claude"));
+        let reads = raw.reads.lock().unwrap().clone();
+        assert_eq!(reads, vec!["providers", "provider:claude", "provider:qwen", "provider:ollama"]);
+
+        // Next launch: one read of the shared item, nothing else.
+        raw.reads.lock().unwrap().clear();
+        let mut v = Vault::default();
+        assert_eq!(v.get(&raw, "claude").unwrap().as_deref(), Some("sk-old-claude"));
+        assert_eq!(v.get(&raw, "qwen").unwrap().as_deref(), Some("sk-old-qwen"));
+        assert_eq!(v.get(&raw, "ollama").unwrap(), None);
+        assert_eq!(*raw.reads.lock().unwrap(), vec!["providers".to_string(), "provider:ollama".to_string()]);
+
+        // Setting and deleting go through the shared item; deleting also
+        // removes the old per-provider item.
+        v.set(&raw, "claude", "sk-new").unwrap();
+        v.set(&raw, "groq", "gsk-1").unwrap();
+        v.delete(&raw, "qwen").unwrap();
+        assert!(!raw.items.lock().unwrap().contains_key("provider:qwen"));
+        let mut v = Vault::default();
+        assert_eq!(v.get(&raw, "claude").unwrap().as_deref(), Some("sk-new"));
+        assert_eq!(v.get(&raw, "groq").unwrap().as_deref(), Some("gsk-1"));
+        assert_eq!(v.get(&raw, "qwen").unwrap(), None, "a deleted key doesn't come back from the old item");
+        let saved: serde_json::Value = serde_json::from_str(&raw.items.lock().unwrap()["providers"]).unwrap();
+        assert_eq!(saved["version"], 1);
+        assert!(saved["keys"].get("qwen").is_none());
+    }
+
+    #[test]
+    fn unreadable_vault_is_an_error_not_an_empty_one() {
+        let raw = MemItems::default();
+        raw.write("providers", "{not json").unwrap();
+        let mut v = Vault::default();
+        assert!(v.get(&raw, "claude").is_err());
+        assert!(v.set(&raw, "claude", "sk").is_err());
+        assert_eq!(raw.items.lock().unwrap()["providers"], "{not json", "left untouched");
+    }
 
     #[test]
     fn roundtrip() {
