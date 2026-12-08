@@ -234,7 +234,8 @@ async fn failed_code_exchange_keeps_the_registration() {
     let task = tokio::spawn(pending.finish(CancellationToken::new()));
     callback(&a.redirect, &format!("code=stale-code&state={}&client_id={CLIENT}", a.state)).await;
     let err = task.await.unwrap().unwrap_err();
-    assert!(matches!(&err, AuthError::Failed(m) if m.contains("invalid_grant: Invalid authorization code")), "{err:?}");
+    assert!(matches!(&err, AuthError::ExchangeRefused(m) if m.contains("invalid_grant: Invalid authorization code")), "{err:?}");
+    assert_eq!(err.code(), "exchange_refused");
     let s = auth.status();
     assert!(!s.signed_in && s.accounts.is_empty(), "{s:?}");
 

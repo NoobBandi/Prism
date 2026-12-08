@@ -66,6 +66,11 @@ pub enum AuthError {
     StateMismatch,
     #[error("sign-in failed: {0}")]
     Failed(String),
+    /// OpenAI refused the authorization code (`invalid_grant`). Seen when the
+    /// account's plan can't be used by other apps (e.g. ChatGPT Free), or the
+    /// code went stale.
+    #[error("sign-in failed: {0}")]
+    ExchangeRefused(String),
     #[error("the ID token could not be verified: {0}")]
     IdToken(String),
     #[error("this ChatGPT account is different from the one being signed in")]
@@ -91,6 +96,7 @@ impl AuthError {
             AuthError::TimedOut => "timed_out",
             AuthError::StateMismatch => "state_mismatch",
             AuthError::Failed(_) => "failed",
+            AuthError::ExchangeRefused(_) => "exchange_refused",
             AuthError::IdToken(_) => "id_token",
             AuthError::AccountMismatch => "account_mismatch",
             AuthError::NotSignedIn => "not_signed_in",
@@ -785,7 +791,12 @@ impl PendingSignIn {
                     let _ = self.auth.save(&s);
                 }
             }
-            return Err(AuthError::Failed(format!("code exchange: {status} {}{req_id}", oauth_error_text(&body))));
+            let detail = format!("code exchange: {status} {}{req_id}", oauth_error_text(&body));
+            return Err(if oauth_error_code(&body) == "invalid_grant" {
+                AuthError::ExchangeRefused(detail)
+            } else {
+                AuthError::Failed(detail)
+            });
         }
         let tok: TokenResponse = serde_json::from_value(body).map_err(|e| AuthError::Failed(format!("token response: {e}")))?;
         let id_token = tok.id_token.clone().ok_or_else(|| AuthError::IdToken("missing".into()))?;
