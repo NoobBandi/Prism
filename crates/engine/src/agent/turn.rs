@@ -815,6 +815,13 @@ impl Thread {
                 self.rec.checkpoints.push(info.clone());
                 self.emit(Event::CheckpointCreated { checkpoint: info });
             }
+            Ok(Err(e)) if e.downcast_ref::<crate::store::checkpoint::TooLarge>().is_some() => {
+                // Every later snapshot would walk the workspace and fail the
+                // same way: stop for this thread, say so once.
+                self.checkpoints_disabled = true;
+                self.checkpointer = None;
+                self.warn(format!("checkpoints disabled: {e}"));
+            }
             Ok(Err(e)) => self.warn(format!("checkpoint failed: {e:#}")),
             Err(e) => self.warn(format!("checkpoint failed: {e}")),
         }

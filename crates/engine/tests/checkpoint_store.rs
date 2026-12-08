@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use prism_engine::store::checkpoint::CheckpointStore;
+use prism_engine::store::checkpoint::{CheckpointStore, Limits, TooLarge};
 
 fn write(dir: &Path, rel: &str, content: &str) {
     let p = dir.join(rel);
@@ -169,4 +169,70 @@ fn invalid_ids_rejected() {
     assert!(store.restore("--help").is_err());
     assert!(store.restore("deadbeef").is_err());
     assert!(store.restore("").is_err());
+}
+
+fn tracked(shadow_git: &Path, ws: &Path, id: &str) -> Vec<String> {
+    let out = Command::new("git")
+        .arg("--git-dir")
+        .arg(shadow_git)
+        .arg("--work-tree")
+        .arg(ws)
+        .args(["ls-tree", "-r", "--name-only", id])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect()
+}
+
+#[test]
+fn large_files_are_left_out_and_large_workspaces_refused() {
+    let ws = tempfile::tempdir().unwrap();
+    let shadow = tempfile::tempdir().unwrap();
+    let w = ws.path();
+    write(w, "src/a.rs", "a\n");
+    write(w, "data/model.bin", &"x".repeat(5_000));
+    let limits = Limits { file_bytes: 1_000, files: 5, total_bytes: 100_000 };
+    let store = CheckpointStore::open_at(w, shadow.path()).unwrap().with_limits(limits);
+    let cp = store.snapshot("one", 1).unwrap();
+    assert_eq!(tracked(store.git_dir(), w, &cp.id), vec!["src/a.rs".to_string()], "the large file is left out");
+    // Restoring leaves the left-out file alone.
+    write(w, "src/a.rs", "changed\n");
+    store.restore(&cp.id).unwrap();
+    assert_eq!(read(w, "src/a.rs").as_deref(), Some("a\n"));
+    assert_eq!(std::fs::metadata(w.join("data/model.bin")).unwrap().len(), 5_000);
+
+    // Too many files: a typed error, nothing written.
+    for i in 0..6 {
+        write(w, &format!("many/f{i}.txt"), "f\n");
+    }
+    let before = store.list().unwrap().len();
+    let err = store.snapshot("two", 2).unwrap_err();
+    assert!(err.downcast_ref::<TooLarge>().is_some(), "{err:#}");
+    assert_eq!(store.list().unwrap().len(), before);
+}
+
+#[test]
+fn leftovers_of_a_cut_short_snapshot_are_removed() {
+    let ws = tempfile::tempdir().unwrap();
+    let shadow = tempfile::tempdir().unwrap();
+    write(ws.path(), "a.txt", "a\n");
+    let store = CheckpointStore::open_at(ws.path(), shadow.path()).unwrap();
+    let pack = store.git_dir().join("objects/pack");
+    std::fs::create_dir_all(&pack).unwrap();
+    std::fs::write(pack.join("tmp_pack_abc123"), vec![0u8; 4096]).unwrap();
+    std::fs::write(store.git_dir().join("objects/tmp_obj_xyz"), b"x").unwrap();
+    store.snapshot("one", 1).unwrap();
+    assert!(!pack.join("tmp_pack_abc123").exists());
+    assert!(!store.git_dir().join("objects/tmp_obj_xyz").exists());
+}
+
+#[test]
+fn folders_containing_home_are_refused() {
+    let shadow = tempfile::tempdir().unwrap();
+    let home = dirs::home_dir().unwrap().canonicalize().unwrap();
+    let err = CheckpointStore::open_at(&home, shadow.path()).err().expect("home refused");
+    assert!(format!("{err:#}").contains("home folder"), "{err:#}");
+    if let Some(parent) = home.parent().filter(|p| p.parent().is_some()) {
+        let err = CheckpointStore::open_at(parent, shadow.path()).err().expect("parent of home refused");
+        assert!(format!("{err:#}").contains("refusing"), "{err:#}");
+    }
 }

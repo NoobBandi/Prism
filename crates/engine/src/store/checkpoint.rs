@@ -26,6 +26,15 @@
 //!   (`Prism-Turn:`, `Prism-Created-At:`) and are parsed back by `list`.
 //! - All operations are blocking and serialized by a process-wide lock; call
 //!   them via `spawn_blocking`.
+//!
+//! ## Size limits
+//! A snapshot copies every file it covers into `$PRISM_HOME`, so it is kept
+//! small: a workspace that is a whole drive, the home folder or anything that
+//! contains it is refused when the store opens; single files over
+//! [`MAX_FILE_BYTES`] are left out of snapshots; and a workspace with more
+//! than [`MAX_FILES`] files or [`MAX_TOTAL_BYTES`] in total fails with
+//! [`TooLarge`] (the agent then runs without checkpoints). A snapshot that
+//! fails removes git's temporary files, so nothing large is left behind.
 
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -49,6 +58,34 @@ pub const DEFAULT_EXCLUDES: &[&str] = &[
     ".turbo/",
 ];
 
+/// Files larger than this are left out of snapshots.
+pub const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
+/// More files than this (after ignores) and the workspace isn't checkpointed.
+pub const MAX_FILES: usize = 50_000;
+/// More bytes than this (after ignores and left-out large files) and the
+/// workspace isn't checkpointed.
+pub const MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// The workspace is too large to checkpoint (see the module docs).
+#[derive(Debug)]
+pub struct TooLarge {
+    pub files: usize,
+    pub bytes: u64,
+}
+
+impl std::fmt::Display for TooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the workspace is too large for checkpoints (over {} files or {} MB)",
+            MAX_FILES,
+            MAX_TOTAL_BYTES / (1024 * 1024)
+        )
+    }
+}
+
+impl std::error::Error for TooLarge {}
+
 const TRAILER_TURN: &str = "Prism-Turn:";
 const TRAILER_TIME: &str = "Prism-Created-At:";
 
@@ -58,6 +95,21 @@ static GIT_LOCK: Mutex<()> = Mutex::new(());
 pub struct CheckpointStore {
     workspace: PathBuf,
     git_dir: PathBuf,
+    limits: Limits,
+}
+
+/// Size limits for snapshots (see the module docs).
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub file_bytes: u64,
+    pub files: usize,
+    pub total_bytes: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self { file_bytes: MAX_FILE_BYTES, files: MAX_FILES, total_bytes: MAX_TOTAL_BYTES }
+    }
 }
 
 /// Stable 64-bit FNV-1a hash (std's `DefaultHasher` is not stable across releases).
@@ -85,15 +137,21 @@ impl CheckpointStore {
         if !workspace.is_dir() {
             bail!("workspace {} is not a directory", workspace.display());
         }
-        if workspace.parent().is_none() || dirs::home_dir().and_then(|h| h.canonicalize().ok()).as_deref() == Some(&workspace) {
-            bail!("refusing to checkpoint {} (home or filesystem root)", workspace.display());
+        if let Some(why) = too_broad(&workspace) {
+            bail!("refusing to checkpoint {} ({why})", workspace.display());
         }
         let hash = fnv1a64(workspace.to_string_lossy().as_bytes());
         let git_dir = shadow_root.join(format!("{hash:016x}"));
-        let store = Self { workspace, git_dir };
+        let store = Self { workspace, git_dir, limits: Limits::default() };
         let _g = GIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         store.init()?;
         Ok(store)
+    }
+
+    /// Other size limits (tests).
+    pub fn with_limits(mut self, limits: Limits) -> Self {
+        self.limits = limits;
+        self
     }
 
     /// Canonical workspace root.
@@ -198,42 +256,82 @@ impl CheckpointStore {
         }
     }
 
-    /// Rewrite `info/exclude`: defaults + nested git repositories.
+    /// Rewrite `info/exclude`: defaults, nested git repositories and files
+    /// over [`MAX_FILE_BYTES`]. Fails with [`TooLarge`] when what's left is
+    /// over [`MAX_FILES`] or [`MAX_TOTAL_BYTES`].
     fn write_excludes(&self) -> anyhow::Result<()> {
         let mut lines: Vec<String> = DEFAULT_EXCLUDES.iter().map(|s| s.to_string()).collect();
         let ws = self.workspace.clone();
+        let skip_dirs: HashSet<&str> = DEFAULT_EXCLUDES
+            .iter()
+            .filter_map(|e| e.strip_suffix('/'))
+            .collect();
         let walker = ignore::WalkBuilder::new(&ws)
             .hidden(false)
             .require_git(false)
             .follow_links(false)
-            .filter_entry(|e| {
-                let n = e.file_name();
-                n != ".git" && n != "node_modules" && n != "target"
+            .filter_entry(move |e| {
+                let is_dir = e.file_type().is_some_and(|t| t.is_dir());
+                !(is_dir && e.file_name().to_str().is_some_and(|n| skip_dirs.contains(n)))
             })
             .build();
+        let rel_of = |p: &Path| -> Option<String> {
+            p.strip_prefix(&ws).ok().map(|r| escape_gitignore(&r.to_string_lossy().replace('\\', "/")))
+        };
         let mut nested: Vec<PathBuf> = Vec::new();
+        let (mut files, mut bytes) = (0usize, 0u64);
         for entry in walker.flatten() {
-            if entry.depth() == 0 || !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            if entry.depth() == 0 {
                 continue;
             }
             let p = entry.path();
             if nested.iter().any(|n| p.starts_with(n)) {
                 continue;
             }
-            if p.join(".git").exists() {
-                nested.push(p.to_path_buf());
+            let Some(ft) = entry.file_type() else { continue };
+            if ft.is_dir() {
+                if p.join(".git").exists() {
+                    nested.push(p.to_path_buf());
+                    if let Some(rel) = rel_of(p) {
+                        lines.push(format!("/{rel}/"));
+                    }
+                }
+                continue;
             }
-        }
-        for n in nested {
-            if let Ok(rel) = n.strip_prefix(&ws) {
-                let rel = rel.to_string_lossy().replace('\\', "/");
-                lines.push(format!("/{}/", escape_gitignore(&rel)));
+            let size = if ft.is_file() { entry.metadata().map(|m| m.len()).unwrap_or(0) } else { 0 };
+            if size > self.limits.file_bytes {
+                if let Some(rel) = rel_of(p) {
+                    lines.push(format!("/{rel}"));
+                }
+                continue;
+            }
+            files += 1;
+            bytes += size;
+            if files > self.limits.files || bytes > self.limits.total_bytes {
+                return Err(TooLarge { files, bytes }.into());
             }
         }
         let info = self.git_dir.join("info");
         std::fs::create_dir_all(&info)?;
         std::fs::write(info.join("exclude"), lines.join("\n") + "\n")?;
         Ok(())
+    }
+
+    /// Remove what an interrupted or failed git write leaves behind.
+    fn remove_temp_files(&self) {
+        let objects = self.git_dir.join("objects");
+        for dir in [objects.join("pack"), objects.clone()] {
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            for e in rd.flatten() {
+                let name = e.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with("tmp_") || name.starts_with("incoming-") {
+                    let p = e.path();
+                    let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+                }
+            }
+        }
+        let _ = std::fs::remove_file(self.git_dir.join("index.lock"));
     }
 
     fn has_head(&self) -> bool {
@@ -243,6 +341,16 @@ impl CheckpointStore {
     /// Snapshot the current workspace state. Blocking; call via spawn_blocking.
     pub fn snapshot(&self, label: &str, turn: u32) -> anyhow::Result<CheckpointInfo> {
         let _g = GIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // Leftovers from a snapshot that was cut short (the app quit, say).
+        self.remove_temp_files();
+        let r = self.snapshot_locked(label, turn);
+        if r.is_err() {
+            self.remove_temp_files();
+        }
+        r
+    }
+
+    fn snapshot_locked(&self, label: &str, turn: u32) -> anyhow::Result<CheckpointInfo> {
         self.write_excludes()?;
         self.git_raw(["add", "--all"])?;
         let created_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
@@ -372,6 +480,36 @@ impl CheckpointStore {
         }
         Ok(v)
     }
+}
+
+/// Why `workspace` is too broad to checkpoint: the filesystem root, a drive
+/// (a mount point, such as `/Volumes/Data`), the home folder or a folder that
+/// contains it.
+fn too_broad(workspace: &Path) -> Option<&'static str> {
+    let Some(parent) = workspace.parent() else { return Some("filesystem root") };
+    if let Some(home) = dirs::home_dir().and_then(|h| h.canonicalize().ok()) {
+        if home == workspace {
+            return Some("home folder");
+        }
+        if home.starts_with(workspace) {
+            return Some("contains the home folder");
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(a), Ok(b)) = (workspace.metadata(), parent.metadata()) {
+            if a.dev() != b.dev() {
+                return Some("a whole drive");
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        // `D:\` has no parent; a mounted folder is rare enough to leave.
+        let _ = parent;
+    }
+    None
 }
 
 fn split_z(out: &[u8]) -> Vec<String> {

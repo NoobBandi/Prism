@@ -30,3 +30,12 @@ chrono = { version = "0.4", features = ["serde"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 dirs = "5"
+
+# Debug builds: no debug info for dependencies and line tables for our own
+# crates (backtraces still show files and lines). A debug build of the app
+# takes a few GB instead of ~17 GB.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
