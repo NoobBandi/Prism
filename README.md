@@ -11,8 +11,8 @@ Prism reads, edits and runs commands in your project folder. Before it changes a
 | Conversation | Plan dock |
 | --- | --- |
 | ![A finished agent turn](docs/screenshots/chat.jpg) | ![The plan dock rising out of the composer](docs/screenshots/plan-dock.jpg) |
-
-![The Garden view](docs/screenshots/garden.jpg)
+| **Settings → Providers** | **Garden** |
+| ![A self-hosted Ollama on another computer](docs/screenshots/providers.jpg) | ![The Garden view](docs/screenshots/garden.jpg) |
 
 > The UI language follows your settings (English or Traditional Chinese). The screenshots were taken with the built-in mock backend, so no real provider was called.
 
@@ -64,8 +64,11 @@ Prism also bundles these libraries:
 - **Providers**
   - Supported APIs: OpenAI Chat Completions–compatible (OpenAI, DeepSeek, OpenRouter, Ollama, LM Studio, vLLM, DashScope…), Anthropic Messages, Google Gemini, and OpenAI Responses.
   - Model metadata comes from [models.dev](https://models.dev).
-  - Curated presets for the popular cloud and Chinese providers: pick one, paste a key. Self-hosted servers are described by what they are (Ollama, LM Studio, llama.cpp, vLLM…) and where they run (this machine / LAN / cloud), which decides the default port, the model list, the context window and the price. Addresses are normalised (missing scheme, missing port, a pasted `/v1/chat/completions`), and the form shows the exact URL that will be called.
-  - Endpoint checks come back as localised sentences (`connection refused`, `401`, `rate limited`…) rather than raw HTTP text, and a server that is not the type you picked is reported as a warning instead of a dead end.
+  - Built-in presets for popular cloud providers (OpenAI, Anthropic, Gemini, DeepSeek, OpenRouter, Qwen, Kimi, Z.ai, MiniMax…), including regional and coding-plan variants: pick one and paste a key. Other providers come from the models.dev catalog.
+  - Self-hosted servers (Ollama, LM Studio, llama.cpp, vLLM, LocalAI, KoboldCpp, mlx-lm): you pick the server and where it runs (this computer, another computer, or Ollama Cloud) and type the host. Prism fills in the port and API path, reads the real context window and loaded models, and prices them at zero. There is no auto-discovery, because your server may well be on another machine.
+  - Addresses are normalised (missing scheme or port, a pasted `/v1/chat/completions`), and the exact URL that will be called is shown.
+  - Errors come back as plain sentences (connection refused, wrong key, rate limited…) instead of raw HTTP text.
+  - Settings changes (step limit, shell rules, output limit) reach conversations that are already open, at their next model request.
 - **Tools**: `read_file`, `list_dir`, `grep`, `write_file`, `apply_patch`, `shell`, `update_plan`.
 - **Approval policies**
   - Three levels: **Always ask**, **Ask for risky actions only**, **Full auto**.
@@ -82,23 +85,30 @@ Prism also bundles these libraries:
 
 ### Desktop app (Tauri 2, plain ES modules, no bundler)
 
+- **Window layout**: one titlebar band with the macOS window controls and a fixed sidebar toggle; an icon rail (conversations, images, projects, garden, settings); and a collapsible panel beside it that lists your conversations, or the settings sections while Settings is open.
 - **Streaming conversation**
-  - Markdown, collapsible reasoning with optional translation, tool cards, cost and tokens/s.
+  - Markdown, reasoning with optional translation, tool cards, cost and tokens/s.
   - A context ring shows how full the context window is.
-  - Auto-follow: the stream follows the answer while you sit at the bottom, and stops the moment you scroll up (a pill takes you back). Long thinking and tool runs collapse into one line.
+  - The view follows the answer while you are at the bottom and stops as soon as you scroll up; a pill counts what arrived and takes you back.
+  - Thinking and tool runs are collapsed by default, with a live status line ("thinking · 12 s", "running shell").
 - **Composer**
   - Typing <code>```</code> turns into a code block on the spot; language detection, paste support and IME-safe Enter.
-  - A slash menu, file attachments, a model picker and a reasoning-effort slider.
-  - The draft (text and attachments) is kept per conversation.
-- **Attachments**: drag, paste or pick images, code and text files, PDF and Word (`.docx`). PDF/DOCX text is extracted in Rust, so any model can read it; images are only sent to models that can see them, and Prism asks when the current one cannot.
-- **Settings → Providers**: add, edit, duplicate and delete providers without touching a config file — a preset palette, one address field, model selection, per-model context windows and capability corrections, and a live status light per server.
+  - A slash menu, a model picker and a reasoning-effort slider.
+  - The draft text is kept per conversation.
+- **Attachments**: pick, drag or paste images, code and text files, PDF and Word (`.docx`). PDF and DOCX text is extracted in Rust, so any model can read it; a scanned PDF says so. Images are only sent to models that can see them, and Prism asks first when the current one cannot.
+- **Settings → Providers**
+  - A two-column page: cloud and self-hosted providers on the left, with status and model count; details on the right.
+  - Cloud providers need only a key. Self-hosted ones take a location and a host, and are added only after a connection test passes. Several Ollama servers can sit side by side.
+  - Per model: enable it, see the real and maximum context and its capabilities, override them, and preview a model sync before applying it.
+  - Add providers from a ⌘K palette.
+- **First run**: with no provider configured, the home screen offers popular cloud presets and self-hosted servers directly.
 - **Plan dock**: rises out of the composer while the agent works through a plan.
 - **Inspector panel**: plan history grouped by run, checkpoints and run details.
 - **Projects page**: name a folder, add instructions specific to it, and see all of its conversations in one place.
 - **Image generation**: DashScope Wan / Qwen-Image, with a per-session image library.
 - **Garden**: a 3D voxel island in real Taipei time and weather. Two pixel pets live there and can also wander around the other views.
 - **Languages**: English and Traditional Chinese.
-- **Power**: while the window is hidden Prism stops polling, redraws, mascot work and ripple animation, and it does not re-ping a model that is already loaded on your local server.
+- **Battery**: idle animations slow down or stop, nothing animates while the window is unfocused or hidden, and a Battery saver switch (Settings → Appearance) turns off the decorative motion.
 
 ---
 
