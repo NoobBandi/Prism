@@ -1,6 +1,5 @@
 // Subscriptions in Settings › Provider: "Sign in with ChatGPT" (use the
-// user's ChatGPT plan instead of an API key) and Grok (xAI offers no sign-in
-// for other apps, so it points to an xAI API key).
+// user's ChatGPT plan instead of an API key).
 //
 // Status comes from the bridge (`chatgpt_status`) into state.chatgpt; the
 // sign-in is two calls: `chatgpt_sign_in_start` → URL for the system browser,
@@ -14,7 +13,6 @@ import { t } from '../i18n.js';
 import { logoHtml, reloadConfig, loadModels } from './core.js';
 
 export const SUB_CHATGPT = '__chatgpt';
-export const SUB_GROK = '__grok';
 export const USAGE_URL = 'https://chatgpt.com/settings/usage';
 
 // busy: 'start' | 'wait' | 'out' | null; url: the browser link while waiting.
@@ -179,8 +177,7 @@ export function subscriptionRowsHtml(sel) {
     <span class="pv-row-right">${right}</span>
   </button>`;
   return html`<div class="pv-group">${t('cg.group')}</div>
-    ${row(SUB_CHATGPT, 'openai', 'ChatGPT', on ? html`<span class="pv-dot" data-tone="ok"></span>` : ui.busy ? html`<span class="pr-spin is-sm"></span>` : html`<span class="pv-row-st" data-tone="idle">${st?.needs_sign_in ? t('cg.expiredShort') : t('cg.notSignedShort')}</span>`)}
-    ${row(SUB_GROK, 'grok', 'Grok', html`<span class="pv-row-st" data-tone="idle">${t('cg.apiKeyShort')}</span>`)}`;
+    ${row(SUB_CHATGPT, 'openai', 'ChatGPT', on ? html`<span class="pv-dot" data-tone="ok"></span>` : ui.busy ? html`<span class="pr-spin is-sm"></span>` : html`<span class="pv-row-st" data-tone="idle">${st?.needs_sign_in ? t('cg.expiredShort') : t('cg.notSignedShort')}</span>`)}`;
 }
 
 const continueBtn = (label = 'Continue with ChatGPT') => html`<button type="button" class="cg-continue" data-pv="cg-continue" ${ui.busy ? raw('disabled') : ''}>${logoHtml({ logo: 'openai' }, 16)}<span>${label}</span></button>`;
@@ -259,22 +256,5 @@ export function chatgptDetailHtml(modelsSection = '') {
               <div class="cg-card-actions">${continueBtn()}</div>
               <p class="cg-fine">${t('cg.fine')}</p>
             </section>`}
-  </div></section>`;
-}
-
-export function grokDetailHtml() {
-  return html`<section class="pv-detail ag-v2-scroll" data-key="detail-grok"><div class="pv-detail-inner">
-    <header class="pv-head">
-      <span class="pv-head-logo">${logoHtml({ logo: 'grok' }, 26)}</span>
-      <div class="pv-head-copy">
-        <h1 class="pv-serif" data-testid="provider-title">Grok</h1>
-        <div class="pv-headline"><span class="pv-status" data-tone="idle"><span class="pv-dot" data-tone="idle"></span>${t('cg.grokStatus')}</span></div>
-      </div>
-    </header>
-    <section class="cg-card" data-testid="grok-card">
-      <div class="cg-card-title">${t('cg.grokTitle')}</div>
-      <p class="pv-muted">${t('cg.grokSub')}</p>
-      <div class="cg-card-actions"><button type="button" class="pv-btn is-ink" data-pv="add-preset" data-preset="xai">${icon('plus', 13)}<span>${t('cg.grokAdd')}</span></button><a class="pv-link" href="https://console.x.ai/">${t('cg.grokConsole')}${icon('external', 11)}</a></div>
-    </section>
   </div></section>`;
 }

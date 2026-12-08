@@ -20,9 +20,9 @@ import {
   warningsHtml, codeify, loadPresets, enableSuggested, reloadConfig, defaultRef, serverName, urlErrHtml,
 } from './core.js';
 import { openAddPalette } from './palette.js';
-import { SUB_CHATGPT, SUB_GROK, initChatgpt, loadChatgpt, onChatgptAction, subscriptionRowsHtml, chatgptDetailHtml, grokDetailHtml, planProviderId } from './chatgpt.js';
+import { SUB_CHATGPT, initChatgpt, loadChatgpt, onChatgptAction, subscriptionRowsHtml, chatgptDetailHtml, planProviderId } from './chatgpt.js';
 
-const isSub = (id) => id === SUB_CHATGPT || id === SUB_GROK;
+const isSub = (id) => id === SUB_CHATGPT;
 const isPlan = (p) => p?.auth === 'chatgpt';
 
 const FORMATS = ['openai_compat', 'anthropic', 'gemini', 'openai_responses'];
@@ -308,9 +308,6 @@ export async function onProvidersClick(e) {
   const pid = a.dataset.pid || sel;
   if (a.dataset.pv.startsWith('cg-')) return onChatgptAction(a.dataset.pv);
   switch (a.dataset.pv) {
-    case 'add-preset':
-      openAddPalette({ presetId: a.dataset.preset, onDone: (id) => { sel = id; rerender(); } });
-      break;
     case 'select':
       if (isSub(pid)) {
         sel = pid;
@@ -746,9 +743,7 @@ export function providersPageHtml() {
     ${listHtml()}
     ${sel === SUB_CHATGPT
       ? chatgptDetailHtml(planId && ps[planId] ? modelsHtml(planId, ps[planId]) : '')
-      : sel === SUB_GROK
-        ? grokDetailHtml()
-        : p
+      : p
       ? html`<section class="pv-detail ag-v2-scroll" data-key="detail-${sel}"><div class="pv-detail-inner">
           ${headHtml(sel, p)}
           ${connectionHtml(sel, p)}
