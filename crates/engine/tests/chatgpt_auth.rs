@@ -242,6 +242,23 @@ async fn failed_code_exchange_keeps_the_registration() {
     // The next attempt reauthorizes the issued client instead of registering again.
     let (pending, a) = start(&auth, &st, SignInMode::Continue).await;
     assert_eq!(get(&a.p, "client_id"), Some(CLIENT));
+    // OpenAI stops on its own page (another account or workspace) and never
+    // calls back: cancelling drops the unfinished registration…
+    let cancel = CancellationToken::new();
+    let task = tokio::spawn(pending.finish(cancel.clone()));
+    cancel.cancel();
+    assert_eq!(task.await.unwrap().unwrap_err(), AuthError::Cancelled);
+    let (_p, a) = start(&auth, &st, SignInMode::Continue).await;
+    assert_eq!(get(&a.p, "client_id"), Some("dynamic_agent_client"), "…so the next attempt registers again");
+    drop(_p);
+
+    // Registration kept again after a failed exchange; this time the retry works.
+    let (pending, a) = start(&auth, &st, SignInMode::Continue).await;
+    let task = tokio::spawn(pending.finish(CancellationToken::new()));
+    callback(&a.redirect, &format!("code=stale-code&state={}&client_id={CLIENT}", a.state)).await;
+    assert_eq!(task.await.unwrap().unwrap_err().code(), "exchange_refused");
+    let (pending, a) = start(&auth, &st, SignInMode::Continue).await;
+    assert_eq!(get(&a.p, "client_id"), Some(CLIENT));
     assert!(get(&a.p, "agent_name_hint").is_none());
     let task = tokio::spawn(pending.finish(CancellationToken::new()));
     // A reauthorization callback may omit client_id.

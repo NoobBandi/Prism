@@ -738,10 +738,29 @@ pub struct PendingSignIn {
 
 impl PendingSignIn {
     /// Wait for the browser callback, exchange the code, verify and save.
+    /// No callback came. A reused registration that never finished signing
+    /// in is dropped: it belongs to the account and workspace that made it,
+    /// and for any other one OpenAI stops on its own page ("only available
+    /// to members of its workspace", `3p_login_workspace_scope_denied`)
+    /// without calling back, so retrying with it would fail the same way.
+    fn unanswered(&self, err: AuthError) -> AuthError {
+        if let Some(id) = &self.reuse_client {
+            let mut s = self.auth.lock();
+            if s.account(id).is_some_and(|a| a.subject.is_empty()) {
+                s.accounts.retain(|a| &a.client_id != id);
+                if s.active.as_ref() == Some(id) {
+                    s.active = None;
+                }
+                let _ = self.auth.save(&s);
+            }
+        }
+        err
+    }
+
     pub async fn finish(self, cancel: CancellationToken) -> Result<ChatGptStatus, AuthError> {
         let params = tokio::select! {
-            _ = cancel.cancelled() => return Err(AuthError::Cancelled),
-            _ = tokio::time::sleep(SIGN_IN_TIMEOUT) => return Err(AuthError::TimedOut),
+            _ = cancel.cancelled() => return Err(self.unanswered(AuthError::Cancelled)),
+            _ = tokio::time::sleep(SIGN_IN_TIMEOUT) => return Err(self.unanswered(AuthError::TimedOut)),
             r = wait_callback(&self.listener, &self.state) => r?,
         };
         drop(self.listener);
