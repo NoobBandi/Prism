@@ -144,6 +144,37 @@ pub fn unified_diff(rel: &str, old: Option<&str>, new: Option<&str>) -> String {
     format!("--- {a}\n+++ {b}\n{body}")
 }
 
+/// Line counts of a change: (added, removed). `None` means the file is absent
+/// on that side (created / deleted).
+pub fn line_stats(old: Option<&str>, new: Option<&str>) -> (u32, u32) {
+    let diff = similar::TextDiff::from_lines(old.unwrap_or(""), new.unwrap_or(""));
+    let (mut add, mut del) = (0u32, 0u32);
+    for op in diff.iter_all_changes() {
+        match op.tag() {
+            similar::ChangeTag::Insert => add += 1,
+            similar::ChangeTag::Delete => del += 1,
+            similar::ChangeTag::Equal => {}
+        }
+    }
+    (add, del)
+}
+
+/// A `FileChange` record for the UI.
+pub fn file_change(rel: &str, old: Option<&str>, new: Option<&str>) -> prism_protocol::FileChange {
+    use prism_protocol::FileChangeKind as K;
+    let (added, removed) = line_stats(old, new);
+    prism_protocol::FileChange {
+        path: rel.to_string(),
+        kind: match (old.is_some(), new.is_some()) {
+            (false, _) => K::Created,
+            (_, false) => K::Deleted,
+            _ => K::Modified,
+        },
+        added,
+        removed,
+    }
+}
+
 /// Truncate a single line for display.
 pub fn clip_line(s: &str, max_chars: usize) -> String {
     if s.chars().count() <= max_chars {
@@ -157,6 +188,14 @@ pub fn clip_line(s: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_stats_counts() {
+        assert_eq!(line_stats(None, Some("a\nb\n")), (2, 0));
+        assert_eq!(line_stats(Some("a\nb\nc\n"), Some("a\nB\nc\nd\n")), (2, 1));
+        assert_eq!(line_stats(Some("x\n"), None), (0, 1));
+        assert_eq!(file_change("f", Some("x"), Some("x")).added, 0);
+    }
 
     #[test]
     fn resolve_basic() {

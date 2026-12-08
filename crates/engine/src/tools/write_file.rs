@@ -5,7 +5,7 @@ use prism_protocol::ApprovalKind;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::util::{canonical_root, display_rel, looks_binary, parse_args, resolve_in_workspace, unified_diff};
+use super::util::{canonical_root, display_rel, file_change, looks_binary, parse_args, resolve_in_workspace, unified_diff};
 use super::{Tool, ToolContext, ToolError, ToolOutput};
 
 pub struct WriteFile;
@@ -75,15 +75,18 @@ impl Tool for WriteFile {
             return Ok(ToolOutput::err(format!("{rel} is a directory; cannot write to it.")));
         }
         let existed = abs.exists();
+        let before = read_existing(&abs).ok().flatten().map(|b| String::from_utf8_lossy(&b).into_owned());
         if let Some(parent) = abs.parent() {
             tokio::fs::create_dir_all(parent).await.map_err(|e| ToolError::Failed(format!("create dirs for {rel}: {e}")))?;
         }
         tokio::fs::write(&abs, a.content.as_bytes()).await.map_err(|e| ToolError::Failed(format!("write {rel}: {e}")))?;
         let lines = a.content.lines().count();
+        let change = file_change(&rel, if existed { Some(before.as_deref().unwrap_or("")) } else { None }, Some(&a.content));
         Ok(ToolOutput::ok(format!(
             "{} {rel} ({} bytes, {lines} lines).",
             if existed { "Overwrote" } else { "Created" },
             a.content.len()
-        )))
+        ))
+        .with_changes(vec![change]))
     }
 }

@@ -31,7 +31,7 @@ use prism_protocol::ApprovalKind;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::util::{canonical_root, display_rel, looks_binary, parse_args, resolve_in_workspace, unified_diff};
+use super::util::{canonical_root, display_rel, file_change, looks_binary, parse_args, resolve_in_workspace, unified_diff};
 use super::{Tool, ToolContext, ToolError, ToolOutput};
 
 pub struct ApplyPatch;
@@ -748,7 +748,8 @@ impl Tool for ApplyPatch {
                 for c in &changes {
                     out.push_str(&format!("{} {}\n", c.letter(), c.rel));
                 }
-                Ok(ToolOutput::ok(out))
+                let stats = changes.iter().map(|c| file_change(&c.rel, c.old.as_deref(), c.new.as_deref())).collect();
+                Ok(ToolOutput::ok(out).with_changes(stats))
             }
             // Mismatches are reported to the model as a normal error result so it can retry.
             Err(ToolError::Failed(msg)) | Err(ToolError::InvalidArgs(msg)) => {

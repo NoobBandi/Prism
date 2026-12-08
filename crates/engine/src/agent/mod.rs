@@ -126,6 +126,7 @@ pub fn new_record(
         checkpoints: vec![],
         total_usage: Usage::default(),
         context_tokens: 0,
+        file_changes: Default::default(),
     }
 }
 
@@ -436,6 +437,7 @@ impl Thread {
                 original,
                 text,
             } => self.edit_user_message(from_end, &original, text).await,
+            Op::RewindToUserMessage { from_end, original } => self.rewind_to_user_message(from_end, &original),
             Op::Shutdown => self.shutdown = true,
             other => self.apply_setting(other).await,
         }
@@ -464,7 +466,7 @@ impl Thread {
                 self.cancel.cancel();
             }
             op @ (Op::Compact | Op::RestoreCheckpoint { .. }) => self.deferred.push_back(op),
-            Op::EditUserMessage { .. } => {
+            Op::EditUserMessage { .. } | Op::RewindToUserMessage { .. } => {
                 self.emit(Event::error(
                     "cannot edit a message while a turn is running",
                 ));
@@ -510,17 +512,45 @@ impl Thread {
 
     /// Rewrite a past user prompt: truncate history before it, then run a new
     /// turn with the edited text (images from the original are kept).
-    async fn edit_user_message(&mut self, from_end: usize, original: &str, text: String) {
+    /// Index of the user prompt `from_end` if its text matches `original`;
+    /// emits an error otherwise.
+    fn checked_prompt(&self, from_end: usize, original: &str) -> Option<usize> {
         let Some(idx) = user_prompt_index(&self.rec.messages, from_end) else {
             self.emit(Event::error("that message is no longer in the conversation history (it may have been compacted)"));
-            return;
+            return None;
         };
         if self.rec.messages[idx].text().trim() != original.trim() {
             self.emit(Event::error(
                 "the message to edit does not match the conversation history",
             ));
+            return None;
+        }
+        Some(idx)
+    }
+
+    fn rewind_to_user_message(&mut self, from_end: usize, original: &str) {
+        let Some(idx) = self.checked_prompt(from_end, original) else { return };
+        self.rec.messages.truncate(idx);
+        self.prune_file_changes();
+        self.save();
+    }
+
+    /// Drop line counts of tool calls that are no longer in the history.
+    fn prune_file_changes(&mut self) {
+        if self.rec.file_changes.is_empty() {
             return;
         }
+        let live: std::collections::HashSet<String> = self
+            .rec
+            .messages
+            .iter()
+            .flat_map(|m| m.tool_calls().map(|(id, _, _)| id.to_string()).collect::<Vec<_>>())
+            .collect();
+        self.rec.file_changes.retain(|id, _| live.contains(id));
+    }
+
+    async fn edit_user_message(&mut self, from_end: usize, original: &str, text: String) {
+        let Some(idx) = self.checked_prompt(from_end, original) else { return };
         let images = self.rec.messages[idx]
             .parts
             .iter()
@@ -533,6 +563,7 @@ impl Thread {
             })
             .collect();
         self.rec.messages.truncate(idx);
+        self.prune_file_changes();
         self.save();
         self.run_turn(user_message(text, images)).await;
     }

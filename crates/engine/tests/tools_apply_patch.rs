@@ -55,6 +55,27 @@ async fn codex_update_add_delete_move() {
     assert!(!d.path().join("mv.txt").exists());
     assert_eq!(read(d.path(), "moved/mv.txt"), "keep\nyou\n");
     assert!(out.content.contains("M src/lib.rs") && out.content.contains("A docs/new.md") && out.content.contains("D old.txt"));
+    // Line counts for the UI.
+    use prism_protocol::FileChangeKind as K;
+    let stat = |p: &str| out.changes.iter().find(|c| c.path == p).map(|c| (c.kind, c.added, c.removed));
+    assert_eq!(stat("src/lib.rs"), Some((K::Modified, 1, 1)));
+    assert_eq!(stat("docs/new.md"), Some((K::Created, 3, 0)));
+    assert_eq!(stat("old.txt"), Some((K::Deleted, 0, 1)));
+    assert_eq!(stat("moved/mv.txt"), Some((K::Created, 2, 0)));
+    assert_eq!(stat("mv.txt"), Some((K::Deleted, 0, 2)));
+}
+
+#[tokio::test]
+async fn write_file_reports_line_counts() {
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), "a.txt", "one\ntwo\n");
+    let tool = ToolRegistry::builtin().get("write_file").unwrap();
+    let out = tool.run(json!({ "path": "a.txt", "content": "one\n2\nthree\n" }), &ctx(d.path())).await.unwrap();
+    assert_eq!(out.changes.len(), 1);
+    assert_eq!((out.changes[0].added, out.changes[0].removed), (2, 1));
+    assert_eq!(out.changes[0].kind, prism_protocol::FileChangeKind::Modified);
+    let out = tool.run(json!({ "path": "new/b.txt", "content": "x\ny\n" }), &ctx(d.path())).await.unwrap();
+    assert_eq!((out.changes[0].kind, out.changes[0].added, out.changes[0].removed), (prism_protocol::FileChangeKind::Created, 2, 0));
 }
 
 #[tokio::test]

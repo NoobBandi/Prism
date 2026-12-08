@@ -70,6 +70,10 @@ pub enum Op {
     /// the most recent one (0 = last); `original` must match its text so a
     /// stale UI cannot rewrite the wrong message. Only valid while idle.
     EditUserMessage { from_end: usize, original: String, text: String },
+    /// Take an earlier user prompt and everything after it out of the
+    /// conversation, without answering again ("Rewind to here"). Same
+    /// `from_end` / `original` rules as `EditUserMessage`. Only valid while idle.
+    RewindToUserMessage { from_end: usize, original: String },
     /// Restore workspace files to a checkpoint.
     RestoreCheckpoint { checkpoint_id: String },
     /// Stop the thread task.

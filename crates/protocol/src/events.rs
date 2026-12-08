@@ -43,6 +43,25 @@ pub struct PlanItem {
     pub status: PlanStatus,
 }
 
+/// How a file tool changed one file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileChangeKind {
+    Created,
+    Modified,
+    Deleted,
+}
+
+/// One file written by a tool call, with line counts for the UI (`+12 −3`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileChange {
+    /// Workspace-relative path.
+    pub path: String,
+    pub kind: FileChangeKind,
+    pub added: u32,
+    pub removed: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CheckpointInfo {
     pub id: String,
@@ -97,6 +116,11 @@ pub enum Event {
         is_error: bool,
         truncated: bool,
         duration_ms: u64,
+    },
+    /// Files a tool call wrote; sent just before its `ToolCallEnd`.
+    FileChanges {
+        call_id: String,
+        changes: Vec<FileChange>,
     },
     ApprovalRequest {
         request_id: String,

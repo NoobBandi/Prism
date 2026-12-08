@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::events::{CheckpointInfo, PlanItem};
+use crate::events::{CheckpointInfo, FileChange, PlanItem};
 use crate::message::{Effort, Message, Usage};
 use crate::ops::{AgentMode, ApprovalPolicy};
 
@@ -42,6 +42,9 @@ pub struct ThreadRecord {
     pub total_usage: Usage,
     #[serde(default)]
     pub context_tokens: u64,
+    /// Files written by each tool call (by call id), for the UI's line counts.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub file_changes: std::collections::BTreeMap<String, Vec<FileChange>>,
 }
 
 #[cfg(test)]

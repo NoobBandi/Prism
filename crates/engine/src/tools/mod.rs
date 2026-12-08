@@ -36,6 +36,8 @@ pub struct ToolContext {
 pub struct ToolOutput {
     pub content: String,
     pub is_error: bool,
+    /// Files this call wrote (shown as `+N −M` in the UI; not sent to the model).
+    pub changes: Vec<prism_protocol::FileChange>,
 }
 
 impl ToolOutput {
@@ -43,13 +45,19 @@ impl ToolOutput {
         Self {
             content: content.into(),
             is_error: false,
+            changes: Vec::new(),
         }
     }
     pub fn err(content: impl Into<String>) -> Self {
         Self {
             content: content.into(),
             is_error: true,
+            changes: Vec::new(),
         }
+    }
+    pub fn with_changes(mut self, changes: Vec<prism_protocol::FileChange>) -> Self {
+        self.changes = changes;
+        self
     }
 }
 

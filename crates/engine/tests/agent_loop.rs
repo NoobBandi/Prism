@@ -830,3 +830,41 @@ async fn edit_user_message_truncates_and_reruns() {
     let evs = h.until(|e| matches!(e, Event::Error { .. })).await;
     assert!(matches!(evs.last(), Some(Event::Error { .. })));
 }
+
+#[tokio::test]
+async fn rewind_drops_the_prompt_and_everything_after_it() {
+    let mut h = start(
+        vec![
+            Step::Events(text("one")),
+            Step::Events(text("two")),
+            Step::Events(text("after rewind")),
+        ],
+        Opts::default(),
+    );
+    h.next().await;
+    h.say("first question");
+    h.until_turn_complete().await;
+    h.say("second question");
+    h.until_turn_complete().await;
+    assert_eq!(h.record().messages.len(), 4);
+
+    h.send(Op::RewindToUserMessage {
+        from_end: 0,
+        original: "second question".into(),
+    });
+    // Ops run in order: a rejected rewind afterwards proves the first one finished.
+    h.send(Op::RewindToUserMessage {
+        from_end: 9,
+        original: "nope".into(),
+    });
+    h.until(|e| matches!(e, Event::Error { .. })).await;
+    let rec = h.record();
+    assert_eq!(rec.messages.len(), 2, "only the first exchange is left");
+    assert_eq!(rec.messages[1].text(), "one");
+
+    // The conversation continues from there.
+    h.say("third question");
+    h.until_turn_complete().await;
+    let last_req = h.provider.requests().pop().unwrap();
+    assert_eq!(last_req.messages.len(), 3);
+}

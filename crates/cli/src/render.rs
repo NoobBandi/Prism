@@ -278,6 +278,11 @@ impl Renderer {
                     ));
                 }
             }
+            Event::FileChanges { changes, .. } => {
+                for c in changes {
+                    self.line(&format!("  {DIM}⎿ {}{RESET} {GREEN}+{}{RESET} {RED}-{}{RESET}", c.path, c.added, c.removed));
+                }
+            }
             Event::ApprovalRequest { .. } => {}
             Event::PlanUpdate { items } => {
                 self.line(&format!("{BOLD}Plan{RESET}"));

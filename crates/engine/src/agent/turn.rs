@@ -519,13 +519,20 @@ impl Thread {
         out: Result<ToolOutput, ToolError>,
         duration_ms: u64,
     ) -> Part {
-        let (content, is_error) = match out {
-            Ok(o) => (o.content, o.is_error),
-            Err(ToolError::Cancelled) => (CANCELLED_RESULT.to_string(), true),
-            Err(e) => (format!("Error: {e}"), true),
+        let (content, is_error, changes) = match out {
+            Ok(o) => (o.content, o.is_error, o.changes),
+            Err(ToolError::Cancelled) => (CANCELLED_RESULT.to_string(), true, vec![]),
+            Err(e) => (format!("Error: {e}"), true, vec![]),
         };
         let (output, truncated) = context::truncate_output(&content, self.config.tool_output_limit);
         self.drain_tool_events();
+        if !changes.is_empty() {
+            self.rec.file_changes.insert(call.id.clone(), changes.clone());
+            self.emit(Event::FileChanges {
+                call_id: call.id.clone(),
+                changes,
+            });
+        }
         self.emit(Event::ToolCallEnd {
             call_id: call.id.clone(),
             output: output.clone(),

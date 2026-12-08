@@ -11,6 +11,7 @@ use prism_config::{
     edit, endpoint, presets, Config, Location, ModelRef, ProviderConfig, ProviderKind,
 };
 use prism_protocol::{
+    FileChange, FileChangeKind,
     AgentMode, ApprovalDecision, ApprovalKind, ApprovalPolicy, CheckpointInfo, ErrorCode, Event,
     Message, ModelInfo, Op, Part, PlanItem, PlanStatus, ProviderErrorInfo, Role, ThreadRecord,
     ThreadSummary, TurnEndReason, Usage,
@@ -44,6 +45,10 @@ struct Inner {
     generation: std::sync::atomic::AtomicU64,
     threads: Mutex<HashMap<String, MockThread>>,
     sink: EventSink,
+}
+
+fn fc(path: &str, kind: FileChangeKind, added: u32, removed: u32) -> FileChange {
+    FileChange { path: path.into(), kind, added, removed }
 }
 
 fn now() -> String {
@@ -518,6 +523,11 @@ impl MockBridge {
         );
     }
 
+    fn file_changes(&self, tid: &str, call_id: &str, changes: Vec<FileChange>) {
+        self.with_thread(tid, |t| t.record.file_changes.insert(call_id.to_string(), changes.clone()));
+        self.emit(tid, Event::FileChanges { call_id: call_id.into(), changes });
+    }
+
     fn with_thread<R>(&self, tid: &str, f: impl FnOnce(&mut MockThread) -> R) -> Option<R> {
         self.inner.threads.lock().unwrap().get_mut(tid).map(f)
     }
@@ -858,6 +868,7 @@ impl MockBridge {
         if !Self::pause(cancel, 250).await {
             return None;
         }
+        self.file_changes(tid, "call_write", vec![fc("src/lib.rs", FileChangeKind::Modified, 9, 1)]);
         self.emit(
             tid,
             Event::ToolCallEnd {
@@ -867,6 +878,45 @@ impl MockBridge {
                 truncated: false,
                 duration_ms: 3,
             },
+        );
+        // A patch touching several files (no approval: same kind as the write above).
+        self.emit(
+            tid,
+            Event::ToolCallBegin {
+                call_id: "call_patch".into(),
+                name: "apply_patch".into(),
+                arguments: json!({ "patch": "*** Begin Patch\n*** Add File: tests/greet.rs\n*** Update File: README.md\n*** Update File: src/main.rs\n*** End Patch" }),
+                read_only: false,
+            },
+        );
+        if !Self::pause(cancel, 200).await {
+            return None;
+        }
+        self.file_changes(
+            tid,
+            "call_patch",
+            vec![
+                fc("tests/greet.rs", FileChangeKind::Created, 14, 0),
+                fc("README.md", FileChangeKind::Modified, 3, 1),
+                fc("src/main.rs", FileChangeKind::Modified, 2, 2),
+            ],
+        );
+        self.emit(
+            tid,
+            Event::ToolCallEnd {
+                call_id: "call_patch".into(),
+                output: "Patch applied successfully:\nA tests/greet.rs\nM README.md\nM src/main.rs\n".into(),
+                is_error: false,
+                truncated: false,
+                duration_ms: 4,
+            },
+        );
+        self.record_tools(
+            tid,
+            &[
+                ("call_write", "write_file", json!({ "path": "src/lib.rs", "content": "…" }), "Wrote 214 bytes to src/lib.rs"),
+                ("call_patch", "apply_patch", json!({ "patch": "*** Begin Patch\n*** Add File: tests/greet.rs\n*** Update File: README.md\n*** Update File: src/main.rs\n*** End Patch" }), "Patch applied successfully"),
+            ],
         );
         self.emit(
             tid,
@@ -1117,6 +1167,35 @@ impl MockBridge {
         Some(TurnEndReason::Completed)
     }
 
+    /// Persist one round of tool calls (assistant calls + tool results), so a
+    /// reopened thread shows them like the real engine's history does.
+    fn record_tools(&self, tid: &str, calls: &[(&str, &str, Value, &str)]) {
+        self.with_thread(tid, |t| {
+            t.record.messages.push(Message {
+                role: Role::Assistant,
+                parts: calls
+                    .iter()
+                    .map(|(id, name, args, _)| Part::ToolCall {
+                        id: (*id).into(),
+                        name: (*name).into(),
+                        arguments: args.clone(),
+                    })
+                    .collect(),
+            });
+            t.record.messages.push(Message {
+                role: Role::Tool,
+                parts: calls
+                    .iter()
+                    .map(|(id, _, _, out)| Part::ToolResult {
+                        call_id: (*id).into(),
+                        content: (*out).into(),
+                        is_error: false,
+                    })
+                    .collect(),
+            });
+        });
+    }
+
     fn record_assistant(&self, tid: &str, parts: Vec<Part>) {
         self.with_thread(tid, |t| {
             t.record.messages.push(Message {
@@ -1152,6 +1231,25 @@ impl MockBridge {
                 t.cancel = Some(tx);
                 drop(threads);
                 tokio::spawn(self.clone().run_turn(tid.to_string(), text, n, rx));
+            }
+            Op::RewindToUserMessage { from_end, .. } => {
+                if t.running {
+                    return Err("cannot edit a message while a turn is running".into());
+                }
+                let prompts: Vec<usize> = t
+                    .record
+                    .messages
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| m.role == Role::User)
+                    .map(|(i, _)| i)
+                    .collect();
+                let idx = prompts
+                    .len()
+                    .checked_sub(from_end + 1)
+                    .map(|k| prompts[k])
+                    .ok_or("message not found")?;
+                t.record.messages.truncate(idx);
             }
             Op::EditUserMessage { from_end, text, .. } => {
                 if t.running {
@@ -1582,6 +1680,7 @@ impl Handler for MockBridge {
                     checkpoints: vec![],
                     total_usage: Usage::default(),
                     context_tokens: 0,
+                    file_changes: Default::default(),
                 };
                 // The mock never persists last_cwd: it would overwrite the real ~/.prism/app-state.json.
                 self.inner.threads.lock().unwrap().insert(
