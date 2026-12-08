@@ -33,7 +33,8 @@ function tier() {
   const s = activeView()?.session || state.draft;
   return s.effort === 'high' ? 3 : 2;
 }
-const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches || document.getElementById('stage')?.dataset.motion === 'off';
+// battery saver counts as reduced motion: the pets sit instead of roaming
+const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches || document.getElementById('stage')?.dataset.motion === 'off' || !!state.prefs.powerSaver;
 
 export function initMascot(composerHost) {
   hosts.composer = composerHost;
@@ -49,6 +50,8 @@ export function initMascot(composerHost) {
   on('session', sync);
   on('active', sync);
   on('running', sync);
+  on('power', () => { sync(); roam?.rescan(); });
+  on('motion', sync);
   on('view', () => { applyPresence(); roam?.rescan(); });
   on('mascot', ({ event, payload }) => notify(event, payload));
   on('typing', (text) => { rig?.onUserType?.(text); roam?.onUserType?.(text); });

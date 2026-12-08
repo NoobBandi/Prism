@@ -3,7 +3,7 @@
 // (buildDashboardPanelHtml / mountVials), GPL-3.0, re-wired to TokenUsage.
 // Modified for the Prism desktop app (changed from the Obsidian Prism original): 2026-11-28 to 2026-12-05.
 
-import { state, activeView, emit } from './state.js';
+import { state, activeView, emit, on } from './state.js';
 import { transport } from './transport.js';
 import { html, setHtml, fmtTokens, fmtUsd, prefersReducedMotion, modelBrand, mascotCamp } from './util.js';
 import { icon } from './icons.js';
@@ -134,15 +134,26 @@ function vialState() {
   };
 }
 
+// Power: the loop runs only while the liquid moves (streaming, a slosh, a
+// falling droplet); once settled it stops and the vial core's onWake hook
+// (impulse / droplet / level change) or a new turn restarts it.
 function loop(now) {
   raf = 0;
-  if (!vialInst) return;
+  if (!vialInst || document.hidden) { lastT = 0; return; }
   const dt = Math.min(0.05, (now - (lastT || now)) / 1000);
   lastT = now;
   const st = vialState();
-  if (st.streaming || !(vialInst.isSettled && vialInst.isSettled())) vialInst.step(dt || 0.016);
+  const live = st.streaming || !(vialInst.isSettled && vialInst.isSettled());
+  if (!live) { lastT = 0; return; }
+  vialInst.step(dt || 0.016);
   raf = requestAnimationFrame(loop);
 }
+
+function wakeVial() {
+  if (vialInst && !raf) raf = requestAnimationFrame(loop);
+}
+on('running', wakeVial);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) wakeVial(); });
 
 function mountVial() {
   const core = globalThis.__agVialCore;
@@ -153,8 +164,9 @@ function mountVial() {
     fill: st.fill,
     maxTokens: st.maxTokens,
     streaming: st.streaming,
-    reduceMotion: prefersReducedMotion() || state.prefs.motion === 'off',
+    reduceMotion: prefersReducedMotion() || state.prefs.motion === 'off' || !!state.prefs.powerSaver,
     getState: vialState,
+    onWake: () => wakeVial(),
   });
   if (!vialInst) return;
   canvas.addEventListener('pointerdown', () => vialInst?.impulse?.(1.6));

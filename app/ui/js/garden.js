@@ -22,7 +22,7 @@ let weather = autoWeather(Date.now());
 let careTimer = 0;
 const lastDoing = new Map();
 
-const isReduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches || document.getElementById('stage')?.dataset.motion === 'off';
+const isReduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches || document.getElementById('stage')?.dataset.motion === 'off' || !!state.prefs.powerSaver;
 const theme = () => (document.getElementById('stage')?.dataset.theme === 'light' ? 'light' : 'dark');
 
 export function initGarden(el) {
@@ -44,14 +44,10 @@ export function initGarden(el) {
   care = createPetCare({ getNow: () => Date.now() });
   root.addEventListener('click', onClick);
 
-  careTimer = setInterval(() => {
-    care.tick();
-    hud?.refresh();
-    syncWeather();
-    if (state.view === 'garden') updateClock();
-  }, 5000);
   on('view', onView);
   on('config', syncEnv);
+  on('power', syncEnv);
+  on('motion', syncEnv);
   onLang(() => { renderControls(); updateClock(); hud?.refresh(); });
   onView(state.view);
   updateClock();
@@ -101,10 +97,29 @@ function ensureScene() {
   });
 }
 
+// Care decay, weather and the clock are computed from elapsed time, so the
+// 5 s ticker only runs while the garden is on screen (care.tick() on entry
+// settles whatever passed in between).
+function setCareTimer(on) {
+  if (on && !careTimer) {
+    careTimer = setInterval(() => {
+      if (document.hidden) return;
+      care.tick();
+      hud?.refresh();
+      syncWeather();
+      updateClock();
+    }, 5000);
+  } else if (!on && careTimer) {
+    clearInterval(careTimer);
+    careTimer = 0;
+  }
+}
+
 function onView(v) {
   const active = v === 'garden';
   if (active) ensureScene();
   scene?.setActive(active);
+  setCareTimer(active);
   if (active) {
     syncEnv();
     syncWeather();

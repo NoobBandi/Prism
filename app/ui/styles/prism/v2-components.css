@@ -723,9 +723,10 @@
   0%, 100% { background-position: 0% 50%; }
   50% { background-position: 100% 50%; }
 }
+/* opacity only (compositor); was opacity + filter: brightness, a per-frame repaint */
 @keyframes agPillBreath {
-  0%, 100% { opacity: 0.78; filter: brightness(1); }
-  50% { opacity: 1; filter: brightness(1.22); }
+  0%, 100% { opacity: 0.72; }
+  50% { opacity: 1; }
 }
 
 .ag-v2-row-title {

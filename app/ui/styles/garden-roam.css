@@ -46,6 +46,9 @@
   18% { opacity: 1; transform: translate(-50%, 0) scale(1); }
   100% { opacity: 0; transform: translate(calc(-50% + var(--dx, 0px)), var(--rise, -26px)) scale(1); }
 }
+/* a sleeping pet's "z" drifts up in pixel steps (≈4 fps instead of a 60 fps
+   compositor animation that would run for most of a long nap) */
+.pr-roam2 .pr-roam-fx-i[data-kind="z"] { animation-duration: 2.2s; animation-timing-function: steps(9, end); }
 @media (prefers-reduced-motion: reduce) {
   .pr-roam2 .pr-roam-fx-i { animation-duration: 2s; animation-timing-function: linear; }
   .pr-roam-stage.pr-roam2 { transition: none; }

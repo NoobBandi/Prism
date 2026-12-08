@@ -69,6 +69,9 @@
 @keyframes prShimmer { from { background-position: 100% 0, 0 0; } to { background-position: 0% 0, 0 0; } }
 
 /* ── 3. Refraction beam around live surfaces ─────────────────────────────── */
+/* One rotating conic gradient: only the @property angle moves, so the loops
+   above and in composer.css / images.css can animate it. */
+@keyframes prBeam { to { --prism-a: 360deg; } }
 /* composer while the agent works: same beam, slower and fainter */
 #stage[data-running="true"] [data-testid="agent-input-box"]::after {
   content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none; z-index: 9; opacity: 0.75;
@@ -115,12 +118,10 @@
 }
 .pr-jump[data-show="true"] { transform: translate(-50%, 0) scale(1); opacity: 1; pointer-events: auto; }
 .pr-jump:hover { color: var(--foreground); }
-.pr-jump[data-fresh="true"]::after {
-  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
-  background: conic-gradient(from var(--prism-a), transparent 0deg 200deg, var(--pr-spectrum), transparent 360deg);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude;
-  animation: prBeam 1.6s linear infinite;
+.pr-jump-n {
+  min-width: 18px; height: 18px; padding: 0 5px; margin-right: -4px; border-radius: 999px; box-sizing: border-box;
+  display: inline-grid; place-items: center; font: 600 11px/1 var(--ag-v2-font-sans); font-variant-numeric: tabular-nums;
+  color: var(--primary-foreground, #fff); background: var(--primary);
 }
 .ag-v2-stage[data-theme="light"] .pr-jump { background: #fff; box-shadow: 0 8px 22px -10px rgba(15, 23, 42, 0.25), inset 0 0 0 1px rgba(15, 23, 42, 0.1); }
 
@@ -255,3 +256,12 @@
 .pr-ctx-hint { flex: none; font: 11px/1 var(--ag-v2-font-mono); color: var(--placeholder); }
 .pr-ctx-sep { height: 1px; margin: 4px 6px; background: var(--border-etched); }
 .ag-v2-stage[data-theme="light"] .pr-ctx { background: #fff; box-shadow: 0 14px 36px -12px rgba(15, 23, 42, 0.25), 0 0 0 1px rgba(15, 23, 42, 0.08); }
+
+/* ── Power ──────────────────────────────────────────────────────────────────
+   js/power.js sets #stage[data-focus] (false while the window is unfocused or
+   hidden) and #stage[data-power="saver"] (Battery saver). Purely ambient
+   loops stand still then; live status (spinners, the running-tool shimmer,
+   the streaming caret) keeps moving so a glance still tells the truth. */
+#stage:is([data-focus="false"], [data-power="saver"]) [data-testid="conversation-row-sidebar"],
+#stage:is([data-focus="false"], [data-power="saver"]) [data-testid="conversation-row-sidebar"]::before,
+#stage:is([data-focus="false"], [data-power="saver"]) [data-testid="status-loading-spinner"] [data-agent-state-dot] { animation-play-state: paused !important; }

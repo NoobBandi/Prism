@@ -72,7 +72,8 @@ export function createRoam(stage, { reduced, isRunning }) {
   let W = 600; // stage width (px)
   let blocks = []; // [x0, x1, top] in stage px, sorted
   let visible = false;
-  let raf = 0, last = 0, scanT = 0;
+  let raf = 0, timer = 0, last = 0, scanT = 0;
+  let blurred = typeof document.hasFocus === 'function' ? !document.hasFocus() : false;
   let running = !!isRunning?.();
   let lastActivity = performance.now();
   let lastTyping = 0;
@@ -180,11 +181,12 @@ export function createRoam(stage, { reduced, isRunning }) {
       this.animate(dt);
     }
 
+    /** Seconds per sprite frame for the current pose. */
+    frameRate() { return this.pose === 'walk' ? TICK * (this.v > 60 ? 0.6 : 1) : this.pose === 'sleep' ? 0.6 : TICK * 2.2; }
     animate(dt) {
       const R = reduced();
       this.tt += dt;
-      const rate = this.pose === 'walk' ? TICK * (this.v > 60 ? 0.6 : 1) : this.pose === 'sleep' ? 0.6 : TICK * 2.2;
-      if (this.tt >= rate) { this.tt = 0; this.tick++; }
+      if (this.tt >= this.frameRate()) { this.tt = 0; this.tick++; }
       this.blinkAt -= dt;
       if (this.blink) { this.blinkT += dt; const seq = ['half', 'closed', 'half']; this.blink = seq[Math.floor(this.blinkT / 0.07)] || null; }
       else if (this.blinkAt <= 0) { this.blink = 'half'; this.blinkT = 0; this.blinkAt = rand(2.2, 5.5); }
@@ -201,8 +203,10 @@ export function createRoam(stage, { reduced, isRunning }) {
       }
       // position + facing (sprites face front; walking flips to the heading)
       const flip = this.pose === 'walk' && this.dir < 0 ? -1 : 1;
-      this.el.style.transform = `translate3d(${Math.round(this.x - BODY / 2)}px, ${-Math.round(this.y)}px, 0)`;
-      this.cv.style.transform = flip < 0 ? 'scaleX(-1)' : '';
+      // write styles only when they change (each write costs a style recalc)
+      const tf = `translate3d(${Math.round(this.x - BODY / 2)}px, ${-Math.round(this.y)}px, 0)`;
+      if (tf !== this.tf) { this.tf = tf; this.el.style.transform = tf; }
+      if (flip !== this.flip) { this.flip = flip; this.cv.style.transform = flip < 0 ? 'scaleX(-1)' : ''; }
       // behind a control? clip the overlapping part and let the pointer through
       let l = 0, r = 0, hidden = false;
       const x0 = this.x - CW / 2, x1 = this.x + CW / 2;
@@ -218,7 +222,7 @@ export function createRoam(stage, { reduced, isRunning }) {
       const clip = hidden ? 'inset(0 50% 0 50%)' : l || r ? (flip < 0 ? `inset(0 ${l}px 0 ${r}px)` : `inset(0 ${r}px 0 ${l}px)`) : '';
       if (clip !== this.clip) { this.clip = clip; this.cv.style.clipPath = clip; }
       const overlapping = hidden || l > (CW - BODY) / 2 || r > (CW - BODY) / 2;
-      this.el.style.pointerEvents = overlapping ? 'none' : '';
+      if (overlapping !== this.overlapping) { this.overlapping = overlapping; this.el.style.pointerEvents = overlapping ? 'none' : ''; }
     }
   }
 
@@ -328,28 +332,32 @@ export function createRoam(stage, { reduced, isRunning }) {
     if (mood === 'cheer') { pet.push(pet.hop(16), pet.act('happy', 1.2, { fx: 'note', fxEvery: 0.5 }), pet.act('idle', 1)); return; }
     if (mood === 'worry') { pet.push(pet.act('worry', 2.2, { fx: 'sweat', fxEvery: 1.2 }), pet.act('idle', 1)); return; }
     if (running) { busyPlan(pet); return; }
-    if (idleFor > 150) {
+    if (idleFor > 45) {
       // the app has been quiet for a while: find a spot and nap
       const x = segOf(pet.x) ? pet.x : nearestFree(pet.x);
-      pet.push(pet.walkTo(x), pet.act(pet.kind === 'cat' ? 'loaf' : 'squash', 1), pet.act('sleep', rand(25, 50), { fx: 'z', fxEvery: 2.2, until: () => (performance.now() - lastActivity) / 1000 < 5 || running }), pet.act('yawn', 1.4), pet.act('stretch', 0.8));
+      pet.push(pet.walkTo(x), pet.act(pet.kind === 'cat' ? 'loaf' : 'squash', 1), pet.act('sleep', rand(25, 50), { fx: 'z', fxEvery: 3.4, until: () => (performance.now() - lastActivity) / 1000 < 5 || running }), pet.act('yawn', 1.4), pet.act('stretch', 0.8));
       return;
     }
-    const near = Math.abs(o.x - pet.x) < 260 && segOf(o.x) && segOf(pet.x) === segOf(o.x);
-    const oFree = !o.task || o.task.casual;
+    // Power: walking and play only follow recent activity; once you have
+    // been still for a few seconds the pets stay put (sit, look, groom, doze),
+    // which needs a frame only every sprite tick instead of ~30 fps.
+    const lively = idleFor < 15;
+    const near = lively && Math.abs(o.x - pet.x) < 260 && segOf(o.x) && segOf(pet.x) === segOf(o.x);
+    const oFree = lively && (!o.task || o.task.casual);
     const W8 = [
-      ['wander', 3],
+      ['wander', lively ? 3 : 0],
       ['sit', 1.4 + pet.p.calm * 2],
       ['look', 1.4],
       ['groom', pet.kind === 'cat' ? 1.2 : 0.3],
       ['stretch', 0.5],
-      ['peek', blockedAt(BODY) || o.x < BODY * 2 || o.last === 'peek' ? 0 : pet.x < W * 0.4 ? 1 : 0.4],
-      ['nap', idleFor > 40 ? 1.2 : 0.2],
+      ['peek', !lively || blockedAt(BODY) || o.x < BODY * 2 || o.last === 'peek' ? 0 : pet.x < W * 0.4 ? 1 : 0.4],
+      ['nap', lively ? 0.2 : 1.6],
       ['chase', near && oFree ? (pet.kind === 'clawd' ? 1.0 : 0.5) : 0],
       ['follow', oFree ? 0.8 : 0],
       ['greet', oFree ? 0.8 : 0],
       ['nuzzle', near && oFree ? 0.8 : 0],
     ].filter(([k, w]) => w > 0 && k !== pet.last);
-    let r = Math.random() * W8.reduce((s, [, w]) => s + w, 0), plan = 'wander';
+    let r = Math.random() * W8.reduce((s, [, w]) => s + w, 0), plan = lively ? 'wander' : 'sit';
     for (const [k, w] of W8) { r -= w; if (r <= 0) { plan = k; break; } }
     pet.last = plan;
     PLANS[plan](pet, o);
@@ -367,7 +375,7 @@ export function createRoam(stage, { reduced, isRunning }) {
     },
     groom(pet) { pet.push(casual(pet.act('groom', rand(2.5, 4))), casual(pet.act('idle', 1))); },
     stretch(pet) { pet.push(casual(pet.act('stretch', 1)), casual(pet.act('yawn', 1.4)), casual(pet.act('idle', 1))); },
-    nap(pet) { pet.push(pet.act(pet.kind === 'cat' ? 'loaf' : 'squash', 0.8), pet.act('sleep', rand(14, 26), { fx: 'z', fxEvery: 2.2, until: () => running }), pet.act('yawn', 1.4)); },
+    nap(pet) { pet.push(pet.act(pet.kind === 'cat' ? 'loaf' : 'squash', 0.8), pet.act('sleep', rand(14, 26), { fx: 'z', fxEvery: 3.4, until: () => running }), pet.act('yawn', 1.4)); },
     /** Sidebar edge: tiptoe to the left edge, half hide behind it, peek out. */
     peek(pet) {
       const edge = (t) => { t.edge = true; return t; };
@@ -429,18 +437,26 @@ export function createRoam(stage, { reduced, isRunning }) {
 
   function poke(pet) {
     lastActivity = performance.now();
+    queueMicrotask(kick);
     if (pet.pose === 'sleep') { spawn('z', pet); pet.interrupt(pet.act('yawn', 1.2), pet.act('idle', 1.5)); return; }
     pet.interrupt(pet.hop(12), pet.act('happy', 1.0, { fx: 'heart', fxEvery: 0.4 }), pet.act('idle', 1.4));
   }
 
   // ── loop ────────────────────────────────────────────────────────────────
+  // Power: the loop only runs as fast as the pets need. A walking / hopping
+  // pet gets ~30 fps (positions snap to whole pixels on a 3 px sprite grid, so
+  // 60 fps looks the same); a pet standing still only wakes for its next
+  // sprite frame or blink (≈4 fps, ≈1.7 fps asleep). Nothing runs while the
+  // stage is hidden, the page is hidden or the window is not focused.
+  let frameAt = 0;
   function frame(now) {
     raf = 0;
-    if (!visible || document.hidden) return;
-    const dt = Math.min(0.05, (now - last) / 1000 || 0.016);
+    if (!visible || document.hidden || blurred) return;
+    frameAt = performance.now();
+    const dt = Math.min(0.7, (now - last) / 1000 || 0.016);
     last = now;
     scanT -= dt;
-    if (scanT <= 0) { scan(); scanT = 0.35; }
+    if (scanT <= 0) { scan(); scanT = moving() ? 0.35 : 2; }
     for (const p of pets) p.update(dt);
     // two pets never settle inside each other: if both are just idling in the
     // same spot, the more restless one ambles a little way off
@@ -450,15 +466,52 @@ export function createRoam(stage, { reduced, isRunning }) {
       const away = Math.sign(m.x - other(m).x || 1);
       m.interrupt(casual(m.walkTo(nearestFree(m.x + away * (BODY + 18)))), casual(m.act('idle', rand(1, 2.5), { face: other(m) })));
     }
+    schedule(nextDelay());
+  }
+  const moving = () => pets.some((p) => p.pose === 'walk' || p.v !== 0 || p.y !== 0);
+  /** Milliseconds until a pet next needs a frame. */
+  function nextDelay() {
+    // ~30 fps: wait out most of a 33 ms period, then take the next vsync
+    if (moving()) return Math.max(1, 29 - (performance.now() - frameAt));
+    const R = reduced();
+    let s = R ? 1 : 0.6;
+    for (const p of pets) {
+      if (p.blink) { s = Math.min(s, 0.07); continue; }
+      s = Math.min(s, Math.max(0, p.blinkAt));
+      if (!R) s = Math.min(s, Math.max(0, p.frameRate() - p.tt));
+    }
+    return Math.max(40, s * 1000);
+  }
+  function cancel() {
+    if (raf > 0) cancelAnimationFrame(raf);
+    if (timer) clearTimeout(timer);
+    raf = 0; timer = 0;
+  }
+  function schedule(delay = 0) {
+    if (raf || timer || !visible || document.hidden || blurred) return;
+    if (delay > 0) timer = setTimeout(() => { timer = 0; schedule(); }, delay);
+    else raf = requestAnimationFrame(frame);
+  }
+  /** Something changed (view, running, poke): run a frame now, not at the next slow tick. */
+  function kick() {
+    if (!visible) return;
+    if (timer) { clearTimeout(timer); timer = 0; }
     schedule();
   }
-  function schedule() {
-    if (raf || !visible || document.hidden) return;
-    if (reduced()) { raf = -1; setTimeout(() => { if (raf === -1) raf = requestAnimationFrame(frame); }, 400); return; }
-    raf = requestAnimationFrame(frame);
-  }
-  const onVis = () => { if (!document.hidden && visible) { if (raf > 0) cancelAnimationFrame(raf); raf = 0; last = performance.now(); schedule(); } };
+  const resume = () => { cancel(); last = performance.now(); scanT = 0; schedule(); };
+  const onVis = () => { if (document.hidden) cancel(); else if (visible && !blurred) resume(); };
+  const onBlur = () => { blurred = true; cancel(); };
+  const onFocus = () => { if (!blurred) return; blurred = false; if (visible && !document.hidden) resume(); };
   document.addEventListener('visibilitychange', onVis);
+  window.addEventListener('blur', onBlur);
+  window.addEventListener('focus', onFocus);
+  // controls that appear / move under the pets: rescan soon (not every frame)
+  const onLayout = () => { if (scanT > 0.25) scanT = 0.25; };
+  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { scanT = 0; kick(); }) : null;
+  ro?.observe(stage);
+  const mo = typeof MutationObserver === 'function' ? new MutationObserver(onLayout) : null;
+  if (mo && stage.parentElement) mo.observe(stage.parentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+  mo?.observe(document.body, { childList: true }); // body-level popovers / menus / dialogs
   const onAct = () => { lastActivity = performance.now(); };
   window.addEventListener('pointerdown', onAct, { passive: true });
   window.addEventListener('keydown', onAct, { passive: true });
@@ -478,23 +531,25 @@ export function createRoam(stage, { reduced, isRunning }) {
       if (visible) return;
       visible = true;
       stage.hidden = false;
-      if (raf > 0) cancelAnimationFrame(raf);
-      raf = 0; last = performance.now();
+      cancel();
+      last = performance.now();
       scan();
       if (!placed) { placed = true; place(); }
       // whatever moved under the pets while they were away, walk out of it calmly
       for (const p of pets) if (blockedAt(p.x)) p.interrupt(p.walkTo(nearestFree(p.x)));
       schedule();
     },
-    hide() { visible = false; if (raf > 0) cancelAnimationFrame(raf); raf = 0; },
-    rescan() { scanT = 0; },
+    hide() { visible = false; cancel(); },
+    rescan() { scanT = 0; kick(); },
     setRunning(on) {
       const was = running;
       running = !!on;
+      if (running !== was) kick();
       if (running && !was) for (const p of pets) if (p.pose === 'sleep' || p.task?.casual) p.interrupt(p.act('wow', 0.35), p.act('idle', 0.4));
     },
     notify(event, payload = {}) {
       lastActivity = performance.now();
+      queueMicrotask(kick);
       if (event === 'streamDone') {
         mood = payload.error ? 'worry' : 'cheer';
         setTimeout(() => { mood = null; }, 2500);
@@ -510,12 +565,17 @@ export function createRoam(stage, { reduced, isRunning }) {
       if (p.pose === 'sleep' || !p.task?.casual) return;
       const face = (composerRect.x0 + composerRect.x1) / 2;
       p.interrupt(p.act('tilt', 1.1, { face }), p.act('gaze', 1.6, { face }));
+      kick();
     },
     debug: () => ({ W, blocks: blocks.map((b) => b.map(Math.round)), segs: freeSegments().map((b) => b.map(Math.round)), pets: pets.map((p) => ({ kind: p.kind, x: Math.round(p.x), pose: p.pose, last: p.last, casual: !!p.task?.casual, q: p.queue.length, clip: p.clip, pe: p.el.style.pointerEvents })) }),
     dispose() {
       visible = false;
-      if (raf > 0) cancelAnimationFrame(raf);
+      cancel();
+      ro?.disconnect();
+      mo?.disconnect();
       document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
       window.removeEventListener('pointerdown', onAct);
       window.removeEventListener('keydown', onAct);
       stage.classList.remove('pr-roam2');

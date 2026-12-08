@@ -8,7 +8,9 @@
 // props (face-culled, AO baked into vertex colours), instanced flowers, grass
 // and butterflies, a single shadow-casting light (2048 PCF soft), DPR capped
 // at 2 and lowered adaptively, rendering paused while the view / window is
-// hidden, ~4 fps and no camera drift with reduced motion.
+// hidden or the window is not focused, ~30 fps while nobody is steering the
+// camera (full rate for 2 s after input), ~4 fps and no camera drift with
+// reduced motion.
 
 import * as THREE from '../../vendor/three/three.module.min.js';
 import { buildWorld, LAYOUT, flowerModels, grassModel, scatter, lilyModel, cattailModel, lanternModel, doorModel, flagModel, laundryModel, letterModel, wingModel } from './world.js';
@@ -31,13 +33,14 @@ export function mountGardenScene(container, opts = {}) {
   const reduced = () => reducedOpt || mq.matches;
   let destroyed = false;
   let active = true;
+  let blurred = typeof document.hasFocus === 'function' ? !document.hasFocus() : false;
 
   container.classList.add('gd-host');
 
   // ── renderer ──────────────────────────────────────────────────────────────
   let renderer;
   try {
-    renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', alpha: false });
+    renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'default', alpha: false });
   } catch (e) {
     container.dataset.webgl = 'off';
     console.warn('[garden] WebGL unavailable', e);
@@ -591,10 +594,12 @@ export function mountGardenScene(container, opts = {}) {
     foliageSnow.visible = snowCaps.visible;
   }
 
+  let frameAt = 0;
   function frame() {
     raf = 0;
     if (destroyed || !active) return;
     const now = performance.now();
+    frameAt = now;
     let dt = Math.min(0.05, (now - clock.last) / 1000) * (debug?.dtScale || 1);
     clock.last = now;
     clock.t += dt;
@@ -721,8 +726,11 @@ export function mountGardenScene(container, opts = {}) {
   }
 
   function schedule() {
-    if (raf || slowTimer || destroyed || !active || document.hidden) return;
+    if (raf || slowTimer || destroyed || !active || document.hidden || blurred) return;
     if (reduced()) slowTimer = setTimeout(() => { slowTimer = 0; clock.last = performance.now() - 250; raf = requestAnimationFrame(frame); }, 250);
+    // ambient life (sway, water, pets) reads the same at 30 fps; steering the
+    // camera (and its easing) gets every frame
+    else if (clock.t - cam.lastInput > 2) slowTimer = setTimeout(() => { slowTimer = 0; raf = requestAnimationFrame(frame); }, Math.max(1, 29 - (performance.now() - frameAt)));
     else raf = requestAnimationFrame(frame);
   }
   function wake() {
@@ -735,6 +743,10 @@ export function mountGardenScene(container, opts = {}) {
   }
   const onVis = () => { if (document.hidden) sleep(); else { clock.last = performance.now(); wake(); } };
   document.addEventListener('visibilitychange', onVis);
+  const onBlur = () => { blurred = true; sleep(); };
+  const onFocus = () => { if (!blurred) return; blurred = false; clock.last = performance.now(); wake(); };
+  window.addEventListener('blur', onBlur);
+  window.addEventListener('focus', onFocus);
   const onMq = () => wake();
   mq.addEventListener?.('change', onMq);
 
@@ -772,6 +784,8 @@ export function mountGardenScene(container, opts = {}) {
       sleep();
       ro.disconnect();
       document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
       mq.removeEventListener?.('change', onMq);
       sky.dispose();
       scene.traverse((o) => { o.geometry?.dispose?.(); if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => { m.map?.dispose?.(); m.dispose?.(); }); });

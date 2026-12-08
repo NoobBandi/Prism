@@ -72,9 +72,13 @@ export function initRipple(backdropEl, listenEl) {
     wake();
   };
 
+  // Power: the field draws only while waves / the pointer aura are live, and
+  // goes still (keeping its last frame) whenever the page is hidden or the
+  // window is not focused.
+  let blurred = typeof document.hasFocus === 'function' ? !document.hasFocus() : false;
   const sleeping = (now) => {
     if (!waves || !field || dormant()) return true;
-    if (prefersReducedMotion() || state.prefs.motion === 'off') return drawnStatic;
+    if (prefersReducedMotion() || state.prefs.motion === 'off' || state.prefs.powerSaver || document.hidden || blurred) return drawnStatic;
     if (!drawnStatic || now - mountedAt < 1600 || aura.active) return false;
     return typeof field.busy === 'function' ? !field.busy() : !waves.active();
   };
@@ -127,6 +131,10 @@ export function initRipple(backdropEl, listenEl) {
     field?.invalidate();
     wake();
   }, { passive: true });
+
+  window.addEventListener('blur', () => { blurred = true; aura.active = false; });
+  window.addEventListener('focus', () => { if (!blurred) return; blurred = false; wake(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
 
   new ResizeObserver(setup).observe(canvas);
   setup();
