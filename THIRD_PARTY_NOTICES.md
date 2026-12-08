@@ -151,3 +151,15 @@ SOFTWARE.
   Go, PHP, SQL, XML, YAML), their `@lezer/*` grammars, and their MIT dependencies
   (`style-mod`, `w3c-keyname`, `crelt`, `@marijn/find-cluster-break`). Powers the workbench
   file editor (`app/ui/js/workbench.js`).
+
+### 3.7 PDF.js 6.5.438 (legacy build)
+- **Repository**: <https://github.com/mozilla/pdf.js> (npm `pdfjs-dist`)
+- **Copyright**: Copyright Mozilla Foundation and contributors
+- **License**: Apache-2.0 — full text in `app/ui/vendor/pdfjs/LICENSE`
+- **Used in**: `app/ui/vendor/pdfjs/` — unmodified `legacy/build/pdf.min.mjs` and
+  `pdf.worker.min.mjs`, the `cmaps/` (CJK and other character maps) and `standard_fonts/`
+  folders, and the image decoders in `wasm/`: `openjpeg.wasm` (OpenJPEG, BSD-2-Clause),
+  `jbig2.wasm` (from PDFium, BSD-3-Clause) and `qcms_bg.wasm` (qcms, MIT), each with its
+  license file next to it. Loaded only when a PDF is opened in the workbench
+  (`app/ui/js/docview.js`). The standard fonts carry their own licenses
+  (`standard_fonts/LICENSE_FOXIT`, `LICENSE_LIBERATION`).
