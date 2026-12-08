@@ -2,9 +2,9 @@
 
 **A desktop AI coding agent: a Rust agent engine in a Tauri 2 app.**
 
-Prism reads, edits and runs commands in your project folder. Before it changes anything, it asks you first. It works with any OpenAI-compatible, Anthropic, Gemini or OpenAI Responses endpoint. Your API keys are stored in the OS keyring.
+Prism reads, edits and runs commands in your project folder. Before it changes anything, it asks you first. It works with any OpenAI-compatible, Anthropic, Gemini or OpenAI Responses endpoint — cloud or your own Ollama / LM Studio on the LAN. Your API keys are stored in the OS keyring.
 
-> **Status: early preview (v0.1.0).** It is developed and tested mainly on macOS. Windows and Linux builds are produced by the release pipeline but have seen little manual testing.
+> **Status: preview (v0.2.0).** It is developed and tested mainly on macOS. Windows and Linux builds are produced by the release pipeline but have seen little manual testing.
 
 ![Prism home screen](docs/screenshots/home.jpg)
 
@@ -64,6 +64,8 @@ Prism also bundles these libraries:
 - **Providers**
   - Supported APIs: OpenAI Chat Completions–compatible (OpenAI, DeepSeek, OpenRouter, Ollama, LM Studio, vLLM, DashScope…), Anthropic Messages, Google Gemini, and OpenAI Responses.
   - Model metadata comes from [models.dev](https://models.dev).
+  - Curated presets for the popular cloud and Chinese providers: pick one, paste a key. Self-hosted servers are described by what they are (Ollama, LM Studio, llama.cpp, vLLM…) and where they run (this machine / LAN / cloud), which decides the default port, the model list, the context window and the price. Addresses are normalised (missing scheme, missing port, a pasted `/v1/chat/completions`), and the form shows the exact URL that will be called.
+  - Endpoint checks come back as localised sentences (`connection refused`, `401`, `rate limited`…) rather than raw HTTP text, and a server that is not the type you picked is reported as a warning instead of a dead end.
 - **Tools**: `read_file`, `list_dir`, `grep`, `write_file`, `apply_patch`, `shell`, `update_plan`.
 - **Approval policies**
   - Three levels: **Always ask**, **Ask for risky actions only**, **Full auto**.
@@ -83,15 +85,20 @@ Prism also bundles these libraries:
 - **Streaming conversation**
   - Markdown, collapsible reasoning with optional translation, tool cards, cost and tokens/s.
   - A context ring shows how full the context window is.
+  - Auto-follow: the stream follows the answer while you sit at the bottom, and stops the moment you scroll up (a pill takes you back). Long thinking and tool runs collapse into one line.
 - **Composer**
   - Typing <code>```</code> turns into a code block on the spot; language detection, paste support and IME-safe Enter.
   - A slash menu, file attachments, a model picker and a reasoning-effort slider.
+  - The draft (text and attachments) is kept per conversation.
+- **Attachments**: drag, paste or pick images, code and text files, PDF and Word (`.docx`). PDF/DOCX text is extracted in Rust, so any model can read it; images are only sent to models that can see them, and Prism asks when the current one cannot.
+- **Settings → Providers**: add, edit, duplicate and delete providers without touching a config file — a preset palette, one address field, model selection, per-model context windows and capability corrections, and a live status light per server.
 - **Plan dock**: rises out of the composer while the agent works through a plan.
 - **Inspector panel**: plan history grouped by run, checkpoints and run details.
 - **Projects page**: name a folder, add instructions specific to it, and see all of its conversations in one place.
 - **Image generation**: DashScope Wan / Qwen-Image, with a per-session image library.
 - **Garden**: a 3D voxel island in real Taipei time and weather. Two pixel pets live there and can also wander around the other views.
 - **Languages**: English and Traditional Chinese.
+- **Power**: while the window is hidden Prism stops polling, redraws, mascot work and ripple animation, and it does not re-ping a model that is already loaded on your local server.
 
 ---
 
@@ -152,14 +159,36 @@ cargo run -p prism-cli -- exec "fix the failing tests"
 Settings live in `~/.prism/config.toml`. Set the `PRISM_HOME` environment variable to use a different directory. You can also edit most of these settings in the app under **Settings**.
 
 ```toml
-default_provider = "deepseek"
-default_model = "deepseek-chat"
+default = { provider = "deepseek", model = "deepseek-chat" }
 approval_policy = "dangerous_only"   # always_ask | dangerous_only | full_auto
 
 [providers.deepseek]
+preset = "deepseek"                  # curated preset this provider came from
 kind = "openai_compat"               # openai_compat | anthropic | gemini | openai_responses
-base_url = "https://api.deepseek.com/v1"
+base_url = "https://api.deepseek.com" # the root; Prism adds the API path
+auth = "bearer"                      # bearer | x-api-key | api-key | x-goog-api-key | none
+api_key_env = "DEEPSEEK_API_KEY"     # optional: read the key from this variable
+enabled_models = ["deepseek-chat", "deepseek-reasoner"]   # what the model picker offers
 ```
+
+A self-hosted server says what it is and where it runs:
+
+```toml
+[providers.ollama-lan]
+preset = "ollama"
+kind = "openai_compat"
+base_url = "http://192.168.1.20:11434"
+location = "lan"                     # local | lan | cloud
+server = "ollama"                    # ollama | lmstudio | vllm | …
+enabled_models = ["qwen3:32b"]
+
+[providers.ollama-lan.model_overrides."qwen3:32b"]
+context = 32768                      # the window you gave the server
+tools = true                         # also: vision, reasoning, max_output, name
+```
+
+Older configs keep loading: `default_provider`/`default_model`, `models` and
+`context_windows` are migrated to the shape above on the next save.
 
 Store the key in the OS keyring. The key is read from stdin, so it does not end up in your shell history:
 
@@ -179,7 +208,7 @@ Prism looks for a key in this order:
 
 ```text
 crates/protocol   Types shared by the engine and UI: messages, model requests, stream events, ops
-crates/config     ~/.prism/config.toml, provider settings, keyring access
+crates/config     ~/.prism/config.toml, provider presets, endpoint resolving, keyring access
 crates/engine     The agent engine
   provider/         OpenAI-compatible, Anthropic, Gemini, OpenAI Responses, models.dev catalog
   agent/            Thread loop (one tokio task per conversation), cancel, interject, build/plan
@@ -188,7 +217,8 @@ crates/engine     The agent engine
   context/          Token metering, compaction, AGENTS.md
   store/            Conversation store, shadow-git checkpoints
 crates/cli        `prism` terminal front-end (REPL / exec)
-crates/bridge     UI bridge shared by Tauri and the dev server, plus `prism-devserver`
+crates/bridge     UI bridge shared by Tauri and the dev server, PDF/DOCX/text attachment
+                    extraction, plus `prism-devserver` (real and `--mock`)
 app/src-tauri     Tauri 2 shell
 app/ui            The Prism UI (plain ES modules, no bundler)
 docs/BRIDGE.md    UI ↔ engine call protocol
