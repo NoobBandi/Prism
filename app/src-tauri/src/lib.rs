@@ -8,6 +8,7 @@
 //! Set `PRISM_MOCK=1` to run the scripted mock bridge instead of the engine.
 
 mod browser;
+mod keys;
 
 use std::sync::Arc;
 
@@ -125,6 +126,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        // Every webview, the main UI included (see keys.rs).
+        .on_page_load(|webview, _| keys::contain(webview))
         .setup(|app| {
             let handle = app.handle().clone();
             let sink: EventSink = Arc::new(move |payload| {

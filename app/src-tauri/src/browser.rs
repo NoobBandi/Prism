@@ -94,6 +94,7 @@ pub async fn browser_open(app: AppHandle, id: String, url: String, bounds: Bound
     let wv = window
         .add_child(builder, LogicalPosition::new(bounds.x, bounds.y), LogicalSize::new(bounds.w.max(1.0), bounds.h.max(1.0)))
         .map_err(|e| e.to_string())?;
+    crate::keys::contain(&wv);
     let _ = wv.show();
     Ok(())
 }

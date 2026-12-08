@@ -3493,6 +3493,8 @@ name = "prism-app"
 version = "0.2.5"
 dependencies = [
  "anyhow",
+ "objc2",
+ "objc2-app-kit",
  "prism-bridge",
  "serde",
  "serde_json",
