@@ -83,6 +83,25 @@ export const zhTW = {
   'doc.zoomIn': '放大',
   'doc.zoomOut': '縮小',
   'doc.fitWidth': '符合寬度',
+  // ── Built-in browser ──
+  'br.newTab': '新分頁',
+  'br.back': '上一頁',
+  'br.forward': '下一頁',
+  'br.reload': '重新載入',
+  'br.stop': '停止載入',
+  'br.external': '在預設瀏覽器開啟',
+  'br.placeholder': '輸入網址或搜尋',
+  'br.openUrl': '在瀏覽器分頁開啟',
+  // ── Web tools ──
+  'verb.web_search': '搜尋網頁',
+  'verb.web_fetch': '讀取網頁',
+  'web.sources': '{n} 個來源',
+  'web.noSources': '沒有回傳來源',
+  'web.openTab': '在瀏覽器分頁開啟 {host}',
+  'gen.web': '網路',
+  'approval.web': 'Prism 想從你的電腦讀取這個網頁',
+  'gen.webSearch': '使用模型供應商的網頁搜尋',
+  'gen.webSearchDesc': 'OpenAI 與 Anthropic 的模型可以自己上網搜尋並附上來源，搜尋費用由供應商另計。其他模型則會在需要時請你同意後讀取網頁。',
 };
 
 export const en = {
@@ -166,4 +185,23 @@ export const en = {
   'doc.zoomIn': 'Zoom in',
   'doc.zoomOut': 'Zoom out',
   'doc.fitWidth': 'Fit width',
+  // ── Built-in browser ──
+  'br.newTab': 'New tab',
+  'br.back': 'Back',
+  'br.forward': 'Forward',
+  'br.reload': 'Reload',
+  'br.stop': 'Stop loading',
+  'br.external': 'Open in your browser',
+  'br.placeholder': 'Enter an address or search',
+  'br.openUrl': 'Open in a browser tab',
+  // ── Web tools ──
+  'verb.web_search': 'Search web',
+  'verb.web_fetch': 'Read page',
+  'web.sources': '{n} sources',
+  'web.noSources': 'No sources returned',
+  'web.openTab': 'Open {host} in a browser tab',
+  'gen.web': 'Web',
+  'approval.web': 'Prism wants to read this web page from your computer',
+  'gen.webSearch': 'Use the provider’s web search',
+  'gen.webSearchDesc': 'OpenAI and Anthropic models can search the web themselves and cite sources; the provider bills searches separately. Other models read web pages after you approve.',
 };

@@ -180,6 +180,14 @@ async function onClick(e, reloadConfig) {
       saveConfig(next, reloadConfig);
       break;
     }
+    case 'toggle-web-search': {
+      const next = structuredClone(cfg());
+      next.web = { ...(next.web || {}), native_search: !webSearchOn(next) };
+      state.config = next;
+      render();
+      saveConfig(next, reloadConfig, { quiet: true });
+      break;
+    }
     case 'theme':
       applyTheme(a.dataset.value);
       rippleInvalidate();
@@ -218,6 +226,9 @@ async function onClick(e, reloadConfig) {
 }
 
 // ── Templates ───────────────────────────────────────────────────────────────
+
+const webSearchOn = (c) => c?.web?.native_search !== false;
+const switchBtn = (action, on) => html`<button type="button" class="ag-v2-switch pr-switch" data-action="${action}" data-on="${!!on}" aria-pressed="${!!on}"></button>`;
 
 function select(field, value, options) {
   return html`<select class="pr-select" data-field="${field}">${options.map(
@@ -268,6 +279,10 @@ function generalHtml() {
           </button>`,
         )}
       </div>
+    </section>
+    <section class="pr-set-card">
+      <div class="pr-set-card-title">${icon('globe', 14)}<span>${t('gen.web')}</span></div>
+      ${row(t('gen.webSearch'), t('gen.webSearchDesc'), switchBtn('toggle-web-search', webSearchOn(c)))}
     </section>
     <section class="pr-set-card">
       <div class="pr-set-card-title">${icon('languages', 14)}<span>${t('gen.language')} · ${t('gen.translator')}</span></div>

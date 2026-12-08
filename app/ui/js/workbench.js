@@ -16,6 +16,7 @@ import { icon } from './icons.js';
 import { t, onLang } from './i18n.js';
 import { confirmDialog } from './dialogs.js';
 import { mountDocument } from './docview.js';
+import { mountBrowser, toUrl, hostOf } from './browser.js';
 
 let root = null;
 let stage = null;
@@ -131,14 +132,20 @@ function initResize(handle) {
 // ── Tabs ────────────────────────────────────────────────────────────────────
 
 function tabIcon(tab) {
+  if (tab.kind === 'browser') return icon('globe', 13);
   if (tab.kind === 'file') return icon(tab.info?.kind === 'image' ? 'image' : tab.info?.kind === 'document' ? 'file' : 'file-code', 13);
   return icon('file', 13);
 }
 
+function tabName(tb) {
+  if (tb.kind === 'browser') return tb.title || hostOf(tb.url) || t('br.newTab');
+  return tb.name;
+}
+
 function tabsHtml() {
   return html`${tabs.map(
-    (tb) => html`<div class="pr-wb-tab" role="tab" data-tab="${tb.id}" data-active="${tb.id === activeId}" aria-selected="${tb.id === activeId}" title="${tb.path}">
-      <button type="button" class="pr-wb-tab-main" data-wbact="select" data-id="${tb.id}">${tabIcon(tb)}<span class="pr-wb-tab-name">${tb.name}</span></button>
+    (tb) => html`<div class="pr-wb-tab" role="tab" data-tab="${tb.id}" data-active="${tb.id === activeId}" aria-selected="${tb.id === activeId}" title="${tb.kind === 'browser' ? tb.url || '' : tb.path}">
+      <button type="button" class="pr-wb-tab-main" data-wbact="select" data-id="${tb.id}">${tabIcon(tb)}<span class="pr-wb-tab-name">${tabName(tb)}</span></button>
       <button type="button" class="pr-wb-tab-x" data-wbact="close" data-id="${tb.id}" data-dirty="${!!tb.dirty}" aria-label="${t('wb.close')}" data-tip="${t('wb.close')}">${icon('x', 12)}<span class="pr-wb-dot" aria-hidden="true"></span></button>
     </div>`,
   )}`;
@@ -149,6 +156,7 @@ function headHtml() {
   return html`
       <div class="pr-wb-tabs" role="tablist">${tabsHtml()}</div>
       <button type="button" class="pr-wb-tool" data-wbact="quick-open" data-tip="${t('wb.quickOpen')}" data-tip-desc="⌘P">${icon('plus', 14)}</button>
+      <button type="button" class="pr-wb-tool" data-wbact="new-browser" data-testid="wb-new-browser" data-tip="${t('br.newTab')}">${icon('globe', 14)}</button>
       <span class="pr-wb-grow"></span>
       <button type="button" class="pr-wb-tool" data-wbact="max" data-tip="${max ? t('wb.restore') : t('wb.maximize')}">${icon(max ? 'minimize' : 'maximize', 14)}</button>
       <button type="button" class="pr-wb-tool" data-wbact="hide" data-tip="${t('wb.hide')}">${icon('panel-right', 14)}</button>`;
@@ -186,10 +194,12 @@ function render() {
     v.el.hidden = tb.id !== activeId;
     if (tb.id === activeId) v.cm?.requestMeasure();
   }
+  for (const v of views.values()) v.br?.sync();
   for (const [id, v] of views) {
     if (!tabs.some((x) => x.id === id)) {
       v.cm?.destroy();
       v.doc?.destroy();
+      v.br?.destroy();
       v.el.remove();
       views.delete(id);
     }
@@ -257,9 +267,16 @@ function ensureView(tb) {
     el.dataset.tab = tb.id;
     setHtml(el, html`<div class="pr-wb-filehead"></div><div class="pr-wb-stale"></div><div class="pr-wb-content"></div>`);
     root.querySelector('.pr-wb-body').appendChild(el);
-    v = { el, cm: null, doc: null, saved: null, rev: -1 };
+    v = { el, cm: null, doc: null, br: null, saved: null, rev: -1 };
     views.set(tb.id, v);
+    if (tb.kind === 'browser') {
+      el.classList.add('is-browser');
+      const content = el.querySelector('.pr-wb-content');
+      content.dataset.kind = 'browser';
+      v.br = mountBrowser(content, tb, { onChange: () => renameTab(tb) });
+    }
   }
+  if (tb.kind === 'browser') return v;
   if (v.rev !== tb.rev) {
     v.rev = tb.rev;
     setHtml(v.el.querySelector('.pr-wb-filehead'), fileHeadHtml(tb));
@@ -405,6 +422,28 @@ async function mountEditor(tb, v, content) {
   v.cm = new cm.EditorView({ state: state0, parent: content });
   v.saved = v.cm.state.doc;
   if (tb.scrollTop) requestAnimationFrame(() => { v.cm.scrollDOM.scrollTop = tb.scrollTop; tb.scrollTop = 0; });
+}
+
+function renameTab(tb) {
+  const el = root?.querySelector(`.pr-wb-tab[data-tab="${tb.id}"]`);
+  if (!el) return;
+  el.querySelector('.pr-wb-tab-name').textContent = tabName(tb);
+  el.title = tb.url || '';
+}
+
+/** Open a web page in a browser tab (reuses a tab already showing it). */
+export function openUrl(url) {
+  if (!root) return;
+  const u = url ? toUrl(url) : '';
+  if (url && !u) return;
+  if (!isOpen()) setMode(stage.dataset.wbLast === 'max' ? 'max' : 'open');
+  const same = u && tabs.find((x) => x.kind === 'browser' && x.url === u);
+  if (same) return select(same.id);
+  const tb = { id: `t${++seq}`, kind: 'browser', url: u, title: '', rev: 0 };
+  tabs.push(tb);
+  activeId = tb.id;
+  render();
+  return tb;
 }
 
 /** Tab strip + file header without touching the editor. */
@@ -567,13 +606,19 @@ export async function quickOpen() {
   const draw = () => {
     const q = input.value.trim().toLowerCase().replace(/\s+/g, '');
     shown = q ? files.map((f) => [score(q, f), f]).filter(([s]) => s >= 0).sort((a, b) => b[0] - a[0]).slice(0, 60).map(([, f]) => f) : files.slice(0, 60);
+    const raw = input.value.trim();
+    const web = raw && /^(https?:\/\/|localhost[:/]|[^\s/]+\.[a-z]{2,}(\/|$))/i.test(raw) ? toUrl(raw) : null;
+    if (web) shown.unshift({ url: web });
     kb = Math.min(kb, Math.max(0, shown.length - 1));
     setHtml(list, shown.length
-      ? html`${shown.map((f, i) => html`<button type="button" class="pr-qo-row" role="option" data-path="${f}" data-kb="${i === kb}">${icon('file-code', 13)}<span class="pr-qo-name">${baseName(f)}</span><span class="pr-qo-dir">${f.slice(0, Math.max(0, f.length - baseName(f).length - 1))}</span></button>`)}`
+      ? html`${shown.map((f, i) => (typeof f === 'object'
+        ? html`<button type="button" class="pr-qo-row" role="option" data-url="${f.url}" data-kb="${i === kb}">${icon('globe', 13)}<span class="pr-qo-name">${t('br.openUrl')}</span><span class="pr-qo-dir">${f.url}</span></button>`
+        : html`<button type="button" class="pr-qo-row" role="option" data-path="${f}" data-kb="${i === kb}">${icon('file-code', 13)}<span class="pr-qo-name">${baseName(f)}</span><span class="pr-qo-dir">${f.slice(0, Math.max(0, f.length - baseName(f).length - 1))}</span></button>`))}`
       : html`<div class="pr-qo-empty">${files.length ? t('wb.qoNone') : t('wb.qoNoFiles')}</div>`);
     list.querySelector('[data-kb="true"]')?.scrollIntoView({ block: 'nearest' });
   };
-  input.addEventListener('input', () => { kb = 0; draw(); });
+  let loaded = false;
+  input.addEventListener('input', () => { kb = 0; if (loaded || input.value.trim()) draw(); });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -581,7 +626,8 @@ export async function quickOpen() {
       draw();
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (shown[kb]) { closeQuickOpen(); openFile(shown[kb], rootDir); }
+      const pick = shown[kb];
+      if (pick) { closeQuickOpen(); if (typeof pick === 'object') openUrl(pick.url); else openFile(pick, rootDir); }
     } else if (e.key === 'Escape') {
       e.preventDefault();
       closeQuickOpen();
@@ -589,8 +635,11 @@ export async function quickOpen() {
   });
   qo.addEventListener('pointerdown', (e) => { if (e.target === qo) closeQuickOpen(); });
   list.addEventListener('click', (e) => {
-    const row = e.target.closest('[data-path]');
-    if (row) { closeQuickOpen(); openFile(row.dataset.path, rootDir); }
+    const row = e.target.closest('[data-path], [data-url]');
+    if (!row) return;
+    closeQuickOpen();
+    if (row.dataset.url) openUrl(row.dataset.url);
+    else openFile(row.dataset.path, rootDir);
   });
   if (!rootDir) { files = []; draw(); return; }
   try {
@@ -599,6 +648,7 @@ export async function quickOpen() {
   } catch {
     files = [];
   }
+  loaded = true;
   if (qo) draw();
 }
 
@@ -631,6 +681,7 @@ export function initWorkbench(el, stageEl) {
       case 'select': return select(id);
       case 'close': return closeTab(id);
       case 'quick-open': return quickOpen();
+      case 'new-browser': return openUrl('');
       case 'hide': return toggleWorkbench(false);
       case 'max': {
         const next = stage.dataset.wb === 'max' ? 'open' : 'max';
@@ -671,6 +722,7 @@ export function initWorkbench(el, stageEl) {
   });
   window.addEventListener('focus', () => { if (tabs.length) checkDisk(); });
   on('open-file', ({ path, cwd }) => openFile(path, cwd || currentRoot()));
+  on('open-url', ({ url }) => openUrl(url));
   on('files-changed', onFilesChanged);
   onLang(() => {
     for (const tb of tabs) touch(tb);

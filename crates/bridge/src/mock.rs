@@ -646,9 +646,12 @@ impl MockBridge {
         ]
         .iter()
         .any(|k| lower.contains(k));
+        let web = ["上網", "網頁", "web"].iter().any(|k| lower.contains(k));
         let reason = if !files.is_empty() || images > 0 {
             self.attachment_script(&tid, &files, images, &mut cancel)
                 .await
+        } else if web {
+            self.web_script(&tid, &mut cancel).await
         } else if long {
             self.long_script(&tid, &mut cancel).await
         } else if agent {
@@ -711,6 +714,91 @@ impl MockBridge {
             ],
         );
         self.usage(tid, 18_420, 640);
+        Some(TurnEndReason::Completed)
+    }
+
+    /// A hosted web search followed by a page read, like an OpenAI / Anthropic model.
+    async fn web_script(
+        &self,
+        tid: &str,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> Option<TurnEndReason> {
+        if !Self::pause(cancel, 250).await {
+            return None;
+        }
+        self.emit(
+            tid,
+            Event::ToolCallBegin {
+                call_id: "ws_mock".into(),
+                name: "web_search".into(),
+                arguments: json!({ "query": "Rust 2024 edition 新功能", "hosted": true }),
+                read_only: true,
+            },
+        );
+        if !Self::pause(cancel, 700).await {
+            return None;
+        }
+        self.emit(tid, Event::ToolCallEnd {
+            call_id: "ws_mock".into(),
+            output: "Searched the web for \"Rust 2024 edition 新功能\": 3 results\n\
+                - [Announcing Rust 1.85.0 and Rust 2024 | Rust Blog](https://blog.rust-lang.org/2025/02/20/Rust-1.85.0/)\n\
+                - [Rust 2024 - The Rust Edition Guide](https://doc.rust-lang.org/edition-guide/rust-2024/index.html)\n\
+                - [example.com](https://example.com/)\n"
+                .into(),
+            is_error: false,
+            truncated: false,
+            duration_ms: 1840,
+        });
+        self.emit(
+            tid,
+            Event::ToolCallBegin {
+                call_id: "wf_mock".into(),
+                name: "web_fetch".into(),
+                arguments: json!({ "url": "https://example.com/" }),
+                read_only: false,
+            },
+        );
+        let decision = self
+            .approval(
+                tid,
+                "wf_mock",
+                "web_fetch",
+                ApprovalKind::Other {
+                    description: "fetch https://example.com/".into(),
+                },
+            )
+            .await;
+        if *cancel.borrow() {
+            return None;
+        }
+        if matches!(decision, Some(ApprovalDecision::Deny) | None) {
+            self.emit(tid, Event::ToolCallEnd {
+                call_id: "wf_mock".into(),
+                output: "User denied this action.".into(),
+                is_error: true,
+                truncated: false,
+                duration_ms: 0,
+            });
+            self.usage(tid, 9_800, 40);
+            return Some(TurnEndReason::Completed);
+        }
+        if !Self::pause(cancel, 400).await {
+            return None;
+        }
+        self.emit(tid, Event::ToolCallEnd {
+            call_id: "wf_mock".into(),
+            output: "URL: https://example.com/\nTitle: Example Domain\n\n# Example Domain\n\nThis domain is for use in illustrative examples in documents.\n".into(),
+            is_error: false,
+            truncated: false,
+            duration_ms: 620,
+        });
+        let answer = "Rust 2024 edition 隨 Rust 1.85 推出，重點包括 `async` 閉包、`gen` 保留字與更嚴格的 `unsafe extern`。詳見 [Rust Blog](https://blog.rust-lang.org/2025/02/20/Rust-1.85.0/)。";
+        if !self.stream_text(tid, answer, false, cancel).await {
+            return None;
+        }
+        self.emit(tid, Event::AssistantMessageComplete { text: answer.into() });
+        self.record_assistant(tid, vec![Part::Text { text: answer.into() }]);
+        self.usage(tid, 9_800, 220);
         Some(TurnEndReason::Completed)
     }
 

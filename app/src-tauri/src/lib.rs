@@ -3,8 +3,11 @@
 //! - one command `prism_call(cmd, args)` -> `Handler::call`
 //! - events emitted on `prism://event` as `{thread_id, event}`
 //! - `pick_folder` native dialog (tauri-plugin-dialog); external links via tauri-plugin-opener
+//! - `browser_*` commands: the workbench's built-in browser (see browser.rs)
 //!
 //! Set `PRISM_MOCK=1` to run the scripted mock bridge instead of the engine.
+
+mod browser;
 
 use std::sync::Arc;
 
@@ -97,6 +100,26 @@ mod selftest {
     }
 }
 
+/// Debug builds only: `PRISM_DEV_EVAL=<file.js>` evaluates the file in the main
+/// webview a few seconds after start (UI automation for native-only features
+/// such as the built-in browser, where a headless browser can't stand in).
+#[cfg(debug_assertions)]
+fn dev_eval(app: tauri::AppHandle) {
+    let Ok(path) = std::env::var("PRISM_DEV_EVAL") else { return };
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+        match (std::fs::read_to_string(&path), app.get_webview_window("main")) {
+            (Ok(js), Some(w)) => {
+                if let Err(e) = w.eval(&js) {
+                    eprintln!("dev eval failed: {e}");
+                }
+            }
+            (Err(e), _) => eprintln!("dev eval: {e}"),
+            _ => {}
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -118,9 +141,18 @@ pub fn run() {
             })?;
             app.manage(BridgeState(handler));
             selftest::maybe_start(app.handle().clone());
+            #[cfg(debug_assertions)]
+            dev_eval(app.handle().clone());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![prism_call, pick_folder])
+        .invoke_handler(tauri::generate_handler![
+            prism_call,
+            pick_folder,
+            browser::browser_open,
+            browser::browser_bounds,
+            browser::browser_nav,
+            browser::browser_close
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Prism");
 }

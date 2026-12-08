@@ -77,6 +77,12 @@ function bodyHtml(req) {
         <div class="pr-approve-diff">${a.diff ? dh : html`<div class="pr-dim pr-pad">${t('approval.emptyDiff')}</div>`}</div>
       </div>`;
   }
+  if (req.tool === 'web_fetch') {
+    const url = String(a.description || '').replace(/^fetch /, '');
+    let host = url;
+    try { host = new URL(url).host; } catch {}
+    return html`<div class="pr-approve-web">${icon('globe', 14)}<div><div class="pr-approve-web-host">${host}</div><div class="pr-approve-web-url pr-mono">${url}</div></div></div>`;
+  }
   return html`<div class="pr-approve-other">${a.description || JSON.stringify(a)}</div>`;
 }
 
@@ -101,7 +107,8 @@ export function syncApproval() {
   if (shownId === req.request_id && !root.hidden) return;
   shownId = req.request_id;
   const kind = req.approval?.kind;
-  const lead = kind === 'command' ? t('approval.command') : kind === 'file_change' ? t('approval.file') : t('approval.other');
+  const web = req.tool === 'web_fetch';
+  const lead = kind === 'command' ? t('approval.command') : kind === 'file_change' ? t('approval.file') : web ? t('approval.web') : t('approval.other');
   const more = view.approvals.length - 1;
   setHtml(
     root,
@@ -109,7 +116,7 @@ export function syncApproval() {
       <div class="pr-modal-scrim"></div>
       <div class="pr-modal pr-approve" role="dialog" aria-modal="true" aria-labelledby="pr-approve-title" data-kind="${kind}">
         <div class="pr-approve-head">
-          <span class="pr-approve-badge">${icon(kind === 'command' ? 'terminal' : kind === 'file_change' ? 'file-edit' : 'shield-alert', 16)}</span>
+          <span class="pr-approve-badge">${icon(kind === 'command' ? 'terminal' : kind === 'file_change' ? 'file-edit' : web ? 'globe' : 'shield-alert', 16)}</span>
           <div class="pr-approve-titles">
             <div class="pr-approve-title" id="pr-approve-title">${t('approval.title')}</div>
             <div class="pr-approve-lead">${lead} · <span class="pr-mono">${req.tool}</span></div>

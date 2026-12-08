@@ -16,6 +16,8 @@ const TOOL_ICON = {
   glob: 'search',
   shell: 'terminal',
   update_plan: 'list-checks',
+  web_search: 'globe',
+  web_fetch: 'link',
 };
 
 const TOOL_VERB = {
@@ -28,6 +30,8 @@ const TOOL_VERB = {
   glob: 'GLOB',
   shell: 'RUN',
   update_plan: 'PLAN',
+  web_search: 'SEARCH',
+  web_fetch: 'FETCH',
 };
 
 export function toolIcon(name) {
@@ -79,6 +83,10 @@ export function argsSummary(name, args) {
       const diffFiles = [...patch.matchAll(/^\+\+\+ (?:b\/)?(.+)$/gm)].map((m) => m[1]);
       return diffFiles.join(', ') || 'patch';
     }
+    case 'web_search':
+      return str(a.query);
+    case 'web_fetch':
+      return str(a.url).replace(/^https?:\/\//i, '');
     case 'update_plan': {
       const n = Array.isArray(a.plan) ? a.plan.length : Array.isArray(a.items) ? a.items.length : 0;
       return n ? `${n} steps` : '';
@@ -120,6 +128,31 @@ function openTargets(b) {
   return [];
 }
 
+const hostOf = (u) => { try { return new URL(u).host.replace(/^www\./, ''); } catch { return u; } };
+
+/** Web pages a finished web_search / web_fetch row links to. */
+function webSources(b) {
+  if (b.status !== 'ok') return [];
+  if (b.name === 'web_fetch') {
+    const u = /^URL: (https?:\S+)/m.exec(b.output || '')?.[1] || b.args?.url;
+    return typeof u === 'string' && /^https?:/i.test(u) ? [{ title: '', url: u }] : [];
+  }
+  if (b.name !== 'web_search') return [];
+  const out = [];
+  for (const m of (b.output || '').matchAll(/^- \[(.*)\]\((https?:[^\s)]+)\)\s*$/gm)) out.push({ title: m[1], url: m[2] });
+  return out;
+}
+
+function sourcesHtml(b, list) {
+  if (b.name === 'web_fetch') {
+    return html`<div class="pr-tool-open"><button type="button" class="pr-tool-open-btn" data-action="open-url" data-url="${list[0].url}">${icon('globe', 12)}<span>${t('web.openTab', { host: hostOf(list[0].url) })}</span></button></div>`;
+  }
+  return html`<div class="pr-tool-sec">
+    <div class="pr-tool-sec-label">${list.length ? t('web.sources', { n: list.length }) : t('web.noSources')}</div>
+    ${list.length ? html`<ol class="pr-web-src">${list.map((s) => html`<li><button type="button" class="pr-web-src-row" data-action="open-url" data-url="${s.url}" title="${s.url}"><span class="pr-web-src-title">${s.title || s.url}</span><span class="pr-web-src-host">${hostOf(s.url)}</span></button></li>`)}</ol>` : ''}
+  </div>`;
+}
+
 /** Leading glyph of a row: the tool's icon, or the state when it matters. */
 function slotIcon(b) {
   if (b.status === 'running') return raw('<span class="pr-spin is-sm" aria-hidden="true"></span>');
@@ -136,8 +169,11 @@ export function toolCardHtml(b) {
   const summary = argsSummary(b.name, b.args);
   const dur = b.duration_ms != null ? fmtDuration(b.duration_ms) : '';
   const out = b.output || '';
-  const mono = b.name !== 'update_plan';
+  const mono = b.name !== 'update_plan' && b.name !== 'web_search';
   const sumHtml = PATHY.has(b.name) ? pathHtml(summary) : summary;
+  const web = b.name === 'web_search' || b.name === 'web_fetch';
+  const sources = web ? webSources(b) : [];
+  const hostedSearch = b.name === 'web_search' && b.status === 'ok';
   return html`
     <div class="pr-tool" data-tool="${b.name}" data-status="${b.status}" data-open="${!!b.open}" data-block="${b.id}">
       <button type="button" class="pr-tool-head" data-action="toggle-tool" aria-expanded="${!!b.open}" title="${statusLabel(b.status)}">
@@ -148,6 +184,7 @@ export function toolCardHtml(b) {
         <span class="pr-tool-label">${toolVerb(b.name)}</span>
         ${summary ? html`<span class="pr-tool-chip ${mono ? 'is-mono' : ''} ${b.name === 'shell' ? 'is-cmd' : ''}">${sumHtml}</span>` : ''}
         <span class="pr-tool-meta">
+          ${hostedSearch && sources.length ? html`<span class="pr-tool-dur">${t('web.sources', { n: sources.length })}</span>` : ''}
           ${b.status === 'awaiting' ? html`<span class="pr-tool-badge is-warn">${t('tool.awaiting')}</span>` : ''}
           ${b.status === 'denied' ? html`<span class="pr-tool-badge is-muted">${t('tool.denied')}</span>` : ''}
           ${b.status === 'error' ? html`<span class="pr-tool-badge is-bad">${t('tool.error')}</span>` : ''}
@@ -161,11 +198,12 @@ export function toolCardHtml(b) {
             ${openTargets(b).length
               ? html`<div class="pr-tool-open">${openTargets(b).map((p) => html`<button type="button" class="pr-tool-open-btn" data-action="open-file" data-path="${p}">${icon('file-code', 12)}<span>${t('wb.openIn', { name: p.split('/').pop() })}</span></button>`)}</div>`
               : ''}
-            <div class="pr-tool-sec">
+            ${web && b.status === 'ok' && (sources.length || hostedSearch) ? sourcesHtml(b, sources) : ''}
+            ${hostedSearch ? '' : html`<div class="pr-tool-sec">
               <div class="pr-tool-sec-label">${t('tool.args')} · <span class="pr-mono">${b.name}</span></div>
               <pre class="pr-tool-pre is-args">${prettyArgs(b.args)}</pre>
-            </div>
-            ${b.status !== 'running' && b.status !== 'awaiting'
+            </div>`}
+            ${b.status !== 'running' && b.status !== 'awaiting' && !hostedSearch
               ? html`<div class="pr-tool-sec">
                   <div class="pr-tool-sec-label">${t('tool.output')} ${b.truncated ? html`<span class="pr-tool-badge is-warn">${t('tool.truncated')}</span>` : ''}</div>
                   <pre class="pr-tool-pre ${b.status === 'error' ? 'is-error' : ''}">${out || t('tool.noOutput')}</pre>

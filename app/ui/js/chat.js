@@ -161,6 +161,7 @@ function onStreamClick(e) {
     }
     return;
   }
+  if (act?.dataset.action === 'open-url') return emit('open-url', { url: act.dataset.url });
   if (act?.dataset.action === 'open-file') return emit('open-file', { path: act.dataset.path, cwd: v?.session?.cwd || '' });
   const img = target.closest('[data-att="view"]');
   if (img) return openLightbox(img.getAttribute('src'), img.getAttribute('alt') || '');
