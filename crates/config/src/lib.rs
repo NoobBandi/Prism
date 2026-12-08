@@ -5,14 +5,29 @@
 //! 1. env var named by `api_key_env` (if set and non-empty)
 //! 2. OS keyring entry (service `prism`, account `provider:<id>`)
 //! 3. plaintext `api_key` in the TOML (discouraged; for dev/CI only)
+//!
+//! ## Compatibility
+//! Configs written by v0.1 keep loading: `default_provider` / `default_model`
+//! become `default = { provider, model }`, `models` (pinned) is read as
+//! `enabled_models`, `context_windows` become `model_overrides.<m>.context`,
+//! and providers get a `preset` (and `server` for Ollama / LM Studio) when
+//! their URL matches one. See [`Config::migrate`].
 
+// Provider errors are structured for the UI (code + help fields), so the
+// Err variant is intentionally wide: it is returned, never passed around.
+#![allow(clippy::result_large_err)]
+
+pub mod edit;
+pub mod endpoint;
+pub mod presets;
 pub mod projects;
+pub mod servers;
 pub use projects::Project;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use prism_protocol::{AgentMode, ApprovalPolicy, Effort};
+use prism_protocol::{AgentMode, ApprovalPolicy, Effort, ErrorCode, ProviderErrorInfo};
 use serde::{Deserialize, Serialize};
 
 pub const KEYRING_SERVICE: &str = "prism";
@@ -20,7 +35,10 @@ pub const KEYRING_SERVICE: &str = "prism";
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("io error at {path}: {source}")]
-    Io { path: PathBuf, source: std::io::Error },
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
     #[error("invalid config toml: {0}")]
     Parse(#[from] toml::de::Error),
     #[error("serialize config: {0}")]
@@ -29,11 +47,31 @@ pub enum ConfigError {
     Keyring(String),
     #[error("unknown provider '{0}'")]
     UnknownProvider(String),
+    #[error("{0}")]
+    Invalid(ProviderErrorInfo),
+}
+
+impl ConfigError {
+    /// Plain-language form for the UI.
+    pub fn info(&self) -> ProviderErrorInfo {
+        match self {
+            ConfigError::Invalid(i) => i.clone(),
+            ConfigError::UnknownProvider(id) => {
+                ProviderErrorInfo::new(ErrorCode::UnknownProvider).with_provider(id.clone())
+            }
+            ConfigError::Keyring(e) => {
+                ProviderErrorInfo::new(ErrorCode::KeyringFailed).with_detail(e.clone())
+            }
+            other => {
+                ProviderErrorInfo::new(ErrorCode::InvalidConfig).with_detail(other.to_string())
+            }
+        }
+    }
 }
 
 pub type Result<T> = std::result::Result<T, ConfigError>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderKind {
     /// OpenAI Chat Completions compatible (OpenAI, DeepSeek, OpenRouter, Ollama,
@@ -48,27 +86,307 @@ pub enum ProviderKind {
     OpenaiResponses,
 }
 
+/// How the API key is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum AuthType {
+    /// `Authorization: Bearer <key>`.
+    #[default]
+    Bearer,
+    /// `x-api-key: <key>` (Anthropic).
+    XApiKey,
+    /// `api-key: <key>` (Azure OpenAI).
+    ApiKey,
+    /// `x-goog-api-key: <key>` (Gemini).
+    XGoogApiKey,
+    /// No key (self-hosted servers). A key the user still enters is sent as Bearer.
+    None,
+}
+
+impl AuthType {
+    pub fn default_for(kind: ProviderKind) -> AuthType {
+        match kind {
+            ProviderKind::Anthropic => AuthType::XApiKey,
+            ProviderKind::Gemini => AuthType::XGoogApiKey,
+            _ => AuthType::Bearer,
+        }
+    }
+}
+
+/// Where a self-hosted server runs (chosen by the user, never detected).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Location {
+    /// This computer.
+    Local,
+    /// Another computer on the network.
+    Lan,
+    /// The vendor's hosted service (Ollama Cloud).
+    Cloud,
+}
+
+impl Location {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Location::Local => "local",
+            Location::Lan => "lan",
+            Location::Cloud => "cloud",
+        }
+    }
+}
+
+/// Request field used for reasoning effort on Chat Completions endpoints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReasoningParam {
+    /// `reasoning_effort: "low" | …` (OpenAI, xAI, Groq, Ollama, LM Studio, llama.cpp, vLLM).
+    ReasoningEffort,
+    /// `reasoning: {effort}` / `{enabled:false}` (OpenRouter).
+    ReasoningObject,
+    /// `thinking: {type: "enabled" | "disabled"}` (DeepSeek, GLM, Doubao).
+    ThinkingType,
+    /// `enable_thinking` + `thinking_budget` / `reasoning_effort` (DashScope, SiliconFlow).
+    EnableThinking,
+    /// Never send reasoning parameters.
+    None,
+}
+
+/// Provider wire quirks (from the preset; `[providers.x.quirks]` overrides).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Quirks {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_param: Option<ReasoningParam>,
+    /// `max_tokens` (default) or `max_completion_tokens`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens_field: Option<String>,
+    /// Send reasoning back on assistant messages: `reasoning_content` | `reasoning_details`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_echo: Option<String>,
+    /// `false`: never send `stream_options.include_usage`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_usage: Option<bool>,
+}
+
+impl Quirks {
+    pub fn is_empty(&self) -> bool {
+        *self == Quirks::default()
+    }
+    /// `self` with every field set in `over` replaced.
+    pub fn merged(&self, over: &Quirks) -> Quirks {
+        Quirks {
+            reasoning_param: over.reasoning_param.or(self.reasoning_param),
+            max_tokens_field: over
+                .max_tokens_field
+                .clone()
+                .or_else(|| self.max_tokens_field.clone()),
+            reasoning_echo: over
+                .reasoning_echo
+                .clone()
+                .or_else(|| self.reasoning_echo.clone()),
+            stream_usage: over.stream_usage.or(self.stream_usage),
+        }
+    }
+}
+
+/// Manual corrections of a model's capabilities (`/models` rarely reports them).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelOverride {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vision: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<bool>,
+    /// Context window in tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output: Option<u64>,
+}
+
+impl ModelOverride {
+    pub fn is_empty(&self) -> bool {
+        *self == ModelOverride::default()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ProviderConfig {
+    /// Preset this provider was created from (`deepseek`, `ollama` ...). Custom providers have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+    /// Preset variant (`intl`, `cn`, `coding-intl` ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
     pub kind: ProviderKind,
     /// Display name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// API root (see [`endpoint`] for the convention).
+    #[serde(default)]
     pub base_url: String,
+    /// How the key is sent (default: the preset's, else by kind).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<AuthType>,
+    /// Self-hosted: where the server runs (user's choice).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<Location>,
+    /// Self-hosted server type (`ollama`, `lmstudio` ...); selects native metadata readers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    /// URL template variables (`resource` for Azure).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub vars: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_env: Option<String>,
     /// Plaintext key (discouraged). Prefer keyring.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
-    /// Pinned model ids (shown even if list_models fails).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub models: Vec<String>,
+    /// Models offered in the model picker (replaces v0.1 "pinned" `models`).
+    #[serde(default, alias = "models", skip_serializing_if = "Vec::is_empty")]
+    pub enabled_models: Vec<String>,
+    /// Manual capability corrections per model id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_overrides: BTreeMap<String, ModelOverride>,
     /// Extra HTTP headers.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub headers: BTreeMap<String, String>,
-    /// Per-model overrides of context window (when Models.dev doesn't know the model).
+    /// v0.1: per-model context windows (migrated into `model_overrides`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub context_windows: BTreeMap<String, u64>,
+    /// Image generation API this provider offers (`dashscope`); default from the preset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_generation: Option<String>,
+    /// Wire quirk overrides (merged over the preset's).
+    #[serde(default, skip_serializing_if = "Quirks::is_empty")]
+    pub quirks: Quirks,
+}
+
+impl ProviderConfig {
+    /// The curated preset, if any.
+    pub fn preset_def(&self) -> Option<&'static presets::Preset> {
+        self.preset.as_deref().and_then(presets::find_builtin)
+    }
+
+    /// Auth header style: explicit → preset (cloud flavour for Ollama Cloud) → none (legacy behaviour).
+    pub fn effective_auth(&self) -> Option<AuthType> {
+        if self.auth.is_some() {
+            return self.auth;
+        }
+        let p = self.preset_def()?;
+        if self.location == Some(Location::Cloud) {
+            if let Some(c) = &p.cloud {
+                return Some(c.auth);
+            }
+        }
+        Some(p.auth)
+    }
+
+    /// Preset quirks merged with this provider's overrides.
+    pub fn effective_quirks(&self) -> Quirks {
+        let base = self
+            .preset_def()
+            .map(|p| p.quirks.clone())
+            .unwrap_or_default();
+        base.merged(&self.quirks)
+    }
+
+    /// Image generation API (explicit, else the preset's).
+    /// The user's override for `model` (legacy `context_windows` included,
+    /// for configs that were not migrated).
+    pub fn model_override(&self, model: &str) -> Option<ModelOverride> {
+        let mut o = self.model_overrides.get(model).cloned();
+        if let Some(ctx) = self.context_windows.get(model) {
+            o.get_or_insert_with(ModelOverride::default)
+                .context
+                .get_or_insert(*ctx);
+        }
+        o.filter(|o| !o.is_empty())
+    }
+
+    pub fn effective_image_generation(&self) -> Option<String> {
+        self.image_generation
+            .clone()
+            .or_else(|| self.preset_def().and_then(|p| p.image_generation.clone()))
+    }
+
+    /// models.dev provider id for catalog lookups (variant → cloud → preset).
+    pub fn models_dev_id(&self) -> Option<String> {
+        let p = self.preset_def()?;
+        if self.location == Some(Location::Cloud) {
+            if let Some(id) = p.cloud.as_ref().and_then(|c| c.models_dev.clone()) {
+                return Some(id);
+            }
+        }
+        if let Some(v) = self
+            .variant
+            .as_deref()
+            .and_then(|v| p.variants.iter().find(|x| x.id == v))
+        {
+            if v.models_dev.is_some() {
+                return v.models_dev.clone();
+            }
+        }
+        p.models_dev.clone()
+    }
+
+    /// Self-hosted on this computer or the LAN (prices are 0, no catalog pricing).
+    pub fn is_self_hosted_local(&self) -> bool {
+        self.server.is_some() && self.location != Some(Location::Cloud)
+    }
+
+    /// Key URL for auth errors.
+    pub fn key_url(&self) -> Option<String> {
+        let p = self.preset_def()?;
+        if self.location == Some(Location::Cloud) {
+            if let Some(u) = p.cloud.as_ref().and_then(|c| c.key_url.clone()) {
+                return Some(u);
+            }
+        }
+        if let Some(v) = self
+            .variant
+            .as_deref()
+            .and_then(|v| p.variants.iter().find(|x| x.id == v))
+        {
+            if v.key_url.is_some() {
+                return v.key_url.clone();
+            }
+        }
+        p.key_url.clone()
+    }
+
+    /// The base URL requests go to (implied API path added).
+    pub fn request_base(&self) -> String {
+        endpoint::request_base(&self.base_url, endpoint::EndpointSpec::for_provider(self))
+    }
+
+    /// Display name or id.
+    pub fn display_name<'a>(&'a self, id: &'a str) -> &'a str {
+        self.name.as_deref().filter(|n| !n.is_empty()).unwrap_or(id)
+    }
+}
+
+/// A validation / normalisation note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigWarning {
+    /// Stable code: `url_normalized`, `kind_mismatch`, `insecure_http`,
+    /// `unencrypted_lan`, `default_cleared`, `translator_cleared`, `server_mismatch` …
+    pub code: String,
+    /// Short English text (UI localises by code).
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+}
+
+/// `{ provider, model }` reference (default model, translator).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelRef {
+    pub provider: String,
+    pub model: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -85,16 +403,41 @@ pub struct ShellRules {
 }
 
 fn default_allow() -> Vec<String> {
-    ["ls", "pwd", "cat", "head", "tail", "wc", "echo", "git status", "git diff", "git log", "rg", "grep", "find", "which"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect()
+    [
+        "ls",
+        "pwd",
+        "cat",
+        "head",
+        "tail",
+        "wc",
+        "echo",
+        "git status",
+        "git diff",
+        "git log",
+        "rg",
+        "grep",
+        "find",
+        "which",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
 }
 fn default_deny() -> Vec<String> {
-    ["rm -rf /", "rm -rf ~", "rm -rf /*", ":(){ :|:& };:", "mkfs", "dd if=", "shutdown", "reboot", "> /dev/sd"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect()
+    [
+        "rm -rf /",
+        "rm -rf ~",
+        "rm -rf /*",
+        ":(){ :|:& };:",
+        "mkfs",
+        "dd if=",
+        "shutdown",
+        "reboot",
+        "> /dev/sd",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
 }
 fn default_timeout() -> u64 {
     120
@@ -102,15 +445,24 @@ fn default_timeout() -> u64 {
 
 impl Default for ShellRules {
     fn default() -> Self {
-        Self { allow: default_allow(), deny: default_deny(), timeout_secs: default_timeout() }
+        Self {
+            allow: default_allow(),
+            deny: default_deny(),
+            timeout_secs: default_timeout(),
+        }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
+    /// Default model for new conversations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<ModelRef>,
+    /// v0.1 field, read only (migrated into `default`).
+    #[serde(default, skip_serializing)]
     pub default_provider: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// v0.1 field, read only (migrated into `default`).
+    #[serde(default, skip_serializing)]
     pub default_model: Option<String>,
     #[serde(default)]
     pub effort: Effort,
@@ -163,6 +515,7 @@ fn default_compact_threshold() -> f64 {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            default: None,
             default_provider: None,
             default_model: None,
             effort: Effort::default(),
@@ -186,11 +539,40 @@ pub fn prism_home() -> PathBuf {
             return PathBuf::from(h);
         }
     }
-    dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")).join(".prism")
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".prism")
 }
 
 pub fn config_path() -> PathBuf {
     prism_home().join("config.toml")
+}
+
+/// `PRISM_NO_KEYRING` is set: keys are kept as plaintext `api_key` in the config file.
+pub fn keyring_disabled() -> bool {
+    std::env::var_os("PRISM_NO_KEYRING").is_some()
+}
+
+fn invalid(
+    code: ErrorCode,
+    message: impl Into<String>,
+    provider: Option<&str>,
+    field: &str,
+) -> ConfigError {
+    let mut i = ProviderErrorInfo::new(code)
+        .with_message(message)
+        .with_field(field);
+    i.provider = provider.map(str::to_string);
+    ConfigError::Invalid(i)
+}
+
+/// Provider ids: 1–64 chars of `a-z A-Z 0-9 . _ -` (used in URLs, keyring names and `provider/model`).
+pub fn valid_provider_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
 impl Config {
@@ -199,11 +581,19 @@ impl Config {
         Self::load_from(&config_path())
     }
 
+    /// Load and migrate v0.1 fields (see [`Config::migrate`]).
     pub fn load_from(path: &Path) -> Result<Self> {
         match std::fs::read_to_string(path) {
-            Ok(s) => Ok(toml::from_str(&s)?),
+            Ok(s) => {
+                let mut c: Config = toml::from_str(&s)?;
+                c.migrate();
+                Ok(c)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(ConfigError::Io { path: path.to_path_buf(), source: e }),
+            Err(e) => Err(ConfigError::Io {
+                path: path.to_path_buf(),
+                source: e,
+            }),
         }
     }
 
@@ -213,21 +603,315 @@ impl Config {
 
     pub fn save_to(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| ConfigError::Io { path: parent.to_path_buf(), source: e })?;
+            std::fs::create_dir_all(parent).map_err(|e| ConfigError::Io {
+                path: parent.to_path_buf(),
+                source: e,
+            })?;
         }
         let s = toml::to_string_pretty(self)?;
         let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, s).map_err(|e| ConfigError::Io { path: tmp.clone(), source: e })?;
-        std::fs::rename(&tmp, path).map_err(|e| ConfigError::Io { path: path.to_path_buf(), source: e })?;
+        std::fs::write(&tmp, s).map_err(|e| ConfigError::Io {
+            path: tmp.clone(),
+            source: e,
+        })?;
+        std::fs::rename(&tmp, path).map_err(|e| ConfigError::Io {
+            path: path.to_path_buf(),
+            source: e,
+        })?;
         Ok(())
     }
 
     pub fn provider(&self, id: &str) -> Result<&ProviderConfig> {
-        self.providers.get(id).ok_or_else(|| ConfigError::UnknownProvider(id.to_string()))
+        self.providers
+            .get(id)
+            .ok_or_else(|| ConfigError::UnknownProvider(id.to_string()))
+    }
+
+    /// Default model, if it points at an existing provider.
+    pub fn default_model_ref(&self) -> Option<&ModelRef> {
+        self.default
+            .as_ref()
+            .filter(|d| self.providers.contains_key(&d.provider))
+    }
+
+    /// Upgrade v0.1 fields in place (idempotent). Returns what changed.
+    ///
+    /// - `default_provider` / `default_model` → `default = {provider, model}`
+    ///   (a provider without a model uses its first enabled model; a model
+    ///   without a provider uses the first provider).
+    /// - `context_windows` → `model_overrides.<model>.context`.
+    /// - providers without `preset` whose URL matches a curated preset get
+    ///   `preset` (+ `variant`); local Ollama / LM Studio ports also get
+    ///   `server` and `location`.
+    pub fn migrate(&mut self) -> Vec<String> {
+        let mut notes = Vec::new();
+        let legacy_p = self.default_provider.take().filter(|s| !s.is_empty());
+        let legacy_m = self.default_model.take().filter(|s| !s.is_empty());
+        if legacy_p.is_some() || legacy_m.is_some() {
+            let provider = legacy_p
+                .or_else(|| self.default.as_ref().map(|d| d.provider.clone()))
+                .or_else(|| self.providers.keys().next().cloned());
+            if let Some(provider) = provider {
+                let model = legacy_m
+                    .or_else(|| {
+                        self.default
+                            .as_ref()
+                            .filter(|d| d.provider == provider)
+                            .map(|d| d.model.clone())
+                    })
+                    .or_else(|| {
+                        self.providers
+                            .get(&provider)
+                            .and_then(|p| p.enabled_models.first().cloned())
+                    });
+                if let Some(model) = model {
+                    self.default = Some(ModelRef { provider, model });
+                    notes.push("default_model".to_string());
+                }
+            }
+        }
+        for (id, p) in self.providers.iter_mut() {
+            if !p.context_windows.is_empty() {
+                for (m, ctx) in std::mem::take(&mut p.context_windows) {
+                    p.model_overrides
+                        .entry(m)
+                        .or_default()
+                        .context
+                        .get_or_insert(ctx);
+                }
+                notes.push(format!("{id}.context_windows"));
+            }
+            if p.preset.is_none() {
+                if let Some((preset, variant, server)) = presets::infer(&p.base_url, p.kind) {
+                    p.preset = Some(preset);
+                    p.variant = variant;
+                    if let Some(server) = server {
+                        let is_cloud = endpoint::parse_loose(&p.base_url)
+                            .map(|u| u.host == "ollama.com")
+                            .unwrap_or(false);
+                        p.location = Some(if is_cloud {
+                            Location::Cloud
+                        } else if endpoint::is_local_url(&p.base_url)
+                            && endpoint::parse_loose(&p.base_url)
+                                .map(|u| {
+                                    endpoint::classify_host(&u.host)
+                                        == endpoint::HostClass::Loopback
+                                })
+                                .unwrap_or(false)
+                        {
+                            Location::Local
+                        } else {
+                            Location::Lan
+                        });
+                        p.server = Some(server);
+                    }
+                    notes.push(format!("{id}.preset"));
+                }
+            }
+        }
+        notes
+    }
+
+    /// Drop references to providers that no longer exist (default model,
+    /// translator). Returns warnings describing what was cleared.
+    pub fn repair_references(&mut self) -> Vec<ConfigWarning> {
+        let mut w = Vec::new();
+        if let Some(d) = &self.default {
+            if !self.providers.contains_key(&d.provider) {
+                w.push(ConfigWarning {
+                    code: "default_cleared".into(),
+                    message: format!(
+                        "The default model pointed at the removed provider '{}'.",
+                        d.provider
+                    ),
+                    provider: Some(d.provider.clone()),
+                    field: Some("default".into()),
+                });
+                self.default = None;
+            }
+        }
+        if let Some(t) = &self.translator {
+            if !self.providers.contains_key(&t.provider) {
+                w.push(ConfigWarning {
+                    code: "translator_cleared".into(),
+                    message: format!(
+                        "The translator pointed at the removed provider '{}'.",
+                        t.provider
+                    ),
+                    provider: Some(t.provider.clone()),
+                    field: Some("translator".into()),
+                });
+                self.translator = None;
+            }
+        }
+        w
+    }
+
+    /// Validate and normalise before saving. Normalises base URLs (scheme,
+    /// `/v1`, `/chat/completions`, self-hosted host rules), trims names and
+    /// model lists, fills URL templates; fails when a provider id or URL is
+    /// invalid, a required field is empty, or the default model / translator
+    /// point at a missing provider.
+    pub fn validate(&mut self) -> Result<Vec<ConfigWarning>> {
+        self.migrate();
+        let mut warnings = Vec::new();
+        for (id, p) in self.providers.iter_mut() {
+            if !valid_provider_id(id) {
+                return Err(invalid(
+                    ErrorCode::InvalidConfig,
+                    format!("Invalid provider id '{id}' (use letters, digits, '.', '_' or '-')."),
+                    Some(id),
+                    "id",
+                ));
+            }
+            p.name = p
+                .name
+                .as_ref()
+                .map(|n| n.trim().to_string())
+                .filter(|n| !n.is_empty());
+            p.api_key_env = p
+                .api_key_env
+                .as_ref()
+                .map(|n| n.trim().to_string())
+                .filter(|n| !n.is_empty());
+            let mut seen = std::collections::HashSet::new();
+            p.enabled_models = std::mem::take(&mut p.enabled_models)
+                .into_iter()
+                .map(|m| m.trim().to_string())
+                .filter(|m| !m.is_empty() && seen.insert(m.clone()))
+                .collect();
+            p.model_overrides.retain(|_, o| !o.is_empty());
+            if p.server
+                .as_deref()
+                .is_some_and(|s| servers::spec(s).is_none())
+            {
+                return Err(invalid(
+                    ErrorCode::InvalidConfig,
+                    format!(
+                        "Unknown server type '{}'.",
+                        p.server.as_deref().unwrap_or("")
+                    ),
+                    Some(id),
+                    "server",
+                ));
+            }
+            if p.location == Some(Location::Cloud) {
+                if let Some(url) = p
+                    .server
+                    .as_deref()
+                    .and_then(servers::spec)
+                    .and_then(|s| s.cloud_url)
+                {
+                    if p.base_url.trim().is_empty() {
+                        p.base_url = url.to_string();
+                    }
+                }
+            }
+            if p.base_url.trim().is_empty() {
+                if let (Some(s), Some(Location::Local)) =
+                    (p.server.as_deref().and_then(servers::spec), p.location)
+                {
+                    p.base_url = format!("127.0.0.1:{}", s.default_port);
+                }
+            }
+            if p.base_url.trim().is_empty() {
+                return Err(invalid(
+                    ErrorCode::InvalidUrl,
+                    "The base URL is empty.",
+                    Some(id),
+                    "base_url",
+                ));
+            }
+            if p.base_url.contains('{') {
+                p.base_url = endpoint::fill_template(&p.base_url, &p.vars).map_err(|var| {
+                    invalid(
+                        ErrorCode::InvalidConfig,
+                        format!("Fill in '{var}' for the URL."),
+                        Some(id),
+                        &format!("vars.{var}"),
+                    )
+                })?;
+            }
+            let spec = endpoint::EndpointSpec::for_provider(p);
+            let (norm, w) = endpoint::normalize(&p.base_url, spec).map_err(|mut e| {
+                e.provider = Some(id.clone());
+                ConfigError::Invalid(e)
+            })?;
+            p.base_url = norm;
+            warnings.extend(w.into_iter().map(|mut x| {
+                x.provider = Some(id.clone());
+                x
+            }));
+        }
+        if let Some(d) = &mut self.default {
+            d.model = d.model.trim().to_string();
+            if !self.providers.contains_key(&d.provider) {
+                return Err(invalid(
+                    ErrorCode::UnknownProvider,
+                    format!(
+                        "The default model's provider '{}' does not exist.",
+                        d.provider
+                    ),
+                    Some(&d.provider),
+                    "default",
+                ));
+            }
+            if d.model.is_empty() {
+                return Err(invalid(
+                    ErrorCode::InvalidConfig,
+                    "The default model is empty.",
+                    Some(&d.provider),
+                    "default",
+                ));
+            }
+        }
+        if let Some(t) = &self.translator {
+            if !self.providers.contains_key(&t.provider) {
+                return Err(invalid(
+                    ErrorCode::UnknownProvider,
+                    format!("The translator's provider '{}' does not exist.", t.provider),
+                    Some(&t.provider),
+                    "translator",
+                ));
+            }
+        }
+        Ok(warnings)
+    }
+
+    /// A free provider id from `base`: `base`, `base-2`, `base-3` …
+    pub fn allocate_id(&self, base: &str) -> String {
+        let mut slug: String = base
+            .to_ascii_lowercase()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        slug = slug.trim_matches('-').to_string();
+        if slug.is_empty() {
+            slug = "provider".into();
+        }
+        slug.truncate(56);
+        if !self.providers.contains_key(&slug) {
+            return slug;
+        }
+        (2..)
+            .map(|n| format!("{slug}-{n}"))
+            .find(|id| !self.providers.contains_key(id))
+            .expect("unbounded")
     }
 
     /// Resolve API key for provider `id` (env -> keyring -> plaintext).
     pub fn resolve_api_key(&self, id: &str) -> Result<Option<String>> {
+        self.resolve_api_key_with(id, &OsKeyring)
+    }
+
+    /// Like [`Config::resolve_api_key`] with an explicit key store.
+    pub fn resolve_api_key_with(&self, id: &str, store: &dyn KeyStore) -> Result<Option<String>> {
         let p = self.provider(id)?;
         if let Some(env) = &p.api_key_env {
             if let Ok(v) = std::env::var(env) {
@@ -236,30 +920,84 @@ impl Config {
                 }
             }
         }
-        if std::env::var("PRISM_NO_KEYRING").is_err() {
-            if let Ok(Some(k)) = get_keyring_key(id) {
+        if store.enabled() {
+            if let Ok(Some(k)) = store.get(id) {
                 return Ok(Some(k));
             }
         }
         Ok(p.api_key.clone().filter(|k| !k.is_empty()))
     }
+
+    /// Where the key of provider `id` comes from: `env` | `keyring` | `config` | `none`.
+    pub fn key_source_with(&self, id: &str, store: &dyn KeyStore) -> &'static str {
+        let Ok(p) = self.provider(id) else {
+            return "none";
+        };
+        if p.api_key_env
+            .as_ref()
+            .and_then(|e| std::env::var(e).ok())
+            .is_some_and(|v| !v.is_empty())
+        {
+            return "env";
+        }
+        if store.enabled() && matches!(store.get(id), Ok(Some(_))) {
+            return "keyring";
+        }
+        if p.api_key.as_deref().is_some_and(|k| !k.is_empty()) {
+            return "config";
+        }
+        "none"
+    }
+}
+
+/// Secret storage for API keys (the OS keyring in production; injectable for tests).
+pub trait KeyStore: Send + Sync {
+    /// False: keys live as plaintext `api_key` in the config file instead
+    /// (the OS keyring is off when `PRISM_NO_KEYRING` is set).
+    fn enabled(&self) -> bool {
+        !keyring_disabled()
+    }
+    fn get(&self, provider_id: &str) -> Result<Option<String>>;
+    fn set(&self, provider_id: &str, key: &str) -> Result<()>;
+    fn delete(&self, provider_id: &str) -> Result<()>;
+}
+
+/// The OS keyring (service `prism`, account `provider:<id>`).
+pub struct OsKeyring;
+
+impl KeyStore for OsKeyring {
+    fn get(&self, provider_id: &str) -> Result<Option<String>> {
+        get_keyring_key(provider_id)
+    }
+    fn set(&self, provider_id: &str, key: &str) -> Result<()> {
+        set_keyring_key(provider_id, key)
+    }
+    fn delete(&self, provider_id: &str) -> Result<()> {
+        delete_keyring_key(provider_id)
+    }
 }
 
 fn entry(provider_id: &str) -> Result<keyring::Entry> {
-    keyring::Entry::new(KEYRING_SERVICE, &format!("provider:{provider_id}")).map_err(|e| ConfigError::Keyring(e.to_string()))
+    keyring::Entry::new(KEYRING_SERVICE, &format!("provider:{provider_id}"))
+        .map_err(|e| ConfigError::Keyring(e.to_string()))
 }
 
 /// Per-process cache of keychain lookups. On macOS every keychain read by a
 /// binary that is not on the item's access list shows a password prompt, so
 /// read each provider's key at most once per launch.
 fn key_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, Option<String>>> {
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Option<String>>>> =
-        std::sync::OnceLock::new();
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, Option<String>>>,
+    > = std::sync::OnceLock::new();
     CACHE.get_or_init(Default::default)
 }
 
 pub fn get_keyring_key(provider_id: &str) -> Result<Option<String>> {
-    if let Some(hit) = key_cache().lock().ok().and_then(|c| c.get(provider_id).cloned()) {
+    if let Some(hit) = key_cache()
+        .lock()
+        .ok()
+        .and_then(|c| c.get(provider_id).cloned())
+    {
         return Ok(hit);
     }
     let found = match entry(provider_id)?.get_password() {
@@ -275,7 +1013,9 @@ pub fn get_keyring_key(provider_id: &str) -> Result<Option<String>> {
 }
 
 pub fn set_keyring_key(provider_id: &str, key: &str) -> Result<()> {
-    entry(provider_id)?.set_password(key).map_err(|e| ConfigError::Keyring(e.to_string()))?;
+    entry(provider_id)?
+        .set_password(key)
+        .map_err(|e| ConfigError::Keyring(e.to_string()))?;
     if let Ok(mut c) = key_cache().lock() {
         c.insert(provider_id.to_string(), Some(key.to_string()));
     }
@@ -313,11 +1053,20 @@ mod tests {
     fn roundtrip() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        let mut c = Config::default();
-        c.default_provider = Some("qwen".into());
+        let mut c = Config {
+            default: Some(ModelRef {
+                provider: "qwen".into(),
+                model: "m".into(),
+            }),
+            ..Default::default()
+        };
         c.providers.insert(
             "qwen".into(),
-            ProviderConfig { kind: ProviderKind::OpenaiCompat, base_url: "http://x/v1".into(), ..Default::default() },
+            ProviderConfig {
+                kind: ProviderKind::OpenaiCompat,
+                base_url: "http://x/v1".into(),
+                ..Default::default()
+            },
         );
         c.save_to(&path).unwrap();
         let c2 = Config::load_from(&path).unwrap();
