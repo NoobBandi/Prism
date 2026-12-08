@@ -1,6 +1,7 @@
 // Right-hand inspector: plan, checkpoint timeline (restore), usage / cost.
 
 import { state, activeView, emit, on } from './state.js';
+import { stopFollowing } from './chat.js';
 import { transport } from './transport.js';
 import { html, setHtml, fmtTokens, fmtUsd, fmtDateTime, lsSet } from './util.js';
 import { icon } from './icons.js';
@@ -53,7 +54,9 @@ export function initInspector(el) {
     if (pj) {
       const el = document.querySelector(`#stream [data-block="${pj.dataset.planJump}"]`);
       if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        // Jumping to an earlier step is the user's choice: stop following the stream.
+        stopFollowing();
+        el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
         el.animate([{ outline: '2px solid color-mix(in srgb, var(--primary) 55%, transparent)', outlineOffset: '4px' }, { outline: '2px solid transparent', outlineOffset: '4px' }], { duration: 1400, easing: 'ease-out' });
       }
       return;

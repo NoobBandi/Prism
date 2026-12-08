@@ -1,6 +1,9 @@
 // Composer: input (IME-safe Enter), send / interject / stop, model pill
 // (periodic picker), effort tag, build/plan toggle, approval-policy menu,
-// telemetry (tok/s, cost) and the context ring.
+// telemetry (tok/s, cost), the context ring and file attachments (paperclip,
+// drag-drop — DOM files in the browser, paths on Tauri — and paste; see
+// attachments.js). Images for a model that cannot see them stop at an inline
+// notice before sending.
 // DOM structure and class names derived from Obsidian Prism workbench/app.js
 // (https://github.com/RMvdesi/obsidian-prism, Copyright (C) 2026 RMvdesi, GPL-3.0);
 // modified for the Prism desktop app, 2026-11-28 to 2026-12-05.
@@ -10,14 +13,15 @@ import { html, setHtml, morph, $, fmtUsd, modelBrand, lsGet, lsSet } from './uti
 import { icon, modelGlyph, modelLogo } from './icons.js';
 import { t, onLang } from './i18n.js';
 import { current, setMode, setPolicy } from './session.js';
-import { togglePicker, closePicker, isPickerOpen, modelLabel } from './picker.js';
+import { togglePicker, closePicker, isPickerOpen, modelLabel, loadModels } from './picker.js';
 import { ctxTriggerHtml, toggleVial, closeVial, isVialOpen, refreshVial } from './vial.js';
 import { folderLabel, folderMenuHtml, projectFor } from './projects.js';
 import { sweep } from './motion.js';
-import { levelsFor, nearest, GENERIC_LEVELS } from './reasoning.js';
+import { levelsFor, nearest, GENERIC_LEVELS, modelInfo } from './reasoning.js';
 import { effortLabel } from './effort.js';
 import { createEditor } from './editor.js';
 import { transport } from './transport.js';
+import { pending, readFile, readPath, compose, parseMessage, clipIcon, imageIcon, MAX_FILES } from './attachments.js';
 
 const POLICIES = ['always_ask', 'dangerous_only', 'full_auto'];
 // Same icon language as the settings page's policy cards.
@@ -30,6 +34,10 @@ let editor = null;
 const drafts = lsGet('drafts', {}) || {};
 let draftKey = null;
 const sentLog = [];
+// Attached files per conversation draft (in memory only; file contents are
+// not written to localStorage).
+const fileDrafts = new Map();
+let visionNote = null; // { verdict: false|null } while the "model can't see images" notice is up
 let draftTimer = 0;
 function saveDrafts() {
   clearTimeout(draftTimer);
@@ -48,6 +56,8 @@ export function initComposer(root, { onSend, onStop }) {
         <div class="pr-plan-dock" id="plan-dock" hidden></div>
         <div class="ag-v2-mascot-stage" data-mascot-stage="true" data-floating="true" id="mascot-stage"></div>
         <div class="ag-prism-rim" data-prism-tier="1" data-testid="agent-input-box" id="input-box">
+          <div class="pr-drop-veil" aria-hidden="true"><span>${clipIcon(15)}${t('att.drop')}</span></div>
+          <div class="pr-attach-note" id="attach-note" role="alert" hidden></div>
           <div class="pr-attach-row" id="attach-row" hidden></div>
           <div class="pr-editor ag-v2-scroll" id="composer-editor">
             <textarea class="ag-v2-composer-input pr-input pr-seg-text" id="composer-input" rows="1" spellcheck="false"></textarea>
@@ -58,6 +68,7 @@ export function initComposer(root, { onSend, onStop }) {
           </div>
         </div>
         <div class="pr-composer-meta" id="composer-meta"></div>
+        <input type="file" id="attach-input" multiple hidden tabindex="-1" aria-hidden="true" />
       </div>`,
   );
   els.wrap = $('#composer-wrap', root);
@@ -67,6 +78,9 @@ export function initComposer(root, { onSend, onStop }) {
   els.planDock = $('#plan-dock', root);
   els.mascot = $('#mascot-stage', root);
   els.meta = $('#composer-meta', root);
+  els.box = $('#input-box', root);
+  els.note = $('#attach-note', root);
+  els.file = $('#attach-input', root);
 
   draftKey = state.activeId || 'new';
   editor = createEditor({
@@ -82,10 +96,12 @@ export function initComposer(root, { onSend, onStop }) {
     },
     onSubmit: () => send(),
     commands: slashCommands,
+    onFiles: (list) => addFiles(list),
+    imageWarn: () => visionOf() !== true,
   });
   editor.setHistory(() => {
     const v = activeView();
-    const mine = v ? v.blocks.filter((b) => b.kind === 'user').map((b) => b.text) : [];
+    const mine = v ? v.blocks.filter((b) => b.kind === 'user').map((b) => parseMessage(b.text).prompt).filter(Boolean) : [];
     return mine.length ? mine : sentLog;
   });
   if (drafts[draftKey]) editor.setValue(drafts[draftKey], { focus: false });
@@ -97,17 +113,55 @@ export function initComposer(root, { onSend, onStop }) {
     }
   });
 
-  const send = () => {
-    const text = editor.value();
-    if (!text) return;
-    sentLog.push(text);
+  // `vision`: how to treat images for a model that may not see them —
+  // undefined (ask first), 'send' (send anyway), 'drop' (send without them).
+  const send = async ({ vision } = {}) => {
+    const prompt = editor.value();
+    const files = editor.files();
+    if (files.some((f) => f.status === 'loading')) return;
+    const ready = files.filter((f) => f.status === 'ready');
+    if (!prompt && !ready.length) return;
+    if (!vision && ready.some((f) => f.cat === 'image')) {
+      const verdict = await visionVerdict();
+      if (verdict !== true) {
+        showVisionNote(verdict);
+        return;
+      }
+    }
+    const msg = compose(prompt, files, { withImages: vision !== 'drop' });
+    if (!msg.text && !msg.images.length) return;
+    if (prompt) sentLog.push(prompt);
+    hideVisionNote();
     editor.clear();
     delete drafts[draftKey];
+    fileDrafts.delete(draftKey);
     saveDrafts();
     renderRight();
-    onSend(text);
+    onSend(msg.text, msg.images, { title: prompt || ready.find((f) => f.cat !== 'image' || vision !== 'drop')?.name || '', images: msg.images, imageMeta: msg.imageMeta });
   };
   els.send = send;
+
+  // ── Attachments ──
+  els.file.addEventListener('change', () => {
+    const list = [...els.file.files];
+    els.file.value = '';
+    if (list.length) addFiles(list);
+    focusComposer();
+  });
+  els.note.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-vision]');
+    if (!b) return;
+    const what = b.dataset.vision;
+    if (what === 'cancel') {
+      hideVisionNote();
+      focusComposer();
+    } else if (what === 'model') {
+      closeVial();
+      closeMenu();
+      togglePicker(els.wrap);
+    } else send({ vision: what });
+  });
+  initDrop();
 
   root.addEventListener('click', (e) => {
     const a = e.target.closest('[data-action]');
@@ -115,6 +169,9 @@ export function initComposer(root, { onSend, onStop }) {
     switch (a.dataset.action) {
       case 'send':
         send();
+        break;
+      case 'attach':
+        els.file.click();
         break;
       case 'stop':
         onStop();
@@ -209,7 +266,10 @@ export function initComposer(root, { onSend, onStop }) {
     const key = state.activeId || 'new';
     if (key !== draftKey) {
       drafts[draftKey] = editor.value();
+      fileDrafts.set(draftKey, editor.files());
       draftKey = key;
+      hideVisionNote();
+      editor.setFiles(fileDrafts.get(key) || []);
       editor.setValue(drafts[key] || '', { focus: false });
       saveDrafts();
     }
@@ -224,7 +284,10 @@ export function initComposer(root, { onSend, onStop }) {
     refreshVial();
   });
   on('picker-toggle', renderLeft);
-  on('models', renderLeft);
+  on('models', () => {
+    renderLeft();
+    syncVision();
+  });
   on('model-sweep', () => sweep($('#input-box', root)));
   on('vial-toggle', renderRight);
   onLang(render);
@@ -238,6 +301,7 @@ function slashCommands() {
     { id: 'plan', icon: 'compass', label: 'ed.cmd.plan', run: () => setMode('plan') },
     { id: 'build', icon: 'hammer', label: 'ed.cmd.build', run: () => setMode('build') },
     { id: 'code', icon: 'code', label: 'ed.cmd.code', run: () => editor.newCode() },
+    { id: 'attach', icon: 'file', label: 'ed.cmd.attach', run: () => els.file.click() },
     { id: 'model', icon: 'cpu', label: 'ed.cmd.model', run: () => { closeVial(); closeMenu(); togglePicker(els.wrap); } },
     { id: 'new', icon: 'edit', label: 'ed.cmd.new', run: () => emit('new-chat') },
   ];
@@ -307,6 +371,7 @@ function renderLeft() {
   morph(
     els.left,
     html`
+      <button type="button" class="pr-attach-btn" data-action="attach" data-testid="composer-attach" aria-label="${t('att.add')}" title="${t('att.addHint')}">${clipIcon(16)}</button>
       <button type="button" class="ag-v2-chip-btn ag-v2-model-trigger-pill pr-model-pill" data-testid="model-selector-trigger" data-action="open-picker" data-brand="${brand}" aria-expanded="${isPickerOpen()}" title="${t('composer.model')}">
         <span class="pr-model-glyph" data-tier="${effort}">${modelLogo(cur.provider, cur.model, 14)}</span>
         <span class="ag-v2-model-trigger-name">${cur.model ? modelLabel(cur.provider, cur.model) : t('composer.noModel')}</span>
@@ -348,7 +413,9 @@ document.fonts?.ready.then(() => placeModeThumb(false));
 function renderRight() {
   const view = activeView();
   const running = !!view?.running;
-  const hasText = !!editor && !editor.isEmpty();
+  const files = editor ? editor.files() : [];
+  const loading = files.some((f) => f.status === 'loading');
+  const hasText = !!editor && (!editor.isEmpty() || files.some((f) => f.status === 'ready')) && !loading;
   const planMode = (current().mode || 'build') === 'plan';
   const rate = view?.rate;
   const cost = view?.usage?.cost_usd;
@@ -414,9 +481,173 @@ function render() {
   renderLeft();
   renderRight();
   renderMeta();
+  syncVision();
   const running = !!activeView()?.running;
   els.input.placeholder = running ? t('composer.placeholderRunning') : t('composer.placeholder');
   els.root.dataset.running = String(running);
+}
+
+// ── Attachments ─────────────────────────────────────────────────────────────
+
+/** Attach DOM files (picker, drop, paste). */
+function addFiles(list) {
+  const room = MAX_FILES - editor.files().length;
+  if (room <= 0) {
+    emit('toast', { level: 'warning', text: t('att.tooMany', { n: MAX_FILES }) });
+    return;
+  }
+  if (list.length > room) emit('toast', { level: 'warning', text: t('att.tooMany', { n: MAX_FILES }) });
+  for (const file of list.slice(0, room)) attachWith(pending(file.name, file.size, file.type), () => readFile(file));
+}
+
+/** Attach files by path (Tauri drag-drop). */
+function addPaths(paths) {
+  const room = MAX_FILES - editor.files().length;
+  if (paths.length > room) emit('toast', { level: 'warning', text: t('att.tooMany', { n: MAX_FILES }) });
+  for (const p of paths.slice(0, Math.max(0, room))) {
+    const name = String(p).split(/[\\/]/).pop();
+    attachWith(pending(name, null), () => readPath(p));
+  }
+}
+
+function attachWith(item, read) {
+  // The same file again (name + size; a dropped path has no size yet) is
+  // re-read in place instead of being added twice.
+  const same = editor.files().find((f) => f.name === item.name && (item.size == null || f.size == null || f.size === item.size));
+  if (same) {
+    Object.assign(same, { status: 'loading', error: null, detail: '' });
+    item = same;
+    editor.refreshFiles();
+  } else editor.addFile(item);
+  renderRight();
+  read()
+    .then((res) => Object.assign(item, res, { status: 'ready' }))
+    .catch((e) => Object.assign(item, { status: 'error', error: e?.code || 'read_failed', detail: e?.message || '' }))
+    .finally(() => {
+      // The item may sit in another conversation's draft by now; it is
+      // updated in place either way.
+      editor.refreshFiles();
+      renderRight();
+      syncVision();
+    });
+}
+
+/** true / false / null (unknown) for the current model's image input. */
+function visionOf() {
+  const cur = current();
+  const m = modelInfo(cur.provider, cur.model);
+  return m ? (m.supports_images ?? null) : null;
+}
+
+/** Like visionOf, but loads the provider's catalog first when needed. */
+async function visionVerdict() {
+  const cur = current();
+  if (cur.provider && !state.models.get(cur.provider)?.models) {
+    await Promise.race([loadModels(cur.provider).catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
+  }
+  return visionOf();
+}
+
+function showVisionNote(verdict) {
+  visionNote = { verdict };
+  renderVisionNote();
+}
+
+function hideVisionNote() {
+  visionNote = null;
+  if (els.note) {
+    els.note.hidden = true;
+    els.note.replaceChildren();
+  }
+}
+
+function renderVisionNote() {
+  if (!visionNote || !els.note) return;
+  const cur = current();
+  const name = cur.model ? modelLabel(cur.provider, cur.model) : t('composer.noModel');
+  const files = editor.files().filter((f) => f.status === 'ready');
+  const n = files.filter((f) => f.cat === 'image').length;
+  const onlyImages = !editor.value() && files.every((f) => f.cat === 'image');
+  const unknown = visionNote.verdict == null;
+  els.note.hidden = false;
+  setHtml(
+    els.note,
+    html`<span class="pr-vn-ico">${imageIcon(15)}</span>
+      <span class="pr-vn-text"><b>${t(unknown ? 'att.visionUnknown' : 'att.visionNo', { model: name })}</b><small>${t(onlyImages ? 'att.visionOnly' : 'att.visionAsk', { n })}</small></span>
+      <span class="pr-vn-btns">
+        <button type="button" class="pr-btn-ghost" data-vision="cancel">${t('common.cancel')}</button>
+        <button type="button" class="pr-btn-ghost" data-vision="model">${t('att.pickModel')}</button>
+        ${onlyImages ? '' : html`<button type="button" class="pr-btn-ghost" data-vision="drop">${t('att.sendWithout')}</button>`}
+        ${unknown ? html`<button type="button" class="pr-btn-solid" data-vision="send">${t('att.sendAnyway')}</button>` : ''}
+      </span>`,
+  );
+}
+
+/** Model / catalog changed: refresh warnings; drop the notice once it no longer applies. */
+function syncVision() {
+  if (!editor) return;
+  editor.refreshFiles();
+  if (!visionNote) return;
+  const hasImages = editor.files().some((f) => f.cat === 'image' && f.status === 'ready');
+  if (!hasImages || visionOf() === true) hideVisionNote();
+  else {
+    visionNote.verdict = visionOf();
+    renderVisionNote();
+  }
+}
+
+// Drag & drop: the browser gives DOM files; the Tauri window gives paths
+// (its native drop handler takes file drops before the page sees them).
+function initDrop() {
+  let lastDrop = 0;
+  const accepts = () => state.view === 'chat' || state.view === 'home';
+  const veil = (on) => {
+    if (els.box) els.box.dataset.drop = String(!!on);
+  };
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  let depth = 0;
+  document.addEventListener('dragenter', (e) => {
+    if (!hasFiles(e) || !accepts()) return;
+    e.preventDefault();
+    depth++;
+    veil(true);
+  });
+  document.addEventListener('dragover', (e) => {
+    if (!hasFiles(e) || !accepts()) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  });
+  document.addEventListener('dragleave', (e) => {
+    if (!hasFiles(e)) return;
+    depth = Math.max(0, depth - 1);
+    if (!depth || !e.relatedTarget) {
+      depth = 0;
+      veil(false);
+    }
+  });
+  document.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    depth = 0;
+    veil(false);
+    if (!accepts() || Date.now() - lastDrop < 600) return;
+    lastDrop = Date.now();
+    addFiles([...e.dataTransfer.files]);
+    focusComposer();
+  });
+  const ev = window.__TAURI__?.event;
+  if (ev?.listen) {
+    ev.listen('tauri://drag-enter', (e) => accepts() && (e.payload?.paths?.length ?? 1) && veil(true)).catch(() => {});
+    ev.listen('tauri://drag-leave', () => veil(false)).catch(() => {});
+    ev.listen('tauri://drag-drop', (e) => {
+      veil(false);
+      const paths = e.payload?.paths || [];
+      if (!accepts() || !paths.length || Date.now() - lastDrop < 600) return;
+      lastDrop = Date.now();
+      addPaths(paths);
+      focusComposer();
+    }).catch(() => {});
+  }
 }
 
 export function focusComposer() {

@@ -14,24 +14,21 @@ import { toolCardHtml, toolVerb, argsSummary } from './tools.js';
 import { restoreCheckpoint } from './inspector.js';
 import { modelLabel } from './picker.js';
 import { parseFences } from './editor.js';
+import { parseMessage, withPrompt, fileChipHtml, imageChipHtml, openLightbox } from './attachments.js';
+import { homeSlotHtml } from './providers/onboard.js';
+import { isFocused } from './power.js';
 
 let scrollEl;
 let streamEl;
 let planDock;
 let rendered = { viewId: null, els: new Map(), segs: new Map() };
 let rafPending = false;
-let stickToBottom = true;
 let lastMdRender = new Map();
 
 export function initChat(els) {
   scrollEl = els.scroll;
   streamEl = els.stream;
   planDock = els.planDock;
-
-  scrollEl.addEventListener('scroll', () => {
-    const gap = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
-    stickToBottom = gap < 80;
-  }, { passive: true });
 
   streamEl.addEventListener('click', onStreamClick);
   initScrollPin();
@@ -64,8 +61,7 @@ export function initChat(els) {
   on('blocks', (id) => id === state.activeId && schedule());
   on('active', () => {
     rendered = { viewId: null, els: new Map(), segs: new Map() };
-    stickToBottom = true;
-    setJump(false);
+    setFollow(true);
     schedule();
     renderPlanDock();
   });
@@ -93,10 +89,42 @@ export function initChat(els) {
     renderPlanDock();
   });
   schedule();
-  setInterval(() => {
-    const v = activeView();
-    if (v && v.running) updateRunStatus(v);
-  }, 500);
+  // Elapsed-time ticker for the run status line: only while a turn runs.
+  on('running', syncRunTimer);
+  on('active', syncRunTimer);
+  document.addEventListener('visibilitychange', syncRunTimer);
+  addEventListener('blur', syncRunTimer);
+  addEventListener('focus', () => {
+    syncRunTimer();
+    if (activeView()?.running) schedule();
+  });
+  syncRunTimer();
+}
+
+// Once-a-second tick for the live labels ("思考中 · 12 秒", the running tool's
+// seconds, the run status line). Runs only while the open thread has a turn
+// running and the window is in front (power.js); nothing ticks while idle or
+// in the background, and the labels catch up on the next render.
+let runTimer = 0;
+function syncRunTimer() {
+  const v = activeView();
+  const need = !!v?.running && isFocused();
+  if (need && !runTimer) {
+    runTimer = setInterval(() => {
+      const cur = activeView();
+      if (!cur?.running || !isFocused()) {
+        clearInterval(runTimer);
+        runTimer = 0;
+        return;
+      }
+      const last = cur.blocks[cur.blocks.length - 1];
+      if (last?.kind === 'reasoning' && !last.done) last.rev++;
+      schedule();
+    }, 1000);
+  } else if (!need && runTimer) {
+    clearInterval(runTimer);
+    runTimer = 0;
+  }
 }
 
 export function schedule() {
@@ -123,6 +151,8 @@ function onStreamClick(e) {
     return;
   }
   if (act?.dataset.action === 'suggest') return emit('suggest', act.textContent.trim());
+  const img = target.closest('[data-att="view"]');
+  if (img) return openLightbox(img.getAttribute('src'), img.getAttribute('alt') || '');
   if (!act || !v) return;
   const blockEl = act.closest('[data-block]');
   const b = blockEl ? v.blocks.find((x) => x.id === +blockEl.dataset.block) : null;
@@ -209,15 +239,18 @@ async function resendEdited(view, b, value) {
   const fromEnd = users.length - 1 - users.indexOf(b);
   const idx = view.blocks.indexOf(b);
   const original = b.text;
+  // The attachment blocks are kept exactly as they were; only the typed prompt changes.
+  const kept = parseMessage(original);
+  const full = kept.blocks.length ? withPrompt(kept.blocks, text) : text;
   try {
-    await transport.call('submit', { thread_id: view.id, op: { type: 'edit_user_message', from_end: fromEnd, original, text } });
+    await transport.call('submit', { thread_id: view.id, op: { type: 'edit_user_message', from_end: fromEnd, original, text: full } });
   } catch (e) {
     emit('toast', { level: 'error', text: t('err.generic', { e: e.message }) });
     return;
   }
   view.blocks.splice(idx);
-  addUserBlock(view, text);
-  stickToBottom = true;
+  addUserBlock(view, full, { images: b.images, imageMeta: b.imageMeta });
+  setFollow(true);
   emit('blocks', view.id);
 }
 
@@ -319,10 +352,11 @@ function reasoningSeconds(b) {
 }
 
 // Thinking trace (beautifului "Thinking" pattern): a quiet header — glyph,
-// shimmering "Thinking" that settles into "Thought for N s", a chevron that
-// turns — over a trace whose rail grows with the content and whose paragraphs
-// fade up as they arrive. Opens while streaming, folds itself ~1s after it
-// settles unless the user has toggled it.
+// shimmering "Thinking · 12 s" (ticks while it streams) that settles into
+// "Thought for N s", a chevron that turns — over a trace whose rail grows with
+// the content and whose paragraphs fade up as they arrive. Collapsed by
+// default (plan §3.8); `b.open` is only ever changed by the user, so it
+// survives re-renders and thread switches.
 function thinkParas(text) {
   return String(text || '')
     .split(/\n\s*\n/)
@@ -333,7 +367,7 @@ function thinkParas(text) {
 function reasoningHtml(b, view) {
   const streaming = !b.done;
   const secs = reasoningSeconds(b);
-  const label = streaming ? t('think.streaming') : secs ? t('think.done', { s: t('think.secs', { n: secs }) }) : t('think.doneShort');
+  const label = streaming ? (secs ? t('think.live', { n: secs }) : t('think.streaming')) : secs ? t('think.done', { s: t('think.secs', { n: secs }) }) : t('think.doneShort');
   const brand = modelBrand(view.session?.provider, view.session?.model);
   const showTr = b.translation && b.showTranslation;
   const paras = thinkParas(showTr ? b.translation : b.text);
@@ -382,23 +416,32 @@ function syncRail(el) {
   rail.style.height = `${Math.max(0, trace.offsetHeight - 2)}px`;
 }
 
-/** Fold a settled trace ~1s after it finishes, unless the user took over. */
-function scheduleFold(b) {
-  if (b.kind !== 'reasoning' || !b.done || !b.open || b.userToggled || b.foldTimer || b.folded) return;
-  b.foldTimer = setTimeout(() => {
-    b.foldTimer = null;
-    b.folded = true;
-    if (b.userToggled) return;
-    b.open = false;
-    b.rev++;
-    schedule();
-  }, 1000);
+/** Chips for what came with the message, then the typed prompt.
+   `b.images` / `b.imageMeta` name the images (a live send, or the saved
+   `Part::Image` parts of a reopened thread); the `<attachment …>` blocks in the
+   text become file cards, so a whole PDF never spills into the conversation. */
+function attachmentChips(b, parsed) {
+  // Image names come from the live send, else from the `<attachment … type="image" />`
+  // markers in the saved text (a reopened thread only has the image bytes).
+  const marks = parsed.files.filter((f) => f.type === 'image');
+  return [
+    ...(b.images || []).map((im, i) =>
+      imageChipHtml({ name: b.imageMeta?.[i]?.name || marks[i]?.name || '', size: b.imageMeta?.[i]?.size ?? marks[i]?.size ?? null, mime: im.mime, data: im.data, status: 'ready' }),
+    ),
+    ...parsed.files.filter((f) => f.type !== 'image').map((f) => fileChipHtml(f)),
+  ];
 }
 
-// User text with fenced code blocks rendered as compact code cards (the
-// composer serialises code blocks / long pastes as ``` fences).
-function userBody(text) {
-  if (!text.includes('```')) return html`<div class="pr-user-text">${text}</div>`;
+function userBody(b) {
+  const parsed = parseMessage(b.text);
+  const chips = attachmentChips(b, parsed);
+  return html`${chips.length ? html`<div class="pr-att-row">${chips}</div>` : ''}${promptBody(parsed.prompt)}`;
+}
+
+/** The typed prompt, with fenced code blocks as compact code cards (the composer
+   serialises code blocks / long pastes as ``` fences). */
+function promptBody(text) {
+  if (!text.includes('```')) return text ? html`<div class="pr-user-text">${text}</div>` : '';
   return html`${parseFences(text).map((p) => {
     if (p.kind === 'text') return p.text.trim() ? html`<div class="pr-user-text">${p.text.replace(/^\n+|\n+$/g, '')}</div>` : '';
     const lines = p.text.split('\n').length;
@@ -412,10 +455,13 @@ function userBody(text) {
 
 function userHtml(b) {
   if (b.editing) {
+    const parsed = parseMessage(b.text);
+    const chips = attachmentChips(b, parsed);
     return html`
       <div class="ag-v2-turn-user pr-user-editing" data-block="${b.id}">
         <div class="pr-edit-card">
-          <textarea class="pr-edit-input" rows="1" spellcheck="false">${b.text}</textarea>
+          ${chips.length ? html`<div class="pr-att-row">${chips}</div>` : ''}
+          <textarea class="pr-edit-input" rows="1" spellcheck="false">${parsed.prompt}</textarea>
           <div class="pr-edit-foot">
             <span class="pr-edit-hint">${icon('info', 12)}<span>${t('msg.editHint')}</span></span>
             <span class="pr-edit-btns">
@@ -428,7 +474,7 @@ function userHtml(b) {
   }
   return html`
     <div class="ag-v2-turn-user" data-block="${b.id}">
-      <div data-testid="user-message-bubble">${userBody(b.text)}</div>
+      <div data-testid="user-message-bubble">${userBody(b)}</div>
       <div class="pr-msg-actions is-user">
         <button type="button" class="pr-msg-act" data-action="copy-text" data-tip="${t('msg.copy')}" aria-label="${t('msg.copy')}">${icon('copy', 14)}${icon('check', 14, 'pr-ok')}</button>
         <button type="button" class="pr-msg-act pr-edit-btn" data-action="edit-user" data-tip="${t('msg.edit')}" aria-label="${t('msg.edit')}">${icon('pencil', 14)}</button>
@@ -461,7 +507,6 @@ function blockNode(b, view) {
     case 'reasoning': {
       const node = toNode(reasoningHtml(b, view));
       requestAnimationFrame(() => syncRail(node));
-      scheduleFold(b);
       return node;
     }
     case 'text': {
@@ -499,9 +544,15 @@ function updateNode(el, b, view) {
   }
   if (b.kind === 'reasoning') {
     // Patch in place so rows already shown don't re-animate and the rail can grow.
+    // An expanded trace that is read at its end keeps following its own tail.
+    const rows = el.querySelector('.pr-think-rows');
+    const atEnd = rows && rows.scrollHeight - rows.scrollTop - rows.clientHeight < 24;
     morphElement(el, toNode(reasoningHtml(b, view)));
+    if (atEnd && !b.done) {
+      const r = el.querySelector('.pr-think-rows');
+      if (r) r.scrollTop = r.scrollHeight;
+    }
     requestAnimationFrame(() => syncRail(el));
-    scheduleFold(b);
     return el;
   }
   const next = blockNode(b, view);
@@ -524,7 +575,7 @@ function homeHtml() {
   const sugg = ['home.suggest1', 'home.suggest2', 'home.suggest3', 'home.suggest4'];
   return html`
     <div class="pr-home" data-testid="home-view">
-      <div class="pr-home-badge"><span class="pr-home-dots"><i></i><i></i><i></i><i></i></span>WORKSPACE READY</div>
+      ${homeSlotHtml()}
       <h1 class="pr-home-greet" data-testid="home-greeting">${greeting()}</h1>
       <p class="pr-home-sub">${t('home.sub')}</p>
       <div class="pr-home-suggest">
@@ -543,11 +594,6 @@ function runStatusHtml(view) {
   else if (last?.kind === 'text' && !last.done) label = '…';
   const secs = Math.round((Date.now() - view.turnStartedAt) / 1000);
   return html`<span class="ag-v2-live-dot" data-tone="live"></span><span class="pr-run-label">${label}</span><span class="pr-run-time">${fmtDuration(secs * 1000)}</span>`;
-}
-
-function updateRunStatus(view) {
-  const el = $('.pr-run-status', streamEl);
-  if (el) setHtml(el, runStatusHtml(view));
 }
 
 // Blocks are laid out as segments: a user bubble, an assistant header, a plain
@@ -628,32 +674,30 @@ function groupState(seg, view, isLast) {
   const tools = seg.blocks.filter((b) => b.kind === 'tool');
   const first = seg.blocks[0];
   const live = isLast && view.running;
+  // A tool waiting for approval is never folded away; otherwise the run stays
+  // collapsed until the user opens it (remembered on the run's first block).
   const awaiting = tools.some((b) => b.status === 'awaiting');
-  if (live) first.traceLive = true;
-  let open;
-  if (awaiting) open = true;
-  else if (first.traceOpen != null) open = first.traceOpen;
-  else open = live || (first.traceLive && !first.traceFolded);
-  if (!live && first.traceLive && !first.traceFolded && !first.traceTimer) {
-    first.traceTimer = setTimeout(() => {
-      first.traceTimer = null;
-      first.traceFolded = true;
-      schedule();
-    }, 1200);
-  }
-  return { tools, live, open, lite: tools.length === 0 };
+  const open = awaiting || first.traceOpen === true;
+  return { tools, live, open, awaiting, lite: tools.length === 0 };
 }
+
+const secsSince = (t0) => (t0 ? Math.max(0, Math.round((Date.now() - t0) / 1000)) : 0);
 
 function traceHeadHtml(seg, st) {
   const failed = st.tools.filter((b) => b.status === 'error').length;
   let title;
   if (st.live) {
+    // Collapsed, the header still says what is happening right now.
     const last = seg.blocks[seg.blocks.length - 1];
     if (last.kind === 'tool') {
       const what = argsSummary(last.name, last.args).replace(/^\$ /, '');
-      title = `${toolVerb(last.name)} ${what.length > 64 ? `${what.slice(0, 64)}…` : what}`.trim();
-    } else if (last.kind === 'reasoning' && !last.done) title = t('think.streaming');
-    else title = t('trace.working');
+      const s = last.status === 'running' ? secsSince(last.startedAt) : 0;
+      const verb = last.status === 'awaiting' ? t('tool.awaiting') : toolVerb(last.name);
+      title = `${verb} ${what.length > 64 ? `${what.slice(0, 64)}…` : what}`.trim() + (s >= 2 ? ` · ${t('think.secs', { n: s })}` : '');
+    } else if (last.kind === 'reasoning' && !last.done) {
+      const s = secsSince(last.startedAt);
+      title = s ? t('think.live', { n: s }) : t('think.streaming');
+    } else title = t('trace.working');
   } else {
     const thinks = seg.blocks.filter((b) => b.kind === 'reasoning').length;
     title = t('trace.tools', { n: st.tools.length }) + (thinks ? ` · ${t('trace.thoughts', { n: thinks })}` : '');
@@ -800,18 +844,69 @@ function render() {
   } else if (status) {
     status.remove();
   }
-  if (stickToBottom) scrollEl.scrollTop = scrollEl.scrollHeight;
-  else if (view.running) setJump(true, true);
   rendered.ready = true;
+  if (!follow && missedFrom == null) missedFrom = view.blocks.length;
+  pin();
+  syncJump(view);
 }
 
-// ── Scroll pinning + jump-to-bottom pill ────────────────────────────────────
+// ── Auto-follow + jump-to-latest pill ───────────────────────────────────────
+// One mechanism: `follow` says whether the view sticks to the bottom; pin()
+// is the only place that scrolls for it (after a render, and from a
+// ResizeObserver when content grows on its own — an expanded thinking block,
+// images, fonts). Only a user gesture (wheel / keys / touch / scrollbar drag)
+// that moves the view up turns following off, so programmatic scrolls and
+// content that shrinks never do. Scrolling back down to the bottom, sending,
+// or the pill turn it back on.
+const AT_BOTTOM = 32;
+let follow = true;
+let lastTop = 0;
+let intentAt = 0;
+let dragging = false;
+let missedFrom = null; // view.blocks.length when following stopped
 let jumpEl = null;
-function setJump(show, fresh = false) {
+
+const gapOf = () => scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
+const reducedMotion = () =>
+  matchMedia('(prefers-reduced-motion: reduce)').matches || document.getElementById('stage')?.dataset.motion === 'off';
+
+function pin() {
+  if (!follow || !activeView()) return;
+  const top = scrollEl.scrollHeight - scrollEl.clientHeight;
+  if (top > scrollEl.scrollTop) scrollEl.scrollTop = top;
+  lastTop = scrollEl.scrollTop;
+}
+
+function setFollow(on) {
+  follow = on;
+  missedFrom = on ? null : activeView()?.blocks.length ?? 0;
+  syncJump(activeView());
+}
+
+/** Does the wheel land in an inner scroller that can still move up itself? */
+function innerCanScrollUp(target) {
+  for (let el = target; el && el !== scrollEl; el = el.parentElement) {
+    if (el.scrollTop > 0 && el.scrollHeight > el.clientHeight) {
+      const oy = getComputedStyle(el).overflowY;
+      if (oy === 'auto' || oy === 'scroll') return true;
+    }
+  }
+  return false;
+}
+
+function syncJump(view) {
   if (!jumpEl) return;
+  const show = !follow && !!view && gapOf() > AT_BOTTOM;
+  // What arrived since following stopped (new answer / thinking / tool blocks).
+  const n = show && missedFrom != null ? view.blocks.slice(missedFrom).filter((b) => b.kind !== 'user').length : 0;
+  const label = n ? t('chat.jumpNew', { n }) : t('chat.jump');
+  if (jumpEl.dataset.label !== label) {
+    jumpEl.dataset.label = label;
+    setHtml(jumpEl, html`${icon('chevron-down', 13)}<span>${t('chat.jump')}</span>${n ? html`<span class="pr-jump-n">${n}</span>` : ''}`);
+    jumpEl.setAttribute('aria-label', label);
+  }
   jumpEl.dataset.show = String(show);
-  if (!show) jumpEl.dataset.fresh = 'false';
-  else if (fresh) jumpEl.dataset.fresh = 'true';
+  jumpEl.dataset.fresh = String(n > 0);
 }
 
 function initScrollPin() {
@@ -821,30 +916,72 @@ function initScrollPin() {
     jumpEl.type = 'button';
     jumpEl.className = 'pr-jump';
     jumpEl.dataset.show = 'false';
-    setHtml(jumpEl, html`${icon('chevron-down', 13)}<span>${t('chat.jump')}</span>`);
+    jumpEl.dataset.testid = 'jump-latest';
     jumpEl.addEventListener('click', () => {
-      stickToBottom = true;
-      setJump(false);
-      scrollEl.scrollTo({ top: scrollEl.scrollHeight, behavior: 'smooth' });
+      setFollow(true);
+      const top = scrollEl.scrollHeight - scrollEl.clientHeight;
+      if (reducedMotion()) scrollEl.scrollTop = top;
+      else scrollEl.scrollTo({ top, behavior: 'smooth' });
     });
     wrap.appendChild(jumpEl);
-    onLang(() => setHtml(jumpEl, html`${icon('chevron-down', 13)}<span>${t('chat.jump')}</span>`));
+    syncJump(null);
+    onLang(() => {
+      delete jumpEl.dataset.label;
+      syncJump(activeView());
+    });
   }
-  // Keep the bottom pinned when content grows for reasons other than a render
-  // (images, expanding cards, fonts) — but only while the user is at the bottom.
-  new ResizeObserver(() => {
-    if (stickToBottom && activeView()) scrollEl.scrollTop = scrollEl.scrollHeight;
-  }).observe(streamEl);
-  scrollEl.addEventListener('scroll', () => {
-    const gap = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
-    if (gap < 80) setJump(false);
-    else if (gap > 180 && activeView()) setJump(true);
-  }, { passive: true });
+  const ro = new ResizeObserver(() => {
+    pin();
+    syncJump(activeView());
+  });
+  ro.observe(streamEl);
+  ro.observe(scrollEl);
+  const intent = () => (intentAt = performance.now());
+  scrollEl.addEventListener(
+    'wheel',
+    (e) => {
+      intent();
+      if (e.deltaY < 0 && follow && scrollEl.scrollTop > 0 && !innerCanScrollUp(e.target)) setFollow(false);
+    },
+    { passive: true },
+  );
+  scrollEl.addEventListener('touchmove', intent, { passive: true });
+  document.addEventListener('keydown', (e) => {
+    if (e.target.closest?.('textarea, input, select, [contenteditable="true"]')) return;
+    if (['ArrowUp', 'PageUp', 'Home', 'ArrowDown', 'PageDown', 'End', ' '].includes(e.key)) intent();
+  });
+  // A press on the scroll container itself is its scrollbar.
+  scrollEl.addEventListener('pointerdown', (e) => {
+    if (e.target === scrollEl) dragging = true;
+  });
+  addEventListener('pointerup', () => (dragging = false));
+  scrollEl.addEventListener(
+    'scroll',
+    () => {
+      const top = scrollEl.scrollTop;
+      const up = top < lastTop;
+      lastTop = top;
+      const gap = gapOf();
+      const byUser = dragging || performance.now() - intentAt < 300;
+      if (follow) {
+        if (up && byUser && gap > AT_BOTTOM) setFollow(false);
+      } else if (!up && gap <= AT_BOTTOM) {
+        setFollow(true);
+      } else syncJump(activeView());
+    },
+    { passive: true },
+  );
+}
+
+/** Something else moved the view on purpose (e.g. the inspector jumped to a step). */
+export function stopFollowing() {
+  setFollow(false);
 }
 
 export function scrollToBottom() {
-  stickToBottom = true;
+  setFollow(true);
   scrollEl.scrollTop = scrollEl.scrollHeight;
+  lastTop = scrollEl.scrollTop;
 }
 
 // ── Plan dock (above composer) ──────────────────────────────────────────────

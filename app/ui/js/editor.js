@@ -14,12 +14,16 @@
 //   • "/" at the start opens quick commands; ↑ in an empty box recalls earlier
 //     messages; drafts are kept per conversation.
 //   • ⌘/Ctrl+Enter always sends; Enter sends outside code blocks.
+//   • Files (attachments.js) show as chips in the same row as pasted text;
+//     pasting files or a screenshot attaches them (`onFiles`).
 // The message is serialised to Markdown (code blocks fenced, pasted chips
 // appended as fenced text), so the engine and transcripts stay plain text.
+// Files are kept apart (`files()`); the composer serialises them.
 
 import { html, setHtml, $ } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
+import { fileChipHtml, imageChipHtml, openLightbox } from './attachments.js';
 
 const LONG_CHARS = 2400;
 const LONG_LINES = 40;
@@ -94,8 +98,9 @@ export function parseFences(md) {
 
 // ── Editor ──────────────────────────────────────────────────────────────────
 
-export function createEditor({ host, attachRow, first, onChange, onSubmit, onEscape, commands }) {
+export function createEditor({ host, attachRow, first, onChange, onSubmit, onEscape, commands, onFiles, imageWarn }) {
   const attachments = []; // { id, text }
+  let files = []; // attachments.js items: { id, cat, name, status, … }
   let attachSeq = 0;
   let slash = null; // { items, idx }
   let histIdx = -1;
@@ -258,10 +263,11 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
 
   // ── attachments (long pastes) ──
   function renderAttach() {
-    attachRow.hidden = !attachments.length;
+    attachRow.hidden = !attachments.length && !files.length;
+    const warn = !!imageWarn?.();
     setHtml(
       attachRow,
-      html`${attachments.map((a) => {
+      html`${files.map((f) => (f.cat === 'image' ? imageChipHtml(f, { removable: true, warn }) : fileChipHtml(f, { removable: true })))}${attachments.map((a) => {
         const lines = a.text.split('\n').length;
         const head = a.text.trim().split('\n')[0].slice(0, 80);
         return html`<div class="pr-paste-chip" data-id="${a.id}">
@@ -312,6 +318,7 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
   }
 
   function clear() {
+    files = [];
     setValue('', { focus: false });
     histIdx = -1;
     histDraft = null;
@@ -567,8 +574,17 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
 
   host.addEventListener('paste', (e) => {
     const ta = e.target;
-    if (!ta.matches?.('textarea') || ta.matches('.pr-code-input')) return;
+    if (!ta.matches?.('textarea')) return;
     const cd = e.clipboardData;
+    // Files / screenshots on the clipboard become attachments (Finder copies
+    // also carry the file name as text; the files win).
+    const pasted = [...(cd?.files || [])];
+    if (pasted.length && onFiles) {
+      e.preventDefault();
+      onFiles(pasted);
+      return;
+    }
+    if (ta.matches('.pr-code-input')) return;
     const text = (cd?.getData('text/plain') || '').replace(/\r\n?/g, '\n');
     if (!text) return;
     let vsLang = null;
@@ -617,6 +633,15 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
   });
 
   attachRow.addEventListener('click', (e) => {
+    const f = e.target.closest('[data-att]');
+    if (f?.dataset.att === 'remove') {
+      files = files.filter((x) => x.id !== f.dataset.id);
+      renderAttach();
+      changed();
+      focusSeg(segs()[segs().length - 1]);
+      return;
+    }
+    if (f?.dataset.att === 'view') return openLightbox(f.getAttribute('src'), f.getAttribute('alt') || '');
     const b = e.target.closest('[data-ed]');
     if (!b) return;
     const a = attachments.find((x) => x.id === b.dataset.id);
@@ -653,6 +678,28 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
       insertCode(last, '', '');
     },
     setHistory: (fn) => (getHistory = fn),
+    // ── files ──
+    files: () => files.slice(),
+    /** Replace the file list (per-conversation drafts). */
+    setFiles: (list) => {
+      files = (list || []).slice();
+      renderAttach();
+      changed();
+    },
+    addFile: (f) => {
+      files.push(f);
+      renderAttach();
+      changed();
+    },
+    updateFile: (id, patch) => {
+      const f = files.find((x) => x.id === id);
+      if (!f) return;
+      Object.assign(f, patch);
+      renderAttach();
+      changed();
+    },
+    /** Re-render the chips (e.g. the model changed: vision warnings). */
+    refreshFiles: () => renderAttach(),
     hasCode: () => segs().some(isCode),
     closeSlash: () => {
       $('.pr-slash', host.parentElement)?.remove();

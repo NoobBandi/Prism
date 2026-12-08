@@ -287,7 +287,7 @@
 .pr-sb-brand { display: inline-flex; align-items: center; gap: 8px; padding-left: 6px; font-size: 14px; font-weight: 650; letter-spacing: -0.01em; color: var(--foreground); user-select: none; min-width: 0; }
 .pr-sb-brand svg { flex: none; border-radius: 5px; }
 html[data-shell="tauri"] .pr-sb-brand { display: none; }
-html[data-shell="tauri"] .ag-v2-sidebar-top { justify-content: flex-end; }
+/* Tauri sidebar-top layout (toggle beside the traffic lights): see app.css. */
 .ag-v2-stage [data-testid="sidebar-split"][data-collapsed="true"] .pr-sb-brand { display: none; }
 
 /* ── Sidebar: Projects + Chats sections ──────────────────────────────────── */
@@ -667,3 +667,10 @@ html[data-shell="tauri"] .ag-v2-sidebar-top { justify-content: flex-end; }
 .prism-app :is(input, textarea, [contenteditable="true"], #stream, #inspector pre, #inspector code, #view-settings :is(p, pre, code), .ig-error, .pr-selectable) {
   -webkit-user-select: text; user-select: text; }
 .prism-app #stream :is(button, .pr-turn-head, .pr-tool-head, [role="button"], svg) { -webkit-user-select: none; user-select: none; }
+
+/* ── Attachments in a sent bubble: cards and thumbnails, never the file text ── */
+[data-testid="user-message-bubble"] .pr-att-row { display: flex; flex-wrap: wrap; gap: 6px; }
+[data-testid="user-message-bubble"] .pr-att-row:not(:last-child) { margin-bottom: 8px; }
+[data-testid="user-message-bubble"] .pr-file-chip { animation: none; background: color-mix(in srgb, var(--foreground) 5%, transparent); }
+[data-testid="user-message-bubble"] .pr-img-chip { width: 64px; height: 64px; animation: none; }
+.pr-edit-card .pr-att-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }

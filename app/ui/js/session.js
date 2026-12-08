@@ -66,20 +66,21 @@ export function normalizeEffort() {
   if (next && next !== c.effort) setEffort(next, { remember: false });
 }
 
-/** Persist the picked model as the config default so it survives restarts. */
+/** Persist the picked model as the config default so it survives restarts
+ *  (set_default_model validates that the provider exists). */
 async function rememberDefaultModel(provider, model) {
   const c = state.config;
-  if (!c || (c.default_provider === provider && c.default_model === model)) return;
-  const next = structuredClone(c);
-  delete next.has_key;
-  next.default_provider = provider;
-  next.default_model = model;
+  const d = c?.default || (c?.default_provider ? { provider: c.default_provider, model: c.default_model } : null);
+  if (!c || (d?.provider === provider && d?.model === model)) return;
   try {
-    await transport.call('save_config', { config: next });
+    await transport.call('set_default_model', { provider, model });
+    c.default = { provider, model };
     c.default_provider = provider;
     c.default_model = model;
   } catch (e) {
-    emit('toast', { level: 'error', text: t('err.generic', { e: e.message }) });
+    let msg = e?.message ?? String(e);
+    try { msg = JSON.parse(msg).message || msg; } catch {}
+    emit('toast', { level: 'error', text: t('err.generic', { e: msg }) });
   }
 }
 
@@ -103,12 +104,26 @@ export async function setPolicy(policy) {
   if (activeView()) await submit({ type: 'set_approval_policy', policy });
 }
 
+const enabledOf = (p) => (Array.isArray(p?.enabled_models) ? p.enabled_models : Array.isArray(p?.models) ? p.models : []);
+
+/** Default {provider, model} for a new thread: the config default when its
+ *  provider still exists, else the first provider with an enabled model. */
+function derivedDefault(c) {
+  const providers = c.providers || {};
+  const d = c.default?.provider ? c.default : c.default_provider ? { provider: c.default_provider, model: c.default_model } : null;
+  if (d?.provider && providers[d.provider]) return { provider: d.provider, model: d.model || enabledOf(providers[d.provider])[0] || null };
+  for (const [pid, p] of Object.entries(providers)) {
+    const m = enabledOf(p)[0];
+    if (m) return { provider: pid, model: m };
+  }
+  const first = Object.keys(providers)[0] || null;
+  return { provider: first, model: null };
+}
+
 /** Initialise the draft from config defaults. */
 export function resetDraftFromConfig() {
   const c = state.config || {};
-  const firstProvider = Object.keys(c.providers || {})[0] || null;
-  const provider = c.default_provider && c.providers?.[c.default_provider] ? c.default_provider : firstProvider;
-  const model = c.default_model || c.providers?.[provider]?.models?.[0] || null;
+  const { provider, model } = derivedDefault(c);
   Object.assign(state.draft, {
     provider,
     model,
@@ -117,4 +132,18 @@ export function resetDraftFromConfig() {
     approval_policy: c.approval_policy || 'always_ask',
     context_window: null,
   });
+}
+
+/** After a config change: keep the draft model while its provider still
+ *  exists, otherwise re-derive it from the (new) default. Returns true when
+ *  the draft changed. */
+export function rederiveDraft() {
+  const c = state.config || {};
+  const d = state.draft;
+  const p = d.provider && c.providers?.[d.provider];
+  if (p && d.model) return false;
+  const next = derivedDefault(c);
+  if (next.provider === d.provider && next.model === d.model) return false;
+  Object.assign(d, { provider: next.provider, model: next.model, context_window: null });
+  return true;
 }
