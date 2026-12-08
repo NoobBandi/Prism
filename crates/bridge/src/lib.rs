@@ -370,6 +370,9 @@ pub struct Bridge {
     engine: Engine,
     threads: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<Submission>>>>,
     sink: EventSink,
+    /// Sign in with ChatGPT waiting for the browser (start → wait / cancel).
+    signin: Arc<Mutex<Option<prism_engine::chatgpt::PendingSignIn>>>,
+    signin_cancel: Arc<Mutex<Option<prism_engine::chatgpt::CancellationToken>>>,
 }
 
 #[cfg(feature = "engine")]
@@ -385,6 +388,83 @@ impl Bridge {
             engine,
             threads: Arc::new(Mutex::new(HashMap::new())),
             sink,
+            signin: Arc::new(Mutex::new(None)),
+            signin_cancel: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// Sign in with ChatGPT commands.
+    async fn chatgpt_call(&self, cmd: &str, args: &Value) -> Result<Value, String> {
+        use prism_engine::chatgpt::{AuthError, CancellationToken, SignInMode};
+        let auth = self.engine.chatgpt();
+        let auth_err = |e: AuthError| json!({ "code": e.code(), "message": e.to_string() }).to_string();
+        let status = |s: prism_engine::chatgpt::ChatGptStatus, provider: Option<String>| {
+            let mut v = serde_json::to_value(s).unwrap_or_default();
+            v["usage_url"] = json!(prism_engine::chatgpt::USAGE_URL);
+            v["provider_id"] = json!(provider);
+            v
+        };
+        match cmd {
+            "chatgpt_status" => {
+                let provider = self.engine.chatgpt_provider_ids().into_iter().next();
+                Ok(status(auth.status(), provider))
+            }
+            "chatgpt_sign_in_start" => {
+                let mode = match args.get("mode").and_then(Value::as_str) {
+                    Some("new") => SignInMode::NewAccount,
+                    Some("reconsent") => SignInMode::Reconsent,
+                    _ => SignInMode::Continue,
+                };
+                if let Some(c) = self.signin_cancel.lock().unwrap().take() {
+                    c.cancel();
+                }
+                let pending = auth.start_sign_in(mode).await.map_err(auth_err)?;
+                let url = pending.url.clone();
+                *self.signin.lock().unwrap() = Some(pending);
+                Ok(json!({ "url": url }))
+            }
+            "chatgpt_sign_in_wait" => {
+                let pending = self
+                    .signin
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .ok_or_else(|| auth_err(AuthError::Cancelled))?;
+                let cancel = CancellationToken::new();
+                *self.signin_cancel.lock().unwrap() = Some(cancel.clone());
+                let st = pending.finish(cancel).await.map_err(auth_err)?;
+                self.signin_cancel.lock().unwrap().take();
+                let mut provider = None;
+                if st.signed_in {
+                    let (id, created) = self.engine.ensure_chatgpt_provider().map_err(info_err)?;
+                    if created {
+                        (self.sink)(config_event("upserted", Some(&id), self.engine.provider_generation(&id)));
+                    }
+                    provider = Some(id);
+                }
+                Ok(status(st, provider))
+            }
+            "chatgpt_sign_in_cancel" => {
+                if let Some(c) = self.signin_cancel.lock().unwrap().take() {
+                    c.cancel();
+                }
+                self.signin.lock().unwrap().take();
+                Ok(Value::Null)
+            }
+            "chatgpt_sign_out" => {
+                let revoked = auth.sign_out().await.map_err(auth_err)?;
+                for id in self.engine.chatgpt_provider_ids() {
+                    if self.engine.delete_provider(&id).is_ok() {
+                        (self.sink)(config_event("deleted", Some(&id), None));
+                    }
+                }
+                Ok(json!({ "revoked": revoked }))
+            }
+            "chatgpt_welcomed" => {
+                auth.mark_welcomed().map_err(auth_err)?;
+                Ok(Value::Null)
+            }
+            _ => Err(format!("unknown command '{cmd}'")),
         }
     }
 
@@ -733,6 +813,7 @@ impl Handler for Bridge {
                 Ok(Value::String(p.to_string_lossy().into_owned()))
             }
             "ping" => Ok(ping_payload(false)),
+            c if c.starts_with("chatgpt_") => self.chatgpt_call(c, &args).await,
             "extract_document" | "read_attachment" => {
                 documents::call(cmd, &args).await.unwrap_or(Ok(Value::Null))
             }

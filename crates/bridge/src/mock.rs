@@ -42,6 +42,8 @@ pub struct MockBridge {
 
 struct Inner {
     config: Mutex<Config>,
+    /// Mock "Sign in with ChatGPT": (signed in, welcomed).
+    chatgpt: Mutex<(bool, bool)>,
     generation: std::sync::atomic::AtomicU64,
     threads: Mutex<HashMap<String, MockThread>>,
     sink: EventSink,
@@ -161,6 +163,9 @@ fn flavour(cfg: &Config, provider_id: &str) -> &'static str {
     let Some(p) = cfg.providers.get(provider_id) else {
         return "unknown";
     };
+    if p.auth == Some(prism_config::AuthType::Chatgpt) {
+        return "chatgpt";
+    }
     match (p.server.as_deref(), p.location) {
         (Some("ollama"), Some(Location::Cloud)) => "ollama-cloud",
         (Some("ollama"), _) => "ollama",
@@ -199,7 +204,19 @@ fn catalog(flavour: &str, provider_id: &str) -> Vec<ModelInfo> {
                 ..m(id, name, ctx, reasoning, 0.0, 0.0)
             }
         };
+    // Included in the ChatGPT plan: no API prices.
+    let plan = |id: &str, name: &str, ctx: u64| ModelInfo {
+        input_price_per_mtok: None,
+        output_price_per_mtok: None,
+        supports_images: Some(true),
+        ..m(id, name, ctx, true, 0.0, 0.0)
+    };
     match flavour {
+        "chatgpt" => vec![
+            plan("gpt-6.2-sol", "GPT-6.2 Sol", 400_000),
+            plan("gpt-6.2-sol-mini", "GPT-6.2 Sol mini", 400_000),
+            plan("gpt-6.1-codex", "GPT-6.1 Codex", 272_000),
+        ],
         "anthropic" => vec![
             ModelInfo {
                 supports_images: Some(true),
@@ -489,6 +506,7 @@ impl MockBridge {
         Self {
             inner: Arc::new(Inner {
                 config: Mutex::new(config),
+                chatgpt: Mutex::new((false, false)),
                 generation: std::sync::atomic::AtomicU64::new(1),
                 threads: Mutex::new(HashMap::new()),
                 sink,
@@ -800,6 +818,75 @@ impl MockBridge {
         self.record_assistant(tid, vec![Part::Text { text: answer.into() }]);
         self.usage(tid, 9_800, 220);
         Some(TurnEndReason::Completed)
+    }
+
+    async fn chatgpt_call(&self, cmd: &str) -> Result<Value, String> {
+        let status = |signed: bool, welcomed: bool, pid: Option<&str>| {
+            json!({
+                "signed_in": signed, "plan_enabled": signed,
+                "email": if signed { json!("demo@example.com") } else { Value::Null },
+                "name": Value::Null, "show_welcome": signed && !welcomed,
+                "needs_sign_in": false, "accounts": if signed { json!(["demo@example.com"]) } else { json!([]) },
+                "usage_url": "https://chatgpt.com/settings/usage", "provider_id": pid,
+            })
+        };
+        let pid = || {
+            self.inner
+                .config
+                .lock()
+                .unwrap()
+                .providers
+                .iter()
+                .find(|(_, p)| p.auth == Some(prism_config::AuthType::Chatgpt))
+                .map(|(k, _)| k.clone())
+        };
+        match cmd {
+            "chatgpt_status" => {
+                let (s, w) = *self.inner.chatgpt.lock().unwrap();
+                Ok(status(s, w, pid().as_deref()))
+            }
+            // No browser in the mock: the UI skips opening a null URL.
+            "chatgpt_sign_in_start" => Ok(json!({ "url": Value::Null })),
+            "chatgpt_sign_in_wait" => {
+                tokio::time::sleep(Duration::from_millis(700)).await;
+                self.inner.chatgpt.lock().unwrap().0 = true;
+                let created = {
+                    let mut cfg = self.inner.config.lock().unwrap();
+                    let has = cfg.providers.values().any(|p| p.auth == Some(prism_config::AuthType::Chatgpt));
+                    if !has {
+                        cfg.providers.insert(
+                            "chatgpt".into(),
+                            ProviderConfig {
+                                kind: ProviderKind::OpenaiResponses,
+                                name: Some("ChatGPT".into()),
+                                base_url: "https://api.openai.com/v1".into(),
+                                auth: Some(prism_config::AuthType::Chatgpt),
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    !has
+                };
+                if created {
+                    (self.inner.sink)(config_event("upserted", Some("chatgpt"), Some(self.next_gen())));
+                }
+                let w = self.inner.chatgpt.lock().unwrap().1;
+                Ok(status(true, w, pid().as_deref()))
+            }
+            "chatgpt_sign_in_cancel" => Ok(Value::Null),
+            "chatgpt_sign_out" => {
+                self.inner.chatgpt.lock().unwrap().0 = false;
+                if let Some(id) = pid() {
+                    self.inner.config.lock().unwrap().providers.remove(&id);
+                    (self.inner.sink)(config_event("deleted", Some(&id), None));
+                }
+                Ok(json!({ "revoked": true }))
+            }
+            _ => {
+                self.inner.chatgpt.lock().unwrap().1 = true;
+                Ok(Value::Null)
+            }
+        }
     }
 
     async fn agent_script(
@@ -1467,6 +1554,8 @@ impl Handler for MockBridge {
         match cmd {
             "ping" => Ok(crate::ping_payload(true)),
             "get_config" => Ok(config_for_ui(&self.inner.config.lock().unwrap())),
+            "chatgpt_status" | "chatgpt_sign_in_start" | "chatgpt_sign_in_wait" | "chatgpt_sign_in_cancel"
+            | "chatgpt_sign_out" | "chatgpt_welcomed" => self.chatgpt_call(cmd).await,
             "save_config" => {
                 let warnings = {
                     let mut cfg = self.inner.config.lock().unwrap();
