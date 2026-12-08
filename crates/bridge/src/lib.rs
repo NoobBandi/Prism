@@ -17,6 +17,7 @@
 pub mod documents;
 pub mod files;
 pub mod mock;
+pub mod preview;
 
 #[cfg(feature = "engine")]
 use std::collections::HashMap;
@@ -735,7 +736,7 @@ impl Handler for Bridge {
             "extract_document" | "read_attachment" => {
                 documents::call(cmd, &args).await.unwrap_or(Ok(Value::Null))
             }
-            "file_read" | "file_write" | "file_stat" | "file_list" => {
+            "file_read" | "file_write" | "file_stat" | "file_list" | "file_preview" => {
                 let (cmd, args) = (cmd.to_string(), args.clone());
                 tokio::task::spawn_blocking(move || files::call(&cmd, &args).unwrap_or(Ok(Value::Null)))
                     .await

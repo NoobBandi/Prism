@@ -186,7 +186,7 @@ const TEXT_EXT: &[&str] = &[
     "ipynb",
 ];
 
-fn ext_of(name: &str) -> String {
+pub(crate) fn ext_of(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
     match base.rsplit_once('.') {
         Some((stem, ext)) if !stem.is_empty() => ext.to_ascii_lowercase(),
@@ -375,7 +375,8 @@ pub fn extract_pdf(bytes: &[u8]) -> Result<Extracted, DocError> {
 
 // ── DOCX ────────────────────────────────────────────────────────────────────
 
-fn zip_entry(
+/// Read one zip entry, decompressing at most `limit` bytes (zip-bomb guard).
+pub(crate) fn zip_entry(
     archive: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>,
     name: &str,
     limit: u64,
@@ -420,7 +421,7 @@ pub fn extract_docx(bytes: &[u8]) -> Result<Extracted, DocError> {
     })
 }
 
-fn entity(name: &str) -> Option<char> {
+pub(crate) fn entity(name: &str) -> Option<char> {
     Some(match name {
         "amp" => '&',
         "lt" => '<',

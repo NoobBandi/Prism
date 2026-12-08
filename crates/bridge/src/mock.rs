@@ -1742,7 +1742,7 @@ impl Handler for MockBridge {
                 .await
                 .unwrap_or(Ok(Value::Null)),
             // Real files too: the side panel's viewer works in the mock.
-            "file_read" | "file_write" | "file_stat" | "file_list" => {
+            "file_read" | "file_write" | "file_stat" | "file_list" | "file_preview" => {
                 crate::files::call(cmd, &args).unwrap_or(Ok(Value::Null))
             }
             other => crate::projects_call(other, &args)
