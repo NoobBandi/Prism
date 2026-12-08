@@ -70,6 +70,12 @@ const EXTRA = {
   stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2.2" fill="currentColor" stroke="none"/>',
   'panel-right': '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M14.8 4v16"/>',
   'external': '<path d="M14 4.5h5.5V10"/><path d="m19.5 4.5-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
+  x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+  maximize: '<path d="M14.5 4.5h5v5"/><path d="m19.5 4.5-6 6"/><path d="M9.5 19.5h-5v-5"/><path d="m4.5 19.5 6-6"/>',
+  minimize: '<path d="M19.5 9.5h-5v-5"/><path d="m14.5 9.5 6-6"/><path d="M4.5 14.5h5v5"/><path d="m9.5 14.5-6 6"/>',
+  'panel-split': '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12.5 4v16"/><path d="M15.5 9h2.5M15.5 12h2.5M15.5 15h2"/>',
+  save: '<path d="M5 4.5h11l3 3V18a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 18Z"/><path d="M8.5 4.5v4h6v-4"/><path d="M8.5 19.5v-5.5h7v5.5"/>',
+  'file-code': '<path d="M14 3.5H7.5A2 2 0 0 0 5.5 5.5v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8Z"/><path d="M14 3.5V8h4.5"/><path d="m10 12.5-2 2 2 2M14 12.5l2 2-2 2"/>',
 };
 
 /** Returns an html raw() SVG string. */

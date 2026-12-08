@@ -26,6 +26,7 @@ import { initGlide } from './motion.js';
 import { initPower } from './power.js';
 import { initContextMenu } from './contextmenu.js';
 import { initTooltips } from './tooltip.js';
+import { initWorkbench, toggleWorkbench } from './workbench.js';
 import { initImages, openImageSession, newImageSession, loadImageSessions, currentImageTitle } from './images.js';
 import { initGarden, refreshGarden } from './garden.js';
 import { initProjectsView, showProjects, projectsTitle } from './projects-view.js';
@@ -82,6 +83,7 @@ document.addEventListener('auxclick', (e) => {
 const main = $('.ag-v2-main', stage);
 initComposer($('#composer-dock'), { onSend: send, onStop: stop });
 initChat({ scroll: $('#conversation'), stream: $('#stream'), planDock: $('#plan-dock') });
+initWorkbench($('#workbench'), $('#stage'));
 initSidebar($('#sidebar'), { newChat, openThread, deleteThread, openSettings, newImage, openImage, deleteImage, newGarden });
 initImages($('#view-images'));
 initGarden($('#view-garden'));
@@ -138,6 +140,7 @@ titlebar.addEventListener('click', (e) => {
   if (a.dataset.action === 'sidebar-toggle') emit('sidebar-toggle');
   if (a.dataset.action === 'tb-new') newChat();
   if (a.dataset.action === 'inspector') setInspectorOpen(!state.prefs.inspectorOpen);
+  if (a.dataset.action === 'workbench') toggleWorkbench();
   if (a.dataset.action === 'usage') {
     state.prefs.inspectorTab = 'usage';
     setInspectorOpen(true);
@@ -165,6 +168,7 @@ function renderTitlebar() {
         ${state.mock ? html`<span class="pr-pill is-warn" title="prism-devserver --mock">${t('conn.mock')}</span>` : ''}
         ${conn !== 'open' ? html`<span class="pr-pill is-danger">${conn === 'closed' ? t('conn.closed') : t('conn.connecting')}</span>` : ''}
         ${v?.usage ? html`<button type="button" class="ag-v2-icon-btn" data-action="usage">${icon('coins', 12)}<span>${fmtUsd(v.usage.cost_usd)}</span></button>` : ''}
+        <button type="button" class="ag-v2-icon-btn pr-tb-wb" data-action="workbench" data-testid="workbench-toggle" data-active="${$('#stage')?.dataset.wb === 'open' || $('#stage')?.dataset.wb === 'max'}" data-tip="${t('wb.toggle')}" data-tip-desc="${t('wb.toggleDesc')}">${icon('panel-split', 12)}<span>${t('wb.title')}</span></button>
         <button type="button" class="ag-v2-icon-btn" data-action="inspector" data-active="${state.prefs.inspectorOpen}" title="${t('inspector.toggle')}">${icon('panel-right', 12)}<span>${t('inspector.toggle')}</span></button>
       </div>`,
   );
@@ -172,6 +176,7 @@ function renderTitlebar() {
 on('active', renderTitlebar);
 on('image-active', renderTitlebar);
 on('inspector', renderTitlebar);
+on('workbench', renderTitlebar);
 on('sidebar-collapsed', renderTitlebar);
 on('threads', renderTitlebar);
 on('projects', renderTitlebar);
@@ -255,7 +260,7 @@ transport.on((payload) => {
   }
   if (ev.type === 'tool_call_end' && !ev.is_error && isActive) {
     const b = view.blocks.find((x) => x.kind === 'tool' && x.call_id === ev.call_id);
-    if (b && /write|patch|edit/.test(b.name)) emit('files-changed');
+    if (b && /write|patch|edit/.test(b.name)) emit('files-changed', { cwd: view.session?.cwd || '', paths: (b.changes || []).map((c) => c.path) });
   }
   if (ev.type === 'session_configured' && !ev.context_window) fillContextWindow(view);
 });

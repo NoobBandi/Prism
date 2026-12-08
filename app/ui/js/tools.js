@@ -109,6 +109,17 @@ function prettyArgs(args) {
   }
 }
 
+/** Files a finished tool call can open in the workbench. */
+function openTargets(b) {
+  if (b.status !== 'ok') return [];
+  if (b.changes?.length) return b.changes.filter((c) => c.kind !== 'deleted').map((c) => c.path).slice(0, 6);
+  if (b.name === 'read_file' || b.name === 'write_file' || b.name === 'edit_file') {
+    const p = b.args?.path || b.args?.file;
+    return typeof p === 'string' && p ? [p] : [];
+  }
+  return [];
+}
+
 /** Leading glyph of a row: the tool's icon, or the state when it matters. */
 function slotIcon(b) {
   if (b.status === 'running') return raw('<span class="pr-spin is-sm" aria-hidden="true"></span>');
@@ -147,6 +158,9 @@ export function toolCardHtml(b) {
       <div class="pr-tool-body" ${b.open ? '' : raw('inert')}>
         <div class="pr-tool-clip">
           <div class="pr-tool-detail">
+            ${openTargets(b).length
+              ? html`<div class="pr-tool-open">${openTargets(b).map((p) => html`<button type="button" class="pr-tool-open-btn" data-action="open-file" data-path="${p}">${icon('file-code', 12)}<span>${t('wb.openIn', { name: p.split('/').pop() })}</span></button>`)}</div>`
+              : ''}
             <div class="pr-tool-sec">
               <div class="pr-tool-sec-label">${t('tool.args')} · <span class="pr-mono">${b.name}</span></div>
               <pre class="pr-tool-pre is-args">${prettyArgs(b.args)}</pre>
