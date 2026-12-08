@@ -9,15 +9,17 @@
 // Keys: type to search · ↑↓ move · ←→ switch family · Enter choose · Esc close.
 // Modified for the Prism desktop app (changed from the Obsidian Prism original): 2026-11-28 to 2026-12-05.
 
-import { state, emit } from './state.js';
+import { state, emit, on } from './state.js';
 import { transport } from './transport.js';
 import { html, setHtml, morph, $, fmtTokens, modelBrand, lsGet, lsSet } from './util.js';
 import { icon, modelLogo, modelFamily, FAMILY_NAME } from './icons.js';
 import { t } from './i18n.js';
 import { current, setModel, setEffort } from './session.js';
-import { mountEffortSlider, effortLabel } from './effort.js';
-import { levelsFor, GENERIC_LEVELS } from './reasoning.js';
+import { mountEffortSlider, effortLabel, reasoningMode } from './effort.js';
+import { levelsFor, GENERIC_LEVELS, modelInfo as modelInfoOf } from './reasoning.js';
 import { glideTo } from './motion.js';
+import { loadModels as loadProviderModels, enabledOf, isSelfHosted, hostOf, providerLabel, hasProviders, picon, ctxText } from './providers/core.js';
+import { openAddPalette } from './providers/palette.js';
 
 let pop = null;
 let slider = null;
@@ -26,21 +28,9 @@ let hoverKey = null;
 let tab = null; // 'fav' | 'recent' | family key
 let showOther = false; // models that can't call tools (image / audio / unknown)
 
-export async function loadModels(providerId, force = false) {
-  const cached = state.models.get(providerId);
-  if (cached && !force && (cached.models.length || cached.loading)) return cached;
-  const entry = { models: cached?.models || [], loading: true, error: null };
-  state.models.set(providerId, entry);
-  try {
-    const list = await transport.call('list_models', { provider_id: providerId });
-    entry.models = Array.isArray(list) ? list : [];
-  } catch (e) {
-    entry.error = e.message || String(e);
-  } finally {
-    entry.loading = false;
-  }
-  emit('models', providerId);
-  return entry;
+/** list_models into state.models (cached; `force` bypasses the engine cache too). */
+export function loadModels(providerId, force = false) {
+  return loadProviderModels(providerId, force);
 }
 
 /** Human-readable model name from the catalog (falls back to the id). Kicks
@@ -57,19 +47,30 @@ export function modelLabel(providerId, modelId) {
 // U+FFFD by the HTML parser when stored in a data- attribute.)
 const tileKey = (pid, mid) => JSON.stringify([pid ?? null, mid ?? null]);
 
-/** Every model of every provider (pinned + fetched), with its family. */
+/** Every usable model: a provider's enabled models (with catalog info when
+ *  fetched); a provider with nothing enabled offers everything it lists. */
 function allModels() {
   const providers = state.config?.providers || {};
   const out = [];
+  const seen = new Map();
   for (const [pid, p] of Object.entries(providers)) {
     const entry = state.models.get(pid) || { models: [] };
-    const byId = new Map();
-    for (const id of p.models || []) byId.set(id, { id, provider_id: pid, pinned: true });
-    for (const m of entry.models) byId.set(m.id, { ...byId.get(m.id), ...m, provider_id: pid });
-    for (const m of byId.values()) out.push({ ...m, family: modelFamily(m.id), key: tileKey(pid, m.id) });
+    const enabled = enabledOf(p);
+    const info = new Map(entry.models.map((m) => [m.id, m]));
+    const ids = enabled.length ? enabled : entry.models.map((m) => m.id);
+    const self = isSelfHosted(p);
+    for (const id of ids) {
+      const m = { id, ...(info.get(id) || {}), provider_id: pid, self, conn: self ? providerLabel(pid) : null };
+      out.push({ ...m, family: modelFamily(id), key: tileKey(pid, id) });
+      seen.set(id, (seen.get(id) || 0) + 1);
+    }
   }
+  // The same id on two connections (two Ollama hosts): show which one.
+  for (const m of out) m.dup = seen.get(m.id) > 1;
   return out;
 }
+
+const selfProviders = () => Object.entries(state.config?.providers || {}).filter(([, p]) => isSelfHosted(p));
 
 function providerStatus() {
   const providers = Object.keys(state.config?.providers || {});
@@ -111,8 +112,9 @@ function describe(m) {
   return t('pk.d.balanced');
 }
 
-/** Usable as a coding agent: can call tools (unknown catalog entries are not). */
-const agentReady = (m) => m.supports_tools === true || (m.supports_tools == null && !!m.context_window && !!m.name);
+/** Usable as a coding agent: anything not known to lack tools. Unverified
+ *  models are listed normally (marked with a faint dot). */
+const agentReady = (m) => m.supports_tools !== false;
 
 const blended = (m) => (m.input_price_per_mtok == null ? null : (m.input_price_per_mtok * 3 + (m.output_price_per_mtok ?? 0)) / 4);
 const lg = (v, a, b) => (v == null || v <= 0 ? 0 : Math.max(0.02, Math.min(1, (Math.log(v) - Math.log(a)) / (Math.log(b) - Math.log(a)))));
@@ -133,6 +135,7 @@ function railHtml(fams, models) {
     <span class="pr-fk-ind" aria-hidden="true" data-keep-style></span>
     ${tabBtn('fav', icon('star', 15), t('pk.fav'))}
     ${tabBtn('recent', icon('history', 15), t('picker.recent'))}
+    ${selfProviders().length ? tabBtn('self', picon('server', 16), t('pk.self'), 'is-self') : ''}
     <span class="pr-fk-sep"></span>
     ${fams.map(famTab)}`;
 }
@@ -141,10 +144,10 @@ function rowHtml(m, cur, favs) {
   const sel = cur.provider === m.provider_id && cur.model === m.id;
   const fav = favs.includes(m.key);
   return html`
-    <button type="button" class="pr-mrow" data-glide-row data-key="${m.key}" data-selected="${sel}" data-hover="${m.key === hoverKey}" title="${m.provider_id} / ${m.id}">
+    <button type="button" class="pr-mrow" data-glide-row data-key="${m.key}" data-selected="${sel}" data-hover="${m.key === hoverKey}" title="${m.conn || m.provider_id} / ${m.id}">
       <span class="pr-mrow-glyph">${modelLogo(m.provider_id, m.id, 15)}</span>
-      <span class="pr-mrow-name">${m.name || m.id}</span>
-      <span class="pr-mrow-ctx">${m.context_window ? fmtTokens(m.context_window) : ''}</span>
+      <span class="pr-mrow-name"><span class="pr-mrow-label">${m.name || m.id}</span>${m.verified === false ? html`<i class="pv-unv-dot" title="${t('pv.unverifiedTip')}"></i>` : ''}${(m.dup || (m.self && tab !== 'self')) && m.conn ? html`<small class="pr-mrow-conn">${m.conn}</small>` : ''}</span>
+      <span class="pr-mrow-ctx">${m.context_window ? (m.context_max && m.context_max > m.context_window ? ctxText(m).replace(' / ', '/') : fmtTokens(m.context_window)) : ''}</span>
       <span class="pr-mrow-fav" data-fav="${fav}" data-star="${m.key}" role="button" title="${fav ? t('pk.unfav') : t('pk.addFav')}">${icon('star', 12)}</span>
       <span class="pr-mrow-check">${sel ? icon('check', 13) : ''}</span>
     </button>`;
@@ -166,6 +169,18 @@ function listHtml(models, fams) {
     const l = favs.map((k) => models.find((m) => m.key === k)).filter(Boolean);
     if (!l.length) return html`<div class="pr-picker-empty">${icon('star', 14)}<span>${t('pk.favEmpty')}</span></div>`;
     groups = [[t('pk.fav'), l]];
+  } else if (tab === 'self') {
+    const conns = selfProviders();
+    return html`
+      ${conns.map(([pid, p]) => {
+        const l = models.filter((m) => m.provider_id === pid);
+        const e = state.models.get(pid);
+        // The connection name usually carries the host already (「Ollama · 192.168.1.20」).
+        const name = providerLabel(pid);
+        const host = hostOf(p);
+        const showHost = host && !name.includes(host.replace(/:\d+$/, ''));
+        return html`<div class="pr-mgroup-label is-conn" data-pid="${pid}"><span>${name}</span>${showHost ? html`<span class="pr-mgroup-host">${host}</span>` : ''}</div>${l.length ? l.map((m) => rowHtml(m, cur, favs)) : html`<div class="pr-picker-empty is-inline">${e?.loading ? t('picker.loading') : e?.error ? html`${icon('alert-triangle', 12)}<span>${e.error}</span>` : t('pk.connEmpty')}</div>`}`;
+      })}`;
   } else if (tab === 'recent') {
     const l = recentKeys().map((k) => models.find((m) => m.key === k)).filter(Boolean);
     if (!l.length) return html`<div class="pr-picker-empty">${t('pk.recentEmpty')}</div>`;
@@ -184,7 +199,7 @@ function listHtml(models, fams) {
   return html`
     ${groups.map(([label, l]) => html`<div class="pr-mgroup-label">${label}</div>${l.map((m) => rowHtml(m, cur, favs))}`)}
     ${st.loading ? html`<div class="pr-period-err is-muted"><span class="pr-spin is-sm"></span>${t('picker.loading')}</div>` : ''}
-    ${st.errors.map(([pid, e]) => html`<div class="pr-period-err" title="${e}">${icon('alert-triangle', 12)}<span>${t('picker.failed', { p: pid, e: e.slice(0, 80) })}</span></div>`)}`;
+    ${st.errors.map(([pid, e]) => html`<div class="pr-period-err" title="${e}">${icon('alert-triangle', 12)}<span>${t('picker.failed', { p: providerLabel(pid), e: e.slice(0, 120) })}</span></div>`)}`;
 }
 
 function sheetHtml(m, curM) {
@@ -203,15 +218,17 @@ function sheetHtml(m, curM) {
   return html`
     <div class="pr-fk-sheet">
       <div class="pr-fk-title">${modelLogo(m.provider_id, m.id, 20)}<span>${m.name || m.id}</span></div>
-      <div class="pr-fk-id pr-mono">${m.provider_id} / ${m.id}</div>
+      <div class="pr-fk-id pr-mono">${m.conn || providerLabel(m.provider_id)} / ${m.id}</div>
       <div class="pr-fk-desc">${describe(m)}</div>
       <div class="pr-fk-caps">
         ${m.supports_reasoning ? html`<span data-cap="reason">${icon('sparkle', 11)}${t('picker.reasoning')}</span>` : ''}
         ${m.supports_tools ? html`<span data-cap="tools">${icon('hammer', 11)}${t('picker.tools')}</span>` : ''}
         ${m.supports_images ? html`<span data-cap="vision">${icon('palette', 11)}${t('pk.vision')}</span>` : ''}
         ${m.input_price_per_mtok === 0 && m.output_price_per_mtok === 0 ? html`<span data-cap="free">${t('picker.free')}</span>` : ''}
+        ${m.loaded ? html`<span data-cap="loaded">${t('pk.loaded')}</span>` : ''}
+        ${m.verified === false ? html`<span data-cap="unverified">${t('pv.unverified')}</span>` : ''}
       </div>
-      ${meter(t('picker.ctx'), m.context_window, 8e3, 2.1e6, curM?.context_window, 'is-ctx', m.context_window ? fmtTokens(m.context_window) : '—', true)}
+      ${meter(t('picker.ctx'), m.context_window, 8e3, 2.1e6, curM?.context_window, 'is-ctx', m.context_window ? ctxText(m) : '—', true)}
       ${meter(t('picker.maxOut'), m.max_output_tokens, 4e3, 1.1e6, curM?.max_output_tokens, 'is-out', m.max_output_tokens ? fmtTokens(m.max_output_tokens) : '—', true)}
       ${meter(t('pk.inPrice'), m.input_price_per_mtok, 0.05, 15, curM?.input_price_per_mtok, 'is-cost', price(m.input_price_per_mtok), false)}
       ${meter(t('pk.outPrice'), m.output_price_per_mtok, 0.2, 75, curM?.output_price_per_mtok, 'is-cost', price(m.output_price_per_mtok), false)}
@@ -223,9 +240,10 @@ function render() {
   if (!pop) return;
   const models = allModels();
   const fams = families(models);
-  if (!tab || (!['fav', 'recent'].includes(tab) && !fams.includes(tab))) {
-    const curFam = modelFamily(current().model);
-    tab = fams.includes(curFam) ? curFam : fams[0] || 'recent';
+  if (!tab || (!['fav', 'recent', 'self'].includes(tab) && !fams.includes(tab)) || (tab === 'self' && !selfProviders().length)) {
+    const cur = current();
+    const curFam = modelFamily(cur.model);
+    tab = isSelfHosted(state.config?.providers?.[cur.provider]) ? 'self' : fams.includes(curFam) ? curFam : fams[0] || 'recent';
   }
   morph($('.pr-fk-rail', pop), railHtml(fams, models));
   morph($('.pr-fk-list', pop), listHtml(models, fams));
@@ -265,6 +283,11 @@ function placeIndicator() {
 
 export function togglePicker(anchorWrap) {
   if (pop) return closePicker();
+  // Nothing configured yet: the model chip reads 「選擇模型」 and opens the add palette.
+  if (!hasProviders()) {
+    openAddPalette();
+    return;
+  }
   query = '';
   hoverKey = null;
   tab = null;
@@ -424,10 +447,22 @@ export function togglePicker(anchorWrap) {
     const lv = levelsFor(current().provider, current().model) || GENERIC_LEVELS;
     desc.textContent = lv.length === 2 && lv[0] === 'off' && e !== 'off' ? t('effort.d.toggleOn') : t(`effort.d.${e}`);
   };
-  if (curLevels && !curLevels.length) {
-    // The model has no reasoning controls (e.g. image models): no section at all.
+  const rmode = reasoningMode(curLevels, modelInfoOf(cur.provider, cur.model));
+  if (rmode === 'none') {
+    // The model has no reasoning (e.g. image models): no section at all.
     effortSlot.remove();
+  } else if (rmode === 'fixed') {
+    // Thinks every time and can't be tuned or switched off.
+    mount.remove();
+    const v = $('.pr-effort-value', pop);
+    if (v) v.textContent = t('effort.fixedOn');
+    effortSlot.dataset.fixed = 'true';
+    if (desc) desc.textContent = t('effort.d.fixedOn');
   } else {
+    if (curLevels && !curLevels.includes('off')) {
+      const lab = $('.pr-effort-label', pop);
+      lab?.insertAdjacentHTML('beforeend', `<span class="pr-effort-fixed">${t('effort.fixedOn')}</span>`);
+    }
     slider = mountEffortSlider(mount, {
       get: () => current().effort || 'medium',
       set: (e) => {
@@ -450,6 +485,11 @@ export function togglePicker(anchorWrap) {
   for (const pid of Object.keys(state.config?.providers || {})) loadModels(pid).then(() => render());
   emit('picker-toggle', true);
 }
+
+// A provider added, edited or deleted elsewhere (config_changed): the open
+// picker follows without being reopened.
+on('config', () => pop && render());
+on('models', () => pop && render());
 
 export function closePicker() {
   if (!pop) return;

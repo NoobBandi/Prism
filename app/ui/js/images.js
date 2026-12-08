@@ -14,6 +14,7 @@ import { transport } from './transport.js';
 import { html, raw, setHtml, $, lsGet, lsSet } from './util.js';
 import { icon, modelLogo } from './icons.js';
 import { t } from './i18n.js';
+import { parseErr, errorLine } from './providers/core.js';
 
 const RATIOS = [
   { key: '1:1', size: '1024*1024', w: 1, h: 1 },
@@ -24,12 +25,12 @@ const RATIOS = [
 ];
 // Style presets: a bundled designed thumbnail + the phrase appended to the prompt.
 const STYLES = [
-  { k: 'cinema', art: 'url(assets/styles/cinema.svg)' },
-  { k: 'watercolor', art: 'url(assets/styles/watercolor.svg)' },
-  { k: 'render3d', art: 'url(assets/styles/render3d.svg)' },
-  { k: 'flat', art: 'url(assets/styles/flat.svg)' },
-  { k: 'film', art: 'url(assets/styles/film.svg)' },
-  { k: 'neon', art: 'url(assets/styles/neon.svg)' },
+  { k: 'cinema', art: 'url(/assets/styles/cinema.svg)' },
+  { k: 'watercolor', art: 'url(/assets/styles/watercolor.svg)' },
+  { k: 'render3d', art: 'url(/assets/styles/render3d.svg)' },
+  { k: 'flat', art: 'url(/assets/styles/flat.svg)' },
+  { k: 'film', art: 'url(/assets/styles/film.svg)' },
+  { k: 'neon', art: 'url(/assets/styles/neon.svg)' },
 ];
 
 // Generate-button glyph, picked from what the click will do:
@@ -174,7 +175,17 @@ export function initImages(el) {
   loadModels();
   renderFeed();
   renderDock();
-  setInterval(updatePending, 250);
+}
+
+// The progress ticker only runs while a generation is pending (power: no
+// 4 Hz wake-ups when nothing is being generated).
+let pendingTimer = 0;
+function ensurePendingTimer() {
+  if (pendingTimer) return;
+  pendingTimer = setInterval(() => {
+    if (!state.imagePending.size) { clearInterval(pendingTimer); pendingTimer = 0; return; }
+    if (!document.hidden) updatePending();
+  }, 250);
 }
 
 export async function openImageSession(id) {
@@ -263,7 +274,9 @@ function friendlyError(e = '') {
   if (/DataInspection|inappropriate|sensitive|safety|green/i.test(s)) return t('ig.err.safety');
   if (/429|Throttl|rate/i.test(s)) return t('ig.err.rate');
   if (/timed? ?out|timeout/i.test(s)) return t('ig.err.timeout');
-  if (/DashScope.*only/i.test(s)) return t('ig.err.provider');
+  if (/DashScope.*only|"code"\s*:\s*"unsupported"/i.test(s)) return t('ig.err.provider');
+  // A stored ProviderErrorInfo JSON string: show its plain sentence, never the JSON.
+  if (/^\s*\{/.test(s)) return errorLine(parseErr(s));
   return s.length > 180 ? `${s.slice(0, 180)}…` : s;
 }
 
@@ -473,6 +486,7 @@ async function generate(promptOverride, overrides = {}) {
   const tmp = `tmp-${Date.now()}`;
   const pend = { id: tmp, sessionId, viewNew: !sessionId, prompt, provider: m.provider, model: m.id, size: ratio.size, n, reference, started: Date.now(), typical: typicalMs(m.id, n), images: [] };
   state.imagePending.set(tmp, pend);
+  ensurePendingTimer();
   emit('image-busy', true);
   if (promptOverride == null) ta.value = '';
   opts.reference = null;
@@ -508,7 +522,10 @@ async function generate(promptOverride, overrides = {}) {
   } catch (e) {
     state.imagePending.delete(tmp);
     feed.querySelector(`.ig-batch[data-gen="${tmp}"]`)?.remove();
-    emit('toast', { level: 'error', text: t('err.generic', { e: e.message }) });
+    // image_generate rejects with a ProviderErrorInfo JSON string.
+    const msg = e?.message ?? String(e);
+    const info = /^\s*\{/.test(msg) ? parseErr(msg) : null;
+    emit('toast', { level: 'error', text: info?.code === 'unsupported' ? t('ig.err.provider') : info ? errorLine(info) : t('err.generic', { e: msg }) });
   }
   emit('image-busy', state.imagePending.size > 0);
   await loadImageSessions();

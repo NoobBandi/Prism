@@ -11,10 +11,24 @@ import { ALL_LEVELS, GENERIC_LEVELS, isToggle } from './reasoning.js';
 /** Every level (settings' default-effort select). */
 export const EFFORTS = ALL_LEVELS;
 
-/** Label for a level; a plain toggle reads Off / On. */
+/** Label for a level; a plain toggle reads Off / On; a single fixed level
+ *  (thinking that can't be tuned or switched off) reads 「固定開啟」. */
 export function effortLabel(level, levels) {
   if (isToggle(levels) && level !== 'off') return t('effort.on');
+  if (Array.isArray(levels) && levels.length === 1 && levels[0] !== 'off') return t('effort.fixedOn');
   return t(`effort.${level}`);
+}
+
+/**
+ * How the effort UI should look for a model:
+ *  'none'   no reasoning at all → hide the section
+ *  'fixed'  always thinks, nothing to choose → the text 「固定開啟」
+ *  'levels' a slider with exactly the levels the model supports
+ */
+export function reasoningMode(levels, info = null) {
+  if (Array.isArray(levels) && levels.length === 0) return info?.supports_reasoning ? 'fixed' : 'none';
+  if (Array.isArray(levels) && levels.length === 1 && levels[0] !== 'off') return 'fixed';
+  return 'levels';
 }
 
 /**
