@@ -41,6 +41,14 @@ const SCOPES: &str = "openid profile email offline_access resource.invoke chatgp
 const PLAN_SCOPE: &str = "chatgpt.tokens.use.direct";
 const CALLBACK_PATH: &str = "/auth/callback";
 const PREFERRED_PORT: u16 = 1455;
+/// Send `ext_agent_host_id` on authorization. Off, as in OpenAI's devkit:
+/// "Enable only when the authorization provider supports ext_agent_host_id";
+/// with it, the production issuer accepted the authorization but refused the
+/// code exchange (`invalid_grant`). The host id is still created and kept.
+const SEND_HOST_ID: bool = false;
+/// Store format. 2: registrations made while the host id was sent and never
+/// finished signing in are dropped, so the next attempt registers cleanly.
+const STORE_VERSION: u32 = 2;
 /// How long the browser step may take.
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// Refresh this long before the access token expires.
@@ -251,25 +259,39 @@ impl ChatGptAuth {
 
     /// Custom issuer (tests).
     pub fn with_issuer(path: PathBuf, issuer: &str, ports: Vec<u16>) -> Arc<Self> {
-        let store = std::fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Store>(&b).ok())
-            .unwrap_or_default();
+        let loaded = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Store>(&b).ok());
+        let migrate = loaded.as_ref().is_some_and(|s| s.version < STORE_VERSION);
+        let mut store = loaded.unwrap_or_default();
+        if migrate {
+            store.accounts.retain(|a| !a.subject.is_empty());
+            if store.active.as_ref().is_some_and(|c| !store.accounts.iter().any(|a| &a.client_id == c)) {
+                store.active = None;
+            }
+        }
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
             .timeout(Duration::from_secs(60))
             .redirect(reqwest::redirect::Policy::none())
             .user_agent(format!("Prism/{}", env!("CARGO_PKG_VERSION")))
+            .default_headers(reqwest::header::HeaderMap::from_iter([(
+                reqwest::header::ACCEPT,
+                reqwest::header::HeaderValue::from_static("application/json"),
+            )]))
             .build()
             .unwrap_or_default();
-        Arc::new(Self {
+        let auth = Arc::new(Self {
             path,
             ep: Endpoints::for_issuer(issuer),
             http,
             store: Mutex::new(store),
             refresh_lock: tokio::sync::Mutex::new(()),
             ports,
-        })
+        });
+        if migrate {
+            let s = auth.lock().clone();
+            let _ = auth.save(&s);
+        }
+        auth
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Store> {
@@ -326,7 +348,7 @@ impl ChatGptAuth {
 
     fn save(&self, s: &Store) -> Result<(), AuthError> {
         let mut s = s.clone();
-        s.version = 1;
+        s.version = STORE_VERSION;
         let bytes = serde_json::to_vec_pretty(&s).map_err(|e| AuthError::Io(e.to_string()))?;
         write_private(&self.path, &bytes).map_err(|e| AuthError::Io(e.to_string()))
     }
@@ -350,7 +372,7 @@ impl ChatGptAuth {
         let redirect_uri = format!("http://127.0.0.1:{port}{CALLBACK_PATH}");
         let state = random_token();
         let nonce = random_token();
-        let verifier = random_token() + &random_token();
+        let verifier = random_token();
         let challenge = B64.encode(ring::digest::digest(&ring::digest::SHA256, verifier.as_bytes()));
 
         let reuse = if mode == SignInMode::NewAccount {
@@ -375,7 +397,9 @@ impl ChatGptAuth {
                 q.push(("agent_name_hint", AGENT_NAME.into()));
             }
         }
-        q.push(("ext_agent_host_id", host_id));
+        if SEND_HOST_ID {
+            q.push(("ext_agent_host_id", host_id));
+        }
         q.push(("response_type", "code".into()));
         q.push(("redirect_uri", redirect_uri.clone()));
         q.push(("scope", SCOPES.into()));

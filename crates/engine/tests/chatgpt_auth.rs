@@ -163,14 +163,15 @@ async fn full_sign_in_refresh_and_sign_out() {
     // First sign-in registers a client.
     assert_eq!(get(&a.p, "client_id"), Some("dynamic_agent_client"));
     assert_eq!(get(&a.p, "agent_name_hint"), Some("Prism"));
-    assert!(get(&a.p, "ext_agent_host_id").unwrap().starts_with("urn:uuid:"));
+    // Not sent: OpenAI's devkit leaves it off unless the issuer supports it.
+    assert!(get(&a.p, "ext_agent_host_id").is_none());
+    assert_eq!(get(&a.p, "code_verifier"), None);
     assert_eq!(get(&a.p, "response_type"), Some("code"));
     assert_eq!(get(&a.p, "code_challenge_method"), Some("S256"));
     assert_eq!(get(&a.p, "resource"), Some("https://api.openai.com/v1"));
     assert_eq!(get(&a.p, "scope"), Some("openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"));
     assert!(a.redirect.starts_with("http://127.0.0.1:") && a.redirect.ends_with("/auth/callback"), "{}", a.redirect);
     assert!(get(&a.p, "prompt").is_none());
-    let host_id = get(&a.p, "ext_agent_host_id").unwrap().to_string();
 
     let task = tokio::spawn(pending.finish(CancellationToken::new()));
     let base = a.redirect.trim_end_matches("/auth/callback").to_string();
@@ -199,7 +200,7 @@ async fn full_sign_in_refresh_and_sign_out() {
     assert_eq!((t1.unwrap(), t2.unwrap()), ("at-2".to_string(), "at-2".to_string()), "refreshes are serialized");
     let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(saved["accounts"][0]["refresh_token"], "rt-2");
-    assert_eq!(saved["ext_agent_host_id"], host_id.as_str());
+    assert_eq!(saved["version"], 2);
 
     // Signing in again reuses the issued client id and the same host id.
     let (pending, a) = start(&auth, &st, SignInMode::Continue).await;
@@ -207,7 +208,7 @@ async fn full_sign_in_refresh_and_sign_out() {
     assert!(get(&a.p, "agent_name_hint").is_none());
     assert_eq!(get(&a.p, "login_hint"), Some("a@example.com"));
     assert!(get(&a.p, "id_token_hint").is_some());
-    assert_eq!(get(&a.p, "ext_agent_host_id"), Some(host_id.as_str()));
+    assert!(get(&a.p, "ext_agent_host_id").is_none());
     // A callback naming another client is rejected.
     let task = tokio::spawn(pending.finish(CancellationToken::new()));
     callback(&a.redirect, &format!("code=good-code&state={}&client_id=oaiapp_other", a.state)).await;
@@ -249,6 +250,23 @@ async fn failed_code_exchange_keeps_the_registration() {
     let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(saved["accounts"].as_array().unwrap().len(), 1);
     assert_eq!(saved["accounts"][0]["subject"], "user-1");
+}
+
+#[tokio::test]
+async fn unfinished_registrations_from_store_v1_are_dropped() {
+    let (server, st) = issuer().await;
+    let path = tmp();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let v1 = json!({"version": 1, "ext_agent_host_id": "urn:uuid:00000000-0000-4000-8000-000000000000", "active": null,
+        "accounts": [{"client_id": "oaiapp_unfinished", "issuer": server.base, "subject": ""}]});
+    std::fs::write(&path, v1.to_string()).unwrap();
+    let auth = ChatGptAuth::with_issuer(path.clone(), &server.base, vec![0]);
+    let (_pending, a) = start(&auth, &st, SignInMode::Continue).await;
+    assert_eq!(get(&a.p, "client_id"), Some("dynamic_agent_client"), "registers again");
+    assert_eq!(get(&a.p, "agent_name_hint"), Some("Prism"));
+    let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["accounts"].as_array().unwrap().len(), 0);
+    assert_eq!(saved["ext_agent_host_id"], "urn:uuid:00000000-0000-4000-8000-000000000000", "host id kept");
 }
 
 #[tokio::test]
