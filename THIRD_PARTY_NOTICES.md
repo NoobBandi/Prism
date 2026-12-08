@@ -140,3 +140,14 @@ SOFTWARE.
 - **License**: MIT — full text in `app/ui/vendor/three/LICENSE`
 - **Used in**: `app/ui/vendor/three/three.module.min.js` (unmodified `build/three.module.min.js`) —
   WebGL renderer for the 家園 (Garden) view's 3D voxel diorama (`app/ui/js/garden/`).
+
+### 3.6 CodeMirror 6 (view 6.44.2, state 6.7.6)
+- **Repository**: <https://github.com/codemirror/dev> (npm `@codemirror/*`, `@lezer/*`)
+- **Copyright**: Copyright (C) 2018-2021 by Marijn Haverbeke and others
+- **License**: MIT — full text in `app/ui/vendor/codemirror/LICENSE`
+- **Used in**: `app/ui/vendor/codemirror/codemirror.js` — an unmodified esbuild bundle (ES module) of
+  `@codemirror/{state,view,commands,language,search,autocomplete,lint,legacy-modes}`, the
+  `@codemirror/lang-*` packages (JavaScript, JSON, CSS, HTML, Markdown, Python, Rust, C/C++, Java,
+  Go, PHP, SQL, XML, YAML), their `@lezer/*` grammars, and their MIT dependencies
+  (`style-mod`, `w3c-keyname`, `crelt`, `@marijn/find-cluster-break`). Powers the workbench
+  file editor (`app/ui/js/workbench.js`).
