@@ -1741,6 +1741,10 @@ impl Handler for MockBridge {
             "extract_document" | "read_attachment" => crate::documents::call(cmd, &args)
                 .await
                 .unwrap_or(Ok(Value::Null)),
+            // Real files too: the side panel's viewer works in the mock.
+            "file_read" | "file_write" | "file_stat" | "file_list" => {
+                crate::files::call(cmd, &args).unwrap_or(Ok(Value::Null))
+            }
             other => crate::projects_call(other, &args)
                 .unwrap_or_else(|| Err(format!("unknown command '{other}'"))),
         }

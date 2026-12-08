@@ -15,6 +15,7 @@
 #![allow(clippy::chunks_exact_to_as_chunks)]
 
 pub mod documents;
+pub mod files;
 pub mod mock;
 
 #[cfg(feature = "engine")]
@@ -733,6 +734,12 @@ impl Handler for Bridge {
             "ping" => Ok(ping_payload(false)),
             "extract_document" | "read_attachment" => {
                 documents::call(cmd, &args).await.unwrap_or(Ok(Value::Null))
+            }
+            "file_read" | "file_write" | "file_stat" | "file_list" => {
+                let (cmd, args) = (cmd.to_string(), args.clone());
+                tokio::task::spawn_blocking(move || files::call(&cmd, &args).unwrap_or(Ok(Value::Null)))
+                    .await
+                    .map_err(|e| e.to_string())?
             }
             other => projects_call(other, &args)
                 .unwrap_or_else(|| Err(format!("unknown command '{other}'"))),
