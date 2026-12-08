@@ -101,6 +101,9 @@ pub enum AuthType {
     XGoogApiKey,
     /// No key (self-hosted servers). A key the user still enters is sent as Bearer.
     None,
+    /// Sign in with ChatGPT: the user's ChatGPT plan, `Authorization: Bearer
+    /// <OAuth access token>` (managed by the engine, never stored in config).
+    Chatgpt,
 }
 
 impl AuthType {
@@ -961,6 +964,9 @@ impl Config {
         let Ok(p) = self.provider(id) else {
             return "none";
         };
+        if p.auth == Some(AuthType::Chatgpt) {
+            return "chatgpt";
+        }
         if p.api_key_env
             .as_ref()
             .and_then(|e| std::env::var(e).ok())

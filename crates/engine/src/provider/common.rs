@@ -78,7 +78,7 @@ pub(crate) fn apply_auth(
     };
     for s in styles {
         rb = match s {
-            AuthType::Bearer | AuthType::None => rb.bearer_auth(k),
+            AuthType::Bearer | AuthType::None | AuthType::Chatgpt => rb.bearer_auth(k),
             AuthType::XApiKey => rb.header("x-api-key", k),
             AuthType::ApiKey => rb.header("api-key", k),
             AuthType::XGoogApiKey => rb.header("x-goog-api-key", k),

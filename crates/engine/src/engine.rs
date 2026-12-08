@@ -215,6 +215,8 @@ struct Inner {
     /// (provider, model) → tool probe passed.
     tool_probes: Mutex<HashMap<String, bool>>,
     keys: Arc<dyn KeyStore>,
+    /// Sign in with ChatGPT (credentials in `home/auth/chatgpt.json`).
+    chatgpt: Arc<crate::chatgpt::ChatGptAuth>,
     /// Test hooks.
     services_override: Option<Arc<dyn Services>>,
     tools_override: Option<ToolRegistry>,
@@ -291,8 +293,12 @@ impl Inner {
         }
         let cfg = self.config();
         let pc = cfg.provider(provider_id)?.clone();
-        let key = cfg.resolve_api_key_with(provider_id, &*self.keys)?;
-        let p = build_provider(provider_id, &pc, key);
+        let p = if pc.auth == Some(prism_config::AuthType::Chatgpt) {
+            crate::provider::build_chatgpt_provider(provider_id, &pc, self.chatgpt.clone())
+        } else {
+            let key = cfg.resolve_api_key_with(provider_id, &*self.keys)?;
+            build_provider(provider_id, &pc, key)
+        };
         self.providers
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -400,6 +406,13 @@ impl Inner {
             for m in &mut models {
                 m.input_price_per_mtok = Some(0.0);
                 m.output_price_per_mtok = Some(0.0);
+            }
+        }
+        if pc.auth == Some(prism_config::AuthType::Chatgpt) {
+            // Included in the user's ChatGPT plan: API prices don't apply.
+            for m in &mut models {
+                m.input_price_per_mtok = None;
+                m.output_price_per_mtok = None;
             }
         }
         self.apply_probes(provider_id, &mut models);
@@ -592,6 +605,7 @@ impl Engine {
                 models: Mutex::new(HashMap::new()),
                 tool_probes: Mutex::new(HashMap::new()),
                 keys,
+                chatgpt: crate::chatgpt::ChatGptAuth::open(&home),
                 services_override,
                 tools_override,
                 checkpoints,
@@ -1167,6 +1181,46 @@ impl Engine {
 
     /// Delete a provider with its key; clear the default model / translator
     /// pointing at it.
+    /// After signing in with ChatGPT: make sure a provider entry uses the
+    /// plan (id `chatgpt`). Returns its id and whether it was created.
+    pub fn ensure_chatgpt_provider(&self) -> Result<(String, bool), ProviderErrorInfo> {
+        let mut cfg = self.config();
+        if let Some((id, _)) = cfg
+            .providers
+            .iter()
+            .find(|(_, p)| p.auth == Some(prism_config::AuthType::Chatgpt))
+        {
+            return Ok((id.clone(), false));
+        }
+        let id = ["chatgpt", "chatgpt-plan", "chatgpt-sign-in"]
+            .into_iter()
+            .find(|k| !cfg.providers.contains_key(*k))
+            .unwrap_or("chatgpt-plan")
+            .to_string();
+        cfg.providers.insert(
+            id.clone(),
+            ProviderConfig {
+                kind: ProviderKind::OpenaiResponses,
+                name: Some("ChatGPT".into()),
+                base_url: crate::chatgpt::RESOURCE.into(),
+                auth: Some(prism_config::AuthType::Chatgpt),
+                ..Default::default()
+            },
+        );
+        self.save_config(cfg)?;
+        Ok((id, true))
+    }
+
+    /// Providers that use the ChatGPT plan.
+    pub fn chatgpt_provider_ids(&self) -> Vec<String> {
+        self.config()
+            .providers
+            .iter()
+            .filter(|(_, p)| p.auth == Some(prism_config::AuthType::Chatgpt))
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
+
     pub fn delete_provider(&self, id: &str) -> Result<DeleteResult, ProviderErrorInfo> {
         let mut cfg = self.config();
         if cfg.providers.remove(id).is_none() {
@@ -1265,6 +1319,11 @@ impl Engine {
     }
 
     /// The engine's key store (OS keyring unless injected).
+    /// Sign in with ChatGPT.
+    pub fn chatgpt(&self) -> Arc<crate::chatgpt::ChatGptAuth> {
+        self.inner.chatgpt.clone()
+    }
+
     pub fn key_store(&self) -> &dyn KeyStore {
         &*self.inner.keys
     }

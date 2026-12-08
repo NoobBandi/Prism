@@ -41,6 +41,13 @@ pub enum ProviderError {
     Decode(String),
     #[error("{0}")]
     Other(String),
+    /// An error that already knows its plain-language code (never retried).
+    #[error("{body}")]
+    Coded {
+        code: ErrorCode,
+        status: Option<u16>,
+        body: String,
+    },
 }
 
 impl ProviderError {
@@ -88,6 +95,13 @@ impl ProviderError {
             ProviderError::Network(m) => base(network_code(m)),
             ProviderError::Decode(_) => base(ErrorCode::BadResponse),
             ProviderError::Other(_) => base(ErrorCode::Other),
+            ProviderError::Coded { code, status, .. } => {
+                let i = base(*code);
+                match status {
+                    Some(s) => i.with_status(*s),
+                    None => i,
+                }
+            }
         }
     }
 }
@@ -205,4 +219,15 @@ pub fn build_provider(
             id, &cfg, api_key,
         )),
     }
+}
+
+/// A provider that uses the user's ChatGPT plan (Sign in with ChatGPT).
+pub fn build_chatgpt_provider(
+    id: &str,
+    cfg: &ProviderConfig,
+    auth: Arc<crate::chatgpt::ChatGptAuth>,
+) -> Arc<dyn Provider> {
+    let mut cfg = cfg.clone();
+    cfg.base_url = cfg.request_base();
+    Arc::new(openai_responses::OpenAiResponsesProvider::with_chatgpt(id, &cfg, auth))
 }

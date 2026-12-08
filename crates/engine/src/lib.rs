@@ -15,6 +15,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod agent;
+pub mod chatgpt;
 pub mod context;
 pub mod engine;
 pub mod images;

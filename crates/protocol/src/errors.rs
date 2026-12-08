@@ -54,6 +54,14 @@ pub enum ErrorCode {
     KeyringFailed,
     /// Feature not available for this provider (e.g. image generation).
     Unsupported,
+    /// ChatGPT plan: the plan's or Prism's usage limit was reached
+    /// (`subscription_sharing_usage_limit_exceeded`). Manage usage in ChatGPT.
+    PlanUsageLimit,
+    /// ChatGPT plan use isn't available for this account, workspace, model
+    /// or request (eligibility, policy, unsupported capability).
+    PlanUnavailable,
+    /// The ChatGPT sign-in ended (revoked, expired, disconnected): sign in again.
+    SignInRequired,
     /// Anything else.
     Other,
 }
@@ -82,6 +90,9 @@ impl ErrorCode {
             ErrorCode::ProviderDeleted => "provider_deleted",
             ErrorCode::KeyringFailed => "keyring_failed",
             ErrorCode::Unsupported => "unsupported",
+            ErrorCode::PlanUsageLimit => "plan_usage_limit",
+            ErrorCode::PlanUnavailable => "plan_unavailable",
+            ErrorCode::SignInRequired => "sign_in_required",
             ErrorCode::Other => "other",
         }
     }
@@ -110,6 +121,9 @@ impl ErrorCode {
             ErrorCode::ProviderDeleted => "This conversation's provider was deleted.",
             ErrorCode::KeyringFailed => "Could not access the system keychain.",
             ErrorCode::Unsupported => "Not supported by this provider.",
+            ErrorCode::PlanUsageLimit => "ChatGPT plan usage limit reached. Review it in ChatGPT settings → Usage.",
+            ErrorCode::PlanUnavailable => "ChatGPT plan use isn't available for this account or request.",
+            ErrorCode::SignInRequired => "Sign in with ChatGPT again.",
             ErrorCode::Other => "Something went wrong.",
         }
     }

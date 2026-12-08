@@ -18,8 +18,9 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use prism_config::ProviderConfig;
 use prism_protocol::{
-    Effort, Message, ModelInfo, ModelRequest, Part, Role, StopReason, StreamEvent, Usage,
+    Effort, ErrorCode, Message, ModelInfo, ModelRequest, Part, Role, StopReason, StreamEvent, Usage,
 };
+use std::sync::Arc;
 use reqwest::header::HeaderMap;
 use serde_json::{json, Map, Value};
 
@@ -211,6 +212,119 @@ pub fn build_request_body(req: &ModelRequest) -> Value {
         }
     }
     Value::Object(body)
+}
+
+/// Namespace Prism's function tools are grouped under on the ChatGPT-plan route.
+pub const PLAN_NAMESPACE: &str = "prism";
+
+/// Fields the ChatGPT-plan route rejects.
+const PLAN_UNSUPPORTED: &[&str] = &[
+    "background",
+    "conversation",
+    "max_output_tokens",
+    "max_tool_calls",
+    "metadata",
+    "moderation",
+    "multi_agent",
+    "prompt",
+    "prompt_cache_retention",
+    "safety_identifier",
+    "temperature",
+    "top_logprobs",
+    "top_p",
+    "truncation",
+    "user",
+    "previous_response_id",
+];
+
+/// The request body for the ChatGPT-plan route (Sign in with ChatGPT):
+/// `store:false` + `stream:true`, no unsupported fields, function tools
+/// grouped in a namespace (echoed on `function_call` history items).
+pub fn plan_request_body(req: &ModelRequest) -> Value {
+    let mut body = build_request_body(req);
+    let Some(o) = body.as_object_mut() else { return body };
+    for k in PLAN_UNSUPPORTED {
+        o.remove(*k);
+    }
+    o.insert("store".into(), json!(false));
+    o.insert("stream".into(), json!(true));
+    if let Some(Value::Array(tools)) = o.remove("tools") {
+        let (funcs, other): (Vec<Value>, Vec<Value>) =
+            tools.into_iter().partition(|t| t["type"] == "function");
+        let mut out = Vec::new();
+        if !funcs.is_empty() {
+            out.push(json!({
+                "type": "namespace",
+                "name": PLAN_NAMESPACE,
+                "description": "Prism's tools on the user's computer: read, search and edit files in the project, run commands, read web pages.",
+                "tools": funcs,
+            }));
+        }
+        out.extend(other);
+        o.insert("tools".into(), Value::Array(out));
+    }
+    if let Some(Value::Array(input)) = o.get_mut("input") {
+        for it in input.iter_mut() {
+            if it["type"] == "function_call" {
+                it["namespace"] = json!(PLAN_NAMESPACE);
+            }
+        }
+    }
+    body
+}
+
+/// `GET /models` on the ChatGPT-plan route: `{"models": [{slug, display_name,
+/// visibility}]}`; only `visibility == "list"` entries, in server order.
+pub fn parse_plan_models(provider_id: &str, v: &Value) -> Vec<ModelInfo> {
+    let Some(list) = v.get("models").and_then(Value::as_array) else {
+        return parse_models(provider_id, v);
+    };
+    list.iter()
+        .filter(|m| m.get("visibility").and_then(Value::as_str).is_none_or(|x| x == "list"))
+        .filter_map(|m| {
+            let id = m.get("slug").or_else(|| m.get("id")).and_then(Value::as_str)?.to_string();
+            Some(ModelInfo {
+                id,
+                name: m.get("display_name").and_then(Value::as_str).map(str::to_string),
+                provider_id: Some(provider_id.to_string()),
+                supports_tools: Some(true),
+                ..Default::default()
+            })
+        })
+        .collect()
+}
+
+/// ChatGPT-plan errors → plain-language codes (never retried: the plan
+/// doesn't fall back to another billing path).
+pub fn classify_plan_error(err: ProviderError) -> ProviderError {
+    let (status, body) = match &err {
+        ProviderError::Http { status, body } | ProviderError::Auth { status, body } => (*status, body.clone()),
+        ProviderError::RateLimited { body, .. } => (429, body.clone()),
+        _ => return err,
+    };
+    let b = body.to_ascii_lowercase();
+    let code = if b.contains("subscription_sharing_usage_limit_exceeded") {
+        ErrorCode::PlanUsageLimit
+    } else if b.contains("subscription_sharing_usage_unavailable") || b.contains("subscription_sharing_user_unavailable") {
+        // Temporary: keep it retryable.
+        return ProviderError::Http { status: 503, body };
+    } else if b.contains("subscription_sharing_invalid_user") || status == 401 {
+        ErrorCode::SignInRequired
+    } else if b.contains("subscription_sharing_") || b.contains("chatpass_v2_") || status == 403 {
+        ErrorCode::PlanUnavailable
+    } else {
+        return err;
+    };
+    ProviderError::Coded { code, status: Some(status), body }
+}
+
+fn auth_error(e: crate::chatgpt::AuthError) -> ProviderError {
+    use crate::chatgpt::AuthError as A;
+    match e {
+        A::Network(m) => ProviderError::Network(m),
+        A::PlanNotEnabled => ProviderError::Coded { code: ErrorCode::PlanUnavailable, status: None, body: e.to_string() },
+        other => ProviderError::Coded { code: ErrorCode::SignInRequired, status: None, body: other.to_string() },
+    }
 }
 
 #[derive(Debug, Default)]
@@ -465,6 +579,8 @@ pub struct OpenAiResponsesProvider {
     auth: Option<prism_config::AuthType>,
     client: reqwest::Client,
     meta: reqwest::Client,
+    /// Sign in with ChatGPT: bearer tokens from the user's plan.
+    plan: Option<Arc<crate::chatgpt::ChatGptAuth>>,
 }
 
 impl OpenAiResponsesProvider {
@@ -477,6 +593,24 @@ impl OpenAiResponsesProvider {
             auth: cfg.effective_auth(),
             client: common::http_client(),
             meta: common::meta_client(),
+            plan: None,
+        }
+    }
+
+    /// The ChatGPT-plan route (always `https://api.openai.com/v1`).
+    pub fn with_chatgpt(id: &str, cfg: &ProviderConfig, auth: Arc<crate::chatgpt::ChatGptAuth>) -> Self {
+        let mut p = Self::new(id, cfg, None);
+        p.base_url = crate::chatgpt::RESOURCE.to_string();
+        p.auth = Some(prism_config::AuthType::Bearer);
+        p.plan = Some(auth);
+        p
+    }
+
+    /// Current bearer for the plan route (refreshed when needed).
+    async fn plan_token(&self) -> Result<Option<String>, ProviderError> {
+        match &self.plan {
+            Some(a) => a.access_token().await.map(Some).map_err(auth_error),
+            None => Ok(None),
         }
     }
 
@@ -485,6 +619,7 @@ impl OpenAiResponsesProvider {
         client: &reqwest::Client,
         method: reqwest::Method,
         path: &str,
+        token: Option<&str>,
     ) -> reqwest::RequestBuilder {
         let rb = client
             .request(method, join_url(&self.base_url, path))
@@ -493,7 +628,7 @@ impl OpenAiResponsesProvider {
             rb,
             self.auth,
             &[prism_config::AuthType::Bearer],
-            self.api_key.as_deref(),
+            token.or(self.api_key.as_deref()),
         )
     }
 }
@@ -507,14 +642,18 @@ impl Provider for OpenAiResponsesProvider {
     async fn stream(&self, mut request: ModelRequest) -> Result<EventStream, ProviderError> {
         // Hosted search only on OpenAI's own API (compatible servers reject it).
         request.web_search &= common::host_of(&self.base_url).ends_with("openai.com");
-        let body = build_request_body(&request);
+        let plan = self.plan.is_some();
+        let body = if plan { plan_request_body(&request) } else { build_request_body(&request) };
+        let token = self.plan_token().await?;
         stream_with_retry(|| {
             let rb = self
-                .request(&self.client, reqwest::Method::POST, "responses")
+                .request(&self.client, reqwest::Method::POST, "responses", token.as_deref())
                 .header("accept", "text/event-stream")
                 .json(&body);
             async move {
-                let resp = send_checked(rb).await?;
+                let resp = send_checked(rb)
+                    .await
+                    .map_err(|e| if plan { classify_plan_error(e) } else { e })?;
                 Ok(drive_parser(
                     common::response_events(resp),
                     ResponsesParser::new(),
@@ -525,15 +664,19 @@ impl Provider for OpenAiResponsesProvider {
     }
 
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+        let token = self.plan_token().await?;
         let rb = self
-            .request(&self.meta, reqwest::Method::GET, "models")
+            .request(&self.meta, reqwest::Method::GET, "models", token.as_deref())
             .timeout(common::LIST_TIMEOUT);
-        let resp = send_checked(rb).await?;
+        let plan = self.plan.is_some();
+        let resp = send_checked(rb)
+            .await
+            .map_err(|e| if plan { classify_plan_error(e) } else { e })?;
         let v: Value = resp
             .json()
             .await
             .map_err(|e| ProviderError::Decode(e.to_string()))?;
-        Ok(parse_models(&self.id, &v))
+        Ok(if plan { parse_plan_models(&self.id, &v) } else { parse_models(&self.id, &v) })
     }
 }
 
