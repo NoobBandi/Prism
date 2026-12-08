@@ -1081,8 +1081,9 @@ const en = {
 import * as provider from './i18n/provider.js';
 import * as chat from './i18n/chat.js';
 import * as power from './i18n/power.js';
+import * as v02x from './i18n/v02x.js';
 
-for (const extra of [provider, chat, power]) {
+for (const extra of [provider, chat, power, v02x]) {
   Object.assign(zhTW, extra.zhTW);
   Object.assign(en, extra.en);
 }

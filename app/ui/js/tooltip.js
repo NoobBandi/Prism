@@ -1,0 +1,104 @@
+// Small floating tooltips for elements with `data-tip` (and an optional
+// second line in `data-tip-desc`), after Claude's desktop app: a short bold
+// title and a muted sentence, above the control, flipped below near the top
+// edge. One shared element, shown after a short delay; moving to the next
+// control while a tip is up switches it immediately.
+
+let tip = null;
+let target = null;
+let timer = 0;
+let lastHide = 0;
+let watcher = null;
+
+function ensure() {
+  if (tip) return tip;
+  tip = document.createElement('div');
+  tip.className = 'pr-tip';
+  tip.setAttribute('role', 'tooltip');
+  tip.hidden = true;
+  (document.getElementById('stage') || document.body).appendChild(tip);
+  return tip;
+}
+
+function fill(el) {
+  const t = ensure();
+  t.replaceChildren();
+  const title = document.createElement('div');
+  title.className = 'pr-tip-title';
+  title.textContent = el.dataset.tip || '';
+  t.appendChild(title);
+  if (el.dataset.tipDesc) {
+    const d = document.createElement('div');
+    d.className = 'pr-tip-desc';
+    d.textContent = el.dataset.tipDesc;
+    t.appendChild(d);
+  }
+}
+
+function place(el) {
+  const t = ensure();
+  const r = el.getBoundingClientRect();
+  t.hidden = false;
+  t.dataset.side = 'top';
+  const w = t.offsetWidth;
+  const h = t.offsetHeight;
+  let top = r.top - h - 8;
+  if (top < 8) {
+    top = r.bottom + 8;
+    t.dataset.side = 'bottom';
+  }
+  let left = r.left + r.width / 2 - w / 2;
+  left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
+  t.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+}
+
+function show(el) {
+  target = el;
+  fill(el);
+  place(el);
+  requestAnimationFrame(() => tip && target === el && tip.classList.add('is-on'));
+  watcher?.disconnect();
+  watcher = new MutationObserver(() => {
+    if (target !== el) return;
+    if (!el.isConnected || !el.dataset.tip) return hide();
+    fill(el);
+    place(el);
+  });
+  watcher.observe(el, { attributes: true, attributeFilter: ['data-tip', 'data-tip-desc'] });
+}
+
+export function hide() {
+  clearTimeout(timer);
+  watcher?.disconnect();
+  watcher = null;
+  if (target) lastHide = performance.now();
+  target = null;
+  if (tip) {
+    tip.classList.remove('is-on');
+    tip.hidden = true;
+  }
+}
+
+export function initTooltips() {
+  document.addEventListener('pointerover', (e) => {
+    const el = e.target.closest?.('[data-tip]');
+    if (el === target) return;
+    if (!el) return;
+    clearTimeout(timer);
+    const quick = target || performance.now() - lastHide < 500;
+    if (target) hide();
+    timer = setTimeout(() => el.isConnected && el.matches(':hover') && show(el), quick ? 0 : 450);
+  });
+  document.addEventListener('pointerout', (e) => {
+    const el = e.target.closest?.('[data-tip]');
+    if (!el) return;
+    if (e.relatedTarget && el.contains(e.relatedTarget)) return;
+    if (el === target) hide();
+    else clearTimeout(timer);
+  });
+  for (const ev of ['pointerdown', 'wheel', 'keydown', 'blur']) window.addEventListener(ev, (e) => {
+    // Clicking copy keeps the tip so the "Copied" confirmation is seen.
+    if (ev === 'pointerdown' && target && target.contains(e.target) && target.dataset.tipKeep !== undefined) return;
+    hide();
+  }, { capture: true, passive: true });
+}

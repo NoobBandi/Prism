@@ -4,6 +4,7 @@
 import { html, raw, fmtDuration } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
+import { statHtml, totals } from './changes.js';
 
 const TOOL_ICON = {
   read_file: 'file',
@@ -139,6 +140,7 @@ export function toolCardHtml(b) {
           ${b.status === 'awaiting' ? html`<span class="pr-tool-badge is-warn">${t('tool.awaiting')}</span>` : ''}
           ${b.status === 'denied' ? html`<span class="pr-tool-badge is-muted">${t('tool.denied')}</span>` : ''}
           ${b.status === 'error' ? html`<span class="pr-tool-badge is-bad">${t('tool.error')}</span>` : ''}
+          ${b.changes?.length ? statHtml(totals(b.changes).added, totals(b.changes).removed, 'pr-tool-stat') : ''}
           ${dur ? html`<span class="pr-tool-dur">${dur}</span>` : ''}
         </span>
       </button>

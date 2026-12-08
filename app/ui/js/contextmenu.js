@@ -6,7 +6,7 @@
 import { html, setHtml } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
-import { emit } from './state.js';
+import { emit, activeView } from './state.js';
 
 let menu = null;
 let actions = [];
@@ -91,18 +91,53 @@ function buildItems(target) {
     if (items.length && !selected) items.push('sep');
     items.push({ id: 'copycode', label: t('ctx.copyCode'), icon: 'code', run: () => codeCard.querySelector('.pr-code-copy')?.click() });
   }
-  const userMsg = target.closest?.('.ag-v2-turn-user');
+  // A message under the pointer — or, in the conversation's empty margins left
+  // and right of the column, the message on the same line.
+  const inChat = target.closest?.('#conversation');
+  const band = inChat && !codeCard && !link ? messageAt(target) : null;
+  const userMsg = band?.classList.contains('ag-v2-turn-user') ? band : null;
   if (userMsg && !userMsg.classList.contains('pr-user-editing')) {
-    if (!selected) items.push({ id: 'copymsg', label: t('ctx.copy'), icon: 'copy', run: () => userMsg.querySelector('[data-action="copy-text"]')?.click() });
+    if (!selected) items.push({ id: 'copymsg', label: t('ctx.copyMessage'), icon: 'copy', run: () => userMsg.querySelector('[data-action="copy-text"]')?.click() });
+    const visible = (el) => el && getComputedStyle(el).display !== 'none';
     const edit = userMsg.querySelector('[data-action="edit-user"]');
-    if (edit && getComputedStyle(edit).display !== 'none') items.push({ id: 'edit', label: t('msg.edit'), icon: 'pencil', run: () => edit.click() });
+    const rewind = userMsg.querySelector('[data-action="rewind-user"]');
+    if (visible(edit) || visible(rewind)) items.push('sep');
+    if (visible(edit)) items.push({ id: 'edit', label: t('ctx.editMessage'), icon: 'pencil', run: () => edit.click() });
+    if (visible(rewind)) items.push({ id: 'rewind', label: t('ctx.rewindHere'), icon: 'undo', run: () => rewind.click() });
   }
-  const answer = !codeCard && !link && target.closest?.('[data-testid="planner-response-text"]');
+  const answer = band && !userMsg ? band : null;
   if (answer && !selected) {
+    const raw = rawTextOf(answer);
     items.push({ id: 'copyanswer', label: t('ctx.copyAnswer'), icon: 'copy', run: () => writeClipboard(answer.innerText.trim()) });
+    if (raw && raw.trim() !== answer.innerText.trim()) items.push({ id: 'copymd', label: t('ctx.copyMarkdown'), icon: 'code', run: () => writeClipboard(raw.trim()) });
   }
   return items;
 }
+
+const MSG_SEL = '.ag-v2-turn-user, [data-testid="planner-response-text"]';
+
+/** The message element at the pointer, else the one spanning the pointer's
+ *  height (clicks in the margins beside the reading column). */
+function messageAt(target) {
+  const direct = target.closest?.(MSG_SEL);
+  if (direct) return direct;
+  const y = lastPoint.y;
+  for (const el of document.querySelectorAll(`#stream ${MSG_SEL.split(', ').join(', #stream ')}`)) {
+    const r = el.getBoundingClientRect();
+    if (y >= r.top - 4 && y <= r.bottom + 4) return el;
+  }
+  return null;
+}
+
+/** Markdown source of an answer element (its block's text), if known. */
+function rawTextOf(el) {
+  const id = +el.closest('[data-block]')?.dataset.block;
+  const v = activeView();
+  const b = v && Number.isFinite(id) ? v.blocks.find((x) => x.id === id) : null;
+  return b?.text || '';
+}
+
+let lastPoint = { x: 0, y: 0 };
 
 export function closeContextMenu() {
   if (!menu) return;
@@ -153,6 +188,7 @@ function open(x, y, items) {
 export function initContextMenu() {
   document.addEventListener('contextmenu', (e) => {
     e.preventDefault();
+    lastPoint = { x: e.clientX, y: e.clientY };
     const items = buildItems(e.target);
     if (!items.filter((i) => i !== 'sep').length) {
       closeContextMenu();

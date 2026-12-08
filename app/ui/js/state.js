@@ -216,6 +216,14 @@ export function applyEvent(view, ev) {
       }
       break;
     }
+    case 'file_changes': {
+      const b = findTool(view, ev.call_id);
+      if (b) {
+        b.changes = ev.changes || [];
+        touch(b);
+      }
+      break;
+    }
     case 'approval_request': {
       view.approvals.push(ev);
       const b = findTool(view, ev.call_id);
@@ -340,6 +348,7 @@ export function loadRecord(view, rec) {
   };
   const blocks = [];
   const tools = new Map();
+  const changes = rec.file_changes || {};
   for (const msg of rec.messages || []) {
     if (msg.role === 'system') continue;
     // A user message keeps its images with its text bubble; a user message that
@@ -360,7 +369,7 @@ export function loadRecord(view, rec) {
       } else if (p.type === 'text' && msg.role === 'assistant' && p.text && p.text !== 'Understood. I will continue from this summary.') {
         blocks.push(block('text', { text: p.text, done: true }));
       } else if (p.type === 'tool_call') {
-        const b = block('tool', { call_id: p.id, name: p.name, args: p.arguments, read_only: false, status: 'ok', output: '', open: false });
+        const b = block('tool', { call_id: p.id, name: p.name, args: p.arguments, read_only: false, status: 'ok', output: '', open: false, changes: changes[p.id] });
         tools.set(p.id, b);
         blocks.push(b);
       } else if (p.type === 'tool_result') {

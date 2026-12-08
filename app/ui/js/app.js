@@ -25,6 +25,7 @@ import { loadProjects } from './projects.js';
 import { initGlide } from './motion.js';
 import { initPower } from './power.js';
 import { initContextMenu } from './contextmenu.js';
+import { initTooltips } from './tooltip.js';
 import { initImages, openImageSession, newImageSession, loadImageSessions, currentImageTitle } from './images.js';
 import { initGarden, refreshGarden } from './garden.js';
 import { initProjectsView, showProjects, projectsTitle } from './projects-view.js';
@@ -44,6 +45,7 @@ document.addEventListener('pointermove', (e) => {
 
 initGlide();
 initContextMenu();
+initTooltips();
 applyTheme();
 applyMotion();
 initPower();

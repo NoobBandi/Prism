@@ -11,6 +11,7 @@ import { icon, modelGlyph, modelLogo } from './icons.js';
 import { t, getLang, onLang } from './i18n.js';
 import { renderMarkdown } from './markdown.js';
 import { toolCardHtml, toolVerb, argsSummary } from './tools.js';
+import { aggregate, changesCardHtml, statHtml, totals } from './changes.js';
 import { restoreCheckpoint } from './inspector.js';
 import { modelLabel } from './picker.js';
 import { parseFences } from './editor.js';
@@ -151,6 +152,16 @@ function onStreamClick(e) {
     return;
   }
   if (act?.dataset.action === 'suggest') return emit('suggest', act.textContent.trim());
+  if (act?.dataset.action === 'toggle-changes') {
+    const key = act.closest('[data-foot]')?.dataset.foot;
+    if (key) {
+      if (openChanges.has(key)) openChanges.delete(key);
+      else openChanges.add(key);
+      schedule();
+    }
+    return;
+  }
+  if (act?.dataset.action === 'open-file') return emit('open-file', { path: act.dataset.path, cwd: v?.session?.cwd || '' });
   const img = target.closest('[data-att="view"]');
   if (img) return openLightbox(img.getAttribute('src'), img.getAttribute('alt') || '');
   if (!act || !v) return;
@@ -195,6 +206,9 @@ function onStreamClick(e) {
         });
       }
       break;
+    case 'rewind-user':
+      if (b && !v.running) rewindTo(v, b);
+      break;
     case 'edit-cancel':
       if (b) {
         b.editing = false;
@@ -223,6 +237,28 @@ function onStreamClick(e) {
       break;
     default:
   }
+}
+
+/** "Rewind to here": take a past prompt and everything after it out of the
+ *  conversation; its text goes back into the composer. */
+export async function rewindTo(view, b) {
+  if (!b || view.running) return;
+  const users = view.blocks.filter((x) => x.kind === 'user');
+  const fromEnd = users.length - 1 - users.indexOf(b);
+  const idx = view.blocks.indexOf(b);
+  if (idx < 0 || fromEnd < 0) return;
+  try {
+    await transport.call('submit', { thread_id: view.id, op: { type: 'rewind_to_user_message', from_end: fromEnd, original: b.text } });
+  } catch (e) {
+    emit('toast', { level: 'error', text: t('msg.rewindFail', { e: e.message }) });
+    return;
+  }
+  view.blocks.splice(idx);
+  // Plan / checkpoints from the removed turns stay as they were: files are not reverted.
+  emit('blocks', view.id);
+  const prompt = parseMessage(b.text);
+  emit('suggest', prompt.prompt ?? b.text);
+  emit('toast', { level: 'info', text: t('msg.rewound') });
 }
 
 /** Replace a past user prompt: drop it and everything after, rerun from there. */
@@ -476,8 +512,9 @@ function userHtml(b) {
     <div class="ag-v2-turn-user" data-block="${b.id}">
       <div data-testid="user-message-bubble">${userBody(b)}</div>
       <div class="pr-msg-actions is-user">
-        <button type="button" class="pr-msg-act" data-action="copy-text" data-tip="${t('msg.copy')}" aria-label="${t('msg.copy')}">${icon('copy', 14)}${icon('check', 14, 'pr-ok')}</button>
-        <button type="button" class="pr-msg-act pr-edit-btn" data-action="edit-user" data-tip="${t('msg.edit')}" aria-label="${t('msg.edit')}">${icon('pencil', 14)}</button>
+        <button type="button" class="pr-msg-act pr-rewind-btn" data-action="rewind-user" data-tip="${t('msg.rewind')}" data-tip-desc="${t('msg.rewindTip')}" aria-label="${t('msg.rewind')}">${icon('undo', 14)}</button>
+        <button type="button" class="pr-msg-act pr-edit-btn" data-action="edit-user" data-tip="${t('msg.edit')}" data-tip-desc="${t('msg.editTip')}" aria-label="${t('msg.edit')}">${icon('pencil', 14)}</button>
+        <button type="button" class="pr-msg-act" data-action="copy-text" data-tip="${t('msg.copy')}" data-tip-keep aria-label="${t('msg.copy')}">${icon('copy', 14)}${icon('check', 14, 'pr-ok')}</button>
       </div>
     </div>`;
 }
@@ -605,12 +642,15 @@ function segmentsOf(view) {
   const segs = [];
   let needHead = true;
   let turnTexts = [];
+  let turnTools = [];
   const closeTurn = (done) => {
-    if (done && turnTexts.length) {
-      const last = turnTexts[turnTexts.length - 1];
-      segs.push({ key: `f${last.id}`, foot: true, blocks: turnTexts });
+    const files = done ? aggregate(turnTools) : [];
+    if (done && (turnTexts.length || files.length)) {
+      const anchor = turnTexts[turnTexts.length - 1] || turnTools[turnTools.length - 1];
+      segs.push({ key: `f${anchor.id}`, foot: true, blocks: turnTexts, files });
     }
     turnTexts = [];
+    turnTools = [];
   };
   for (const b of view.blocks) {
     if (b.kind === 'user') {
@@ -620,6 +660,7 @@ function segmentsOf(view) {
       continue;
     }
     if (b.kind === 'text' && b.text?.trim()) turnTexts.push(b);
+    if (b.kind === 'tool' && b.changes?.length) turnTools.push(b);
     if (needHead) {
       segs.push({ key: `h${b.id}`, head: true });
       needHead = false;
@@ -636,9 +677,17 @@ function segmentsOf(view) {
   return segs;
 }
 
+// Turns whose file card shows every file (keyed by the foot segment).
+const openChanges = new Set();
+
 function footHtml(seg) {
-  return html`<div class="pr-msg-actions is-ai">
-    <button type="button" class="pr-msg-act" data-action="copy-turn" data-blocks="${seg.blocks.map((b) => b.id).join(',')}" data-tip="${t('msg.copy')}" aria-label="${t('msg.copy')}">${icon('copy', 14)}${icon('check', 14, 'pr-ok')}</button>
+  return html`<div class="pr-turn-foot" data-foot="${seg.key}">
+    ${changesCardHtml(seg.files || [], openChanges.has(seg.key))}
+    ${seg.blocks.length
+      ? html`<div class="pr-msg-actions is-ai">
+          <button type="button" class="pr-msg-act" data-action="copy-turn" data-blocks="${seg.blocks.map((b) => b.id).join(',')}" data-tip="${t('msg.copy')}" data-tip-keep aria-label="${t('msg.copy')}">${icon('copy', 14)}${icon('check', 14, 'pr-ok')}</button>
+        </div>`
+      : ''}
   </div>`;
 }
 
@@ -705,7 +754,11 @@ function traceHeadHtml(seg, st) {
   return html`
     ${icon('chevron-down', 12, 'pr-trace-chev')}
     <span class="pr-trace-title" data-key="${st.live ? 'live' : 'done'}" data-live="${st.live}">${title}</span>
-    ${failed ? html`<span class="pr-trace-bad">· ${t('trace.failed', { n: failed })}</span>` : ''}`;
+    ${failed ? html`<span class="pr-trace-bad">· ${t('trace.failed', { n: failed })}</span>` : ''}
+    ${st.live ? '' : (() => {
+      const sum = totals(st.tools.flatMap((b) => b.changes || []));
+      return statHtml(sum.added, sum.removed, 'pr-trace-stat');
+    })()}`;
 }
 
 /** Enter animation for nodes created after the view's first paint. */
@@ -778,7 +831,8 @@ function render() {
         segs.set(seg.key, node);
       }
     } else if (seg.foot) {
-      const k = seg.blocks.map((b) => b.id).join(',');
+      const files = seg.files || [];
+      const k = `${seg.blocks.map((b) => b.id).join(',')}|${files.map((f) => `${f.path}:${f.added}:${f.removed}`).join(',')}|${openChanges.has(seg.key)}|${getLang()}`;
       node = segs.get(seg.key);
       if (!node || node.dataset.k !== k) {
         const next = toNode(footHtml(seg));
