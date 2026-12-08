@@ -43,3 +43,30 @@ pub struct ThreadRecord {
     #[serde(default)]
     pub context_tokens: u64,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A thread saved by v0.1 (no plan / checkpoints / usage fields, an image
+    /// part on the user message) still loads: attachments added no fields.
+    #[test]
+    fn v01_record_with_image_loads() {
+        let json = r#"{
+            "id": "t1", "title": "old", "cwd": "/tmp", "provider": "p", "model": "m",
+            "effort": "medium", "mode": "build", "approval_policy": "always_ask",
+            "created_at": "2026-11-01T00:00:00Z", "updated_at": "2026-11-01T00:00:00Z",
+            "messages": [
+                {"role": "user", "parts": [
+                    {"type": "image", "mime": "image/png", "data": "AAAA"},
+                    {"type": "text", "text": "what is this?"}
+                ]},
+                {"role": "assistant", "parts": [{"type": "text", "text": "a square"}]}
+            ]
+        }"#;
+        let rec: ThreadRecord = serde_json::from_str(json).expect("v0.1 record loads");
+        assert_eq!(rec.messages.len(), 2);
+        assert!(rec.plan.is_empty() && rec.checkpoints.is_empty());
+        assert!(matches!(&rec.messages[0].parts[0], crate::Part::Image { mime, .. } if mime == "image/png"));
+    }
+}

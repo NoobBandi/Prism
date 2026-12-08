@@ -11,11 +11,13 @@
 //! Enums use `#[serde(tag = "type", rename_all = "snake_case")]` so the JSON form
 //! is stable and easy to consume from JavaScript.
 
+pub mod errors;
 pub mod events;
 pub mod message;
 pub mod ops;
 pub mod thread;
 
+pub use errors::*;
 pub use events::*;
 pub use message::*;
 pub use ops::*;

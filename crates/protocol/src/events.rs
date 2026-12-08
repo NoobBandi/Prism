@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::errors::ProviderErrorInfo;
 use crate::message::{Effort, Usage};
 use crate::ops::{AgentMode, ApprovalPolicy};
 
@@ -68,13 +69,21 @@ pub enum Event {
         /// Model context window if known.
         context_window: Option<u64>,
     },
-    TurnStarted { turn_id: String },
+    TurnStarted {
+        turn_id: String,
+    },
     /// Assistant visible text.
-    TextDelta { delta: String },
+    TextDelta {
+        delta: String,
+    },
     /// Assistant reasoning/thinking text.
-    ReasoningDelta { delta: String },
+    ReasoningDelta {
+        delta: String,
+    },
     /// A whole assistant message has finished streaming (one model step).
-    AssistantMessageComplete { text: String },
+    AssistantMessageComplete {
+        text: String,
+    },
     ToolCallBegin {
         call_id: String,
         name: String,
@@ -95,7 +104,9 @@ pub enum Event {
         tool: String,
         approval: ApprovalKind,
     },
-    PlanUpdate { items: Vec<PlanItem> },
+    PlanUpdate {
+        items: Vec<PlanItem>,
+    },
     TokenUsage {
         /// Usage of the last model request.
         last: Usage,
@@ -108,13 +119,57 @@ pub enum Event {
         cost_usd: Option<f64>,
     },
     /// Context was compacted.
-    Compacted { tokens_before: u64, tokens_after: u64 },
-    CheckpointCreated { checkpoint: CheckpointInfo },
-    CheckpointRestored { checkpoint_id: String },
-    TurnComplete { turn_id: String, reason: TurnEndReason },
+    Compacted {
+        tokens_before: u64,
+        tokens_after: u64,
+    },
+    CheckpointCreated {
+        checkpoint: CheckpointInfo,
+    },
+    CheckpointRestored {
+        checkpoint_id: String,
+    },
+    TurnComplete {
+        turn_id: String,
+        reason: TurnEndReason,
+    },
     /// Thread title (auto-generated from first message).
-    TitleChanged { title: String },
-    Warning { message: String },
-    Error { message: String },
+    TitleChanged {
+        title: String,
+    },
+    Warning {
+        message: String,
+    },
+    /// A failure. `error` carries a stable code + details for provider /
+    /// config failures (absent for other errors).
+    Error {
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<ProviderErrorInfo>,
+    },
+    /// The provider's settings changed (edited in Settings) and this thread
+    /// rebuilt its adapter before the next model request.
+    ProviderUpdated {
+        provider: String,
+        generation: u64,
+    },
     ShutdownComplete,
+}
+
+impl Event {
+    /// Plain error event without a code.
+    pub fn error(message: impl Into<String>) -> Self {
+        Event::Error {
+            message: message.into(),
+            error: None,
+        }
+    }
+
+    /// Error event from a structured provider error.
+    pub fn provider_error(info: ProviderErrorInfo) -> Self {
+        Event::Error {
+            message: info.to_string(),
+            error: Some(info),
+        }
+    }
 }

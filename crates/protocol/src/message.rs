@@ -54,13 +54,22 @@ pub struct Message {
 
 impl Message {
     pub fn user_text(text: impl Into<String>) -> Self {
-        Self { role: Role::User, parts: vec![Part::Text { text: text.into() }] }
+        Self {
+            role: Role::User,
+            parts: vec![Part::Text { text: text.into() }],
+        }
     }
     pub fn system_text(text: impl Into<String>) -> Self {
-        Self { role: Role::System, parts: vec![Part::Text { text: text.into() }] }
+        Self {
+            role: Role::System,
+            parts: vec![Part::Text { text: text.into() }],
+        }
     }
     pub fn assistant_text(text: impl Into<String>) -> Self {
-        Self { role: Role::Assistant, parts: vec![Part::Text { text: text.into() }] }
+        Self {
+            role: Role::Assistant,
+            parts: vec![Part::Text { text: text.into() }],
+        }
     }
     /// Concatenated text of all `Part::Text` parts.
     pub fn text(&self) -> String {
@@ -75,7 +84,11 @@ impl Message {
     }
     pub fn tool_calls(&self) -> impl Iterator<Item = (&str, &str, &serde_json::Value)> {
         self.parts.iter().filter_map(|p| match p {
-            Part::ToolCall { id, name, arguments } => Some((id.as_str(), name.as_str(), arguments)),
+            Part::ToolCall {
+                id,
+                name,
+                arguments,
+            } => Some((id.as_str(), name.as_str(), arguments)),
             _ => None,
         })
     }
@@ -87,7 +100,9 @@ impl Message {
 /// `thinkingBudget` ...). The engine first snaps it to a level the model supports
 /// ([`Effort::nearest`] over [`ReasoningCaps::levels`]).
 /// `None` in a request means "provider default / no explicit reasoning".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Default,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Effort {
     /// Explicitly disable reasoning where the provider allows it.
@@ -105,7 +120,15 @@ pub enum Effort {
 
 impl Effort {
     /// Every level, weakest first.
-    pub const ALL: [Effort; 7] = [Effort::Off, Effort::Minimal, Effort::Low, Effort::Medium, Effort::High, Effort::XHigh, Effort::Max];
+    pub const ALL: [Effort; 7] = [
+        Effort::Off,
+        Effort::Minimal,
+        Effort::Low,
+        Effort::Medium,
+        Effort::High,
+        Effort::XHigh,
+        Effort::Max,
+    ];
 
     /// Wire string used by effort-style APIs (`none` for [`Effort::Off`]).
     pub fn as_api_str(self) -> &'static str {
@@ -141,11 +164,20 @@ impl Effort {
         if levels.contains(&self) {
             return Some(self);
         }
-        let on: Vec<Effort> = levels.iter().copied().filter(|e| *e != Effort::Off).collect();
+        let on: Vec<Effort> = levels
+            .iter()
+            .copied()
+            .filter(|e| *e != Effort::Off)
+            .collect();
         if self == Effort::Off {
             return on.iter().min().copied().or_else(|| levels.first().copied());
         }
-        on.iter().filter(|e| **e < self).max().copied().or_else(|| on.iter().filter(|e| **e > self).min().copied()).or_else(|| levels.first().copied())
+        on.iter()
+            .filter(|e| **e < self)
+            .max()
+            .copied()
+            .or_else(|| on.iter().filter(|e| **e > self).min().copied())
+            .or_else(|| levels.first().copied())
     }
 
     /// Default thinking-token budget for budget-style APIs (`None` = off).
@@ -224,6 +256,28 @@ pub struct ModelRequest {
     /// the parameter shape and clamp budgets). `effort` is already snapped to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<ReasoningCaps>,
+    /// Per-model wire quirks from the catalog (models.dev v2 `compatibility`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compat: Option<ModelCompat>,
+}
+
+/// Per-model request quirks (models.dev v2 `api.*.compatibility`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ModelCompat {
+    /// Field carrying reasoning text in Chat Completions messages
+    /// (`reasoning_content` or `reasoning_details`); it must be sent back
+    /// on assistant messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_field: Option<String>,
+    /// `max_tokens` or `max_completion_tokens`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens_field: Option<String>,
+}
+
+impl ModelCompat {
+    pub fn is_empty(&self) -> bool {
+        self.reasoning_field.is_none() && self.max_tokens_field.is_none()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -265,15 +319,33 @@ pub enum StopReason {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum StreamEvent {
-    TextDelta { text: String },
-    ReasoningDelta { text: String },
+    TextDelta {
+        text: String,
+    },
+    ReasoningDelta {
+        text: String,
+    },
     /// Opaque reasoning signature to attach to the current reasoning part.
-    ReasoningSignature { signature: String },
-    ToolCallStart { id: String, name: String },
-    ToolCallArgsDelta { id: String, delta: String },
-    ToolCallEnd { id: String },
-    Usage { usage: Usage },
-    Done { stop_reason: StopReason },
+    ReasoningSignature {
+        signature: String,
+    },
+    ToolCallStart {
+        id: String,
+        name: String,
+    },
+    ToolCallArgsDelta {
+        id: String,
+        delta: String,
+    },
+    ToolCallEnd {
+        id: String,
+    },
+    Usage {
+        usage: Usage,
+    },
+    Done {
+        stop_reason: StopReason,
+    },
 }
 
 /// Static/dynamic information about a model (from the API and/or Models.dev).
@@ -305,4 +377,25 @@ pub struct ModelInfo {
     /// The model produces images (an image-generation model, not a chat model).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outputs_image: Option<bool>,
+    /// Training / maximum context of the model when the server runs it with a
+    /// smaller configured window (`context_window` is what is actually usable).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_max: Option<u64>,
+    /// Where `context_window` came from: `loaded` (running instance), `configured`
+    /// (server/model setting), `server_default` (the server's default, model not
+    /// loaded), `server` (reported by the endpoint), `catalog` (models.dev),
+    /// `override` (user setting), `default` (Prism's fallback guess).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_source: Option<String>,
+    /// Self-hosted: the model is currently loaded in memory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loaded: Option<bool>,
+    /// `false` when capabilities are guessed (unknown model, no server metadata):
+    /// the UI shows an "unverified" dot. `true` when confirmed by catalog,
+    /// server metadata, a user override or a successful tool probe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified: Option<bool>,
+    /// Per-model wire quirks (not shown in the UI).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compat: Option<ModelCompat>,
 }
