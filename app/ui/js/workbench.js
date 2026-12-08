@@ -15,6 +15,7 @@ import { html, raw, setHtml, lsGet, lsSet } from './util.js';
 import { icon } from './icons.js';
 import { t, onLang } from './i18n.js';
 import { confirmDialog } from './dialogs.js';
+import { mountDocument } from './docview.js';
 
 let root = null;
 let stage = null;
@@ -130,7 +131,7 @@ function initResize(handle) {
 // ── Tabs ────────────────────────────────────────────────────────────────────
 
 function tabIcon(tab) {
-  if (tab.kind === 'file') return icon(tab.info?.kind === 'image' ? 'image' : 'file-code', 13);
+  if (tab.kind === 'file') return icon(tab.info?.kind === 'image' ? 'image' : tab.info?.kind === 'document' ? 'file' : 'file-code', 13);
   return icon('file', 13);
 }
 
@@ -188,6 +189,7 @@ function render() {
   for (const [id, v] of views) {
     if (!tabs.some((x) => x.id === id)) {
       v.cm?.destroy();
+      v.doc?.destroy();
       v.el.remove();
       views.delete(id);
     }
@@ -244,7 +246,6 @@ function noticeHtml(tb) {
   if (tb.error) return html`<div class="pr-wb-note is-bad">${icon('x-circle', 16)}<span>${t(`wb.err.${tb.error}`) !== `wb.err.${tb.error}` ? t(`wb.err.${tb.error}`) : t('wb.err.generic', { e: tb.error })}</span></div>`;
   if (info.kind === 'binary') return html`<div class="pr-wb-note">${icon('file', 16)}<span>${t('wb.binary')}</span></div>`;
   if (info.kind === 'too_large') return html`<div class="pr-wb-note">${icon('file', 16)}<span>${t('wb.tooLarge')}</span></div>`;
-  if (info.kind === 'document') return html`<div class="pr-wb-note">${icon('file', 16)}<span>${t('wb.docSoon')}</span></div>`;
   return '';
 }
 
@@ -256,7 +257,7 @@ function ensureView(tb) {
     el.dataset.tab = tb.id;
     setHtml(el, html`<div class="pr-wb-filehead"></div><div class="pr-wb-stale"></div><div class="pr-wb-content"></div>`);
     root.querySelector('.pr-wb-body').appendChild(el);
-    v = { el, cm: null, saved: null, rev: -1 };
+    v = { el, cm: null, doc: null, saved: null, rev: -1 };
     views.set(tb.id, v);
   }
   if (v.rev !== tb.rev) {
@@ -266,7 +267,25 @@ function ensureView(tb) {
     const content = v.el.querySelector('.pr-wb-content');
     const info = tb.info || {};
     const wantsEditor = !tb.loading && !tb.error && info.kind === 'text';
-    if (!wantsEditor) {
+    const wantsDoc = !tb.loading && !tb.error && info.kind === 'document';
+    content.dataset.kind = tb.loading || tb.error ? '' : info.kind || '';
+    if (!wantsDoc || tb.reloaded) {
+      v.doc?.destroy();
+      v.doc = null;
+    }
+    if (wantsDoc) {
+      v.cm?.destroy();
+      v.cm = null;
+      if (!v.doc) {
+        tb.reloaded = false;
+        v.doc = { destroy() { this.dead = true; } };
+        const pending = v.doc;
+        mountDocument(content, tb).then((ctl) => {
+          if (pending.dead || v.doc !== pending) ctl.destroy();
+          else v.doc = ctl;
+        });
+      }
+    } else if (!wantsEditor) {
       v.cm?.destroy();
       v.cm = null;
       if (!tb.loading && !tb.error && info.kind === 'image') setHtml(content, html`<div class="pr-wb-image"><img src="${info.data_url}" alt="${tb.name}" /></div>`);
