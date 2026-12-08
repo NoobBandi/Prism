@@ -88,7 +88,7 @@ fn assemble(evs: &[StreamEvent]) -> Message {
 
 fn request(messages: Vec<Message>) -> ModelRequest {
     ModelRequest {
-        model: "m".into(),
+        web_search: false, model: "m".into(),
         messages,
         ..Default::default()
     }

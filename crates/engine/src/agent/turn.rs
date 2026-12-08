@@ -1,5 +1,6 @@
 //! One turn of the agent loop: model request -> stream -> tool calls -> repeat.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -277,6 +278,7 @@ impl Thread {
             temperature: None,
             reasoning: self.model_info.as_ref().and_then(|m| m.reasoning.clone()),
             compat: self.model_info.as_ref().and_then(|m| m.compat.clone()),
+            web_search: self.config.web.native_search && !self.native_search_refused,
         }
     }
 
@@ -348,6 +350,7 @@ impl Thread {
                 }
             };
             let req = self.build_request();
+            let asked_search = req.web_search;
             let req_estimate =
                 context::estimate_request_tokens(req.system.as_deref(), &req.tools, &req.messages);
 
@@ -358,6 +361,12 @@ impl Thread {
                     return TurnEndReason::Interrupted;
                 }
                 StepOutcome::Failed { error, partial } => {
+                    // Some models / accounts don't offer the hosted search: retry without it.
+                    if asked_search && partial.is_none() && refuses_web_search(&error) {
+                        self.native_search_refused = true;
+                        steps -= 1;
+                        continue;
+                    }
                     if matches!(error, ProviderError::ContextLengthExceeded(_))
                         && !retried_overflow
                         && partial.is_none()
@@ -462,6 +471,7 @@ impl Thread {
         };
         let mut asm = Assembler::default();
         let mut usage: Option<Usage> = None;
+        let mut searches: HashMap<String, (Instant, String)> = HashMap::new();
         loop {
             let next = match self.drive(stream.next()).await {
                 Err(Cancelled) => {
@@ -494,6 +504,9 @@ impl Thread {
                     StreamEvent::ToolCallEnd { .. } => {}
                     StreamEvent::Usage { usage: u } => context::merge_usage(&mut usage, &u),
                     StreamEvent::Done { .. } => {}
+                    StreamEvent::WebSearch { id, query, done, sources, error } => {
+                        self.on_web_search(&mut searches, id, query, done, sources, error);
+                    }
                 },
             }
         }
@@ -501,6 +514,53 @@ impl Thread {
             message: asm.finish(),
             usage,
         }
+    }
+
+    /// The provider's hosted web search, shown as a read-only `web_search`
+    /// tool row (it isn't part of the history sent back to the model).
+    fn on_web_search(
+        &mut self,
+        searches: &mut HashMap<String, (Instant, String)>,
+        id: String,
+        query: String,
+        done: bool,
+        sources: Vec<prism_protocol::WebSource>,
+        error: Option<String>,
+    ) {
+        let id = if id.is_empty() { format!("ws_{}", searches.len()) } else { id };
+        if !searches.contains_key(&id) {
+            searches.insert(id.clone(), (Instant::now(), query.clone()));
+            self.emit(Event::ToolCallBegin {
+                call_id: id.clone(),
+                name: "web_search".into(),
+                arguments: serde_json::json!({ "query": query, "hosted": true }),
+                read_only: true,
+            });
+        }
+        if !done {
+            return;
+        }
+        let (start, q0) = searches.get(&id).cloned().unwrap_or((Instant::now(), String::new()));
+        let q = if query.is_empty() { q0 } else { query };
+        let output = match &error {
+            Some(code) => format!("Web search failed ({code})."),
+            None if sources.is_empty() => format!("Searched the web for \"{q}\"."),
+            None => {
+                let mut o = format!("Searched the web for \"{q}\": {} results\n", sources.len());
+                for s in sources.iter().take(20) {
+                    let title = if s.title.is_empty() { &s.url } else { &s.title };
+                    o.push_str(&format!("- [{title}]({})\n", s.url));
+                }
+                o
+            }
+        };
+        self.emit(Event::ToolCallEnd {
+            call_id: id,
+            output,
+            is_error: error.is_some(),
+            truncated: false,
+            duration_ms: start.elapsed().as_millis() as u64,
+        });
     }
 
     fn tool_context(&self) -> ToolContext {
@@ -827,4 +887,13 @@ mod tests {
         );
         assert!(Assembler::default().partial().is_none());
     }
+}
+
+/// A 4xx that says the hosted `web_search` tool isn't available here.
+fn refuses_web_search(e: &ProviderError) -> bool {
+    let info = e.info();
+    let text = format!("{e} {}", info.detail.unwrap_or_default()).to_ascii_lowercase();
+    let mentions = text.contains("web_search") || text.contains("web search") || text.contains("web-search");
+    let client_side = matches!(info.status, Some(s) if (400..500).contains(&s) && s != 429);
+    mentions && (client_side || text.contains("not supported") || text.contains("not enabled") || text.contains("unsupported"))
 }

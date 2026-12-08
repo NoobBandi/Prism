@@ -167,6 +167,7 @@ pub fn summary_request(model: &str, old: &[Message], max_transcript_chars: usize
         temperature: None,
         reasoning: None,
         compat: None,
+        web_search: false,
     }
 }
 

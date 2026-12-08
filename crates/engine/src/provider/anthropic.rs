@@ -317,12 +317,18 @@ pub fn build_request_body_with(req: &ModelRequest, base_url: &str, style: Thinki
     }
     body.insert("messages".into(), Value::Array(messages));
 
-    if !req.tools.is_empty() {
-        let tools: Vec<Value> = req
+    // Hosted search only on Anthropic's own API (compatible servers reject it).
+    let web_search = req.web_search && is_anthropic_cloud;
+    if !req.tools.is_empty() || web_search {
+        let mut tools: Vec<Value> = req
             .tools
             .iter()
             .map(|t| json!({"name": t.name, "description": t.description, "input_schema": t.parameters}))
             .collect();
+        if web_search {
+            // Anthropic's hosted search (runs on their side; results stream back).
+            tools.push(json!({"type": "web_search_20250305", "name": "web_search", "max_uses": 5}));
+        }
         body.insert("tools".into(), Value::Array(tools));
     }
 
@@ -397,6 +403,11 @@ enum Block {
         id: String,
         got_delta: bool,
         initial_input: Option<String>,
+    },
+    /// A hosted (server-side) tool call such as `web_search`: shown, not run here.
+    Server {
+        id: String,
+        input: String,
     },
     Other,
 }
@@ -526,7 +537,45 @@ impl SseParser for AnthropicParser {
                         }
                         Block::Redacted
                     }
-                    "tool_use" | "server_tool_use" => {
+                    "server_tool_use" => {
+                        let id = cb.get("id").and_then(|t| t.as_str()).unwrap_or_default().to_string();
+                        let input = cb
+                            .get("input")
+                            .filter(|i| i.as_object().is_some_and(|o| !o.is_empty()))
+                            .map(|i| i.to_string())
+                            .unwrap_or_default();
+                        Block::Server { id, input }
+                    }
+                    "web_search_tool_result" => {
+                        let id = cb.get("tool_use_id").and_then(|t| t.as_str()).unwrap_or_default().to_string();
+                        let content = cb.get("content").cloned().unwrap_or(Value::Null);
+                        let (sources, error) = match content.as_array() {
+                            Some(items) => (
+                                items
+                                    .iter()
+                                    .filter_map(|r| {
+                                        let url = r.get("url")?.as_str()?.to_string();
+                                        let title = r.get("title").and_then(|t| t.as_str()).unwrap_or_default().to_string();
+                                        Some(prism_protocol::WebSource { title, url })
+                                    })
+                                    .collect(),
+                                None,
+                            ),
+                            None => (
+                                Vec::new(),
+                                Some(content.get("error_code").and_then(|t| t.as_str()).unwrap_or("error").to_string()),
+                            ),
+                        };
+                        out.push(StreamEvent::WebSearch {
+                            id,
+                            query: String::new(),
+                            done: true,
+                            sources,
+                            error,
+                        });
+                        Block::Other
+                    }
+                    "tool_use" => {
                         let id = cb
                             .get("id")
                             .and_then(|t| t.as_str())
@@ -592,7 +641,9 @@ impl SseParser for AnthropicParser {
                     }
                     "input_json_delta" => {
                         let pj = s("partial_json");
-                        if let Some(Block::ToolUse { id, got_delta, .. }) =
+                        if let Some(Block::Server { input, .. }) = self.blocks.get_mut(&idx) {
+                            input.push_str(&pj);
+                        } else if let Some(Block::ToolUse { id, got_delta, .. }) =
                             self.blocks.get_mut(&idx)
                         {
                             if !pj.is_empty() {
@@ -609,11 +660,22 @@ impl SseParser for AnthropicParser {
             }
             "content_block_stop" => {
                 let idx = v.get("index").and_then(|i| i.as_u64()).unwrap_or(0);
+                let block = self.blocks.remove(&idx);
+                if let Some(Block::Server { id, input }) = &block {
+                    let args: Value = serde_json::from_str(input).unwrap_or(Value::Null);
+                    out.push(StreamEvent::WebSearch {
+                        id: id.clone(),
+                        query: args.get("query").and_then(|q| q.as_str()).unwrap_or_default().to_string(),
+                        done: false,
+                        sources: Vec::new(),
+                        error: None,
+                    });
+                }
                 if let Some(Block::ToolUse {
                     id,
                     got_delta,
                     initial_input,
-                }) = self.blocks.remove(&idx)
+                }) = block
                 {
                     if !got_delta {
                         if let Some(inp) = initial_input {

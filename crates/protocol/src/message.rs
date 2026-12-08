@@ -259,6 +259,11 @@ pub struct ModelRequest {
     /// Per-model wire quirks from the catalog (models.dev v2 `compatibility`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compat: Option<ModelCompat>,
+    /// Ask the provider to search the web itself (its hosted search tool:
+    /// OpenAI Responses `web_search`, Anthropic `web_search`). Adapters that
+    /// have no such tool ignore it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub web_search: bool,
 }
 
 /// Per-model request quirks (models.dev v2 `api.*.compatibility`).
@@ -346,6 +351,26 @@ pub enum StreamEvent {
     Done {
         stop_reason: StopReason,
     },
+    /// The provider's own web search (not a tool Prism runs): `done: false`
+    /// when it starts, `done: true` with what it found.
+    WebSearch {
+        id: String,
+        #[serde(default)]
+        query: String,
+        done: bool,
+        #[serde(default)]
+        sources: Vec<WebSource>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+}
+
+/// A page a hosted web search returned.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct WebSource {
+    #[serde(default)]
+    pub title: String,
+    pub url: String,
 }
 
 /// Static/dynamic information about a model (from the API and/or Models.dev).

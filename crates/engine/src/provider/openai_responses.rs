@@ -152,12 +152,16 @@ pub fn build_request_body(req: &ModelRequest) -> Value {
     if !system.is_empty() {
         body.insert("instructions".into(), json!(system.join("\n\n")));
     }
-    if !req.tools.is_empty() {
-        let tools: Vec<Value> = req
+    if !req.tools.is_empty() || req.web_search {
+        let mut tools: Vec<Value> = req
             .tools
             .iter()
             .map(|t| json!({"type": "function", "name": t.name, "description": t.description, "parameters": t.parameters, "strict": false}))
             .collect();
+        if req.web_search {
+            // OpenAI's hosted web search (runs on their side).
+            tools.push(json!({"type": "web_search"}));
+        }
         body.insert("tools".into(), Value::Array(tools));
     }
     if let Some(n) = req.max_output_tokens {
@@ -197,6 +201,13 @@ pub fn build_request_body(req: &ModelRequest) -> Value {
         // send the level the engine snapped to the model's catalog levels.
         if let Some(e) = req.effort {
             body.insert("reasoning".into(), json!({"effort": e.as_api_str()}));
+        }
+    }
+    if req.web_search {
+        // Ask for the pages the hosted search looked at (shown in the tool row).
+        let inc = body.entry("include").or_insert_with(|| json!([]));
+        if let Some(a) = inc.as_array_mut() {
+            a.push(json!("web_search_call.action.sources"));
         }
     }
     Value::Object(body)
@@ -284,6 +295,9 @@ impl SseParser for ResponsesParser {
             }
             "response.output_item.added" => {
                 let item = v.get("item").cloned().unwrap_or(Value::Null);
+                if item.get("type").and_then(|t| t.as_str()) == Some("web_search_call") {
+                    out.push(web_search_event(&item, false));
+                }
                 if item.get("type").and_then(|t| t.as_str()) == Some("function_call") {
                     let item_id = item
                         .get("id")
@@ -362,6 +376,7 @@ impl SseParser for ResponsesParser {
                             }
                         }
                     }
+                    Some("web_search_call") => out.push(web_search_event(&item, true)),
                     Some("reasoning") => {
                         if let Some(enc) = item
                             .get("encrypted_content")
@@ -489,7 +504,9 @@ impl Provider for OpenAiResponsesProvider {
         &self.id
     }
 
-    async fn stream(&self, request: ModelRequest) -> Result<EventStream, ProviderError> {
+    async fn stream(&self, mut request: ModelRequest) -> Result<EventStream, ProviderError> {
+        // Hosted search only on OpenAI's own API (compatible servers reject it).
+        request.web_search &= common::host_of(&self.base_url).ends_with("openai.com");
         let body = build_request_body(&request);
         stream_with_retry(|| {
             let rb = self
@@ -517,5 +534,35 @@ impl Provider for OpenAiResponsesProvider {
             .await
             .map_err(|e| ProviderError::Decode(e.to_string()))?;
         Ok(parse_models(&self.id, &v))
+    }
+}
+
+/// A `web_search_call` output item → [`StreamEvent::WebSearch`].
+fn web_search_event(item: &Value, done: bool) -> StreamEvent {
+    let action = item.get("action").cloned().unwrap_or(Value::Null);
+    let str_of = |v: &Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
+    let mut query = str_of(&action, "query");
+    if query.is_empty() {
+        // `open_page` / `find` actions carry a URL instead of a query.
+        query = str_of(&action, "url");
+    }
+    let sources = action
+        .get("sources")
+        .and_then(|x| x.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|s| {
+                    Some(prism_protocol::WebSource { url: s.get("url")?.as_str()?.to_string(), title: str_of(s, "title") })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let failed = done && item.get("status").and_then(|x| x.as_str()) == Some("failed");
+    StreamEvent::WebSearch {
+        id: str_of(item, "id"),
+        query,
+        done,
+        sources,
+        error: failed.then(|| "failed".to_string()),
     }
 }

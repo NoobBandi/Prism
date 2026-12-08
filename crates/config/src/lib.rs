@@ -489,6 +489,33 @@ pub struct Config {
     pub providers: BTreeMap<String, ProviderConfig>,
     #[serde(default)]
     pub shell: ShellRules,
+    #[serde(default, skip_serializing_if = "WebConfig::is_default")]
+    pub web: WebConfig,
+}
+
+/// Web access for the agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebConfig {
+    /// Let the model use its provider's own web search when it has one
+    /// (OpenAI Responses, Anthropic). Billed by the provider per search.
+    #[serde(default = "yes")]
+    pub native_search: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for WebConfig {
+    fn default() -> Self {
+        Self { native_search: true }
+    }
+}
+
+impl WebConfig {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -528,6 +555,7 @@ impl Default for Config {
             translator: None,
             providers: BTreeMap::new(),
             shell: ShellRules::default(),
+            web: WebConfig::default(),
         }
     }
 }

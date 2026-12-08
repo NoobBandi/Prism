@@ -67,6 +67,7 @@ async fn run(p: &dyn Provider, req: ModelRequest) -> Result<Collected> {
             StreamEvent::ToolCallEnd { .. } => {}
             StreamEvent::Usage { usage } => c.usage = Some(usage),
             StreamEvent::Done { stop_reason } => c.stop = Some(stop_reason),
+            StreamEvent::WebSearch { .. } => {}
         }
     }
     if c.stop.is_none() {
@@ -105,7 +106,7 @@ async fn smoke(p: &dyn Provider, model: &str) -> Result<()> {
     let c = run(
         p,
         ModelRequest {
-            model: model.into(),
+            web_search: false, model: model.into(),
             system: Some("You are a terse assistant.".into()),
             messages: vec![Message::user_text("Reply with exactly the word: pong")],
             effort: Some(Effort::Off),
@@ -125,7 +126,7 @@ async fn smoke(p: &dyn Provider, model: &str) -> Result<()> {
     println!("  (b) tool call round trip");
     let mut messages = vec![Message::user_text("What's the weather in Taipei right now? Use the tool.")];
     let req = |messages: Vec<Message>| ModelRequest {
-        model: model.into(),
+        web_search: false, model: model.into(),
         messages,
         tools: vec![weather_tool()],
         effort: Some(Effort::Off),
@@ -160,7 +161,7 @@ async fn smoke(p: &dyn Provider, model: &str) -> Result<()> {
     let c = run(
         p,
         ModelRequest {
-            model: model.into(),
+            web_search: false, model: model.into(),
             messages: vec![Message::user_text("A bat and a ball cost $1.10 in total. The bat costs $1.00 more than the ball. How much does the ball cost? Answer briefly.")],
             effort: Some(Effort::High),
             ..Default::default()
@@ -207,7 +208,7 @@ async fn main() -> Result<()> {
         // (e) a bad key must map to ProviderError::Auth without retries
         let bad = build_provider(id, pcfg, Some("sk-invalid".into()));
         let t0 = Instant::now();
-        match bad.stream(ModelRequest { model: model.clone(), messages: vec![Message::user_text("hi")], ..Default::default() }).await {
+        match bad.stream(ModelRequest { web_search: false, model: model.clone(), messages: vec![Message::user_text("hi")], ..Default::default() }).await {
             Err(e @ ProviderError::Auth { .. }) => println!("  (e) bad key → Auth in {:.1}s: {}", t0.elapsed().as_secs_f32(), short(&e.to_string(), 90)),
             Err(e) => failed.push(format!("{id}: bad key gave {e}")),
             Ok(_) => failed.push(format!("{id}: bad key accepted")),

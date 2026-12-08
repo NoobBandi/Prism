@@ -200,6 +200,8 @@ pub(crate) struct Thread {
     last_usage: Usage,
     /// Number of messages already accounted for in `rec.context_tokens`.
     msgs_at_usage: usize,
+    /// The provider refused its hosted web search once; don't ask again.
+    native_search_refused: bool,
 
     events: mpsc::UnboundedSender<Event>,
     ops: mpsc::UnboundedReceiver<Submission>,
@@ -247,6 +249,7 @@ impl Thread {
             checkpoint_opener: env.checkpoints,
             checkpointer: None,
             checkpoints_disabled: false,
+            native_search_refused: false,
             rec,
             cwd,
             provider: None,

@@ -87,6 +87,7 @@ fn req() -> ModelRequest {
         temperature: None,
         reasoning: None,
         compat: None,
+        web_search: false,
     }
 }
 

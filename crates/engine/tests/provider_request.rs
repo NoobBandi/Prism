@@ -83,7 +83,7 @@ fn conversation() -> Vec<Message> {
 
 fn request(effort: Option<Effort>) -> ModelRequest {
     ModelRequest {
-        model: "qwen4-max".into(),
+        web_search: false, model: "qwen4-max".into(),
         system: Some("Be terse.".into()),
         messages: conversation(),
         tools: vec![weather_tool()],
@@ -377,7 +377,7 @@ fn gemini_contents_and_schema() {
         signature: Some("gemini:TSIG".into()),
     };
     let r = ModelRequest {
-        model: "gemini-2.5-flash".into(),
+        web_search: false, model: "gemini-2.5-flash".into(),
         messages: msgs,
         effort: Some(Effort::Off),
         ..request(None)
@@ -424,7 +424,7 @@ fn responses_input_items() {
         signature: Some(r#"{"encrypted_content":"ENC","id":"rs_1"}"#.into()),
     };
     let r = ModelRequest {
-        model: "gpt-5".into(),
+        web_search: false, model: "gpt-5".into(),
         messages: msgs,
         effort: Some(Effort::High),
         ..request(None)
@@ -451,7 +451,7 @@ fn responses_input_items() {
     assert_eq!(b["tools"][0]["name"], "get_weather");
 
     let r2 = ModelRequest {
-        model: "gpt-4.1".into(),
+        web_search: false, model: "gpt-4.1".into(),
         ..r
     };
     let b2 = openai_responses::build_request_body(&r2);
@@ -655,7 +655,7 @@ fn image_only_user_message_all_adapters() {
         json!({"type": "base64", "media_type": "image/webp", "data": "UklG"})
     );
     let b = gemini::build_request_body(&ModelRequest {
-        model: "gemini-2.5-flash".into(),
+        web_search: false, model: "gemini-2.5-flash".into(),
         ..r.clone()
     });
     assert_eq!(
@@ -663,7 +663,7 @@ fn image_only_user_message_all_adapters() {
         json!([{"inlineData": {"mimeType": "image/webp", "data": "UklG"}}])
     );
     let b = openai_responses::build_request_body(&ModelRequest {
-        model: "gpt-5".into(),
+        web_search: false, model: "gpt-5".into(),
         ..r
     });
     assert_eq!(
