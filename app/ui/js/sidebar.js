@@ -13,6 +13,7 @@ import { confirmDialog } from './dialogs.js';
 import { projectFor, chatsOf, removeProject } from './projects.js';
 import { imageThumb, cachedThumb } from './images.js';
 import { SETTINGS_TABS, settingsTab } from './settings.js';
+import { updateState, installUpdate, hideUpdateCard } from './updater.js';
 
 const PREVIEW = 5;
 let root;
@@ -84,6 +85,12 @@ export function initSidebar(el, acts) {
         break;
       case 'settings-tab':
         actions.openSettings(a.dataset.tab);
+        break;
+      case 'update-install':
+        installUpdate();
+        break;
+      case 'update-hide':
+        hideUpdateCard();
         break;
       case 'settings-back':
       case 'nav-chat':
@@ -178,6 +185,7 @@ export function initSidebar(el, acts) {
   on('view', render);
   on('settings-tab', render);
   on('sidebar-toggle', toggleCollapsed);
+  on('update', render);
   onLang(render);
   render();
 }
@@ -209,7 +217,7 @@ function railHtml() {
   return html`
     <nav class="pr-rail" aria-label="Prism">
       ${NAV.map((n) => html`<button type="button" class="pr-rail-btn" data-testid="${n.testid}" data-action="${n.action}" data-active="${sec === n.id}" aria-current="${sec === n.id ? 'page' : 'false'}" aria-label="${t(n.label)}" title="${t(n.label)}">${icon(n.icon, 16)}</button>`)}
-      <button type="button" class="pr-rail-btn is-foot" data-action="settings" data-active="${sec === 'settings'}" aria-label="${t('sidebar.settings')}" title="${t('sidebar.settings')}">${icon('settings-gear', 16)}</button>
+      <button type="button" class="pr-rail-btn is-foot" data-action="settings" data-active="${sec === 'settings'}" data-update="${!!updateState().info && updateState().status !== 'latest'}" aria-label="${t('sidebar.settings')}" title="${updateState().info ? t('upd.available', { v: updateState().info.version }) : t('sidebar.settings')}">${icon('settings-gear', 16)}</button>
     </nav>`;
 }
 
@@ -224,7 +232,34 @@ function mainLevelHtml() {
         <span class="ag-v2-kbd-hint">⌘N</span>
       </button>
     </div>
-    <div class="ag-v2-scroll ag-v2-sidebar-sessions" data-glide-host>${sessionsHtml()}</div>`;
+    <div class="ag-v2-scroll ag-v2-sidebar-sessions" data-glide-host>${sessionsHtml()}</div>
+    ${updateCardHtml()}`;
+}
+
+// "A new version is out" — at the foot of the panel, until it is installed or
+// hidden for this session. Collapsed sidebar: a dot on the Settings button.
+function updateCardHtml() {
+  const u = updateState();
+  const shown = u.info && !u.hidden && ['available', 'downloading', 'installing', 'restarting', 'error'].includes(u.status);
+  if (!shown) return '';
+  const v = u.info.version;
+  const pct = u.total ? Math.min(100, Math.round((u.got / u.total) * 100)) : null;
+  const busy = ['downloading', 'installing', 'restarting'].includes(u.status);
+  const line =
+    u.status === 'downloading' ? (pct == null ? t('upd.downloading') : t('upd.downloadingPct', { n: pct }))
+    : u.status === 'installing' ? t('upd.installing')
+    : u.status === 'restarting' ? t('upd.restarting')
+    : u.status === 'error' ? t('upd.failed')
+    : t('upd.action');
+  return html`<div class="pr-upd" data-testid="update-card" data-status="${u.status}" role="status">
+    <span class="pr-upd-ico" aria-hidden="true">${u.status === 'error' ? icon('info', 14) : busy ? html`<span class="pr-spin is-xs"></span>` : icon('download', 14)}</span>
+    <button type="button" class="pr-upd-main" data-action="update-install" ${busy ? 'disabled' : ''} title="${u.status === 'error' ? u.error : t('upd.hint', { v })}">
+      <span class="pr-upd-title">${t('upd.available', { v })}</span>
+      <span class="pr-upd-line">${u.status === 'error' ? t('upd.retry') : line}</span>
+    </button>
+    ${busy ? '' : html`<button type="button" class="pr-icon-btn pr-upd-x" data-action="update-hide" aria-label="${t('upd.later')}" title="${t('upd.later')}">${icon('x', 12)}</button>`}
+    ${u.status === 'downloading' ? html`<span class="pr-upd-bar" aria-hidden="true"><i style="width:${pct ?? 8}%"></i></span>` : ''}
+  </div>`;
 }
 
 function settingsLevelHtml() {
@@ -235,7 +270,9 @@ function settingsLevelHtml() {
       ${SETTINGS_TABS.map((x) => html`<button type="button" class="ag-v2-new-chat-btn pr-sb-sub-item" data-action="settings-tab" data-tab="${x.id}" data-active="${cur === x.id}" aria-current="${cur === x.id ? 'page' : 'false'}">
         <span class="ag-v2-new-chat-lead">${icon(x.icon, 14)}<span>${t(`settings.${x.id}`)}</span></span>
       </button>`)}
-    </nav>`;
+    </nav>
+    <div class="pr-sb-spacer"></div>
+    ${updateCardHtml()}`;
 }
 
 let lastLevel = null;

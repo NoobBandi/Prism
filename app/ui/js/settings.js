@@ -18,6 +18,7 @@ import {
 } from './providers/page.js';
 import { initSkillsPage, loadSkills, skillsPageHtml, onSkillsClick } from './skills-page.js';
 import { initMcpPage, loadMcp, mcpPageHtml, onMcpClick } from './mcp-page.js';
+import { updateState, checkForUpdate, installUpdate } from './updater.js';
 
 const POLICIES = ['always_ask', 'dangerous_only', 'full_auto'];
 
@@ -49,6 +50,12 @@ export function initSettings(el, { reloadConfig }) {
     if (tab === 'providers' && (await onProvidersClick(e))) return;
     if (tab === 'skills' && (await onSkillsClick(e))) return;
     if (tab === 'mcp' && (await onMcpClick(e))) return;
+    const up = e.target.closest('[data-action^="about-update"]');
+    if (up) {
+      if (up.dataset.action === 'about-update-install') installUpdate();
+      else checkForUpdate({ manual: true });
+      return;
+    }
     onClick(e, reloadConfig);
   });
   root.addEventListener('input', (e) => tab === 'providers' && onProvidersInput(e));
@@ -65,6 +72,7 @@ export function initSettings(el, { reloadConfig }) {
   initMcpPage(() => render());
   on('config', render);
   on('models', render);
+  on('update', () => tab === 'about' && render());
   on('view', (v) => {
     if (v === 'settings' && tab === 'providers') onProvidersOpen();
     if (v === 'settings' && tab === 'skills') loadSkills();
@@ -339,10 +347,32 @@ function withLink(text, label, href) {
   return html`${before}<a class="pr-about-link" href="${href}" title="${href}">${label}</a>${after}`;
 }
 
+// Settings › About: version, and "Check for updates" (the sidebar card does
+// the installing).
+function updateLine() {
+  const u = updateState();
+  if (u.status === 'checking') return t('upd.checking');
+  if (u.checkError) return t('upd.checkFailed', { e: u.checkError });
+  if (u.info) return t('upd.available', { v: u.info.version });
+  if (u.status === 'latest') return t('upd.latest');
+  return '';
+}
+
+function updateButton() {
+  const u = updateState();
+  const busy = ['checking', 'downloading', 'installing', 'restarting'].includes(u.status);
+  const install = u.info && ['available', 'error'].includes(u.status);
+  return html`<span class="pr-upd-about">
+    <span class="pr-mono">v${state.appVersion}</span>
+    <button type="button" class="pr-btn-ghost" data-action="${install ? 'about-update-install' : 'about-update-check'}" data-testid="about-update" ${busy ? 'disabled' : ''}>${install ? t('upd.install') : t('upd.check')}</button>
+  </span>`;
+}
+
 function aboutHtml() {
   return html`
     <section class="pr-set-card pr-about">
       <div class="pr-about-hero">${brandMark(44)}<div><div class="pr-about-name">Prism</div><div class="pr-set-desc">${t('app.tagline')} · v${state.appVersion}</div></div></div>
+      ${row(t('upd.version'), updateLine(), updateButton())}
       ${row(t('about.license'), '', html`<span class="pr-mono">GPL-3.0-only</span>`)}
       ${row(t('about.transport'), '', html`<span class="pr-mono">${transport.kind}${state.mock ? ' · mock' : ''}</span>`)}
     </section>

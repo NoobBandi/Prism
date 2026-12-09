@@ -89,13 +89,17 @@ jobs:
         working-directory: app
         run: npm ci
 
+      # tauri.updater.conf.json turns on the signed update bundles (and the
+      # latest.json the app's updater reads); local builds go without them.
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
           projectPath: app
           releaseId: ${{ needs.draft.outputs.release_id }}
-          args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+          args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config src-tauri/tauri.updater.conf.json
 
       # An unsigned / linker-only-signed bundle opens as "damaged" on Apple Silicon.
       - name: Check macOS bundle signature

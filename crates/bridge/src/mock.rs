@@ -1629,6 +1629,36 @@ impl Handler for MockBridge {
                 (self.inner.sink)(config_event("saved", None, Some(self.next_gen())));
                 Ok(json!({ "warnings": warnings, "changed": [] }))
             }
+            // Self-update (the desktop shell does the real one): offered only
+            // when PRISM_MOCK_UPDATE names a version; "fail" makes the
+            // download break halfway.
+            "app_update_check" => Ok(match std::env::var("PRISM_MOCK_UPDATE") {
+                Ok(v) if !v.is_empty() => json!({
+                    "version": v.trim_start_matches("fail:"),
+                    "current": env!("CARGO_PKG_VERSION"),
+                    "notes": "Math in answers, the git branch under the message box, and a + menu for files, Skills and MCP.",
+                    "date": "2026-12-12 09:00:00 +00:00",
+                }),
+                _ => Value::Null,
+            }),
+            "app_update_install" => {
+                let fail = std::env::var("PRISM_MOCK_UPDATE").map(|v| v.starts_with("fail:")).unwrap_or(false);
+                let sink = self.inner.sink.clone();
+                let send = move |phase: &str, got: u64| {
+                    sink(json!({ "thread_id": null, "event": { "type": "update_progress", "phase": phase, "downloaded": got, "total": 18_000_000u64 } }));
+                };
+                for step in 0..=10u64 {
+                    send("download", step * 1_800_000);
+                    if fail && step == 5 {
+                        return Err("error sending request for url (https://github.com/…/Prism.app.tar.gz): connection reset".into());
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+                }
+                send("install", 0);
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                send("restart", 0);
+                Ok(Value::Null)
+            }
             // The devserver's folders are made up: every one is on `main`,
             // except ~/demo/detached (a detached HEAD) and the home folder.
             "git_head" => {

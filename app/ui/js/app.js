@@ -24,6 +24,7 @@ import './providers/onboard.js';
 import { closeVial } from './vial.js';
 import { loadProjects } from './projects.js';
 import { initGlide } from './motion.js';
+import { initUpdater } from './updater.js';
 import { initPower } from './power.js';
 import { initContextMenu } from './contextmenu.js';
 import { initTooltips } from './tooltip.js';
@@ -95,6 +96,7 @@ initInspector($('#inspector'));
 initApproval(stage);
 initMascot($('#mascot-stage'));
 initRipple($('#ripple-backdrop'), main);
+initUpdater();
 
 on('toast', toast);
 on('models', () => normalizeEffort());
@@ -223,6 +225,10 @@ function onConfigEvent(ev) {
 transport.on((payload) => {
   if (payload && !payload.thread_id && payload.event?.type === 'mcp_changed') {
     emit('mcp-changed');
+    return;
+  }
+  if (payload && !payload.thread_id && payload.event?.type === 'update_progress') {
+    emit('update-progress', payload.event);
     return;
   }
   if (payload && !payload.thread_id && payload.event?.type === 'config_changed') {

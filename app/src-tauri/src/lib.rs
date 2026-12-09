@@ -4,11 +4,13 @@
 //! - events emitted on `prism://event` as `{thread_id, event}`
 //! - `pick_folder` native dialog (tauri-plugin-dialog); external links via tauri-plugin-opener
 //! - `browser_*` commands: the workbench's built-in browser (see browser.rs)
+//! - `app_update_*` through `prism_call`: self-update (see updater.rs)
 //!
 //! Set `PRISM_MOCK=1` to run the scripted mock bridge instead of the engine.
 
 mod browser;
 mod keys;
+mod updater;
 
 use std::sync::Arc;
 
@@ -33,6 +35,9 @@ async fn prism_call(
             return Ok(Value::Null);
         }
         return Err("self-test not enabled".into());
+    }
+    if updater::handles(&cmd) {
+        return updater::call(&app, &cmd).await;
     }
     let handler = state.0.clone();
     handler.call(&cmd, args.unwrap_or(Value::Null)).await
@@ -126,6 +131,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updater::Pending::default())
         // Every webview, the main UI included (see keys.rs).
         .on_page_load(|webview, _| keys::contain(webview))
         .setup(|app| {

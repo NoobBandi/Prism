@@ -18,6 +18,24 @@ export const zhTW = {
   'plus.noSkills': '這個資料夾沒有 Skills',
   'plus.noMcp': '還沒有 MCP 伺服器',
   'plus.noMatch': '沒有符合的項目',
+
+  // ── Self-update ──
+  'upd.available': 'Prism {v} 可以更新',
+  'upd.action': '更新並重新開啟',
+  'upd.hint': '下載 Prism {v}、安裝並重新開啟',
+  'upd.downloading': '下載中…',
+  'upd.downloadingPct': '下載中 {n}%',
+  'upd.installing': '安裝中…',
+  'upd.restarting': '正在重新開啟…',
+  'upd.failed': '更新失敗',
+  'upd.retry': '更新失敗，按一下再試一次',
+  'upd.later': '先不要（下次開啟再提醒）',
+  'upd.version': '版本',
+  'upd.check': '檢查更新',
+  'upd.install': '更新並重新開啟',
+  'upd.checking': '正在檢查更新…',
+  'upd.latest': '已是最新版本',
+  'upd.checkFailed': '無法檢查更新：{e}',
 };
 
 export const en = {
@@ -37,4 +55,21 @@ export const en = {
   'plus.noSkills': 'No skills for this folder',
   'plus.noMcp': 'No MCP servers yet',
   'plus.noMatch': 'Nothing matches',
+
+  'upd.available': 'Prism {v} is available',
+  'upd.action': 'Update and relaunch',
+  'upd.hint': 'Download Prism {v}, install it and relaunch',
+  'upd.downloading': 'Downloading…',
+  'upd.downloadingPct': 'Downloading {n}%',
+  'upd.installing': 'Installing…',
+  'upd.restarting': 'Relaunching…',
+  'upd.failed': 'Update failed',
+  'upd.retry': 'Update failed — click to try again',
+  'upd.later': 'Not now (remind me next time)',
+  'upd.version': 'Version',
+  'upd.check': 'Check for updates',
+  'upd.install': 'Update and relaunch',
+  'upd.checking': 'Checking for updates…',
+  'upd.latest': 'You have the latest version',
+  'upd.checkFailed': 'Could not check for updates: {e}',
 };
