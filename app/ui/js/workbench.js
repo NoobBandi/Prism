@@ -76,10 +76,30 @@ function currentRoot() {
 
 // ── Layout ──────────────────────────────────────────────────────────────────
 
+let movingTimer = 0;
+function endMoving() {
+  clearTimeout(movingTimer);
+  if (stage.dataset.wbMoving == null) return;
+  delete stage.dataset.wbMoving;
+  for (const v of views.values()) v.cm?.requestMeasure();
+}
+
 function setMode(mode) {
   if (!stage) return;
+  const from = stage.dataset.wb || 'closed';
+  // Coming back from full size: no slide, it's already on screen.
+  if (from === 'max' && mode === 'open') stage.dataset.wbInstant = '';
+  // Width first, so the panel animates straight to its final size.
+  if (mode === 'open') applyWidth(+lsGet('wbWidth', 0) || defaultWidth());
+  // Opening or closing slides: native views (the built-in browser) can't be
+  // clipped by CSS, so they stay hidden until the slide ends.
+  if ((from === 'closed') !== (mode === 'closed') && from !== 'max' && mode !== 'max' && stage.dataset.wbInstant == null) {
+    stage.dataset.wbMoving = '';
+    clearTimeout(movingTimer);
+    movingTimer = setTimeout(endMoving, 450);
+  }
   stage.dataset.wb = mode; // closed | open | max
-  if (mode === 'open') requestAnimationFrame(() => applyWidth(+lsGet('wbWidth', 0) || defaultWidth()));
+  if (stage.dataset.wbInstant != null) requestAnimationFrame(() => requestAnimationFrame(() => delete stage.dataset.wbInstant));
   emit('workbench', mode);
 }
 
@@ -667,6 +687,9 @@ export function initWorkbench(el, stageEl) {
   stage.dataset.wb = 'closed';
   const w = +lsGet('wbWidth', 0);
   stage.style.setProperty('--pr-wb-w', `${w >= MIN_W ? w : defaultWidth()}px`);
+  root.addEventListener('transitionend', (e) => {
+    if (e.target === root && e.propertyName === 'width') endMoving();
+  });
   let rz = 0;
   window.addEventListener('resize', () => {
     cancelAnimationFrame(rz);

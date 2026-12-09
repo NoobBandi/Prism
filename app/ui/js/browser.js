@@ -96,7 +96,8 @@ export function mountBrowser(el, tb, { onChange } = {}) {
   function sync() {
     if (dead || !native || !created) return;
     const r = rect();
-    const visible = r.w > 4 && r.h > 4 && host.offsetParent !== null && !document.hidden && !covered(r);
+    const moving = document.getElementById('stage')?.dataset.wbMoving != null; // workbench sliding
+    const visible = !moving && r.w > 4 && r.h > 4 && host.offsetParent !== null && !document.hidden && !covered(r);
     const key = visible ? `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.w)},${Math.round(r.h)}` : 'hidden';
     if (key === lastKey) return;
     lastKey = key;
@@ -188,7 +189,7 @@ export function mountBrowser(el, tb, { onChange } = {}) {
   ro.observe(host);
   const mo = new MutationObserver(schedule);
   const stage = document.getElementById('stage') || document.body;
-  mo.observe(stage, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class', 'data-wb', 'data-view'] });
+  mo.observe(stage, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class', 'data-wb', 'data-wb-moving', 'data-view'] });
   window.addEventListener('resize', schedule);
   document.addEventListener('visibilitychange', schedule);
   const offs = [on('workbench', schedule), on('view', schedule)];

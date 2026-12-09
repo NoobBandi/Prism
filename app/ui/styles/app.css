@@ -786,8 +786,25 @@ html[data-shell="tauri"] .pr-tb-lead { padding-left: 84px; }
 /* ── Workbench: side panel with files (v0.2.2) ───────────────────────────────
    Beside the conversation, inset like the content area. Resizable from its
    left edge (--pr-wb-w), or taking the whole content area ("max"). */
-.pr-workbench { position: relative; width: 0; min-width: 0; overflow: hidden; display: flex; flex-direction: column; background: var(--background); }
-#stage[data-wb="open"] .pr-workbench { width: var(--pr-wb-w, 640px); border-left: 1px solid var(--border-etched); border-top: 1px solid var(--border-etched); }
+.pr-workbench {
+  position: relative; width: 0; min-width: 0; overflow: hidden; display: flex; flex-direction: column; background: var(--background);
+  border-left: 1px solid transparent; border-top: 1px solid transparent;
+  transition: width 300ms cubic-bezier(0.22, 0.8, 0.24, 1), border-color 200ms ease;
+}
+#stage[data-wb="open"] .pr-workbench { width: var(--pr-wb-w, 640px); border-left-color: var(--border-etched); border-top-color: var(--border-etched); }
+/* While it opens or closes the content keeps its final width, pinned to the
+   right edge, so it slides in instead of reflowing every frame. */
+.pr-workbench > .pr-wb-head, .pr-workbench > .pr-wb-body {
+  align-self: flex-end; width: var(--pr-wb-w, 640px); flex-shrink: 0;
+  opacity: 0; transition: opacity 180ms ease;
+}
+.pr-workbench > .pr-wb-body { flex: 1 1 auto; flex-shrink: 1; min-height: 0; }
+#stage[data-wb="open"] .pr-workbench > .pr-wb-head, #stage[data-wb="open"] .pr-workbench > .pr-wb-body,
+#stage[data-wb="max"] .pr-workbench > .pr-wb-head, #stage[data-wb="max"] .pr-workbench > .pr-wb-body { opacity: 1; transition-delay: 60ms; }
+#stage[data-wb="max"] .pr-workbench > .pr-wb-head, #stage[data-wb="max"] .pr-workbench > .pr-wb-body { width: auto; align-self: stretch; }
+#stage[data-wb="max"] .pr-workbench, #stage[data-wb-drag="true"] .pr-workbench, #stage[data-wb-instant] .pr-workbench { transition: none; }
+@media (prefers-reduced-motion: reduce) { .pr-workbench, .pr-workbench > * { transition: none !important; } }
+#stage[data-motion="off"] .pr-workbench, #stage[data-motion="off"] .pr-workbench > * { transition: none !important; }
 #stage[data-wb="max"] > .ag-v2-main { display: none; }
 #stage[data-wb="max"] > #workbench { grid-column: 2 / 4; width: auto; border-top: 1px solid var(--border-etched); border-left: 1px solid var(--border-etched); border-top-left-radius: 12px; }
 #stage[data-wb-drag="true"] { cursor: col-resize; user-select: none; }
