@@ -326,11 +326,13 @@ pub struct Opts {
     pub config: Config,
     pub messages: Vec<Message>,
     pub live_config: Option<Arc<std::sync::Mutex<Config>>>,
+    /// Tools offered next to the fixed ones (MCP).
+    pub extra_tools: Option<prism_engine::tools::ToolSource>,
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Self { policy: ApprovalPolicy::AlwaysAsk, mode: AgentMode::Build, window: 100_000, config: Config::default(), messages: vec![], live_config: None }
+        Self { policy: ApprovalPolicy::AlwaysAsk, mode: AgentMode::Build, window: 100_000, config: Config::default(), messages: vec![], live_config: None, extra_tools: None }
     }
 }
 
@@ -343,7 +345,13 @@ pub fn start(steps: Vec<Step>, o: Opts) -> Harness {
     let env = ThreadEnv {
         config: o.config,
         services: Arc::new(MockServices { provider: provider.clone(), window: o.window, live_config: o.live_config.clone() }),
-        tools: registry(writer.clone()),
+        tools: {
+            let mut r = registry(writer.clone());
+            if let Some(src) = o.extra_tools {
+                r.set_dynamic(src);
+            }
+            r
+        },
         store: Some(prism_engine::store::ThreadStore::new(dir.path())),
         checkpoints: Some(Arc::new(move |_p: &Path| Ok(cps.clone() as Arc<dyn Checkpointer>))),
         skills_home: None,

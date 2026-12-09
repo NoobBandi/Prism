@@ -156,6 +156,15 @@ pub fn run() {
             browser::browser_nav,
             browser::browser_close
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Prism");
+        .build(tauri::generate_context!())
+        .expect("error while running Prism")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                // Stop MCP servers (child processes) before the app goes.
+                if let Some(state) = app.try_state::<BridgeState>() {
+                    let handler = state.0.clone();
+                    tauri::async_runtime::block_on(async move { handler.shutdown().await });
+                }
+            }
+        });
 }

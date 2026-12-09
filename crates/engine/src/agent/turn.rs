@@ -227,6 +227,7 @@ fn checkpoint_label(tool: &str, kind: &ApprovalKind) -> String {
         ApprovalKind::Command { command, .. } => format!("before {tool}: {}", short(command)),
         ApprovalKind::FileChange { path, .. } => format!("before {tool} {path}"),
         ApprovalKind::Other { description } => format!("before {tool}: {}", short(description)),
+        ApprovalKind::McpTool { server, tool: name, .. } => format!("before {server} › {name}"),
     }
 }
 

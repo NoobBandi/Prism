@@ -44,6 +44,8 @@ pub type EventSink = Arc<dyn Fn(Value) + Send + Sync>;
 #[async_trait]
 pub trait Handler: Send + Sync {
     async fn call(&self, cmd: &str, args: Value) -> Result<Value, String>;
+    /// The app is quitting: stop child processes (MCP servers).
+    async fn shutdown(&self) {}
 }
 
 /// Wrap an event in the bridge payload shape.
@@ -384,6 +386,19 @@ impl Bridge {
     }
 
     pub fn new(engine: Engine, sink: EventSink) -> Self {
+        // MCP servers start in the background; Settings › MCP hears about
+        // every change. (Needs the tokio runtime: Tauri and the dev server
+        // build the bridge inside it.)
+        if tokio::runtime::Handle::try_current().is_ok() {
+            engine.start_mcp();
+            let mut rx = engine.mcp_subscribe();
+            let sink = sink.clone();
+            tokio::spawn(async move {
+                while rx.changed().await.is_ok() {
+                    sink(json!({ "thread_id": Value::Null, "event": { "type": "mcp_changed" } }));
+                }
+            });
+        }
         Self {
             engine,
             threads: Arc::new(Mutex::new(HashMap::new())),
@@ -522,6 +537,11 @@ impl Bridge {
 #[cfg(feature = "engine")]
 #[async_trait]
 impl Handler for Bridge {
+    async fn shutdown(&self) {
+        // Bounded: a stuck server must not keep the app from quitting.
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), self.engine.mcp_shutdown()).await;
+    }
+
     async fn call(&self, cmd: &str, args: Value) -> Result<Value, String> {
         match cmd {
             "get_config" => Ok(config_for_ui_with(
@@ -550,6 +570,64 @@ impl Handler for Bridge {
                 let mut v = serde_json::to_value(&set).map_err(err)?;
                 v["user_dir"] = json!(self.engine.home().join("skills"));
                 Ok(v)
+            }
+            "mcp_list" => {
+                let status = self.engine.mcp_status();
+                let servers: Vec<Value> = self
+                    .engine
+                    .config()
+                    .mcp_servers
+                    .iter()
+                    .map(|(name, cfg)| {
+                        json!({ "name": name, "config": cfg, "status": status.iter().find(|s| &s.name == name) })
+                    })
+                    .collect();
+                Ok(json!({ "servers": servers }))
+            }
+            "mcp_save" | "mcp_delete" | "mcp_set_enabled" | "mcp_set_tool_enabled" => {
+                let name = str_arg(&args, "name")?.trim().to_string();
+                let mut next = self.engine.config();
+                match cmd {
+                    "mcp_save" => {
+                        let server: prism_config::McpServerConfig =
+                            serde_json::from_value(args.get("server").cloned().unwrap_or_default()).map_err(err)?;
+                        let old = args.get("old_name").and_then(Value::as_str).filter(|o| !o.is_empty());
+                        if old != Some(name.as_str()) && next.mcp_servers.contains_key(&name) {
+                            return Err(format!("a server named {name} already exists"));
+                        }
+                        if let Some(old) = old {
+                            next.mcp_servers.remove(old);
+                        }
+                        next.mcp_servers.insert(name, server);
+                    }
+                    "mcp_delete" => {
+                        next.mcp_servers.remove(&name);
+                    }
+                    _ => {
+                        let on = args.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+                        let s = next.mcp_servers.get_mut(&name).ok_or_else(|| format!("no MCP server named {name}"))?;
+                        if cmd == "mcp_set_enabled" {
+                            s.enabled = on;
+                        } else {
+                            let tool = str_arg(&args, "tool")?.to_string();
+                            s.disabled_tools.retain(|t| t != &tool);
+                            if !on {
+                                s.disabled_tools.push(tool);
+                            } else if let Some(allow) = s.enabled_tools.as_mut() {
+                                if !allow.contains(&tool) {
+                                    allow.push(tool);
+                                }
+                            }
+                        }
+                    }
+                }
+                // save_config validates and restarts what changed.
+                let (_warnings, _changed) = self.engine.save_config(next).map_err(|e| e.message)?;
+                Ok(Value::Null)
+            }
+            "mcp_restart" => {
+                self.engine.mcp_restart(str_arg(&args, "name")?);
+                Ok(Value::Null)
             }
             "set_skill_enabled" => {
                 let name = str_arg(&args, "name")?;

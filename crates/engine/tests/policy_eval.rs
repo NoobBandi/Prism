@@ -16,6 +16,7 @@ fn tool_of(kind: &ApprovalKind) -> &'static str {
         ApprovalKind::Command { .. } => "shell",
         ApprovalKind::FileChange { .. } => "write_file",
         ApprovalKind::Other { .. } => "other",
+        ApprovalKind::McpTool { .. } => "mcp__srv__tool",
     }
 }
 const ALL: [ApprovalPolicy; 3] = [ApprovalPolicy::AlwaysAsk, ApprovalPolicy::DangerousOnly, ApprovalPolicy::FullAuto];

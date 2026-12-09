@@ -25,6 +25,14 @@ pub enum ApprovalKind {
     Command { command: String, cwd: String },
     /// File creation / modification. `diff` is a unified diff (may be empty for binary).
     FileChange { path: String, diff: String },
+    /// MCP tool call. `arguments` is the pretty-printed JSON arguments (clipped).
+    McpTool {
+        /// Config name of the server (`[mcp_servers.<name>]`).
+        server: String,
+        /// The server's own tool name.
+        tool: String,
+        arguments: String,
+    },
     /// Any other tool.
     Other { description: String },
 }

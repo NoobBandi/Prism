@@ -19,6 +19,7 @@ pub mod chatgpt;
 pub mod context;
 pub mod engine;
 pub mod images;
+pub mod mcp;
 pub mod policy;
 pub mod provider;
 pub mod skills;

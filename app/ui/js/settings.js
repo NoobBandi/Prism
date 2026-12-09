@@ -17,6 +17,7 @@ import {
   initProvidersPage, providersPageHtml, onProvidersOpen, onProvidersClick, onProvidersInput, onProvidersChange, onProvidersKey,
 } from './providers/page.js';
 import { initSkillsPage, loadSkills, skillsPageHtml, onSkillsClick } from './skills-page.js';
+import { initMcpPage, loadMcp, mcpPageHtml, onMcpClick } from './mcp-page.js';
 
 const POLICIES = ['always_ask', 'dangerous_only', 'full_auto'];
 
@@ -27,6 +28,7 @@ let tab = 'general';
 export const SETTINGS_TABS = [
   { id: 'general', icon: 'sliders-tune' },
   { id: 'providers', icon: 'plug' },
+  { id: 'mcp', icon: 'hammer' },
   { id: 'skills', icon: 'sparkle' },
   { id: 'appearance', icon: 'palette' },
   { id: 'about', icon: 'info' },
@@ -46,6 +48,7 @@ export function initSettings(el, { reloadConfig }) {
   root.addEventListener('click', async (e) => {
     if (tab === 'providers' && (await onProvidersClick(e))) return;
     if (tab === 'skills' && (await onSkillsClick(e))) return;
+    if (tab === 'mcp' && (await onMcpClick(e))) return;
     onClick(e, reloadConfig);
   });
   root.addEventListener('input', (e) => tab === 'providers' && onProvidersInput(e));
@@ -59,11 +62,13 @@ export function initSettings(el, { reloadConfig }) {
   root.addEventListener('keydown', (e) => tab === 'providers' && onProvidersKey(e));
   initProvidersPage(() => render());
   initSkillsPage(() => render());
+  initMcpPage(() => render());
   on('config', render);
   on('models', render);
   on('view', (v) => {
     if (v === 'settings' && tab === 'providers') onProvidersOpen();
     if (v === 'settings' && tab === 'skills') loadSkills();
+    if (v === 'settings' && tab === 'mcp') loadMcp();
     render();
   });
   onLang(render);
@@ -73,6 +78,7 @@ export function openSettingsTab(id) {
   setTab(id);
   if (id === 'providers' && state.view === 'settings') onProvidersOpen();
   if (id === 'skills') loadSkills();
+  if (id === 'mcp') loadMcp();
   render();
 }
 
@@ -358,7 +364,7 @@ export function render() {
     else setHtml(root, tpl);
     return;
   }
-  const body = tab === 'appearance' ? appearanceHtml() : tab === 'about' ? aboutHtml() : tab === 'skills' ? skillsPageHtml() : generalHtml();
+  const body = tab === 'appearance' ? appearanceHtml() : tab === 'about' ? aboutHtml() : tab === 'skills' ? skillsPageHtml() : tab === 'mcp' ? mcpPageHtml() : generalHtml();
   const scrollEl = $('.pr-set-main', root);
   const scroll = scrollEl ? scrollEl.scrollTop : 0;
   setHtml(

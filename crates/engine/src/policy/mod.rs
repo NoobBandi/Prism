@@ -391,6 +391,18 @@ pub fn evaluate(
                 }
             }
         },
+        // MCP tools that are not read-only act on outside systems (open an
+        // issue, write a row): asked even in "dangerous only" mode.
+        ApprovalKind::McpTool { .. } => match policy {
+            ApprovalPolicy::FullAuto => Decision::Allow,
+            _ => {
+                if session.tools.contains(tool) {
+                    Decision::Allow
+                } else {
+                    Decision::Ask
+                }
+            }
+        },
         ApprovalKind::Other { .. } => match policy {
             ApprovalPolicy::FullAuto | ApprovalPolicy::DangerousOnly => Decision::Allow,
             ApprovalPolicy::AlwaysAsk => {

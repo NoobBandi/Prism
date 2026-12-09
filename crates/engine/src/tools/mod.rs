@@ -109,7 +109,7 @@ pub use apply_patch::ApplyPatch;
 pub use grep::Grep;
 pub use list_dir::ListDir;
 pub use read_file::ReadFile;
-pub use registry::ToolRegistry;
+pub use registry::{ToolRegistry, ToolSource};
 pub use shell::Shell;
 pub use update_plan::UpdatePlan;
 pub use web_fetch::WebFetch;

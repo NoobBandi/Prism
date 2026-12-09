@@ -19,9 +19,11 @@
 
 pub mod edit;
 pub mod endpoint;
+pub mod mcp;
 pub mod presets;
 pub mod projects;
 pub mod servers;
+pub use mcp::McpServerConfig;
 pub use projects::Project;
 
 use std::collections::BTreeMap;
@@ -496,6 +498,9 @@ pub struct Config {
     pub web: WebConfig,
     #[serde(default, skip_serializing_if = "SkillsConfig::is_default")]
     pub skills: SkillsConfig,
+    /// MCP servers, keyed by name (`[mcp_servers.<name>]`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mcp_servers: BTreeMap<String, McpServerConfig>,
 }
 
 /// Skills (folders with a SKILL.md; see prism_engine::skills).
@@ -576,6 +581,7 @@ impl Default for Config {
             shell: ShellRules::default(),
             web: WebConfig::default(),
             skills: SkillsConfig::default(),
+            mcp_servers: BTreeMap::new(),
         }
     }
 }
@@ -911,6 +917,50 @@ impl Config {
                     Some(&d.provider),
                     "default",
                 ));
+            }
+        }
+        for (name, s) in self.mcp_servers.iter_mut() {
+            if !mcp::valid_server_name(name) {
+                return Err(invalid(
+                    ErrorCode::InvalidConfig,
+                    format!(
+                        "Invalid MCP server name '{name}' (use letters, digits, '_' or '-', at most 32 characters)."
+                    ),
+                    Some(name),
+                    "name",
+                ));
+            }
+            s.normalize();
+            match (s.command.is_some(), s.url.is_some()) {
+                (true, true) => {
+                    return Err(invalid(
+                        ErrorCode::InvalidConfig,
+                        format!("MCP server '{name}' sets both `command` and `url`; use one transport."),
+                        Some(name),
+                        "url",
+                    ))
+                }
+                (false, false) => {
+                    return Err(invalid(
+                        ErrorCode::InvalidConfig,
+                        format!(
+                            "MCP server '{name}' needs either `command` (stdio) or `url` (HTTP)."
+                        ),
+                        Some(name),
+                        "command",
+                    ))
+                }
+                (false, true) => {
+                    if !mcp::valid_server_url(s.url.as_deref().unwrap_or_default()) {
+                        return Err(invalid(
+                            ErrorCode::InvalidUrl,
+                            "An MCP server URL must start with http:// or https://.",
+                            Some(name),
+                            "url",
+                        ));
+                    }
+                }
+                (true, false) => {}
             }
         }
         if let Some(t) = &self.translator {

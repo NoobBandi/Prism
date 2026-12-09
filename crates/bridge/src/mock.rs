@@ -1615,6 +1615,7 @@ impl Handler for MockBridge {
                 }
                 Ok(Value::Null)
             }
+            "mcp_list" | "mcp_save" | "mcp_delete" | "mcp_set_enabled" | "mcp_set_tool_enabled" | "mcp_restart" => mock_mcp(cmd, &args),
             "create_skill" => Ok(json!({ "path": format!("~/.prism/skills/{}/SKILL.md", s("name")?) })),
             "set_api_key" => {
                 let id = s("provider_id")?;
@@ -1976,3 +1977,73 @@ impl Handler for MockBridge {
     }
 }
 
+/// In-memory MCP servers for the devserver (Settings › MCP).
+fn mock_mcp(cmd: &str, args: &Value) -> Result<Value, String> {
+    use std::sync::{Mutex, OnceLock};
+    static SERVERS: OnceLock<Mutex<Vec<Value>>> = OnceLock::new();
+    let servers = SERVERS.get_or_init(|| {
+        let tool = |n: &str, d: &str, ro: bool| json!({ "name": n, "description": d, "read_only": ro, "enabled": true });
+        Mutex::new(vec![
+            json!({ "name": "github", "config": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], "env": { "GITHUB_TOKEN": "…" }, "enabled": true },
+                "status": { "state": "ready", "server_name": "github-mcp-server", "server_version": "0.6.2", "tools": [
+                    tool("search_repositories", "Search for GitHub repositories", true),
+                    tool("get_file_contents", "Get the contents of a file or directory from a GitHub repository", true),
+                    tool("create_issue", "Create a new issue in a GitHub repository", false),
+                    tool("create_pull_request", "Create a new pull request in a GitHub repository", false),
+                ] } }),
+            json!({ "name": "postgres", "config": { "command": "uvx", "args": ["mcp-server-postgres", "postgresql://localhost/shop"], "enabled": true },
+                "status": { "state": "failed", "error": "spawn uvx: No such file or directory (os error 2)\nInstall uv (https://docs.astral.sh/uv/) or change the command.", "tools": [] } }),
+            json!({ "name": "linear", "config": { "url": "https://mcp.linear.app/mcp", "bearer_token_env_var": "LINEAR_TOKEN", "enabled": false },
+                "status": { "state": "disabled", "tools": [] } }),
+        ])
+    });
+    let mut list = servers.lock().unwrap();
+    let name = args.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+    let find = |list: &mut Vec<Value>, n: &str| list.iter().position(|s| s["name"] == n);
+    match cmd {
+        "mcp_list" => return Ok(json!({ "servers": *list })),
+        "mcp_save" => {
+            if name.is_empty() || name.len() > 32 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+                return Err(format!("invalid server name: {name}"));
+            }
+            let old = args.get("old_name").and_then(Value::as_str).unwrap_or(&name).to_string();
+            if old != name && find(&mut list, &name).is_some() {
+                return Err(format!("a server named {name} already exists"));
+            }
+            let cfg = args.get("server").cloned().unwrap_or_default();
+            let on = cfg["enabled"] != false;
+            let status = if on { json!({ "state": "ready", "tools": [ { "name": "echo", "description": "Echo the input back", "read_only": true, "enabled": true } ] }) } else { json!({ "state": "disabled", "tools": [] }) };
+            let entry = json!({ "name": name, "config": cfg, "status": status });
+            match find(&mut list, &old) {
+                Some(i) => list[i] = entry,
+                None => list.push(entry),
+            }
+        }
+        "mcp_delete" => list.retain(|s| s["name"] != name.as_str()),
+        "mcp_set_enabled" => {
+            let on = args.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+            if let Some(i) = find(&mut list, &name) {
+                list[i]["config"]["enabled"] = json!(on);
+                if !on {
+                    list[i]["status"]["state"] = json!("disabled");
+                } else if list[i]["status"]["state"] == "disabled" {
+                    list[i]["status"]["state"] = json!(if list[i]["config"]["url"].is_string() { "failed" } else { "ready" });
+                    list[i]["status"]["error"] = json!("HTTP 401 Unauthorized: LINEAR_TOKEN is not set");
+                }
+            }
+        }
+        "mcp_set_tool_enabled" => {
+            let tool = args.get("tool").and_then(Value::as_str).unwrap_or_default();
+            let on = args.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+            if let Some(i) = find(&mut list, &name) {
+                if let Some(tools) = list[i]["status"]["tools"].as_array_mut() {
+                    for t in tools.iter_mut().filter(|t| t["name"] == tool) {
+                        t["enabled"] = json!(on);
+                    }
+                }
+            }
+        }
+        _ => {} // mcp_restart: nothing to do
+    }
+    Ok(Value::Null)
+}

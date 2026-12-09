@@ -220,6 +220,10 @@ function onConfigEvent(ev) {
 }
 
 transport.on((payload) => {
+  if (payload && !payload.thread_id && payload.event?.type === 'mcp_changed') {
+    emit('mcp-changed');
+    return;
+  }
   if (payload && !payload.thread_id && payload.event?.type === 'config_changed') {
     onConfigEvent(payload.event);
     return;

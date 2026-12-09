@@ -214,6 +214,12 @@ impl Renderer {
                 }
             }
             ApprovalKind::Other { description } => self.line(&format!("  {description}")),
+            ApprovalKind::McpTool { server, tool, arguments } => {
+                self.line(&format!("  {BOLD}{server} › {tool}{RESET}"));
+                for l in arguments.lines().take(40) {
+                    self.line(&format!("  {DIM}{l}{RESET}"));
+                }
+            }
         }
     }
 

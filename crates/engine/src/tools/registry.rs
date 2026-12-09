@@ -7,9 +7,13 @@ use prism_protocol::{AgentMode, ToolSpec};
 
 use super::DynTool;
 
+/// Tools that come and go while a conversation runs (MCP servers).
+pub type ToolSource = Arc<dyn Fn() -> Vec<DynTool> + Send + Sync>;
+
 #[derive(Clone, Default)]
 pub struct ToolRegistry {
     tools: BTreeMap<String, DynTool>,
+    dynamic: Option<ToolSource>,
 }
 
 impl ToolRegistry {
@@ -33,22 +37,38 @@ impl ToolRegistry {
     pub fn register(&mut self, tool: DynTool) {
         self.tools.insert(tool.name().to_string(), tool);
     }
+    /// Also offer the tools `source` returns, asked again on every lookup.
+    /// Fixed tools win over dynamic ones with the same name.
+    pub fn set_dynamic(&mut self, source: ToolSource) {
+        self.dynamic = Some(source);
+    }
+    fn dynamic_tools(&self) -> Vec<DynTool> {
+        match &self.dynamic {
+            Some(f) => f().into_iter().filter(|t| !self.tools.contains_key(t.name())).collect(),
+            None => Vec::new(),
+        }
+    }
     pub fn get(&self, name: &str) -> Option<DynTool> {
-        self.tools.get(name).cloned()
+        self.tools.get(name).cloned().or_else(|| self.dynamic_tools().into_iter().find(|t| t.name() == name))
     }
     /// Whether `name` is a registered read-only tool (unknown tools: false).
     pub fn is_read_only(&self, name: &str) -> bool {
-        self.tools.get(name).map(|t| t.is_read_only()).unwrap_or(false)
+        self.get(name).map(|t| t.is_read_only()).unwrap_or(false)
     }
     /// Registered tool names (sorted).
     pub fn names(&self) -> Vec<String> {
-        self.tools.keys().cloned().collect()
+        let mut n: Vec<String> = self.tools.keys().cloned().collect();
+        n.extend(self.dynamic_tools().iter().map(|t| t.name().to_string()));
+        n.sort();
+        n
     }
     /// Specs to advertise to the model. `Plan` mode: read-only tools only
     /// (update_plan counts as read-only).
     pub fn specs(&self, mode: AgentMode) -> Vec<ToolSpec> {
+        let dynamic = self.dynamic_tools();
         self.tools
             .values()
+            .chain(dynamic.iter())
             .filter(|t| mode == AgentMode::Build || t.is_read_only())
             .map(|t| t.spec())
             .collect()

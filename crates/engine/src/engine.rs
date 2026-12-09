@@ -221,6 +221,8 @@ struct Inner {
     services_override: Option<Arc<dyn Services>>,
     tools_override: Option<ToolRegistry>,
     checkpoints: Option<CheckpointOpener>,
+    /// MCP server connections (started by [`Engine::start_mcp`]).
+    mcp: crate::mcp::McpManager,
 }
 
 fn probe_key(provider: &str, model: &str) -> String {
@@ -609,6 +611,7 @@ impl Engine {
                 services_override,
                 tools_override,
                 checkpoints,
+                mcp: crate::mcp::McpManager::new(),
             }),
         };
         engine.inner.load_probes();
@@ -648,6 +651,9 @@ impl Engine {
         {
             self.inner.forget(id);
             changed.push(id.clone());
+        }
+        if old.mcp_servers != config.mcp_servers {
+            self.inner.mcp.sync(&config.mcp_servers);
         }
         Ok(changed)
     }
@@ -689,12 +695,16 @@ impl Engine {
 
     fn thread_env(&self) -> ThreadEnv {
         let config = self.config();
-        // Tests that bring their own registry get no skills.
+        // Tests that bring their own registry get neither skills nor MCP tools.
         let (tools, skills_home) = match self.inner.tools_override.clone() {
             Some(t) => (t, None),
             None => {
                 let mut t = ToolRegistry::builtin();
                 t.register(Arc::new(crate::skills::SkillTool::new(self.inner.home.clone(), config.skills.disabled.clone())));
+                // MCP tools are looked up on every step: servers that finish
+                // starting mid-conversation are usable right away.
+                let mcp = self.inner.mcp.clone();
+                t.set_dynamic(Arc::new(move || mcp.tools()));
                 (t, Some(self.inner.home.clone()))
             }
         };
@@ -706,6 +716,32 @@ impl Engine {
             checkpoints: self.inner.checkpoints.clone(),
             skills_home,
         }
+    }
+
+    /// Start the configured MCP servers (in the background; call from inside
+    /// the tokio runtime). Later config changes restart what changed.
+    pub fn start_mcp(&self) {
+        self.inner.mcp.sync(&self.config().mcp_servers);
+    }
+
+    /// State and tools of every configured MCP server.
+    pub fn mcp_status(&self) -> Vec<prism_protocol::McpServerStatus> {
+        self.inner.mcp.status()
+    }
+
+    /// Restart one MCP server (also retries a failed one).
+    pub fn mcp_restart(&self, name: &str) {
+        self.inner.mcp.restart(name);
+    }
+
+    /// Bumps whenever an MCP server's state or tools change.
+    pub fn mcp_subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.inner.mcp.subscribe()
+    }
+
+    /// Stop every MCP server (app exit).
+    pub async fn mcp_shutdown(&self) {
+        self.inner.mcp.shutdown_all().await;
     }
 
     /// `$PRISM_HOME` of this engine.
