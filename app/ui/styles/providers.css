@@ -543,3 +543,9 @@ a.pv-btn { text-decoration: none; }
 .cg-welcome-card p { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--secondary-foreground); }
 .cg-welcome-card .pr-btn { margin-top: 10px; min-width: 120px; justify-content: center; }
 .cg-welcome-logo { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 14px; background: var(--surface-2); color: var(--foreground); }
+
+/* ── Search dialog (search.js), on the palette shell ─────────────────────── */
+.pr-search { width: min(620px, calc(100vw - 32px)); }
+.pr-search .pv-pal-list { max-height: min(460px, 60vh); }
+.pr-search-ico { flex: none; display: inline-flex; color: var(--muted-foreground); }
+.pr-search-row[data-kb="true"] .pr-search-ico { color: var(--foreground); }

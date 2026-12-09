@@ -1,0 +1,146 @@
+// Search dialog (⌘K, or the magnifier beside the sidebar button in the title
+// bar): conversations and image sessions by title, folder or model. Same
+// modal shell as the "Add provider" palette.
+
+import { state } from './state.js';
+import { html, setHtml, morph, fmtDateTime } from './util.js';
+import { icon } from './icons.js';
+import { t, getLang } from './i18n.js';
+import { projectFor, folderLabel } from './projects.js';
+
+const RECENT = 8;
+const LIMIT = 60;
+
+let layer = null;
+let st = null;
+let acts = null;
+
+const when = (x) => String(x.updated_at || x.created_at || '');
+const newestFirst = (a, b) => when(b).localeCompare(when(a));
+
+function items() {
+  const q = st.query.trim().toLowerCase();
+  const chats = state.threads
+    .filter((th) => !q || `${th.title} ${th.cwd} ${th.model}`.toLowerCase().includes(q))
+    .sort(newestFirst)
+    .slice(0, q ? LIMIT : RECENT)
+    .map((th) => ({ kind: 'chat', id: th.id, title: th.title || t('sidebar.untitled'), sub: chatSub(th), at: when(th) }));
+  const images = (state.imageSessions || [])
+    .filter((s) => !q || String(s.title || '').toLowerCase().includes(q))
+    .sort(newestFirst)
+    .slice(0, q ? LIMIT : 3)
+    .map((s) => ({ kind: 'image', id: s.id, title: s.title || t('ig.new'), sub: t('search.image'), at: when(s) }));
+  const out = [];
+  if (chats.length) out.push({ label: q ? t('search.chats') : t('search.recent') }, ...chats);
+  if (images.length) out.push({ label: t('search.images') }, ...images);
+  return out;
+}
+
+function chatSub(th) {
+  const p = projectFor(th.cwd);
+  return p ? p.name : th.cwd ? folderLabel(th.cwd) : '';
+}
+
+function rowHtml(it, i) {
+  const ico = it.kind === 'image' ? 'image' : 'message';
+  return html`<button type="button" class="pv-pal-row pr-search-row" data-i="${i}" data-kb="${i === st.kb}" role="option" aria-selected="${i === st.kb}">
+    <span class="pr-search-ico">${icon(ico, 14)}</span>
+    <span class="pv-pal-name"><span>${it.title}</span>${it.sub ? html`<small>${it.sub}</small>` : ''}</span>
+    <span class="pv-pal-meta">${it.at ? fmtDateTime(it.at, getLang()) : ''}</span>
+  </button>`;
+}
+
+function render() {
+  if (!layer) return;
+  const list = items();
+  st.rows = list.filter((x) => !x.label);
+  if (st.kb >= st.rows.length) st.kb = Math.max(0, st.rows.length - 1);
+  let i = -1;
+  const body = list.length
+    ? list.map((it) => (it.label ? html`<div class="pv-pal-group">${it.label}</div>` : rowHtml(it, ++i)))
+    : html`<div class="pv-pal-empty">${st.query.trim() ? t('sidebar.noMatch', { q: st.query.trim() }) : t('search.none')}</div>`;
+  morph(layer.querySelector('.pv-pal-list'), html`${body}`);
+  layer.querySelector('[data-kb="true"]')?.scrollIntoView({ block: 'nearest' });
+}
+
+/** Open the search dialog. `actions`: { openThread(id), openImage(id) }. */
+export function openSearch(actions) {
+  if (layer) return closeSearch();
+  acts = actions;
+  st = { query: '', kb: 0, rows: [] };
+  layer = document.createElement('div');
+  layer.className = 'pr-modal-layer pv-layer pr-search-layer';
+  layer.dataset.testid = 'search-dialog';
+  setHtml(
+    layer,
+    html`<div class="pr-modal-scrim" data-close></div>
+      <div class="pv-pal pr-search" role="dialog" aria-modal="true" aria-label="${t('sidebar.search')}">
+        <label class="pv-pal-search">${icon('search', 15)}<input type="text" placeholder="${t('sidebar.search')}" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="true" /><kbd>esc</kbd></label>
+        <div class="pv-pal-list" role="listbox"></div>
+        <div class="pv-pal-foot"><span><kbd>↑↓</kbd>${t('search.move')}</span><span><kbd>↵</kbd>${t('search.open')}</span></div>
+      </div>`,
+  );
+  document.getElementById('stage').appendChild(layer);
+  const input = layer.querySelector('input');
+  input.addEventListener('input', () => {
+    st.query = input.value;
+    st.kb = 0;
+    render();
+  });
+  layer.addEventListener('keydown', onKey);
+  layer.addEventListener('click', (e) => {
+    if (e.target.closest('[data-close]')) return closeSearch();
+    const row = e.target.closest('.pr-search-row');
+    if (row) choose(+row.dataset.i);
+  });
+  layer.addEventListener('mousemove', (e) => {
+    const row = e.target.closest('.pr-search-row');
+    if (!row || +row.dataset.i === st.kb) return;
+    st.kb = +row.dataset.i;
+    for (const r of layer.querySelectorAll('.pr-search-row')) {
+      const on = +r.dataset.i === st.kb;
+      r.dataset.kb = String(on);
+      r.setAttribute('aria-selected', String(on));
+    }
+  });
+  render();
+  requestAnimationFrame(() => input.focus());
+}
+
+function onKey(e) {
+  if (e.isComposing) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeSearch();
+  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    const n = st.rows.length;
+    if (!n) return;
+    st.kb = (st.kb + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
+    render();
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    choose(st.kb);
+  }
+}
+
+function choose(i) {
+  const it = st?.rows[i];
+  if (!it) return;
+  const a = acts;
+  closeSearch();
+  if (it.kind === 'image') a?.openImage?.(it.id);
+  else a?.openThread?.(it.id);
+}
+
+export function closeSearch() {
+  if (!layer) return;
+  const el = layer;
+  layer = null;
+  st = null;
+  el.dataset.closing = '1';
+  el.style.pointerEvents = 'none';
+  setTimeout(() => el.remove(), 150);
+}
+
+export const isSearchOpen = () => !!layer;

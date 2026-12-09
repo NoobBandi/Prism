@@ -31,6 +31,7 @@ import { initWorkbench, toggleWorkbench } from './workbench.js';
 import { initImages, openImageSession, newImageSession, loadImageSessions, currentImageTitle } from './images.js';
 import { initGarden, refreshGarden } from './garden.js';
 import { initProjectsView, showProjects, projectsTitle } from './projects-view.js';
+import { openSearch } from './search.js';
 
 const stage = document.getElementById('stage');
 if (transport.kind === 'tauri') document.documentElement.dataset.shell = 'tauri';
@@ -139,6 +140,7 @@ titlebar.addEventListener('click', (e) => {
   const a = e.target.closest('[data-action]');
   if (!a) return;
   if (a.dataset.action === 'sidebar-toggle') emit('sidebar-toggle');
+  if (a.dataset.action === 'tb-search') openSearch({ openThread, openImage });
   if (a.dataset.action === 'tb-new') newChat();
   if (a.dataset.action === 'inspector') setInspectorOpen(!state.prefs.inspectorOpen);
   if (a.dataset.action === 'workbench') toggleWorkbench();
@@ -157,6 +159,7 @@ function renderTitlebar() {
     html`
       <div class="pr-tb-lead" data-tauri-drag-region>
         <button type="button" class="pr-tb-btn" data-action="sidebar-toggle" data-testid="sidebar-toggle" aria-label="${state.prefs.sidebarCollapsed ? t('sidebar.expand') : t('sidebar.collapse')}" title="${state.prefs.sidebarCollapsed ? t('sidebar.expand') : t('sidebar.collapse')}">${icon('panel-left', 15)}</button>
+        <button type="button" class="pr-tb-btn" data-action="tb-search" data-testid="search-open" aria-label="${t('sidebar.search')}" title="${t('search.title')} ⌘K">${icon('search', 15)}</button>
         ${state.prefs.sidebarCollapsed ? html`<button type="button" class="pr-tb-btn" data-action="tb-new" aria-label="${t('sidebar.new')}" title="${t('sidebar.new')} ⌘N">${icon('sparkles-pen', 15)}</button>` : ''}
       </div>
       <div class="ag-v2-titlebar-left" data-tauri-drag-region>
@@ -491,7 +494,12 @@ async function stop() {
 document.addEventListener('keydown', (e) => {
   const mod = e.metaKey || e.ctrlKey;
   if (!mod) return;
-  if (e.key === 'n') {
+  if ((e.key === 'k' || e.key === 'K') && !e.shiftKey && !e.altKey && state.view !== 'settings') {
+    // ⌘K searches chats; in Settings it stays "Add provider" (palette.js).
+    if (document.querySelector('.pr-modal-layer:not(.pr-search-layer):not([hidden])')) return;
+    e.preventDefault();
+    openSearch({ openThread, openImage });
+  } else if (e.key === 'n') {
     e.preventDefault();
     newChat();
   } else if (e.key === ',') {

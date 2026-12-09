@@ -681,6 +681,8 @@ document.addEventListener('keydown', (e) => {
   // re-render after 測試連線 removes the focused button).
   if (e.key === 'Escape' && layer && !layer.contains(e.target)) return onKey(e);
   if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || (e.key !== 'k' && e.key !== 'K')) return;
+  // Outside Settings ⌘K is the chat search (search.js).
+  if (state.view !== 'settings' && !layer) return;
   // The approval layer is always in the DOM (hidden), so only a *visible*
   // modal counts as "something else is on top".
   if (document.querySelector('.pr-modal-layer:not(.pv-layer):not([hidden])')) return;

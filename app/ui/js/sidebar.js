@@ -217,21 +217,12 @@ function mainLevelHtml() {
   return html`
     <div class="pr-panel-head">
       <span class="pr-panel-title">Prism</span>
-      <button type="button" class="pr-panel-tool" data-action="toggle-search" data-active="${searchOpen}" aria-label="${t('sidebar.search')}" title="${t('sidebar.search')}">${icon('search', 14)}</button>
     </div>
     <div class="ag-v2-sidebar-actions">
       <button type="button" class="ag-v2-new-chat-btn" data-testid="new-conversation-button" data-action="new">
         <span class="ag-v2-new-chat-lead">${icon('sparkles-pen', 14)}<span>${t('sidebar.new')}</span></span>
         <span class="ag-v2-kbd-hint">⌘N</span>
       </button>
-      <div class="ag-v2-sidebar-search-collapse" data-open="${searchOpen}">
-        <div class="ag-v2-sidebar-search-inner">
-          <div class="ag-v2-sidebar-search">
-            <span class="ag-v2-search-ico" aria-hidden="true">${icon('search', 13)}</span>
-            <input type="text" class="ag-v2-search-input" placeholder="${t('sidebar.search')}" value="${query}" autocomplete="off" spellcheck="false" />
-          </div>
-        </div>
-      </div>
     </div>
     <div class="ag-v2-scroll ag-v2-sidebar-sessions" data-glide-host>${sessionsHtml()}</div>`;
 }
