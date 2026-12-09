@@ -3490,7 +3490,7 @@ checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
 
 [[package]]
 name = "prism-app"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "anyhow",
  "objc2",
@@ -3507,7 +3507,7 @@ dependencies = [
 
 [[package]]
 name = "prism-bridge"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3535,7 +3535,7 @@ dependencies = [
 
 [[package]]
 name = "prism-cli"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "anyhow",
  "clap",
@@ -3550,7 +3550,7 @@ dependencies = [
 
 [[package]]
 name = "prism-config"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "dirs 5.0.1",
  "keyring",
@@ -3564,7 +3564,7 @@ dependencies = [
 
 [[package]]
 name = "prism-engine"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3593,7 +3593,7 @@ dependencies = [
 
 [[package]]
 name = "prism-protocol"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "serde",
  "serde_json",
