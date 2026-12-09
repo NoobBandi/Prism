@@ -616,6 +616,8 @@ body[data-theme="light"] { background: #f4f7fb; }
 .pr-about-hero svg { border-radius: 12px; box-shadow: var(--elevation-1); }
 .pr-about-name { font-size: 18px; font-weight: 600; color: var(--foreground); }
 .pr-about-p { margin: 0 0 8px; font-size: 12.5px; line-height: 1.65; color: var(--secondary-foreground); }
+.pr-about-link { color: var(--link); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--link) 35%, transparent); }
+.pr-about-link:hover { border-bottom-color: var(--link); }
 
 @media (max-width: 1080px) {
   .pr-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
