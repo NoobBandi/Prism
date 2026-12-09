@@ -346,6 +346,7 @@ pub fn start(steps: Vec<Step>, o: Opts) -> Harness {
         tools: registry(writer.clone()),
         store: Some(prism_engine::store::ThreadStore::new(dir.path())),
         checkpoints: Some(Arc::new(move |_p: &Path| Ok(cps.clone() as Arc<dyn Checkpointer>))),
+        skills_home: None,
     };
     let mut rec = agent::new_record("t1".into(), dir.path(), "mock".into(), "mock-model".into(), Effort::Medium, o.mode, o.policy);
     rec.messages = o.messages;

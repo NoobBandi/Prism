@@ -1588,6 +1588,34 @@ impl Handler for MockBridge {
                 (self.inner.sink)(config_event("saved", None, Some(self.next_gen())));
                 Ok(json!({ "warnings": warnings, "changed": [] }))
             }
+            "list_skills" => {
+                let disabled = self.inner.config.lock().unwrap().skills.disabled.clone();
+                let on = |n: &str| !disabled.iter().any(|d| d == n);
+                let sk = |name: &str, desc: &str, path: &str, scope: &str| {
+                    json!({ "name": name, "description": desc, "path": path, "scope": scope, "enabled": on(name) })
+                };
+                Ok(json!({
+                    "skills": [
+                        sk("release-notes", "Write release notes from the git log since the last tag, in the project's format.", "~/demo/.agents/skills/release-notes/SKILL.md", "project"),
+                        sk("pdf", "Read, fill and merge PDF files with the bundled scripts.", "~/.prism/skills/pdf/SKILL.md", "user"),
+                        sk("brand-voice", "Rewrite marketing copy in the company's tone: short sentences, no jargon.", "~/.agents/skills/brand-voice/SKILL.md", "user"),
+                    ],
+                    "problems": [ { "path": "~/.prism/skills/draft/SKILL.md", "message": "description is missing (it tells the model when to use the skill)" } ],
+                    "roots": [["project", "~/demo/.agents/skills"], ["project", "~/demo/.prism/skills"], ["user", "~/.prism/skills"], ["user", "~/.agents/skills"]],
+                    "user_dir": "~/.prism/skills",
+                }))
+            }
+            "set_skill_enabled" => {
+                let name = s("name")?;
+                let enabled = args.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+                let mut cfg = self.inner.config.lock().unwrap();
+                cfg.skills.disabled.retain(|n| n != &name);
+                if !enabled {
+                    cfg.skills.disabled.push(name);
+                }
+                Ok(Value::Null)
+            }
+            "create_skill" => Ok(json!({ "path": format!("~/.prism/skills/{}/SKILL.md", s("name")?) })),
             "set_api_key" => {
                 let id = s("provider_id")?;
                 let key = s("api_key")?;
@@ -1947,3 +1975,4 @@ impl Handler for MockBridge {
         }
     }
 }
+

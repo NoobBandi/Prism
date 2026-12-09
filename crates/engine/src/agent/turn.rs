@@ -268,6 +268,12 @@ impl Thread {
         if let Some((name, ins)) = prism_config::projects::project_instructions(&self.cwd) {
             prompt::push_project_instructions(&mut system, &name, &ins);
         }
+        if let Some(home) = &self.skills_home {
+            let set = crate::skills::discover(&self.cwd, home, dirs::home_dir().as_deref(), &self.config.skills.disabled);
+            if let Some(sec) = crate::skills::prompt_section(&set, &self.rec.messages) {
+                system.push_str(&sec);
+            }
+        }
         ModelRequest {
             model: self.rec.model.clone(),
             system: Some(system),

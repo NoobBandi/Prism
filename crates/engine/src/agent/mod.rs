@@ -97,6 +97,8 @@ pub struct ThreadEnv {
     pub store: Option<ThreadStore>,
     /// None disables checkpoints.
     pub checkpoints: Option<CheckpointOpener>,
+    /// `$PRISM_HOME`, for user skills. None disables skills (tests).
+    pub skills_home: Option<PathBuf>,
 }
 
 /// A fresh, empty thread record.
@@ -186,6 +188,7 @@ pub(crate) struct Thread {
     tools: ToolRegistry,
     store: Option<ThreadStore>,
     checkpoint_opener: Option<CheckpointOpener>,
+    pub(crate) skills_home: Option<PathBuf>,
     checkpointer: Option<Arc<dyn Checkpointer>>,
     checkpoints_disabled: bool,
 
@@ -247,6 +250,7 @@ impl Thread {
             tools: env.tools,
             store: env.store,
             checkpoint_opener: env.checkpoints,
+            skills_home: env.skills_home,
             checkpointer: None,
             checkpoints_disabled: false,
             native_search_refused: false,

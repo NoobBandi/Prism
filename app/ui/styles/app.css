@@ -1047,4 +1047,33 @@ img.pr-sh { object-fit: contain; }
 .pr-wb-openfile { display: inline-flex; align-items: center; height: 26px; padding: 0 9px; gap: 6px; font-size: 12px; white-space: nowrap; }
 .pr-wb-openfile svg { flex: none; }
 
+/* ── Settings › Skills (v0.2.7) ───────────────────────────────────────── */
+.pr-skill-head { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 14px; }
+.pr-skill-intro { flex: 1; margin: 0; line-height: 1.6; }
+.pr-skill-tools { flex: none; display: flex; gap: 8px; }
+.pr-skill-tools .pr-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; }
+.pr-skill-card { padding-bottom: 4px; }
+.pr-skill-row { display: flex; align-items: center; gap: 10px; padding: 11px 0; border-top: 1px solid var(--border-etched); }
+.pr-set-card-title + .pr-skill-row { border-top: 0; padding-top: 4px; }
+.pr-skill-copy { flex: 1; min-width: 0; }
+.pr-skill-name { font-size: 13px; color: var(--foreground); }
+.pr-skill-desc { margin-top: 3px; font-size: 12.5px; line-height: 1.5; color: var(--muted-foreground); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pr-skill-row[data-enabled="false"] .pr-skill-copy { opacity: 0.55; }
+.pr-skill-edit { opacity: 0; transition: opacity 120ms ease; }
+.pr-skill-row:hover .pr-skill-edit, .pr-skill-edit:focus-visible { opacity: 1; }
+.pr-skill-card.is-problems .pr-set-card-title svg { color: var(--warning); }
+.pr-skill-problem { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; border-top: 1px solid var(--border-etched); font-size: 12.5px; color: var(--muted-foreground); }
+.pr-set-card-title + .pr-skill-problem { border-top: 0; padding-top: 2px; }
+.pr-skill-ppath { all: unset; cursor: pointer; font-size: 12px; color: var(--secondary-foreground); }
+.pr-skill-ppath:hover { color: var(--foreground); text-decoration: underline; text-underline-offset: 2px; }
+.pr-skill-none-title { font-size: 14px; font-weight: 600; color: var(--foreground); margin-bottom: 4px; }
+.pr-skill-empty { display: flex; align-items: center; gap: 8px; padding: 16px 2px; color: var(--muted-foreground); font-size: 13px; }
+.pr-skill-err { padding: 10px 12px; margin-bottom: 12px; border-radius: var(--ag-v2-r-md); background: var(--danger-soft); color: var(--danger); font-size: 12.5px; }
+.pr-skill-roots { margin: 6px 2px 24px; font-size: 12.5px; color: var(--muted-foreground); }
+.pr-skill-roots summary { cursor: pointer; width: max-content; }
+.pr-skill-roots summary:hover { color: var(--foreground); }
+.pr-skill-roots ul { list-style: none; margin: 10px 0 6px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pr-skill-roots li { display: flex; gap: 10px; }
+.pr-skill-roots li .pr-mono { color: var(--secondary-foreground); }
+.pr-skill-tools .pr-btn.is-primary { box-shadow: none; }
 

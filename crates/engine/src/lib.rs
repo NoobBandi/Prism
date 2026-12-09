@@ -21,6 +21,7 @@ pub mod engine;
 pub mod images;
 pub mod policy;
 pub mod provider;
+pub mod skills;
 pub mod store;
 pub mod tools;
 

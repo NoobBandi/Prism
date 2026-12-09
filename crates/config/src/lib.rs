@@ -494,6 +494,22 @@ pub struct Config {
     pub shell: ShellRules,
     #[serde(default, skip_serializing_if = "WebConfig::is_default")]
     pub web: WebConfig,
+    #[serde(default, skip_serializing_if = "SkillsConfig::is_default")]
+    pub skills: SkillsConfig,
+}
+
+/// Skills (folders with a SKILL.md; see prism_engine::skills).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillsConfig {
+    /// Names of skills switched off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disabled: Vec<String>,
+}
+
+impl SkillsConfig {
+    pub fn is_default(&self) -> bool {
+        self.disabled.is_empty()
+    }
 }
 
 /// Web access for the agent.
@@ -559,6 +575,7 @@ impl Default for Config {
             providers: BTreeMap::new(),
             shell: ShellRules::default(),
             web: WebConfig::default(),
+            skills: SkillsConfig::default(),
         }
     }
 }

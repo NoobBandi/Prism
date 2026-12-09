@@ -96,6 +96,7 @@ export function initComposer(root, { onSend, onStop }) {
     },
     onSubmit: () => send(),
     commands: slashCommands,
+    skills: skillList,
     onFiles: (list) => addFiles(list),
     imageWarn: () => visionOf() !== true,
   });
@@ -293,6 +294,24 @@ export function initComposer(root, { onSend, onStop }) {
   on('vial-toggle', renderRight);
   onLang(render);
   render();
+}
+
+// Skills for "$name" (Settings › Skills), cached per folder for 30 s.
+let skillCache = { key: null, at: 0, list: [] };
+function skillList() {
+  const cwd = activeView()?.session?.cwd || state.cwd || '';
+  if (skillCache.key !== cwd || Date.now() - skillCache.at > 30000) {
+    skillCache = { key: cwd, at: Date.now(), list: skillCache.key === cwd ? skillCache.list : [] };
+    transport
+      .call('list_skills', { cwd })
+      .then((r) => {
+        if (skillCache.key !== cwd) return;
+        skillCache.list = (r?.skills || []).filter((s) => s.enabled);
+        editor?.refreshSlash?.();
+      })
+      .catch(() => {});
+  }
+  return skillCache.list;
 }
 
 // Quick commands for "/" at the start of the box.

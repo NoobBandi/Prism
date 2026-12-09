@@ -98,11 +98,11 @@ export function parseFences(md) {
 
 // ── Editor ──────────────────────────────────────────────────────────────────
 
-export function createEditor({ host, attachRow, first, onChange, onSubmit, onEscape, commands, onFiles, imageWarn }) {
+export function createEditor({ host, attachRow, first, onChange, onSubmit, onEscape, commands, skills = () => [], onFiles, imageWarn }) {
   const attachments = []; // { id, text }
   let files = []; // attachments.js items: { id, cat, name, status, … }
   let attachSeq = 0;
-  let slash = null; // { items, idx }
+  let slash = null; // { kind: 'cmd' | 'skill', items, idx, ta, from }
   let histIdx = -1;
   let histDraft = null;
   let getHistory = () => [];
@@ -337,16 +337,34 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
     const m = /^\/(\S*)$/.exec(first.value);
     return m && first.selectionStart === first.value.length ? m[1].toLowerCase() : null;
   }
+  /** `$skill` being typed before the caret: { ta, from, q }. */
+  function skillQuery() {
+    const ta = document.activeElement;
+    if (!ta || !host.contains(ta) || !ta.matches('textarea.pr-seg-text') || ta.selectionStart !== ta.selectionEnd) return null;
+    const m = /(^|\s)\$([\w.-]{0,64})$/.exec(ta.value.slice(0, ta.selectionStart));
+    return m ? { ta, from: ta.selectionStart - m[2].length - 1, q: m[2].toLowerCase() } : null;
+  }
   function renderSlash() {
     const q = slashQuery();
-    const items = q == null ? [] : commands().filter((c) => c.id.startsWith(q) || t(c.label).toLowerCase().includes(q));
+    let items = q == null ? [] : commands().filter((c) => c.id.startsWith(q) || t(c.label).toLowerCase().includes(q));
+    let kind = 'cmd';
+    let at = null;
+    if (!items.length && (at = skillQuery())) {
+      kind = 'skill';
+      const all = skills() || [];
+      items = all
+        .filter((s) => s.name.toLowerCase().startsWith(at.q))
+        .concat(all.filter((s) => !s.name.toLowerCase().startsWith(at.q) && s.name.toLowerCase().includes(at.q)))
+        .slice(0, 8)
+        .map((s) => ({ id: s.name, desc: s.description }));
+    }
     let pop = $('.pr-slash', host.parentElement);
     if (!items.length) {
       pop?.remove();
       slash = null;
       return;
     }
-    slash = { items, idx: Math.min(slash?.idx || 0, items.length - 1) };
+    slash = { kind, items, idx: slash?.kind === kind ? Math.min(slash.idx || 0, items.length - 1) : 0, ta: at?.ta, from: at?.from };
     if (!pop) {
       pop = document.createElement('div');
       pop.className = 'pr-slash';
@@ -355,14 +373,33 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
     }
     setHtml(
       pop,
-      html`<div class="pr-slash-label">${t('ed.commands')}</div>${items.map(
-        (c, i) => html`<button type="button" role="option" class="pr-slash-item" data-ed="slash" data-id="${c.id}" aria-selected="${i === slash.idx}">
-          <span class="pr-slash-ico">${icon(c.icon, 13)}</span><span class="pr-slash-name">/${c.id}</span><span class="pr-slash-desc">${t(c.label)}</span>
-          ${i === slash.idx ? html`<kbd>↵</kbd>` : ''}</button>`,
-      )}`,
+      kind === 'skill'
+        ? html`<div class="pr-slash-label">${t('ed.skills')}</div>${items.map(
+            (c, i) => html`<button type="button" role="option" class="pr-slash-item is-skill" data-ed="slash" data-id="${c.id}" aria-selected="${i === slash.idx}">
+              <span class="pr-slash-ico">${icon('sparkle', 13)}</span><span class="pr-slash-name">$${c.id}</span><span class="pr-slash-desc">${c.desc}</span>
+              ${i === slash.idx ? html`<kbd>↵</kbd>` : ''}</button>`,
+          )}`
+        : html`<div class="pr-slash-label">${t('ed.commands')}</div>${items.map(
+            (c, i) => html`<button type="button" role="option" class="pr-slash-item" data-ed="slash" data-id="${c.id}" aria-selected="${i === slash.idx}">
+              <span class="pr-slash-ico">${icon(c.icon, 13)}</span><span class="pr-slash-name">/${c.id}</span><span class="pr-slash-desc">${t(c.label)}</span>
+              ${i === slash.idx ? html`<kbd>↵</kbd>` : ''}</button>`,
+          )}`,
     );
   }
   function runSlash(id) {
+    if (slash?.kind === 'skill') {
+      const { ta, from } = slash;
+      $('.pr-slash', host.parentElement)?.remove();
+      slash = null;
+      const end = ta.selectionStart;
+      const ins = `$${id} `;
+      ta.value = ta.value.slice(0, from) + ins + ta.value.slice(end).replace(/^ /, '');
+      ta.selectionStart = ta.selectionEnd = from + ins.length;
+      ta.focus();
+      autosize(ta);
+      changed();
+      return;
+    }
     const c = commands().find((x) => x.id === id);
     $('.pr-slash', host.parentElement)?.remove();
     slash = null;
@@ -426,7 +463,7 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
     const ta = e.target;
     const code = ta.closest?.('.pr-code-seg');
 
-    if (slash && ta === first) {
+    if (slash && (ta === first || ta === slash.ta)) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
         slash.idx = (slash.idx + (e.key === 'ArrowDown' ? 1 : -1) + slash.items.length) % slash.items.length;
@@ -701,6 +738,8 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
     /** Re-render the chips (e.g. the model changed: vision warnings). */
     refreshFiles: () => renderAttach(),
     hasCode: () => segs().some(isCode),
+    /** Re-draw the / or $ menu (its items arrived later). */
+    refreshSlash: () => renderSlash(),
     closeSlash: () => {
       $('.pr-slash', host.parentElement)?.remove();
       slash = null;

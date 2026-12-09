@@ -543,6 +543,26 @@ impl Handler for Bridge {
                 }
                 Ok(json!({ "warnings": warnings, "changed": changed }))
             }
+            "list_skills" => {
+                let cwd = args.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty()).map(std::path::PathBuf::from);
+                let cwd = cwd.or_else(dirs::home_dir).unwrap_or_default();
+                let set = self.engine.skills(&cwd);
+                let mut v = serde_json::to_value(&set).map_err(err)?;
+                v["user_dir"] = json!(self.engine.home().join("skills"));
+                Ok(v)
+            }
+            "set_skill_enabled" => {
+                let name = str_arg(&args, "name")?;
+                let enabled = args.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+                self.engine.set_skill_enabled(name, enabled).map_err(err)?;
+                Ok(Value::Null)
+            }
+            "create_skill" => {
+                let name = str_arg(&args, "name")?;
+                let description = args.get("description").and_then(Value::as_str).unwrap_or("");
+                let path = self.engine.create_skill(name, description).map_err(|e| format!("{e:#}"))?;
+                Ok(json!({ "path": path }))
+            }
             "set_api_key" => {
                 let id = str_arg(&args, "provider_id")?;
                 let key = str_arg(&args, "api_key")?;

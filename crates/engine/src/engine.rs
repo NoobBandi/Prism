@@ -688,17 +688,70 @@ impl Engine {
     }
 
     fn thread_env(&self) -> ThreadEnv {
+        let config = self.config();
+        // Tests that bring their own registry get no skills.
+        let (tools, skills_home) = match self.inner.tools_override.clone() {
+            Some(t) => (t, None),
+            None => {
+                let mut t = ToolRegistry::builtin();
+                t.register(Arc::new(crate::skills::SkillTool::new(self.inner.home.clone(), config.skills.disabled.clone())));
+                (t, Some(self.inner.home.clone()))
+            }
+        };
         ThreadEnv {
-            config: self.config(),
+            config,
             services: self.services(),
-            tools: self
-                .inner
-                .tools_override
-                .clone()
-                .unwrap_or_else(ToolRegistry::builtin),
+            tools,
             store: Some(self.inner.store.clone()),
             checkpoints: self.inner.checkpoints.clone(),
+            skills_home,
         }
+    }
+
+    /// `$PRISM_HOME` of this engine.
+    pub fn home(&self) -> &Path {
+        &self.inner.home
+    }
+
+    /// Switch a skill on or off (by name) and save the config.
+    pub fn set_skill_enabled(&self, name: &str, enabled: bool) -> anyhow::Result<()> {
+        let mut next = self.config();
+        next.skills.disabled.retain(|n| n != name);
+        if !enabled {
+            next.skills.disabled.push(name.to_string());
+            next.skills.disabled.sort();
+        }
+        self.set_config(next).map(|_| ())
+    }
+
+    /// A new personal skill `$PRISM_HOME/skills/<name>/SKILL.md` from a
+    /// template. Returns its path.
+    pub fn create_skill(&self, name: &str, description: &str) -> anyhow::Result<PathBuf> {
+        let name = name.trim();
+        let description = description.split_whitespace().collect::<Vec<_>>().join(" ");
+        let check = format!("---\nname: {name}\ndescription: {}\n---\n", if description.is_empty() { "x" } else { &description });
+        crate::skills::parse_frontmatter(&check, name).map_err(|e| anyhow!(e))?;
+        if !name.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.')) {
+            bail!("use letters, digits, '-', '_' or '.' in the name");
+        }
+        let dir = self.inner.home.join("skills").join(name);
+        if dir.exists() {
+            bail!("a skill folder named {name} already exists");
+        }
+        std::fs::create_dir_all(&dir)?;
+        let desc = if description.is_empty() { "Describe what this skill does and when to use it.".to_string() } else { description };
+        let quoted = format!("\"{}\"", desc.replace('\\', "\\\\").replace('"', "\\\""));
+        let file = dir.join("SKILL.md");
+        std::fs::write(
+            &file,
+            format!("---\nname: {name}\ndescription: {quoted}\n---\n\n# {name}\n\nWrite the instructions for this task here: the steps to follow, the commands to run and what to check.\n"),
+        )?;
+        Ok(file)
+    }
+
+    /// Skills for a working directory (Settings › Skills).
+    pub fn skills(&self, cwd: &Path) -> crate::skills::SkillSet {
+        crate::skills::discover(cwd, &self.inner.home, dirs::home_dir().as_deref(), &self.config().skills.disabled)
     }
 
     /// Resolve provider and model for new threads: explicit options → the

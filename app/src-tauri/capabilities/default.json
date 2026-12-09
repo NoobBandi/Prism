@@ -9,6 +9,7 @@
     "core:window:allow-start-dragging",
     "dialog:allow-open",
     "opener:allow-open-url",
+    "opener:allow-reveal-item-in-dir",
     "opener:allow-default-urls"
   ]
 }
