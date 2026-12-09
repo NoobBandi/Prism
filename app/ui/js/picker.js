@@ -385,6 +385,22 @@ function renderMini() {
   }
 }
 
+// Open just above the model chip, right edges lined up (the chip sits at the
+// right of the row under the input box), and never past the window's left edge.
+function dockToTrigger(el, anchorWrap) {
+  const trig = anchorWrap.querySelector('[data-action="open-picker"]');
+  if (!trig) return;
+  const a = anchorWrap.getBoundingClientRect();
+  const r = trig.getBoundingClientRect();
+  el.classList.remove('is-left');
+  el.classList.add('is-right');
+  let right = Math.max(0, a.right - r.right);
+  el.style.right = `${right}px`;
+  el.style.bottom = `${a.bottom - r.top + 6}px`;
+  const overflow = 8 - el.getBoundingClientRect().left;
+  if (overflow > 0) el.style.right = `${Math.max(-(window.innerWidth - a.right) + 8, right - overflow)}px`;
+}
+
 function openMini(anchorWrap) {
   miniAnchor = anchorWrap;
   mini = document.createElement('div');
@@ -393,6 +409,7 @@ function openMini(anchorWrap) {
   mini.dataset.kind = 'mini';
   setHtml(mini, miniHtml());
   anchorWrap.appendChild(mini);
+  dockToTrigger(mini, anchorWrap);
   const el = mini;
   const rows = () => [...el.querySelectorAll('.pr-mini-row:not([aria-disabled="true"])')];
   const focusRow = (i) => {
@@ -572,6 +589,7 @@ function openFull(anchorWrap, initialQuery = '') {
       </div>`,
   );
   anchorWrap.appendChild(pop);
+  dockToTrigger(pop, anchorWrap);
   const input = $('input', pop);
   if (initialQuery) {
     input.value = initialQuery;

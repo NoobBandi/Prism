@@ -379,7 +379,16 @@ html[data-shell="tauri"] .pr-sb-brand { display: none; }
 
 /* ── Composer: working-folder chip under the input box ───────────────────── */
 .pr-composer-meta { position: relative; display: flex; align-items: center; gap: 4px; padding: 6px 6px 0; min-height: 34px; }
-.pr-composer-meta .pr-policy-chip { margin-left: auto; flex: none; }
+.pr-composer-meta .pr-policy-chip { flex: none; }
+.pr-composer-meta .pr-model-pill { margin-left: auto; flex: 0 1 auto; min-width: 0; max-width: 300px; gap: 7px; color: var(--secondary-foreground) !important; font-weight: 500; }
+.pr-composer-meta .pr-model-pill:hover, .pr-composer-meta .pr-model-pill[aria-expanded="true"] { color: var(--foreground) !important; }
+.pr-composer-meta .pr-model-pill .ag-v2-model-trigger-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.pr-composer-meta .pr-model-pill .pr-effort-tag { flex: none; }
+.pr-composer-meta .pr-folder-chip:first-child { flex: 0 1 auto; min-width: 0; }
+/* Send never gets pushed out: the telemetry gives way first. */
+.ag-v2-stage [data-testid="input-box-bottom-toolbar"] .ag-v2-toolbar-left { flex: none; }
+.ag-v2-stage [data-testid="input-box-bottom-toolbar"] .ag-v2-toolbar-right { flex: 1 1 auto; justify-content: flex-end; min-width: 0; }
+.ag-v2-stage .ag-v2-telemetry-stream { min-width: 0; overflow: hidden; }
 .pr-folder-chip {
   all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; height: 28px; max-width: 280px; padding: 0 8px 0 7px;
   border-radius: 7px; cursor: pointer; font: 500 12.5px/1 var(--ag-v2-font-sans); color: var(--muted-foreground);

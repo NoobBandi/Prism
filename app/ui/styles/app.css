@@ -306,6 +306,8 @@ body[data-theme="light"] { background: #f4f7fb; }
 .pr-interject-btn:hover { background: color-mix(in srgb, var(--primary) 22%, transparent); }
 @container composer (max-width: 640px) {
   .pr-mode-seg button span, .pr-policy-chip .pr-fc-name { display: none; }
+  /* icon-only Build / Plan: square buttons, so the sliding thumb fits the icon */
+  .ag-v2-stage [data-testid="input-box-bottom-toolbar"] .pr-mode-seg.pr-mode-seg button { min-width: 34px; padding: 0 9px; }
 }
 
 /* Plan dock (above the input) */
@@ -896,6 +898,7 @@ html[data-shell="tauri"] .pr-tb-lead { padding-left: 84px; }
 #composer-dock { container-type: inline-size; }
 @container (max-width: 520px) {
   .pr-sendpill .pr-sp-key, .ag-v2-telemetry-stream [data-tele="speed"], .ag-v2-telemetry-stream [data-tele="speed"] + .ag-v2-tele-sep { display: none; }
+  .ag-v2-stage .pr-sendpill.pr-sendpill { padding: 0 13px; }
 }
 @container (max-width: 480px) {
   .ag-v2-stage [data-testid="input-box-bottom-toolbar"] .pr-mode-seg button { padding-left: 8px; padding-right: 8px; min-width: 0; }

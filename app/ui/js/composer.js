@@ -284,9 +284,9 @@ export function initComposer(root, { onSend, onStop }) {
     renderRight();
     refreshVial();
   });
-  on('picker-toggle', renderLeft);
+  on('picker-toggle', renderMeta);
   on('models', () => {
-    renderLeft();
+    renderMeta();
     syncVision();
   });
   on('model-sweep', () => sweep($('#input-box', root)));
@@ -362,24 +362,28 @@ function closeMenu() {
   setTimeout(() => m.remove(), 150);
 }
 
-function renderLeft() {
+// Model + effort chip, in the row under the input box (left of the
+// permission chip, where Codex and Claude Desktop keep it).
+function modelChipHtml() {
   const cur = current();
   const brand = modelBrand(cur.provider, cur.model);
   const levels = levelsFor(cur.provider, cur.model);
   const effort = levels && levels.length ? nearest(cur.effort || 'medium', levels) : cur.effort || 'medium';
   const noReasoning = Array.isArray(levels) && levels.length === 0;
-  const mode = cur.mode || 'build';
+  return html`<button type="button" class="pr-folder-chip pr-model-pill" data-testid="model-selector-trigger" data-action="open-picker" data-brand="${brand}" aria-haspopup="menu" aria-expanded="${isPickerOpen()}" title="${t('composer.model')}">
+    <span class="pr-model-glyph" data-tier="${effort}">${modelLogo(cur.provider, cur.model, 14)}</span>
+    <span class="ag-v2-model-trigger-name">${cur.model ? modelLabel(cur.provider, cur.model) : t('composer.noModel')}</span>
+    ${noReasoning ? '' : html`<span class="ag-v2-effort-tag pr-effort-tag" data-tier="${effort}" data-high="${['high', 'xhigh', 'max'].includes(effort)}">${effortLabel(effort, levels || GENERIC_LEVELS)}</span>`}
+    ${icon('chevron-down', 12, 'pr-fc-chev')}
+  </button>`;
+}
+
+function renderLeft() {
+  const mode = current().mode || 'build';
   morph(
     els.left,
     html`
       <button type="button" class="pr-attach-btn" data-action="attach" data-testid="composer-attach" aria-label="${t('att.add')}" title="${t('att.addHint')}">${clipIcon(16)}</button>
-      <button type="button" class="ag-v2-chip-btn ag-v2-model-trigger-pill pr-model-pill" data-testid="model-selector-trigger" data-action="open-picker" data-brand="${brand}" aria-expanded="${isPickerOpen()}" title="${t('composer.model')}">
-        <span class="pr-model-glyph" data-tier="${effort}">${modelLogo(cur.provider, cur.model, 14)}</span>
-        <span class="ag-v2-model-trigger-name">${cur.model ? modelLabel(cur.provider, cur.model) : t('composer.noModel')}</span>
-        ${noReasoning ? '' : html`<span class="ag-v2-effort-tag pr-effort-tag" data-tier="${effort}" data-high="${['high', 'xhigh', 'max'].includes(effort)}">${effortLabel(effort, levels || GENERIC_LEVELS)}</span>`}
-        ${icon('chevron-down', 11, 'pr-model-caret')}
-      </button>
-      <span class="pr-tb-sep" aria-hidden="true"></span>
       <div class="pr-seg pr-mode-seg" role="group" aria-label="${t('composer.mode')}" title="⇧Tab">
         <span class="pr-seg-thumb" aria-hidden="true" data-keep-style></span>
         <button type="button" data-action="mode" data-mode="build" data-active="${mode === 'build'}" title="${t('mode.buildDesc')}">${icon('hammer', 12)}<span>${t('mode.build')}</span></button>
@@ -387,6 +391,7 @@ function renderLeft() {
       </div>`,
   );
   placeModeThumb();
+  watchThumb();
 }
 
 // Sliding highlight behind the active Build / Plan button. The toolbar is
@@ -409,6 +414,17 @@ function placeModeThumb(animate = true) {
   thumbPlaced = true;
 }
 addEventListener('resize', () => placeModeThumb(false));
+// Labels hide/show by container query when the composer narrows (workbench
+// open), which no window resize reports: watch the buttons themselves.
+const thumbRO = typeof ResizeObserver === 'function' ? new ResizeObserver(() => placeModeThumb(false)) : null;
+let thumbWatched = null;
+function watchThumb() {
+  const seg = els.left?.querySelector('.pr-mode-seg');
+  if (!thumbRO || !seg || seg === thumbWatched) return;
+  thumbRO.disconnect();
+  for (const b of seg.querySelectorAll('button')) thumbRO.observe(b);
+  thumbWatched = seg;
+}
 document.fonts?.ready.then(() => placeModeThumb(false));
 
 function renderRight() {
@@ -470,6 +486,7 @@ function renderMeta() {
             </div>
           </div>`
         : ''}
+      ${modelChipHtml()}
       <button type="button" class="pr-folder-chip pr-policy-chip" data-testid="permissions-selector-trigger" data-action="policy-menu" aria-haspopup="menu" aria-expanded="${!!menu}" title="${t(`policy.${policy}Desc`)}">
         <span class="pr-perm-ico" data-policy="${policy}">${policyIcon(policy, 13)}</span>
         <span class="pr-fc-name">${t(`policy.${policy}`)}</span>
