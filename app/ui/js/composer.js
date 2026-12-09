@@ -20,6 +20,7 @@ import { sweep } from './motion.js';
 import { levelsFor, nearest, GENERIC_LEVELS, modelInfo } from './reasoning.js';
 import { effortLabel } from './effort.js';
 import { createEditor } from './editor.js';
+import { togglePlusMenu, closePlusMenu } from './plus-menu.js';
 import { transport } from './transport.js';
 import { pending, readFile, readPath, compose, parseMessage, clipIcon, imageIcon, MAX_FILES } from './attachments.js';
 
@@ -174,15 +175,23 @@ export function initComposer(root, { onSend, onStop }) {
       case 'attach':
         els.file.click();
         break;
+      case 'plus':
+        closePicker();
+        closeVial();
+        closeMenu();
+        togglePlusMenu(a, { onAttach: () => els.file.click() });
+        break;
       case 'stop':
         onStop();
         break;
       case 'open-picker':
+        closePlusMenu();
         closeVial();
         closeMenu();
         togglePicker(els.wrap);
         break;
       case 'toggle-vial':
+        closePlusMenu();
         closePicker();
         closeMenu();
         toggleVial(els.wrap);
@@ -245,6 +254,13 @@ export function initComposer(root, { onSend, onStop }) {
     if (!t.closest?.('.pr-menu, [data-action="policy-menu"]')) closeMenu();
   });
   document.addEventListener('keydown', (e) => {
+    // ⌘U attaches files (shown in the + menu).
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && (e.key === 'u' || e.key === 'U') && els.wrap.getClientRects().length) {
+      e.preventDefault();
+      closePlusMenu();
+      els.file.click();
+      return;
+    }
     if (e.key === 'Escape') {
       if (folderOpen) {
         folderOpen = false;
@@ -280,6 +296,9 @@ export function initComposer(root, { onSend, onStop }) {
   });
   for (const ev of ['cwd', 'projects', 'threads']) on(ev, renderMeta);
   on('turn-complete', refreshHead);
+  on('skills-changed', () => {
+    skillCache.at = 0;
+  });
   addEventListener('focus', refreshHead);
   on('running', (id) => id === state.activeId && render());
   on('usage', (id) => {
@@ -338,6 +357,7 @@ function slashCommands() {
 
 function togglePolicyMenu(anchor) {
   if (menu) return closeMenu();
+  closePlusMenu();
   closePicker();
   closeVial();
   if (folderOpen) {
@@ -404,7 +424,7 @@ function renderLeft() {
   morph(
     els.left,
     html`
-      <button type="button" class="pr-attach-btn" data-action="attach" data-testid="composer-attach" aria-label="${t('att.add')}" title="${t('att.addHint')}">${clipIcon(16)}</button>
+      <button type="button" class="pr-attach-btn pr-plus-btn" data-action="plus" data-testid="composer-plus" aria-haspopup="menu" aria-expanded="false" aria-label="${t('plus.label')}" title="${t('plus.label')}">${icon('plus', 17)}</button>
       <div class="pr-seg pr-mode-seg" role="group" aria-label="${t('composer.mode')}" title="⇧Tab">
         <span class="pr-seg-thumb" aria-hidden="true" data-keep-style></span>
         <button type="button" data-action="mode" data-mode="build" data-active="${mode === 'build'}" title="${t('mode.buildDesc')}">${icon('hammer', 12)}<span>${t('mode.build')}</span></button>

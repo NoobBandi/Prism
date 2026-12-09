@@ -104,6 +104,7 @@ on('set-folder', setFolder);
 on('suggest', (text) => setComposerText(text));
 on('new-chat', () => newChat());
 on('open-projects', (next) => openProjectsView(next));
+on('open-settings', (tab) => openSettings(tab));
 on('projects-title', () => renderTitlebar());
 on('close-settings', () => setView(state.activeId ? 'chat' : 'home'));
 on('reload-config', (done) => reloadConfig().then(done, done));

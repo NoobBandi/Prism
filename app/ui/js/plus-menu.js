@@ -1,0 +1,397 @@
+// The composer's "+" menu (after Claude Desktop's): attach files, and two
+// submenus that switch Skills and MCP servers on and off without leaving the
+// conversation. Each submenu ends with a link to its Settings page.
+//
+// Keyboard: ↑↓ move, → or Enter opens a submenu, ← or Esc goes back, Space or
+// Enter flips a switch. Hovering a submenu row opens it.
+
+import { html, setHtml } from './util.js';
+import { icon } from './icons.js';
+import { t } from './i18n.js';
+import { transport } from './transport.js';
+import { state, activeView, emit, on } from './state.js';
+import { clipIcon } from './attachments.js';
+
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+export const ATTACH_KEYS = IS_MAC ? '⌘U' : 'Ctrl+U';
+const SEARCH_FROM = 7; // a filter field once a list is this long
+
+let main = null; // the open menu element
+let sub = null; // the open submenu element
+let subKind = null; // 'skills' | 'mcp'
+let anchor = null;
+let opts = null;
+let hoverTimer = 0;
+let skills = null; // last list_skills result (null while loading)
+let servers = null; // last mcp_list result
+let query = '';
+
+export function isPlusOpen() {
+  return !!main;
+}
+
+/** Open (or close) the menu under/above `btn`. `onAttach` opens the file picker. */
+export function togglePlusMenu(btn, { onAttach, onClose } = {}) {
+  if (main) return closePlusMenu();
+  anchor = btn;
+  opts = { onAttach, onClose };
+  main = document.createElement('div');
+  main.className = 'pr-ctx pr-plus';
+  main.setAttribute('role', 'menu');
+  main.dataset.testid = 'plus-menu';
+  stage().appendChild(main);
+  renderMain();
+  place(main, anchor.getBoundingClientRect());
+  anchor.setAttribute('aria-expanded', 'true');
+  main.addEventListener('mousedown', (e) => {
+    if (!e.target.closest('input')) e.preventDefault();
+  });
+  main.addEventListener('click', onMainClick);
+  main.addEventListener('pointerover', onMainHover);
+  main.addEventListener('keydown', onKey);
+  // Keyboard users land in the menu; mouse users keep the caret where it was.
+  if (btn.matches(':focus-visible')) focusFirst(main);
+  load();
+}
+
+export function closePlusMenu({ refocus = false } = {}) {
+  if (!main) return;
+  closeSub();
+  const m = main;
+  main = null;
+  anchor?.setAttribute('aria-expanded', 'false');
+  m.setAttribute('data-leaving', '');
+  setTimeout(() => m.remove(), 140);
+  if (refocus) anchor?.focus();
+  opts?.onClose?.();
+}
+
+function stage() {
+  return document.getElementById('stage') || document.body;
+}
+
+function cwd() {
+  const v = activeView();
+  return (v ? v.session?.cwd : state.cwd) || state.cwd || '';
+}
+
+async function load() {
+  const [sk, mc] = await Promise.allSettled([transport.call('list_skills', { cwd: cwd() }), transport.call('mcp_list', {})]);
+  skills = sk.status === 'fulfilled' ? sk.value?.skills || [] : [];
+  servers = mc.status === 'fulfilled' ? mc.value?.servers || [] : [];
+  if (!main) return;
+  renderMain();
+  if (sub) renderSub();
+}
+
+on('mcp-changed', () => {
+  if (main) load();
+});
+
+// ── Main menu ───────────────────────────────────────────────────────────────
+
+function counts() {
+  const sOn = skills ? skills.filter((s) => s.enabled).length : null;
+  const mOn = servers ? servers.filter((s) => s.config?.enabled !== false).length : null;
+  return { sOn, mOn };
+}
+
+function renderMain() {
+  const { sOn, mOn } = counts();
+  setHtml(
+    main,
+    html`<button type="button" class="pr-ctx-item" role="menuitem" data-plus="attach" data-testid="plus-attach">
+        <span class="pr-ctx-ico">${clipIcon(14)}</span>
+        <span class="pr-ctx-label">${t('plus.attach')}</span>
+        <span class="pr-ctx-hint">${ATTACH_KEYS}</span>
+      </button>
+      <div class="pr-ctx-sep" role="separator"></div>
+      ${subRow('skills', 'sparkle', t('plus.skills'), sOn == null ? '' : t('plus.on', { n: sOn }))}
+      ${subRow('mcp', 'plug', t('plus.mcp'), mOn == null ? '' : t('plus.on', { n: mOn }))}`,
+  );
+}
+
+function subRow(kind, ico, label, note) {
+  return html`<button type="button" class="pr-ctx-item" role="menuitem" aria-haspopup="menu" aria-expanded="${subKind === kind}" data-plus="sub" data-sub="${kind}" data-testid="plus-${kind}">
+    <span class="pr-ctx-ico">${icon(ico, 14)}</span>
+    <span class="pr-ctx-label">${label}</span>
+    ${note ? html`<span class="pr-plus-note">${note}</span>` : ''}
+    ${icon('chevron-right', 13, 'pr-plus-chev')}
+  </button>`;
+}
+
+function onMainClick(e) {
+  const b = e.target.closest('[data-plus]');
+  if (!b) return;
+  if (b.dataset.plus === 'attach') {
+    closePlusMenu();
+    opts?.onAttach?.();
+  } else if (b.dataset.plus === 'sub') {
+    openSub(b.dataset.sub, b, { focus: e.detail === 0 });
+  }
+}
+
+function onMainHover(e) {
+  const b = e.target.closest('[data-plus]');
+  clearTimeout(hoverTimer);
+  if (!b) return;
+  if (b.dataset.plus === 'sub') {
+    if (subKind !== b.dataset.sub) hoverTimer = setTimeout(() => openSub(b.dataset.sub, b), 110);
+  } else if (sub) {
+    hoverTimer = setTimeout(closeSub, 220);
+  }
+}
+
+// ── Submenus ────────────────────────────────────────────────────────────────
+
+function openSub(kind, row, { focus = false } = {}) {
+  if (!main) return;
+  if (subKind !== kind) {
+    closeSub();
+    subKind = kind;
+    query = '';
+    sub = document.createElement('div');
+    sub.className = 'pr-ctx pr-plus pr-plus-sub';
+    sub.setAttribute('role', 'menu');
+    sub.dataset.testid = `plus-sub-${kind}`;
+    stage().appendChild(sub);
+    sub.addEventListener('mousedown', (e) => {
+      if (!e.target.closest('input')) e.preventDefault();
+    });
+    sub.addEventListener('click', onSubClick);
+    sub.addEventListener('keydown', onKey);
+    sub.addEventListener('input', (e) => {
+      if (!e.target.matches('.pr-plus-search input')) return;
+      query = e.target.value;
+      renderList();
+    });
+    sub.addEventListener('pointerenter', () => clearTimeout(hoverTimer));
+    renderSub();
+    subRO.observe(sub);
+  }
+  for (const r of main.querySelectorAll('[data-sub]')) r.setAttribute('aria-expanded', String(r.dataset.sub === kind));
+  placeSub(row);
+  if (focus) focusFirst(sub);
+}
+
+function closeSub() {
+  if (!sub) return;
+  subRO.unobserve(sub);
+  sub.remove();
+  sub = null;
+  subKind = null;
+  main?.querySelectorAll('[data-sub]').forEach((r) => r.setAttribute('aria-expanded', 'false'));
+}
+
+function items() {
+  const list = subKind === 'skills' ? skills : servers;
+  if (!list) return null;
+  const q = query.trim().toLowerCase();
+  if (!q) return list;
+  return list.filter((x) => `${x.name} ${x.description || ''}`.toLowerCase().includes(q));
+}
+
+function renderSub() {
+  if (!sub) return;
+  const all = subKind === 'skills' ? skills : servers;
+  const searchable = (all?.length || 0) >= SEARCH_FROM;
+  const manage = subKind === 'skills' ? t('plus.manageSkills') : t('plus.manageMcp');
+  setHtml(
+    sub,
+    html`${searchable
+        ? html`<label class="pr-plus-search">${icon('search', 13)}<input type="text" spellcheck="false" placeholder="${subKind === 'skills' ? t('plus.searchSkills') : t('plus.searchMcp')}" value="${query}" /></label>
+            <div class="pr-ctx-sep" role="separator"></div>`
+        : ''}
+      <div class="pr-plus-list" data-list></div>
+      <div class="pr-ctx-sep" role="separator"></div>
+      <button type="button" class="pr-ctx-item" role="menuitem" data-plus="manage" data-testid="plus-manage">
+        <span class="pr-ctx-ico">${icon(subKind === 'skills' ? 'sparkle' : 'plug', 14)}</span>
+        <span class="pr-ctx-label">${manage}</span>
+        ${icon('external', 12, 'pr-plus-chev')}
+      </button>`,
+  );
+  renderList();
+}
+
+function renderList() {
+  const box = sub?.querySelector('[data-list]');
+  if (!box) return;
+  const list = items();
+  if (list == null) {
+    setHtml(box, html`<div class="pr-plus-empty"><span class="pr-spin is-xs"></span>${t('plus.loading')}</div>`);
+    return;
+  }
+  if (!list.length) {
+    const none = query ? t('plus.noMatch') : subKind === 'skills' ? t('plus.noSkills') : t('plus.noMcp');
+    setHtml(box, html`<div class="pr-plus-empty">${none}</div>`);
+    return;
+  }
+  // Keyboard focus stays on the same row across reloads.
+  const had = box.contains(document.activeElement) ? document.activeElement.dataset.name : null;
+  setHtml(box, html`${list.map((x) => (subKind === 'skills' ? skillRow(x) : serverRow(x)))}`);
+  if (had) [...box.querySelectorAll('[data-name]')].find((r) => r.dataset.name === had)?.focus();
+}
+
+function skillRow(s) {
+  return html`<button type="button" class="pr-ctx-item pr-plus-row" role="menuitemcheckbox" aria-checked="${!!s.enabled}" data-plus="toggle" data-name="${s.name}" title="${s.description || s.name}">
+    <span class="pr-plus-copy"><span class="pr-plus-name">${s.name}</span>${s.description ? html`<span class="pr-plus-desc">${s.description}</span>` : ''}</span>
+    <span class="ag-v2-switch pr-switch is-sm" data-on="${!!s.enabled}" aria-hidden="true"></span>
+  </button>`;
+}
+
+const TONE = { ready: 'ok', starting: 'busy', failed: 'bad', disabled: 'off' };
+function serverRow(s) {
+  const on = s.config?.enabled !== false;
+  const st = on ? s.status?.state || 'starting' : 'disabled';
+  const n = (s.status?.tools || []).filter((x) => x.enabled !== false).length;
+  const line = st === 'ready' ? t('mcp.tools', { n }) : t(`mcp.state.${st}`);
+  return html`<button type="button" class="pr-ctx-item pr-plus-row" role="menuitemcheckbox" aria-checked="${on}" data-plus="toggle" data-name="${s.name}" title="${s.status?.error || s.name}">
+    <span class="pr-mcp-dot" data-tone="${TONE[st] || 'off'}" aria-hidden="true">${st === 'starting' ? html`<span class="pr-spin is-xs"></span>` : ''}</span>
+    <span class="pr-plus-copy"><span class="pr-plus-name">${s.name}</span><span class="pr-plus-desc">${line}</span></span>
+    <span class="ag-v2-switch pr-switch is-sm" data-on="${on}" aria-hidden="true"></span>
+  </button>`;
+}
+
+async function onSubClick(e) {
+  const b = e.target.closest('[data-plus]');
+  if (!b) return;
+  if (b.dataset.plus === 'manage') {
+    const tab = subKind === 'skills' ? 'skills' : 'mcp';
+    closePlusMenu();
+    emit('open-settings', tab);
+    return;
+  }
+  if (b.dataset.plus !== 'toggle' || b.dataset.busy) return;
+  const name = b.dataset.name;
+  const on = b.getAttribute('aria-checked') !== 'true';
+  const kind = subKind;
+  // Flip at once; the list is reloaded after the call either way.
+  b.setAttribute('aria-checked', String(on));
+  b.querySelector('.pr-switch')?.setAttribute('data-on', String(on));
+  b.dataset.busy = '1';
+  try {
+    if (kind === 'skills') {
+      await transport.call('set_skill_enabled', { name, enabled: on });
+      const s = skills?.find((x) => x.name === name);
+      if (s) s.enabled = on;
+      emit('skills-changed');
+    } else {
+      await transport.call('mcp_set_enabled', { name, enabled: on });
+      const s = servers?.find((x) => x.name === name);
+      if (s) s.config = { ...(s.config || {}), enabled: on };
+    }
+  } catch (err) {
+    emit('toast', { level: 'error', text: t('err.generic', { e: err?.message || err }) });
+  } finally {
+    delete b.dataset.busy;
+  }
+  if (main) {
+    renderMain();
+    load();
+  }
+}
+
+// ── Keyboard ────────────────────────────────────────────────────────────────
+
+function rows(menu) {
+  return [...menu.querySelectorAll('.pr-ctx-item:not([disabled])')];
+}
+
+function focusFirst(menu) {
+  const input = menu.querySelector('.pr-plus-search input');
+  (input || rows(menu)[0])?.focus();
+}
+
+function onKey(e) {
+  const menu = e.currentTarget;
+  const inSub = menu === sub;
+  const list = rows(menu);
+  const i = list.indexOf(document.activeElement);
+  const inInput = e.target.matches?.('input');
+  switch (e.key) {
+    case 'ArrowDown':
+    case 'ArrowUp': {
+      e.preventDefault();
+      const d = e.key === 'ArrowDown' ? 1 : -1;
+      const next = i < 0 ? (d > 0 ? 0 : list.length - 1) : (i + d + list.length) % list.length;
+      list[next]?.focus();
+      break;
+    }
+    case 'ArrowRight':
+      if (!inSub && document.activeElement?.dataset.sub) {
+        e.preventDefault();
+        openSub(document.activeElement.dataset.sub, document.activeElement, { focus: true });
+      }
+      break;
+    case 'ArrowLeft':
+      if (inSub && !inInput) {
+        e.preventDefault();
+        const kind = subKind;
+        closeSub();
+        main?.querySelector(`[data-sub="${kind}"]`)?.focus();
+      }
+      break;
+    case 'Escape':
+      e.preventDefault();
+      e.stopPropagation();
+      if (inSub) {
+        const kind = subKind;
+        closeSub();
+        main?.querySelector(`[data-sub="${kind}"]`)?.focus();
+      } else closePlusMenu({ refocus: true });
+      break;
+    case 'Enter':
+      if (inInput) {
+        e.preventDefault();
+        sub?.querySelector('.pr-plus-row')?.click();
+      }
+      break;
+    case 'Tab':
+      e.preventDefault();
+      break;
+    default:
+  }
+}
+
+// ── Placement ───────────────────────────────────────────────────────────────
+
+// Above the button when there is room (the composer sits low), else below.
+function place(el, r) {
+  const h = el.offsetHeight;
+  const w = el.offsetWidth;
+  const below = r.bottom + 6 + h <= window.innerHeight - 8;
+  const above = r.top - 6 - h >= 8;
+  const top = above || !below ? Math.max(8, r.top - 6 - h) : r.bottom + 6;
+  const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+  el.style.left = `${left}px`;
+  el.style.top = `${top}px`;
+  el.style.transformOrigin = `left ${top < r.top ? 'bottom' : 'top'}`;
+}
+
+// Beside the main menu, its first row level with `row`; flips left at the edge.
+function placeSub(row) {
+  if (!sub || !main) return;
+  const m = main.getBoundingClientRect();
+  const r = row.getBoundingClientRect();
+  const w = sub.offsetWidth;
+  const h = sub.offsetHeight;
+  const right = m.right + 4 + w <= window.innerWidth - 8;
+  const left = right ? m.right + 4 : Math.max(8, m.left - 4 - w);
+  const top = Math.max(8, Math.min(r.top - 4, window.innerHeight - h - 8));
+  sub.style.left = `${left}px`;
+  sub.style.top = `${top}px`;
+  sub.style.transformOrigin = `${right ? 'left' : 'right'} top`;
+}
+
+// A list that grows (loading → loaded, filtering) keeps its submenu on screen.
+const subRO = new ResizeObserver(() => {
+  if (sub && main) placeSub(main.querySelector(`[data-sub="${subKind}"]`) || main);
+});
+
+// A press outside both menus (and the + button) closes them.
+document.addEventListener('pointerdown', (e) => {
+  if (!main) return;
+  if (main.contains(e.target) || sub?.contains(e.target) || anchor?.contains(e.target)) return;
+  closePlusMenu();
+});
+addEventListener('blur', () => closePlusMenu());
