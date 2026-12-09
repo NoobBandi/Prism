@@ -50,7 +50,27 @@ struct Inner {
 }
 
 fn fc(path: &str, kind: FileChangeKind, added: u32, removed: u32) -> FileChange {
-    FileChange { path: path.into(), kind, added, removed }
+    // A made-up diff with the right counts, for the diff view.
+    let (a, b) = match kind {
+        FileChangeKind::Created => ("/dev/null".to_string(), format!("b/{path}")),
+        FileChangeKind::Deleted => (format!("a/{path}"), "/dev/null".to_string()),
+        FileChangeKind::Modified => (format!("a/{path}"), format!("b/{path}")),
+    };
+    let ctx = if kind == FileChangeKind::Modified { 3 } else { 0 };
+    let mut diff = format!("--- {a}\n+++ {b}\n@@ -1,{} +1,{} @@\n", removed + ctx, added + ctx);
+    for i in 0..ctx.min(2) {
+        diff.push_str(&format!(" // unchanged line {}\n", i + 1));
+    }
+    for i in 0..removed {
+        diff.push_str(&format!("-old line {}\n", i + 1));
+    }
+    for i in 0..added {
+        diff.push_str(&format!("+new line {}\n", i + 1));
+    }
+    if ctx > 0 {
+        diff.push_str(" // unchanged line 3\n");
+    }
+    FileChange { path: path.into(), kind, added, removed, diff }
 }
 
 fn now() -> String {

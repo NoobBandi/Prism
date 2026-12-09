@@ -17,6 +17,7 @@ import { t, onLang } from './i18n.js';
 import { confirmDialog } from './dialogs.js';
 import { mountDocument } from './docview.js';
 import { mountBrowser, toUrl, hostOf } from './browser.js';
+import { diffHtml } from './diff.js';
 
 let root = null;
 let stage = null;
@@ -153,12 +154,14 @@ function initResize(handle) {
 
 function tabIcon(tab) {
   if (tab.kind === 'browser') return icon('globe', 13);
+  if (tab.kind === 'diff') return icon('file-edit', 13);
   if (tab.kind === 'file') return icon(tab.info?.kind === 'image' ? 'image' : tab.info?.kind === 'document' ? 'file' : 'file-code', 13);
   return icon('file', 13);
 }
 
 function tabName(tb) {
   if (tb.kind === 'browser') return tb.title || hostOf(tb.url) || t('br.newTab');
+  if (tb.kind === 'diff') return t('wb.diffTab', { name: tb.name });
   return tb.name;
 }
 
@@ -263,6 +266,42 @@ function fileHeadHtml(tb) {
     </div>`;
 }
 
+// ── Diff views (the "Edited N files" card) ──────────────────────────────────
+
+function diffHeadHtml(tb) {
+  const gone = tb.change === 'deleted';
+  return html`
+    <div class="pr-wb-crumbs" title="${tb.path}">${crumbs(tb)}<span class="pr-wb-badge">${t('wb.changes')}</span>
+      <span class="pr-stat pr-wb-diffstat">${tb.added ? html`<span class="pr-add">+${tb.added}</span>` : ''}${tb.removed ? html`<span class="pr-del">−${tb.removed}</span>` : ''}</span></div>
+    <div class="pr-wb-actions">
+      ${gone ? '' : html`<button type="button" class="pr-btn-ghost pr-wb-openfile" data-wbact="open-real">${icon('file-code', 13)}<span>${t('wb.openFile')}</span></button>`}
+      <button type="button" class="pr-wb-tool" data-wbact="copy-path" data-tip="${t('wb.copyPath')}">${icon('copy', 14)}</button>
+    </div>`;
+}
+
+function diffBodyHtml(tb) {
+  const n = tb.diffs.length;
+  return html`<div class="pr-wb-diff">${tb.diffs.map((d, i) => html`
+    ${n > 1 ? html`<div class="pr-wb-diff-step">${t('wb.editN', { i: i + 1, n })}</div>` : ''}
+    ${diffHtml(d).html}`)}</div>`;
+}
+
+/** Show what a turn changed in a file. `f`: an aggregated change with `diffs`. */
+export function openDiff(f, rootDir = currentRoot()) {
+  if (!root || !f?.path) return;
+  const abs = joinPath(rootDir, f.path);
+  if (!isOpen()) setMode(stage.dataset.wbLast === 'max' ? 'max' : 'open');
+  let tb = tabs.find((x) => x.kind === 'diff' && x.path === abs);
+  if (!tb) {
+    tb = { id: `t${++seq}`, kind: 'diff', path: abs, root: rootDir, rel: sep(f.path), name: baseName(f.path), rev: 0 };
+    tabs.push(tb);
+  }
+  Object.assign(tb, { diffs: f.diffs || [], added: f.added || 0, removed: f.removed || 0, change: f.kind });
+  tb.rev++;
+  activeId = tb.id;
+  render();
+}
+
 function staleHtml(tb) {
   if (!tb.stale) return '';
   return html`<div class="pr-wb-bar" role="status">${icon('info', 13)}<span>${t('wb.changedOnDisk')}</span>
@@ -295,6 +334,16 @@ function ensureView(tb) {
       content.dataset.kind = 'browser';
       v.br = mountBrowser(content, tb, { onChange: () => renameTab(tb) });
     }
+  }
+  if (tb.kind === 'diff') {
+    if (v.rev !== tb.rev) {
+      v.rev = tb.rev;
+      setHtml(v.el.querySelector('.pr-wb-filehead'), diffHeadHtml(tb));
+      const content = v.el.querySelector('.pr-wb-content');
+      content.dataset.kind = 'diff';
+      setHtml(content, diffBodyHtml(tb));
+    }
+    return v;
   }
   if (tb.kind === 'browser') return v;
   if (v.rev !== tb.rev) {
@@ -719,6 +768,9 @@ export function initWorkbench(el, stageEl) {
       case 'keep':
         if (tb) { tb.stale = false; touch(tb); render(); }
         return;
+      case 'open-real':
+        if (tb?.kind === 'diff') openFile(tb.rel, tb.root);
+        return;
       case 'copy-path':
         if (tb) {
           try { await navigator.clipboard.writeText(tb.path); } catch {}
@@ -745,6 +797,7 @@ export function initWorkbench(el, stageEl) {
   });
   window.addEventListener('focus', () => { if (tabs.length) checkDisk(); });
   on('open-file', ({ path, cwd }) => openFile(path, cwd || currentRoot()));
+  on('open-diff', (f) => openDiff(f, f.cwd || currentRoot()));
   on('open-url', ({ url }) => openUrl(url));
   on('files-changed', onFilesChanged);
   onLang(() => {

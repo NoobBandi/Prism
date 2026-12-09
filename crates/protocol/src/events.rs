@@ -60,6 +60,15 @@ pub struct FileChange {
     pub kind: FileChangeKind,
     pub added: u32,
     pub removed: u32,
+    /// Unified diff of this change for the UI's diff view (empty when the
+    /// file is binary or the diff is over [`FileChange::MAX_DIFF`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub diff: String,
+}
+
+impl FileChange {
+    /// Largest diff kept on a change (bytes); bigger ones open as plain files.
+    pub const MAX_DIFF: usize = 192 * 1024;
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

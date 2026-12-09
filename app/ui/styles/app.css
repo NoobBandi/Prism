@@ -1036,3 +1036,15 @@ img.pr-sh { object-fit: contain; }
 @media (prefers-reduced-motion: reduce) { .pr-br-progress { animation: none; background: color-mix(in srgb, var(--primary) 40%, transparent); } }
 .pr-br-host { position: relative; flex: 1; min-height: 0; background: #fff; }
 .pr-br-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
+
+/* ── Workbench: diff tab (v0.2.7) ─────────────────────────────────────── */
+.pr-wb-content[data-kind="diff"] { overflow: auto; overscroll-behavior: contain; }
+.pr-wb-diff { padding: 6px 0 24px; }
+.pr-wb-diff .pr-diff { font-size: 12.5px; }
+.pr-wb-diff-step { padding: 14px 16px 6px; font: 500 11px/1 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.pr-wb-diff-step:first-child { padding-top: 8px; }
+.pr-wb-diffstat { margin-left: 8px; font: 600 11.5px var(--ag-v2-font-mono); }
+.pr-wb-openfile { display: inline-flex; align-items: center; height: 26px; padding: 0 9px; gap: 6px; font-size: 12px; white-space: nowrap; }
+.pr-wb-openfile svg { flex: none; }
+
+

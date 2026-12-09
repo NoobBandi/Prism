@@ -163,6 +163,10 @@ pub fn line_stats(old: Option<&str>, new: Option<&str>) -> (u32, u32) {
 pub fn file_change(rel: &str, old: Option<&str>, new: Option<&str>) -> prism_protocol::FileChange {
     use prism_protocol::FileChangeKind as K;
     let (added, removed) = line_stats(old, new);
+    let mut diff = unified_diff(rel, old, new);
+    if diff.len() > prism_protocol::FileChange::MAX_DIFF {
+        diff.clear();
+    }
     prism_protocol::FileChange {
         path: rel.to_string(),
         kind: match (old.is_some(), new.is_some()) {
@@ -172,6 +176,7 @@ pub fn file_change(rel: &str, old: Option<&str>, new: Option<&str>) -> prism_pro
         },
         added,
         removed,
+        diff,
     }
 }
 

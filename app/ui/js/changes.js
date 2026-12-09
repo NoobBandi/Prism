@@ -29,9 +29,10 @@ export function aggregate(toolBlocks) {
     for (const c of b.changes || []) {
       const cur = byPath.get(c.path);
       if (!cur) {
-        byPath.set(c.path, { ...c });
+        byPath.set(c.path, { ...c, diffs: c.diff ? [c.diff] : [] });
         continue;
       }
+      if (c.diff) cur.diffs.push(c.diff);
       cur.added += c.added || 0;
       cur.removed += c.removed || 0;
       // Created earlier in the turn stays "created" unless it was deleted again.
@@ -74,7 +75,7 @@ export function changesCardHtml(files, open) {
     <ul class="pr-chg-list">
       ${shown.map(
         (f) => html`<li>
-          <button type="button" class="pr-chg-row" data-action="open-file" data-path="${f.path}" title="${t('chg.open', { p: f.path })}" ${f.kind === 'deleted' ? raw('disabled') : ''}>
+          <button type="button" class="pr-chg-row" data-action="${f.diffs?.length ? 'open-diff' : 'open-file'}" data-path="${f.path}" title="${f.diffs?.length ? t('chg.openDiff', { p: f.path }) : t('chg.open', { p: f.path })}" ${f.kind === 'deleted' && !f.diffs?.length ? raw('disabled') : ''}>
             ${icon('code', 13, 'pr-chg-ico')}
             <span class="pr-chg-name"><span class="pr-chg-dir">${dirName(f.path)}</span><span class="pr-chg-base ${f.kind === 'deleted' ? 'is-gone' : ''}">${baseName(f.path)}</span></span>
             ${f.kind === 'created' ? html`<span class="pr-chg-tag">${t('chg.kind.created')}</span>` : f.kind === 'deleted' ? html`<span class="pr-chg-tag is-del">${t('chg.kind.deleted')}</span>` : ''}

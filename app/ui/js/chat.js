@@ -163,6 +163,12 @@ function onStreamClick(e) {
   }
   if (act?.dataset.action === 'open-url') return emit('open-url', { url: act.dataset.url });
   if (act?.dataset.action === 'open-file') return emit('open-file', { path: act.dataset.path, cwd: v?.session?.cwd || '' });
+  if (act?.dataset.action === 'open-diff' && v) {
+    const key = act.closest('[data-foot]')?.dataset.foot;
+    const f = segmentsOf(v).find((s) => s.key === key)?.files?.find((x) => x.path === act.dataset.path);
+    if (f) return emit('open-diff', { ...f, cwd: v.session?.cwd || '' });
+    return emit('open-file', { path: act.dataset.path, cwd: v.session?.cwd || '' });
+  }
   const img = target.closest('[data-att="view"]');
   if (img) return openLightbox(img.getAttribute('src'), img.getAttribute('alt') || '');
   if (!act || !v) return;
