@@ -4,7 +4,7 @@
 
 Prism reads, edits and runs commands in your project folder. Before it changes anything, it asks you first. It works with any OpenAI-compatible, Anthropic, Gemini or OpenAI Responses endpoint — cloud or your own Ollama / LM Studio on the LAN. Your API keys are stored in the OS keyring.
 
-> **Status: preview (v0.2.6).** It is developed and tested mainly on macOS. Windows and Linux builds are produced by the release pipeline but have seen little manual testing.
+> **Status: preview (v0.2.7).** It is developed and tested mainly on macOS. Windows and Linux builds are produced by the release pipeline but have seen little manual testing.
 
 ![Prism home screen](docs/screenshots/home.jpg)
 
