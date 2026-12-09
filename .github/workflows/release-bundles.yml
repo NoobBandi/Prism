@@ -52,7 +52,8 @@ jobs:
           - label: macOS Apple Silicon
             os: macos-latest
             target: aarch64-apple-darwin
-            bundles: dmg
+            # `app` as well: the update bundle (Prism.app.tar.gz) is made from it.
+            bundles: app,dmg
           - label: Windows x64
             os: windows-latest
             target: x86_64-pc-windows-msvc
