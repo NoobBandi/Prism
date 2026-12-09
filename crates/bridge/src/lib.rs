@@ -563,6 +563,13 @@ impl Handler for Bridge {
                 }
                 Ok(json!({ "warnings": warnings, "changed": changed }))
             }
+            "git_head" => {
+                let cwd = args.get("cwd").and_then(Value::as_str).unwrap_or_default();
+                if cwd.is_empty() {
+                    return Ok(Value::Null);
+                }
+                Ok(serde_json::to_value(prism_engine::repo::git_head(std::path::Path::new(cwd))).map_err(err)?)
+            }
             "list_skills" => {
                 let cwd = args.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty()).map(std::path::PathBuf::from);
                 let cwd = cwd.or_else(dirs::home_dir).unwrap_or_default();

@@ -765,3 +765,11 @@ html[data-shell="tauri"] .pr-sb-brand { display: none; }
 .pr-math-block .katex-display { margin: 0; }
 .pr-math-block .katex-display > .katex { text-align: center; }
 .pr-math .katex-error { color: var(--muted-foreground) !important; font: 12.5px var(--ag-v2-font-mono); white-space: pre-wrap; }
+
+/* ── Composer: git branch (v0.2.8) — information, not a button ─────────── */
+.pr-composer-meta .pr-branch-chip { flex: 0 1 auto; min-width: 0; max-width: 220px; gap: 5px; cursor: default; padding: 0 7px 0 6px; }
+.pr-composer-meta .pr-branch-chip:hover { background: transparent; color: var(--muted-foreground); }
+.pr-composer-meta .pr-branch-chip:active { transform: none; }
+.pr-branch-chip svg { flex: none; color: var(--placeholder); }
+.pr-branch-chip .pr-fc-name { font: 500 12px/1 var(--ag-v2-font-mono); letter-spacing: -0.01em; }
+.pr-branch-chip[data-detached="true"] .pr-fc-name { color: var(--placeholder); }

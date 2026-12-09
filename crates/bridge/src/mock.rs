@@ -1629,6 +1629,17 @@ impl Handler for MockBridge {
                 (self.inner.sink)(config_event("saved", None, Some(self.next_gen())));
                 Ok(json!({ "warnings": warnings, "changed": [] }))
             }
+            // The devserver's folders are made up: every one is on `main`,
+            // except ~/demo/detached (a detached HEAD) and the home folder.
+            "git_head" => {
+                let cwd = args.get("cwd").and_then(Value::as_str).unwrap_or_default();
+                Ok(match cwd {
+                    "" | "~" => Value::Null,
+                    c if c.ends_with("detached") => json!({ "root": c, "branch": null, "commit": "3d8fbcb" }),
+                    c if c.contains("feature") => json!({ "root": c, "branch": "feature/math-rendering", "commit": null }),
+                    c => json!({ "root": c, "branch": "main", "commit": null }),
+                })
+            }
             "list_skills" => {
                 let disabled = self.inner.config.lock().unwrap().skills.disabled.clone();
                 let on = |n: &str| !disabled.iter().any(|d| d == n);

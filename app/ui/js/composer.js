@@ -279,6 +279,8 @@ export function initComposer(root, { onSend, onStop }) {
     render();
   });
   for (const ev of ['cwd', 'projects', 'threads']) on(ev, renderMeta);
+  on('turn-complete', refreshHead);
+  addEventListener('focus', refreshHead);
   on('running', (id) => id === state.activeId && render());
   on('usage', (id) => {
     if (id !== state.activeId) return;
@@ -479,6 +481,41 @@ function renderRight() {
 // Working folder chip under the input box (Claude Desktop style). For a new
 // chat it opens the folder menu; in an existing chat the folder is fixed and
 // the chip only shows where the chat works, with a copy-path card.
+// Git branch of the conversation's folder (read from .git, so it is cheap):
+// asked when the folder changes, when the window regains focus and after
+// each turn (the agent may have switched branches).
+const heads = new Map(); // cwd → { head, at }
+function gitHead(cwd, fresh = false) {
+  if (!cwd) return null;
+  const hit = heads.get(cwd);
+  if (!hit || fresh) {
+    if (!hit) heads.set(cwd, { head: null, at: 0 });
+    transport
+      .call('git_head', { cwd })
+      .then((head) => {
+        const old = heads.get(cwd);
+        heads.set(cwd, { head: head || null, at: Date.now() });
+        if (!old?.at || JSON.stringify(old.head) !== JSON.stringify(head || null)) renderMeta();
+      })
+      .catch(() => {});
+  }
+  return heads.get(cwd)?.head || null;
+}
+function refreshHead() {
+  const view = activeView();
+  gitHead((view ? view.session?.cwd : state.cwd) || state.cwd || '', true);
+}
+
+function branchChipHtml(cwd) {
+  const head = gitHead(cwd);
+  if (!head || (!head.branch && !head.commit)) return '';
+  const name = head.branch || head.commit;
+  const title = head.branch ? t('git.branchTitle', { name }) : t('git.detachedTitle', { name });
+  return html`<span class="pr-folder-chip pr-branch-chip" data-testid="composer-branch" data-detached="${!head.branch}" title="${title}">
+    ${icon('git-branch', 13)}<span class="pr-fc-name">${name}</span>
+  </span>`;
+}
+
 function renderMeta() {
   if (!els.meta) return;
   const view = activeView();
@@ -505,6 +542,7 @@ function renderMeta() {
             </div>
           </div>`
         : ''}
+      ${branchChipHtml(cwd)}
       ${modelChipHtml()}
       <button type="button" class="pr-folder-chip pr-policy-chip" data-testid="permissions-selector-trigger" data-action="policy-menu" aria-haspopup="menu" aria-expanded="${!!menu}" title="${t(`policy.${policy}Desc`)}">
         <span class="pr-perm-ico" data-policy="${policy}">${policyIcon(policy, 13)}</span>

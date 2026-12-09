@@ -22,6 +22,7 @@ pub mod images;
 pub mod mcp;
 pub mod policy;
 pub mod provider;
+pub mod repo;
 pub mod skills;
 pub mod store;
 pub mod tools;
