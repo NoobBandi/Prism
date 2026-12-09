@@ -57,14 +57,20 @@ async function decide(decision) {
   }
 }
 
+const tilde = (p) => String(p || '').replace(/^\/(Users|home)\/[^/]+/, '~');
+
 function bodyHtml(req) {
   const a = req.approval || {};
   if (a.kind === 'command') {
     return html`
-      <div class="pr-approve-term">
-        <div class="pr-approve-term-head">${icon('terminal', 12)}<span>${t('approval.cwd')}</span><span class="pr-mono pr-dim">${a.cwd}</span></div>
-        <pre class="pr-approve-cmd"><span class="pr-prompt">$</span> ${a.command}</pre>
-      </div>`;
+      <pre class="pr-approve-cmd">${a.command}</pre>
+      <div class="pr-approve-where">${icon('folder', 12)}<span class="pr-mono" title="${a.cwd}">${tilde(a.cwd)}</span></div>`;
+  }
+  if (a.kind === 'mcp_tool') {
+    const args = String(a.arguments || '').trim();
+    return args && args !== '{}'
+      ? html`<pre class="pr-approve-cmd is-json">${args}</pre>`
+      : html`<div class="pr-approve-other">${t('approval.noArgs')}</div>`;
   }
   if (a.kind === 'file_change') {
     const { html: dh, stats } = diffHtml(a.diff);
@@ -106,9 +112,21 @@ export function syncApproval() {
   const { view, req } = cur;
   if (shownId === req.request_id && !root.hidden) return;
   shownId = req.request_id;
-  const kind = req.approval?.kind;
+  const a = req.approval || {};
+  const kind = a.kind;
   const web = req.tool === 'web_fetch';
-  const lead = kind === 'command' ? t('approval.command') : kind === 'file_change' ? t('approval.file') : web ? t('approval.web') : t('approval.other');
+  let host = '';
+  if (web) {
+    try { host = new URL(String(a.description || '').replace(/^fetch /, '')).host; } catch {}
+  }
+  const base = String(a.path || '').split(/[\\/]/).pop();
+  // One plain question, like Claude Desktop and Codex ask it.
+  const title = kind === 'command' ? t('approval.qCommand')
+    : kind === 'file_change' ? t('approval.qFile', { f: base || a.path })
+    : kind === 'mcp_tool' ? t('approval.qMcp', { tool: a.tool, server: a.server })
+    : web ? t('approval.qWeb', { host: host || t('approval.thisSite') })
+    : t('approval.qOther', { tool: req.tool });
+  const glyph = kind === 'command' ? 'terminal' : kind === 'file_change' ? 'file-edit' : kind === 'mcp_tool' ? 'plug' : web ? 'globe' : 'shield-alert';
   const more = view.approvals.length - 1;
   setHtml(
     root,
@@ -116,21 +134,16 @@ export function syncApproval() {
       <div class="pr-modal-scrim"></div>
       <div class="pr-modal pr-approve" role="dialog" aria-modal="true" aria-labelledby="pr-approve-title" data-kind="${kind}">
         <div class="pr-approve-head">
-          <span class="pr-approve-badge">${icon(kind === 'command' ? 'terminal' : kind === 'file_change' ? 'file-edit' : web ? 'globe' : 'shield-alert', 16)}</span>
-          <div class="pr-approve-titles">
-            <div class="pr-approve-title" id="pr-approve-title">${t('approval.title')}</div>
-            <div class="pr-approve-lead">${lead} · <span class="pr-mono">${req.tool}</span></div>
-          </div>
-          ${more > 0 ? html`<span class="pr-pill is-warn">${t('approval.queue', { n: more })}</span>` : ''}
+          <span class="pr-approve-glyph">${icon(glyph, 16)}</span>
+          <div class="pr-approve-title" id="pr-approve-title">${title}</div>
+          ${more > 0 ? html`<span class="pr-approve-queue">${t('approval.queue', { n: more })}</span>` : ''}
         </div>
         <div class="pr-approve-body">${bodyHtml(req)}</div>
         <div class="pr-approve-foot">
-          <span class="pr-approve-hint">${t('approval.hint')}</span>
-          <div class="pr-approve-actions">
-            <button type="button" class="pr-btn is-danger-ghost" data-decision="deny">${t('approval.deny')}</button>
-            <button type="button" class="pr-btn" data-decision="approve_for_session">${t('approval.allowSession')}</button>
-            <button type="button" class="pr-btn is-primary" data-decision="approve" data-autofocus>${t('approval.allow')}</button>
-          </div>
+          <button type="button" class="pr-btn pr-approve-deny" data-decision="deny">${t('approval.deny')}<kbd>esc</kbd></button>
+          <span class="pr-approve-gap"></span>
+          <button type="button" class="pr-btn" data-decision="approve_for_session" title="⌘↵">${t('approval.allowSession')}</button>
+          <button type="button" class="pr-btn is-primary" data-decision="approve" data-autofocus>${t('approval.allow')}<kbd>↵</kbd></button>
         </div>
       </div>`,
   );
