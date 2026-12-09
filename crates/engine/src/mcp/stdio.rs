@@ -228,10 +228,20 @@ fn resolve_program(command: &str, path: &str) -> Option<PathBuf> {
         let p = expand_home(command);
         return p.exists().then_some(p);
     }
-    std::env::split_paths(path).map(|dir| dir.join(command)).find(|p| is_executable(p)).or_else(|| {
-        // Windows: let the OS resolve `npx` → `npx.cmd`.
-        cfg!(windows).then(|| PathBuf::from(command))
-    })
+    // Windows: `npx` is `npx.cmd`, and spawning does not add extensions.
+    let exts: Vec<String> = if cfg!(windows) && Path::new(command).extension().is_none() {
+        std::env::var("PATHEXT")
+            .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into())
+            .split(';')
+            .filter(|e| !e.is_empty())
+            .map(|e| e.to_ascii_lowercase())
+            .collect()
+    } else {
+        vec![String::new()]
+    };
+    std::env::split_paths(path)
+        .flat_map(|dir| exts.iter().map(move |e| dir.join(format!("{command}{e}"))))
+        .find(|p| is_executable(p))
 }
 
 fn is_executable(p: &Path) -> bool {
