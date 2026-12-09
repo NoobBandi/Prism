@@ -8,6 +8,7 @@ import { Marked } from '../vendor/marked/marked.esm.js';
 import DOMPurify from '../vendor/dompurify/purify.es.mjs';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
+import { extractMath, insertMath } from './math.js';
 
 const marked = new Marked({ gfm: true, breaks: false });
 
@@ -59,8 +60,10 @@ export function renderMarkdown(el, text, { streaming = false } = {}) {
   let src = text || '';
   // Close an unterminated code fence while streaming so the tail renders as code.
   if (streaming && (src.match(/^```/gm) || []).length % 2 === 1) src += '\n```';
-  const htmlStr = marked.parse(src);
+  const { src: md, math } = extractMath(src);
+  const htmlStr = marked.parse(md);
   const frag = DOMPurify.sanitize(htmlStr, PURIFY);
+  insertMath(frag, math);
   frag.querySelectorAll('pre').forEach((pre) => pre.replaceWith(codeCard(pre)));
   frag.querySelectorAll('table').forEach((tb) => {
     tb.classList.add('ag-v2-md-table');
@@ -90,7 +93,7 @@ export function renderMarkdown(el, text, { streaming = false } = {}) {
 /** Wrap the last few characters of the final text run in a blur-to-focus span. */
 function splitTail(frag, n) {
   const walker = document.createTreeWalker(frag, NodeFilter.SHOW_TEXT, {
-    acceptNode: (t) => (t.nodeValue.trim() && !t.parentElement?.closest('pre, code, table') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP),
+    acceptNode: (t) => (t.nodeValue.trim() && !t.parentElement?.closest('pre, code, table, .pr-math') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP),
   });
   let last = null;
   for (let t = walker.nextNode(); t; t = walker.nextNode()) last = t;

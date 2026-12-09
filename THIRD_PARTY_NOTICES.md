@@ -163,3 +163,12 @@ SOFTWARE.
   license file next to it. Loaded only when a PDF is opened in the workbench
   (`app/ui/js/docview.js`). The standard fonts carry their own licenses
   (`standard_fonts/LICENSE_FOXIT`, `LICENSE_LIBERATION`).
+
+### 3.8 KaTeX 0.19.1
+- **Repository**: <https://github.com/KaTeX/KaTeX> (npm `katex`)
+- **Copyright**: Copyright (c) 2013-2020 Khan Academy and other contributors
+- **License**: MIT — full text in `app/ui/vendor/katex/LICENSE`
+- **Used in**: `app/ui/vendor/katex/` — unmodified `dist/katex.mjs` and the `.woff2` files of
+  `dist/fonts/`; `katex.min.css` is `dist/katex.min.css` with the `.woff` / `.ttf` font
+  fallbacks removed from its `@font-face` rules (2026-12-10). Renders math in chat messages
+  (`app/ui/js/math.js`). The KaTeX fonts are under the same MIT license.

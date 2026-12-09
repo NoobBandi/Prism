@@ -457,6 +457,28 @@ fn mock_check(args: &Value) -> Result<Value, String> {
 
 const REASONING_CHAT: &str = "使用者想了解 Prism 的架構。我應該說明三層：介面、橋接、引擎，並強調引擎與介面分離、模型中立。簡短列出重點，再附上一個小例子。";
 
+/// Math for the KaTeX rendering (v0.2.8): inline, display, \( \) and \[ \],
+/// a currency line that must stay text, and TeX inside code that must too.
+const ANSWER_MATH: &str = r#"二次方程式 $ax^2 + bx + c = 0$ 的解是
+
+$$
+x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}
+$$
+
+判別式 \(\Delta = b^2 - 4ac\) 決定根的個數；高斯積分則是 \[ \int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi} \]
+
+| 名稱 | 公式 |
+| --- | --- |
+| 歐拉恆等式 | $e^{i\pi} + 1 = 0$ |
+| 和 | $\sum_{k=1}^{n} k = \frac{n(n+1)}{2}$ |
+
+價格從 $5 漲到 $10 不是公式；寫錯的 $\frac{1}{$ 會原樣顯示。程式碼裡的 `$x$` 也不會變：
+
+```python
+price = "$5"  # $x$ stays code
+```
+"#;
+
 const ANSWER_CHAT: &str = "Prism 分成三層：\n\n1. **介面**（Tauri + Prism 外觀）只負責送出 `Op`、接收 `Event`。\n2. **橋接**（`crates/bridge`）把 Tauri IPC 或 WebSocket 轉成同一個 `call()`。\n3. **引擎**（`prism-engine`）負責多模型轉接、agent 迴圈、工具與權限。\n\n| 層 | 語言 | 職責 |\n| --- | --- | --- |\n| UI | JS / CSS | 主題、動畫、對話畫面 |\n| Bridge | Rust | 指令分派、事件轉送 |\n| Engine | Rust | Provider、Agent、Tools |\n\n```rust\nlet handle = engine.spawn_thread(opts).await?;\nhandle.ops.send(Submission { id, op: Op::UserMessage { text, images: vec![] } })?;\n```\n\n> 介面永遠不直接碰 API 或檔案。\n";
 
 const REASONING_AGENT: &str = "任務：在專案中加入一個 `greet` 函式並寫測試。先讀 `src/lib.rs` 了解現有結構，再列出資料夾確認測試位置。修改檔案需要使用者確認，所以會送出 write_file 的確認請求。";
@@ -685,11 +707,14 @@ impl MockBridge {
         .iter()
         .any(|k| lower.contains(k));
         let web = ["上網", "網頁", "web"].iter().any(|k| lower.contains(k));
+        let math = ["math", "公式", "數學"].iter().any(|k| lower.contains(k));
         let reason = if !files.is_empty() || images > 0 {
             self.attachment_script(&tid, &files, images, &mut cancel)
                 .await
         } else if web {
             self.web_script(&tid, &mut cancel).await
+        } else if math {
+            self.answer_script(&tid, ANSWER_MATH, &mut cancel).await
         } else if long {
             self.long_script(&tid, &mut cancel).await
         } else if agent {
@@ -752,6 +777,22 @@ impl MockBridge {
             ],
         );
         self.usage(tid, 18_420, 640);
+        Some(TurnEndReason::Completed)
+    }
+
+    /// A plain answer (no reasoning, no tools), streamed.
+    async fn answer_script(
+        &self,
+        tid: &str,
+        text: &str,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> Option<TurnEndReason> {
+        if !Self::pause(cancel, 250).await || !self.stream_text(tid, text, false, cancel).await {
+            return None;
+        }
+        self.emit(tid, Event::AssistantMessageComplete { text: text.into() });
+        self.record_assistant(tid, vec![Part::Text { text: text.into() }]);
+        self.usage(tid, 9_210, 420);
         Some(TurnEndReason::Completed)
     }
 
