@@ -708,6 +708,7 @@ impl MockBridge {
         .any(|k| lower.contains(k));
         let web = ["上網", "網頁", "web"].iter().any(|k| lower.contains(k));
         let math = ["math", "公式", "數學"].iter().any(|k| lower.contains(k));
+        let rejected = ["400", "bad request"].iter().any(|k| lower.contains(k));
         let reason = if !files.is_empty() || images > 0 {
             self.attachment_script(&tid, &files, images, &mut cancel)
                 .await
@@ -715,6 +716,8 @@ impl MockBridge {
             self.web_script(&tid, &mut cancel).await
         } else if math {
             self.answer_script(&tid, ANSWER_MATH, &mut cancel).await
+        } else if rejected {
+            self.rejected_script(&tid, &mut cancel).await
         } else if long {
             self.long_script(&tid, &mut cancel).await
         } else if agent {
@@ -778,6 +781,21 @@ impl MockBridge {
         );
         self.usage(tid, 18_420, 640);
         Some(TurnEndReason::Completed)
+    }
+
+    /// The provider refuses the request (HTTP 400 with a JSON body), as when a
+    /// model gets a parameter it does not take: the error notice's details.
+    async fn rejected_script(&self, tid: &str, cancel: &mut watch::Receiver<bool>) -> Option<TurnEndReason> {
+        if !Self::pause(cancel, 300).await {
+            return None;
+        }
+        let body = r#"{"type":"error","error":{"type":"invalid_request_error","message":"temperature: may only be set to 1 when thinking is enabled. Please consult our documentation at https://docs.claude.com/en/docs/build-with-claude/extended-thinking#feature-compatibility"},"request_id":"req_011CVmock400"}"#;
+        let info = ProviderErrorInfo::new(ErrorCode::BadRequest)
+            .with_status(400)
+            .with_detail(format!("http 400: {body}"))
+            .with_provider("anthropic");
+        self.emit(tid, Event::provider_error(info));
+        Some(TurnEndReason::Error)
     }
 
     /// A plain answer (no reasoning, no tools), streamed.

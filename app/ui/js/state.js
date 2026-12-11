@@ -298,7 +298,8 @@ export function applyEvent(view, ev) {
       view.blocks.push(block('notice', { level: 'warning', text: ev.message }));
       break;
     case 'error':
-      view.blocks.push(block('notice', { level: 'error', text: ev.message }));
+      // `more`: raw error (HTTP body …) shown in the notice's 「詳細資訊」 dropdown.
+      view.blocks.push(block('notice', { level: 'error', text: ev.message, more: ev.detail || '' }));
       break;
     case 'provider_updated':
       // The thread rebuilt its connection after the provider settings changed.

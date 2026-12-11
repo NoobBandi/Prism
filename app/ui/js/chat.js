@@ -192,6 +192,9 @@ function onStreamClick(e) {
     case 'copy-text':
       if (b) copyText(b.text, act);
       break;
+    case 'copy-notice':
+      if (b) copyText(`${b.text}\n\n${b.more || ''}`.trim(), act);
+      break;
     case 'copy-turn': {
       const ids = (act.dataset.blocks || '').split(',').map(Number);
       const text = v.blocks.filter((x) => ids.includes(x.id)).map((x) => x.text.trim()).filter(Boolean).join('\n\n');
@@ -529,6 +532,16 @@ function userHtml(b) {
 function noticeHtml(b) {
   const text = b.key ? t(b.key, b.vars) : b.text;
   const ico = b.level === 'error' ? 'x-circle' : b.level === 'warning' ? 'alert-triangle' : b.level === 'success' ? 'check-circle' : 'info';
+  if (b.more) {
+    // Error with a raw body: the summary line opens a dropdown with the details.
+    return html`<details class="pr-notice is-more" data-level="${b.level}" data-block="${b.id}">
+      <summary>${icon(ico, 13)}<span>${text}</span><span class="pr-notice-more">${t('perr.details')}${icon('chevron-down', 12)}</span></summary>
+      <div class="pr-notice-body">
+        <pre class="pr-notice-pre">${b.more}</pre>
+        <button type="button" class="pr-msg-act pr-notice-copy" data-action="copy-notice" data-tip="${t('msg.copy')}" data-tip-keep aria-label="${t('msg.copy')}">${icon('copy', 13)}${icon('check', 13, 'pr-ok')}</button>
+      </div>
+    </details>`;
+  }
   return html`<div class="pr-notice" data-level="${b.level}" data-block="${b.id}">${icon(ico, 13)}<span>${text}</span></div>`;
 }
 

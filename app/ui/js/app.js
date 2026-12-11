@@ -17,7 +17,7 @@ import { initRipple, rippleInvalidate, rippleBurst } from './ripple.js';
 import { promptDialog, toast } from './dialogs.js';
 import { resetDraftFromConfig, normalizeEffort, rederiveDraft } from './session.js';
 import { closePicker, togglePicker } from './picker.js';
-import { errorLine, refreshChangedModels, keyChanged } from './providers/core.js';
+import { errorLine, errorDetailText, refreshChangedModels, keyChanged } from './providers/core.js';
 import { loadChatgpt, maybeWelcome } from './providers/chatgpt.js';
 import { openAddPalette } from './providers/palette.js';
 import './providers/onboard.js';
@@ -231,7 +231,8 @@ transport.on((payload) => {
   // Provider failures carry a plain-language code: show that, not the raw text.
   if (ev.type === 'error' && ev.error?.code) {
     const view0 = getView(id);
-    ev = { ...ev, message: errorLine(ev.error, { provider: ev.error.provider || view0.session?.provider }) };
+    const ctx = { provider: ev.error.provider || view0.session?.provider };
+    ev = { ...ev, message: errorLine(ev.error, ctx), detail: errorDetailText(ev.error, ctx) };
     // The error line already says the provider was deleted; just offer another model.
     if (ev.error.code === 'provider_deleted' && id === state.activeId) {
       setTimeout(() => $('[data-action="open-picker"]')?.click(), 0);

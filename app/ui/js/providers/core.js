@@ -144,6 +144,38 @@ export function errorLine(info, ctx) {
   return (d.hint ? `${d.title} ${d.hint}` : d.title).replace(/`/g, '');
 }
 
+/** Plain-text details for the chat error notice's dropdown: code / HTTP status /
+ *  provider, then the raw error (HTTP body, transport error …). '' when there is
+ *  nothing beyond the one-line summary. */
+export function errorDetailText(info, ctx = {}) {
+  const e = info && info.code ? info : parseErr(info);
+  const head = [
+    e.code ? `code: ${e.code}` : '',
+    e.status ? `HTTP ${e.status}` : '',
+    e.provider || ctx.provider ? `provider: ${e.provider || ctx.provider}` : '',
+    e.server ? `server: ${e.server}` : '',
+    e.field ? `field: ${e.field}` : '',
+  ].filter(Boolean).join(' · ');
+  // The engine's text starts with "http 400: " — already said in the head line.
+  const raw = String(e.detail || e.message || '').replace(/^http \d{3}:\s*/i, '');
+  if (!raw) return '';
+  return [head, prettyJson(raw)].filter(Boolean).join('\n\n');
+}
+
+/** Indent a JSON body so a long one-line API error is readable. */
+function prettyJson(s) {
+  const str = String(s).trim();
+  const at = str.search(/[[{]/);
+  if (at < 0) return str;
+  try {
+    const v = JSON.parse(str.slice(at));
+    const pre = str.slice(0, at).trim();
+    return `${pre}${pre ? '\n' : ''}${JSON.stringify(v, null, 2)}`;
+  } catch {
+    return str;
+  }
+}
+
 /** Error box with the raw message folded into 「詳細資訊」. */
 export function errorBoxHtml(info, ctx, { tone = 'warn' } = {}) {
   const d = describeError(info, ctx);
