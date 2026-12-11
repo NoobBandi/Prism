@@ -16,7 +16,7 @@ import { t } from '../i18n.js';
 import { confirmDialog } from '../dialogs.js';
 import {
   providersMap, presetFor, isSelfHosted, enabledOf, hostOf, hostPort, statusOf, dotHtml, logoHtml, picon, capsHtml,
-  ctxText, ctxLow, loadModels, dropModels, verifyResults, parseErr, describeError, errorBoxHtml, errorLine,
+  ctxText, ctxLow, loadModels, dropModels, keepModelsOnChange, consumeKeepModels, verifyResults, parseErr, describeError, errorBoxHtml, errorLine,
   warningsHtml, codeify, loadPresets, enableSuggested, reloadConfig, defaultRef, serverName, urlErrHtml,
 } from './core.js';
 import { openAddPalette } from './palette.js';
@@ -50,13 +50,13 @@ export function initProvidersPage(onRender) {
   });
 }
 
-/** Called when the Provider tab is shown: one status pass, no polling. */
+/** Called when the Provider tab is shown: the one model sync per visit, no polling. */
 export function onProvidersOpen() {
   loadPresets();
   loadChatgpt();
   const ids = Object.keys(providersMap());
   if (!sel || (!providersMap()[sel] && !isSub(sel)) || isPlan(providersMap()[sel])) sel = ids.find((id) => !isPlan(providersMap()[id])) || SUB_CHATGPT;
-  for (const pid of ids) loadModels(pid);
+  for (const pid of ids) loadModels(pid, true);
   if (sel && !isSub(sel)) verify(sel, 'quick', { quiet: true });
 }
 
@@ -66,17 +66,19 @@ export function selectProvider(pid) {
 
 // ── Actions ─────────────────────────────────────────────────────────────────
 
-async function upsert(pid, provider, { apiKey, quiet = true } = {}) {
+async function upsert(pid, provider, { apiKey, quiet = true, keepModels = false } = {}) {
   try {
     const args = { id: pid, provider };
     if (apiKey !== undefined) args.api_key = apiKey;
+    if (keepModels) keepModelsOnChange(pid);
     const res = await transport.call('upsert_provider', args);
-    dropModels(pid);
+    if (!keepModels) dropModels(pid);
     await reloadConfig();
     if (res?.warnings?.length) emit('toast', { level: 'info', text: res.warnings.map((w) => w.message).join(' ') });
     else if (!quiet) emit('toast', { level: 'success', text: t('settings.saved') });
     return res;
   } catch (e) {
+    if (keepModels) consumeKeepModels(pid);
     emit('toast', { level: 'error', text: errorLine(parseErr(e), { provider: pid }) });
     return null;
   }
@@ -227,7 +229,7 @@ async function toggleModel(pid, id) {
   p.enabled_models = next;
   p.models = next;
   rerender();
-  await upsert(pid, { enabled_models: next });
+  await upsert(pid, { enabled_models: next }, { keepModels: true });
   const d = defaultRef();
   if ((!d || !providersMap()[d.provider]) && next[0]) await transport.call('set_default_model', { provider: pid, model: next[0] }).catch(() => {});
 }
@@ -328,9 +330,10 @@ export async function onProvidersClick(e) {
         showAll = false;
         sync = null;
         rerender();
+        // Switching only shows what the page-open sync already fetched (a
+        // provider that was never loaded still fetches once); the refresh
+        // button is the way to sync again.
         loadModels(pid);
-        const v = verifyResults.get(pid);
-        if (!v || Date.now() - (v.at || 0) > 60_000) verify(pid, 'quick', { quiet: true });
       }
       break;
     case 'add':
@@ -671,11 +674,12 @@ function modelsHtml(pid, p) {
   const enabled = enabledOf(p);
   const list = entry?.models || [];
   const known = new Map(list.map((m) => [m.id, m]));
-  // Enabled models first (even when the server can't be reached), then the rest.
-  const rows = [...enabled.map((id) => known.get(id) || { id, missing: true }), ...list.filter((m) => !enabled.includes(m.id))];
+  // The server's order, so ticking a model does not move it. Enabled models the
+  // server does not list (or cannot be reached for) have no place in it: on top.
+  const rows = [...enabled.filter((id) => !known.has(id)).map((id) => ({ id, missing: true })), ...list];
   const ql = mq.trim().toLowerCase();
   const shown = ql ? rows.filter((m) => `${m.id} ${m.name || ''}`.toLowerCase().includes(ql)) : rows;
-  const capped = showAll || ql ? shown : shown.slice(0, Math.max(MODEL_CAP, enabled.length));
+  const capped = showAll || ql ? shown : shown.filter((m, i) => i < MODEL_CAP || enabled.includes(m.id));
   const lowModel = isSelfHosted(p) && rows.find((m) => enabled.includes(m.id) && ctxLow(m));
   return html`<section class="pv-card pv-models">
     <div class="pv-mhead">

@@ -17,7 +17,7 @@ import { initRipple, rippleInvalidate, rippleBurst } from './ripple.js';
 import { promptDialog, toast } from './dialogs.js';
 import { resetDraftFromConfig, normalizeEffort, rederiveDraft } from './session.js';
 import { closePicker, togglePicker } from './picker.js';
-import { errorLine, dropModels, loadModels as loadProviderModels } from './providers/core.js';
+import { errorLine, dropModels, consumeKeepModels, loadModels as loadProviderModels } from './providers/core.js';
 import { loadChatgpt, maybeWelcome } from './providers/chatgpt.js';
 import { openAddPalette } from './providers/palette.js';
 import './providers/onboard.js';
@@ -211,7 +211,8 @@ const applyConfigChange = debounce(async () => {
 }, 120);
 
 function onConfigEvent(ev) {
-  if (ev.change !== 'default') {
+  const keep = ev.change === 'upserted' && ev.provider_id && consumeKeepModels(ev.provider_id);
+  if (ev.change !== 'default' && !keep) {
     const ids = ev.provider_id ? [ev.provider_id] : [...state.models.keys()];
     for (const pid of ids) {
       if (state.models.has(pid)) refetch.add(pid);

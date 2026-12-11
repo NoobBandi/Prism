@@ -386,6 +386,24 @@ export async function loadModels(pid, force = false) {
   return entry.promise;
 }
 
+// Config edits that cannot change what the endpoint lists (enabling or
+// disabling a model) mark their coming 'upserted' event, so the cached list
+// is not dropped and fetched again. Marks expire in case no event arrives.
+const keepMarks = new Map(); // pid → expiry timestamps
+
+export function keepModelsOnChange(pid) {
+  keepMarks.set(pid, [...(keepMarks.get(pid) || []), Date.now() + 5000]);
+}
+
+/** True once per mark: the change event for `pid` leaves the model list alone. */
+export function consumeKeepModels(pid) {
+  const live = (keepMarks.get(pid) || []).filter((at) => at > Date.now());
+  const hit = live.length > 0;
+  if (hit) live.shift();
+  live.length ? keepMarks.set(pid, live) : keepMarks.delete(pid);
+  return hit;
+}
+
 /** Forget cached models (one provider, or all with `null`). */
 export function dropModels(pid) {
   if (pid) {
