@@ -17,7 +17,7 @@ import { initRipple, rippleInvalidate, rippleBurst } from './ripple.js';
 import { promptDialog, toast } from './dialogs.js';
 import { resetDraftFromConfig, normalizeEffort, rederiveDraft } from './session.js';
 import { closePicker, togglePicker } from './picker.js';
-import { errorLine, dropModels, loadModels as loadProviderModels } from './providers/core.js';
+import { errorLine, refreshChangedModels, keyChanged } from './providers/core.js';
 import { loadChatgpt, maybeWelcome } from './providers/chatgpt.js';
 import { openAddPalette } from './providers/palette.js';
 import './providers/onboard.js';
@@ -197,28 +197,18 @@ transport.onStatus((s) => {
 // ── Engine events ───────────────────────────────────────────────────────────
 const refreshThreads = debounce(loadThreads, 300);
 
-// Config events (thread_id null): re-read the config, drop the changed
-// provider's cached models (refetching the ones that were loaded) and
-// re-derive the draft model when it became invalid.
-const refetch = new Set();
+// Config events (thread_id null): re-read the config, fetch again the model
+// lists whose settings changed and re-derive the draft model when it became
+// invalid.
 const applyConfigChange = debounce(async () => {
   await reloadConfig().catch(() => {});
-  const providers = state.config?.providers || {};
-  for (const pid of refetch) if (providers[pid]) loadProviderModels(pid);
-  refetch.clear();
+  refreshChangedModels();
   if (!state.activeId && rederiveDraft()) emit('session');
   normalizeEffort();
 }, 120);
 
 function onConfigEvent(ev) {
-  if (ev.change !== 'default') {
-    const ids = ev.provider_id ? [ev.provider_id] : [...state.models.keys()];
-    for (const pid of ids) {
-      if (state.models.has(pid)) refetch.add(pid);
-      dropModels(pid);
-    }
-    if (!ev.provider_id) dropModels(null);
-  }
+  if (ev.change === 'key') keyChanged(ev.provider_id);
   applyConfigChange();
 }
 

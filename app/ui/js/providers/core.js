@@ -362,12 +362,22 @@ export const ctxLow = (m) => !!(m?.context_max && m.context_window && m.context_
 
 // ── Model list cache ───────────────────────────────────────────────────────
 
+// Settings that only name a provider or pick from its list. Every other one
+// (and a new one, until named here) can change what the list holds.
+const NOT_LISTING = new Set(['name', 'enabled_models', 'models']);
+
+/** What a provider's list was fetched with. */
+function listingKey(pid) {
+  const settings = Object.entries(providersMap()[pid] || {}).filter(([k]) => !NOT_LISTING.has(k));
+  return JSON.stringify([!!state.config?.has_key?.[pid], state.config?.key_source?.[pid] || null, settings]);
+}
+
 /** list_models for one provider into state.models (cached unless `force`). */
 export async function loadModels(pid, force = false) {
   const cached = state.models.get(pid);
   if (cached && !force && (cached.models.length || cached.loading || cached.error)) return cached;
   if (cached?.loading && cached.promise) return cached.promise;
-  const entry = { models: cached?.models || [], loading: true, error: null, errorInfo: null };
+  const entry = { models: cached?.models || [], loading: true, error: null, errorInfo: null, key: listingKey(pid) };
   state.models.set(pid, entry);
   entry.promise = (async () => {
     try {
@@ -384,6 +394,26 @@ export async function loadModels(pid, force = false) {
     return entry;
   })();
   return entry.promise;
+}
+
+/**
+ * After the config was re-read: fetch again the lists whose settings changed.
+ * Each list is compared with what it was fetched with, so it does not matter
+ * whether a call's reply or its config event comes first.
+ */
+export function refreshChangedModels() {
+  for (const [pid, entry] of [...state.models]) {
+    const gone = !providersMap()[pid];
+    if (!gone && entry.key === listingKey(pid)) continue;
+    dropModels(pid);
+    if (!gone) loadModels(pid);
+  }
+}
+
+/** The API key was replaced, which the config cannot show: outdate the list. */
+export function keyChanged(pid) {
+  const entry = state.models.get(pid);
+  if (entry) entry.key = null;
 }
 
 /** Forget cached models (one provider, or all with `null`). */

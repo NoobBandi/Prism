@@ -16,7 +16,7 @@ import { t } from '../i18n.js';
 import { confirmDialog } from '../dialogs.js';
 import {
   providersMap, presetFor, isSelfHosted, enabledOf, hostOf, hostPort, statusOf, dotHtml, logoHtml, picon, capsHtml,
-  ctxText, ctxLow, loadModels, dropModels, verifyResults, parseErr, describeError, errorBoxHtml, errorLine,
+  ctxText, ctxLow, loadModels, dropModels, refreshChangedModels, keyChanged, verifyResults, parseErr, describeError, errorBoxHtml, errorLine,
   warningsHtml, codeify, loadPresets, enableSuggested, reloadConfig, defaultRef, serverName, urlErrHtml,
 } from './core.js';
 import { openAddPalette } from './palette.js';
@@ -38,6 +38,11 @@ let rerender = () => {};
 const drafts = {}; // pid → { loc, host, port, url, resolved, resolveErr }
 const busy = {};
 const keyState = {}; // pid → { busy, error, ok }
+// `pid\nid` of models seen enabled this visit: past the cap they stay listed
+// when unticked instead of vanishing under the cursor.
+const keptRows = new Set();
+// Opening the page fetches a list again once it is this old.
+const MODELS_STALE_MS = 5 * 60_000;
 
 export function initProvidersPage(onRender) {
   rerender = onRender;
@@ -56,7 +61,11 @@ export function onProvidersOpen() {
   loadChatgpt();
   const ids = Object.keys(providersMap());
   if (!sel || (!providersMap()[sel] && !isSub(sel)) || isPlan(providersMap()[sel])) sel = ids.find((id) => !isPlan(providersMap()[id])) || SUB_CHATGPT;
-  for (const pid of ids) loadModels(pid);
+  keptRows.clear();
+  for (const pid of ids) {
+    const entry = state.models.get(pid);
+    loadModels(pid, !!entry && !entry.loading && Date.now() - entry.at > MODELS_STALE_MS);
+  }
   if (sel && !isSub(sel)) verify(sel, 'quick', { quiet: true });
 }
 
@@ -71,8 +80,9 @@ async function upsert(pid, provider, { apiKey, quiet = true } = {}) {
     const args = { id: pid, provider };
     if (apiKey !== undefined) args.api_key = apiKey;
     const res = await transport.call('upsert_provider', args);
-    dropModels(pid);
+    if (apiKey !== undefined) keyChanged(pid);
     await reloadConfig();
+    refreshChangedModels();
     if (res?.warnings?.length) emit('toast', { level: 'info', text: res.warnings.map((w) => w.message).join(' ') });
     else if (!quiet) emit('toast', { level: 'success', text: t('settings.saved') });
     return res;
@@ -328,9 +338,10 @@ export async function onProvidersClick(e) {
         showAll = false;
         sync = null;
         rerender();
+        // Switching only shows what the page-open sync already fetched (a
+        // provider that was never loaded still fetches once); the refresh
+        // button is the way to sync again.
         loadModels(pid);
-        const v = verifyResults.get(pid);
-        if (!v || Date.now() - (v.at || 0) > 60_000) verify(pid, 'quick', { quiet: true });
       }
       break;
     case 'add':
@@ -671,11 +682,13 @@ function modelsHtml(pid, p) {
   const enabled = enabledOf(p);
   const list = entry?.models || [];
   const known = new Map(list.map((m) => [m.id, m]));
-  // Enabled models first (even when the server can't be reached), then the rest.
-  const rows = [...enabled.map((id) => known.get(id) || { id, missing: true }), ...list.filter((m) => !enabled.includes(m.id))];
+  // The server's order, so ticking a model does not move it. Enabled models the
+  // server does not list (or cannot be reached for) have no place in it: on top.
+  const rows = [...enabled.filter((id) => !known.has(id)).map((id) => ({ id, missing: true })), ...list];
   const ql = mq.trim().toLowerCase();
   const shown = ql ? rows.filter((m) => `${m.id} ${m.name || ''}`.toLowerCase().includes(ql)) : rows;
-  const capped = showAll || ql ? shown : shown.slice(0, Math.max(MODEL_CAP, enabled.length));
+  for (const id of enabled) keptRows.add(`${pid}\n${id}`);
+  const capped = showAll || ql ? shown : shown.filter((m, i) => i < MODEL_CAP || keptRows.has(`${pid}\n${m.id}`));
   const lowModel = isSelfHosted(p) && rows.find((m) => enabled.includes(m.id) && ctxLow(m));
   return html`<section class="pv-card pv-models">
     <div class="pv-mhead">
