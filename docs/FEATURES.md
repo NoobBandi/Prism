@@ -1,0 +1,90 @@
+# Features
+
+The full feature list. For what changed in each version, see the [release notes](releases/).
+
+## Agent engine (Rust)
+
+### Providers
+
+- Supported APIs: OpenAI Chat Completions–compatible (OpenAI, DeepSeek, OpenRouter, Ollama, LM Studio, vLLM, DashScope…), Anthropic Messages, Google Gemini, and OpenAI Responses.
+- Built-in presets for popular cloud providers (OpenAI, Anthropic, Gemini, DeepSeek, OpenRouter, Qwen, Kimi, Z.ai, MiniMax…), including regional and coding-plan variants: pick one and paste a key. Other providers come from the [models.dev](https://models.dev) catalog, which also supplies model metadata.
+- Self-hosted servers (Ollama, LM Studio, llama.cpp, vLLM, LocalAI, KoboldCpp, mlx-lm): you pick the server and where it runs (this computer, another computer, or Ollama Cloud) and type the host. Prism fills in the port and API path, reads the real context window and loaded models, and prices them at zero. There is no auto-discovery, because your server may well be on another machine.
+- **Sign in with ChatGPT**: use the usage included in a ChatGPT Go, Plus, Pro or Business plan instead of an API key. Plan models are listed under **Subscriptions**, apart from the API providers.
+- Addresses are normalised (missing scheme or port, a pasted `/v1/chat/completions`), and the exact URL that will be called is shown.
+- Errors come back as plain sentences (connection refused, wrong key, rate limited…) instead of raw HTTP text.
+- Settings changes (step limit, shell rules, output limit) reach conversations that are already open, at their next model request.
+
+### Tools
+
+- Built in: `read_file`, `list_dir`, `grep`, `write_file`, `apply_patch`, `shell`, `update_plan`, `web_fetch`.
+- Provider-hosted web search for OpenAI (Responses API) and Anthropic models, with the sources shown in the conversation. It can be turned off in **Settings › General › Web**.
+- **MCP servers** (Settings › MCP): local commands or remote URLs. Paste an `mcpServers` block from Claude Desktop, Cursor or VS Code to import it. Each tool can be switched off on its own, and Prism asks before an MCP tool runs unless the server marks it read-only.
+- **Skills**: folders with a `SKILL.md`, found in `~/.prism/skills`, `~/.agents/skills` and the project's `.agents/skills` or `.prism/skills`. The model loads one when a task matches, or type `$` to pick one. The format is the one Codex and Claude use.
+
+### Safety
+
+- Three approval levels: **Always ask**, **Ask for risky actions only**, **Full auto**.
+- Writes are limited to the workspace.
+- Shell commands go through an allow-list and a deny-list. Writes to sensitive paths (`.git/`, `.env*`, `.ssh/`, keys) always ask.
+- **Checkpoints**: before each change, the engine snapshots the workspace in a hidden shadow git repository, and you can restore any checkpoint from the timeline. Very large folders (a whole drive, your home folder, over 50,000 files or 1 GB) run without checkpoints, and files over 20 MB are left out.
+
+### Agent loop
+
+- **Build / Plan** modes. Interject while the agent is running, or cancel it at any time.
+- Configurable step limit and reasoning effort (off / low / medium / high).
+- Token metering and automatic compaction of the context.
+- `AGENTS.md` in the project is loaded into the instructions.
+- Conversations are saved as JSON under `~/.prism`.
+
+## Desktop app (Tauri 2, plain ES modules, no bundler)
+
+### Conversation
+
+- Markdown, math (KaTeX), reasoning with optional translation, tool cards, cost and tokens/s.
+- A context ring shows how full the context window is.
+- The view follows the answer while you are at the bottom and stops as soon as you scroll up; a pill counts what arrived and takes you back.
+- Thinking and tool runs are collapsed by default, with a live status line ("thinking · 12 s", "running shell").
+- File tool calls show their `+/−` line counts, and a turn that wrote files ends with an "Edited N files" card.
+- Your messages can be copied, edited, or rewound to (which removes everything after them).
+- **Plan dock**: rises out of the composer while the agent works through a plan.
+
+### Composer
+
+- Typing <code>```</code> turns into a code block on the spot; language detection, paste support and IME-safe Enter.
+- A slash menu, a model picker with favourites and recent models, and a reasoning-effort slider.
+- A **+** menu to attach files (also ⌘U) and switch Skills and MCP servers on and off.
+- The working folder and its git branch are shown under the box.
+- The draft text is kept per conversation.
+- **Attachments**: pick, drag or paste images, code and text files, PDF and Word (`.docx`). PDF and DOCX text is extracted in Rust, so any model can read it. Images are only sent to models that can see them, and Prism asks first when the current one cannot.
+
+### Workbench
+
+A panel beside the conversation:
+
+- **Diffs** of the files the agent changed, one section per edit.
+- **Editor** (CodeMirror 6) with tabs, highlighting, search, `⌘S` to save, and Quick Open (`⌘P`). Changes made on disk are picked up.
+- **Document viewers** for PDF, Word, spreadsheets (`.xlsx`, `.xls`, `.ods`, CSV/TSV) and slides (`.pptx`).
+- **Browser tabs** with an address bar, for docs or a local dev server.
+
+### Everything else
+
+- **Window layout**: one titlebar band with the macOS window controls, an icon rail (conversations, images, projects, garden, settings), and a collapsible panel beside it. Search (⌘K) opens from the title bar.
+- **Settings → Providers**: cloud and self-hosted providers side by side with status and model count. Enable models, see and override their context and capabilities, and preview a model sync before applying it. Add providers from a ⌘K palette.
+- **Inspector panel**: plan history grouped by run, checkpoints and run details.
+- **Projects page**: name a folder, add instructions specific to it, and see all of its conversations in one place.
+- **Image generation**: DashScope Wan / Qwen-Image, with a per-session image library.
+- **Garden**: a 3D voxel island in real Taipei time and weather. Two pixel pets live there and can also wander around the other views.
+- **Languages**: English and Traditional Chinese.
+- **Battery**: idle animations slow down or stop, nothing animates while the window is unfocused or hidden, and a Battery saver switch (Settings → Appearance) turns off the decorative motion.
+- **Updates**: a card in the sidebar announces a new version; one click downloads it, checks its signature, installs it and reopens Prism. (On Linux this works for the AppImage; reinstall the `.deb` by hand.)
+
+![The Garden view](screenshots/garden.jpg)
+
+## Terminal front-end
+
+`prism-cli` runs the same engine from a terminal:
+
+```bash
+cargo run -p prism-cli                          # interactive REPL
+cargo run -p prism-cli -- exec "fix the failing tests"
+```
