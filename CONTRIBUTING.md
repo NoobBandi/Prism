@@ -28,7 +28,7 @@ Things that are unlikely to be merged:
 Requirements:
 
 - Rust 1.80+ ([rustup](https://rustup.rs))
-- Node.js 20+
+- Node.js 24+
 - `git` on your PATH (used for checkpoints and their tests)
 - On Linux, the [Tauri system dependencies](https://tauri.app/start/prerequisites/#linux)
 

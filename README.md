@@ -53,7 +53,7 @@ Settings live in `~/.prism/config.toml` and can be edited in the app under **Set
 
 ## Build from source
 
-Requires Rust 1.80+, Node.js 20+ and `git`.
+Requires Rust 1.80+, Node.js 24+ and `git`.
 
 ```bash
 git clone https://github.com/NoobBandi/Prism.git
