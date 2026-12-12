@@ -15,7 +15,7 @@ import { t, onLang } from './i18n.js';
 import { current, setMode, setPolicy } from './session.js';
 import { togglePicker, closePicker, isPickerOpen, modelLabel, loadModels } from './picker.js';
 import { ctxTriggerHtml, toggleVial, closeVial, isVialOpen, refreshVial } from './vial.js';
-import { folderLabel, folderMenuHtml, projectFor } from './projects.js';
+import { folderLabel, folderMenuHtml, projectFor, isScratch } from './projects.js';
 import { sweep } from './motion.js';
 import { levelsFor, nearest, GENERIC_LEVELS, modelInfo } from './reasoning.js';
 import { effortLabel } from './effort.js';
@@ -212,7 +212,13 @@ export function initComposer(root, { onSend, onStop }) {
       case 'fm-pick':
         folderOpen = false;
         renderMeta();
-        if (a.dataset.path !== state.cwd) emit('set-folder', a.dataset.path);
+        if (a.dataset.path !== state.cwd || state.noFolder) emit('set-folder', a.dataset.path);
+        focusComposer();
+        break;
+      case 'fm-none':
+        folderOpen = false;
+        renderMeta();
+        if (!state.noFolder) emit('set-no-folder');
         focusComposer();
         break;
       case 'fm-open':
@@ -320,7 +326,8 @@ export function initComposer(root, { onSend, onStop }) {
 // Skills for "$name" (Settings › Skills), cached per folder for 30 s.
 let skillCache = { key: null, at: 0, list: [] };
 function skillList() {
-  const cwd = activeView()?.session?.cwd || state.cwd || '';
+  const v0 = activeView();
+  const cwd = (v0 ? v0.session?.cwd : state.noFolder ? '' : state.cwd) || '';
   if (skillCache.key !== cwd || Date.now() - skillCache.at > 30000) {
     skillCache = { key: cwd, at: Date.now(), list: skillCache.key === cwd ? skillCache.list : [] };
     transport
@@ -540,24 +547,26 @@ function renderMeta() {
   if (!els.meta) return;
   const view = activeView();
   const locked = !!view;
-  const cwd = (view ? view.session?.cwd : state.cwd) || state.cwd || '';
+  const none = !view && state.noFolder;
+  const cwd = none ? '' : (view ? view.session?.cwd : state.cwd) || state.cwd || '';
+  const scratch = none || isScratch(cwd);
   const project = projectFor(cwd);
   const policy = current().approval_policy || 'always_ask';
   morph(
     els.meta,
     html`
-      <button type="button" class="pr-folder-chip" data-action="folder-chip" data-locked="${locked}" data-project="${!!project}" aria-haspopup="${locked ? 'dialog' : 'menu'}" aria-expanded="${folderOpen}" title="${cwd}">
-        <span class="pr-fc-ico">${icon(project ? 'folder' : 'folder', 14)}</span>
-        <span class="pr-fc-name">${folderLabel(cwd)}</span>
+      <button type="button" class="pr-folder-chip" data-action="folder-chip" data-testid="composer-folder" data-locked="${locked}" data-project="${!!project}" data-scratch="${scratch}" aria-haspopup="${locked ? 'dialog' : 'menu'}" aria-expanded="${folderOpen}" title="${none ? t('folder.noneSub') : cwd}">
+        <span class="pr-fc-ico">${icon(scratch ? 'message' : 'folder', 14)}</span>
+        <span class="pr-fc-name">${none ? t('folder.none') : folderLabel(cwd)}</span>
         ${locked ? '' : icon('chevron-down', 12, 'pr-fc-chev')}
       </button>
       ${folderOpen && !locked ? folderMenuHtml() : ''}
       ${folderOpen && locked
         ? html`<div class="pr-fm-card" role="dialog" data-exit>
-            <div class="pr-fm-card-label">${t('folder.locked')}</div>
+            <div class="pr-fm-card-label">${scratch ? t('folder.scratchLabel') : t('folder.locked')}</div>
             <div class="pr-fm-card-path pr-mono">${cwd}</div>
             <div class="pr-fm-card-foot">
-              <span class="pr-fm-card-hint">${t('folder.lockedHint')}</span>
+              <span class="pr-fm-card-hint">${scratch ? t('folder.scratchHint') : t('folder.lockedHint')}</span>
               <button type="button" class="pr-btn-ghost pr-fm-copy" data-action="fm-copy" data-path="${cwd}">${icon('copy', 12)}<span>${t('folder.copyPath')}</span></button>
             </div>
           </div>`

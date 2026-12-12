@@ -72,7 +72,7 @@ function stage() {
 
 function cwd() {
   const v = activeView();
-  return (v ? v.session?.cwd : state.cwd) || state.cwd || '';
+  return (v ? v.session?.cwd : state.noFolder ? '' : state.cwd) || '';
 }
 
 async function load() {

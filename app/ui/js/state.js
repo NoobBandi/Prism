@@ -37,6 +37,10 @@ export const state = {
   views: new Map(),
   view: 'home', // 'home' | 'chat' | 'settings'
   cwd: '',
+  /** The next new conversation gets no folder (its own scratch folder). */
+  noFolder: false,
+  /** Prism's folders from `app_paths`: { home, threads, scratch }. */
+  paths: null,
   /** provider_id -> { models: ModelInfo[], error, loading } */
   models: new Map(),
   /** Settings for the next new thread. */

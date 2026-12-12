@@ -103,6 +103,12 @@ on('models', () => normalizeEffort());
 on('active', () => normalizeEffort());
 on('pick-folder', pickFolder);
 on('set-folder', setFolder);
+on('set-no-folder', () => {
+  state.noFolder = true;
+  emit('cwd');
+  if (state.activeId) newChat();
+  else setView('home');
+});
 on('suggest', (text) => setComposerText(text));
 on('new-chat', () => newChat());
 on('open-projects', (next) => openProjectsView(next));
@@ -294,7 +300,10 @@ async function boot() {
     emit('config'); // the About panel shows the version
     await reloadConfig();
     if (!booted) {
-      state.cwd = await transport.call('default_cwd').catch(() => '');
+      const [cwd, paths] = await Promise.all([transport.call('default_cwd').catch(() => ''), transport.call('app_paths').catch(() => null)]);
+      state.cwd = cwd;
+      state.paths = paths;
+      state.noFolder = !!paths?.no_folder;
       emit('cwd');
       resetDraftFromConfig();
       emit('session');
@@ -349,6 +358,7 @@ function openProjectsView(next = { mode: 'list' }) {
 /** New chat in a project's folder; sends `text` right away when given. */
 function startChatIn(cwd, text) {
   state.cwd = cwd;
+  state.noFolder = false;
   emit('cwd');
   newChat();
   if (text) send(text);
@@ -437,6 +447,7 @@ async function pickFolder() {
 function setFolder(path) {
   if (!path) return;
   state.cwd = path;
+  state.noFolder = false;
   emit('cwd');
   if (state.activeId) newChat();
   else setView('home');
@@ -453,8 +464,9 @@ async function send(text, images = [], meta = {}) {
         else togglePicker($('#composer-wrap'));
         return;
       }
+      const noFolder = state.noFolder;
       const res = await transport.call('create_thread', {
-        cwd: state.cwd,
+        ...(noFolder ? { scratch: true } : { cwd: state.cwd }),
         provider: d.provider,
         model: d.model,
         effort: d.effort,
@@ -469,7 +481,7 @@ async function send(text, images = [], meta = {}) {
       stage.dataset.running = 'false';
       setView('chat');
       emit('active');
-      state.threads.unshift({ id, title: view.title, cwd: state.cwd, provider: d.provider, model: d.model, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), message_count: 0 });
+      state.threads.unshift({ id, title: view.title, cwd: res.cwd || (noFolder ? '' : state.cwd), provider: d.provider, model: d.model, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), message_count: 0 });
       emit('threads');
     }
     const view = activeView();

@@ -18,6 +18,7 @@ pub mod documents;
 pub mod files;
 pub mod mock;
 pub mod preview;
+pub mod scratch;
 
 #[cfg(feature = "engine")]
 use std::collections::HashMap;
@@ -300,11 +301,60 @@ pub fn load_last_cwd() -> Option<String> {
 }
 
 pub fn store_last_cwd(cwd: &str) {
+    write_app_state(json!({ "last_cwd": cwd }));
+}
+
+/// The last new conversation had no folder: start the next one that way too
+/// (the last real folder is kept for when one is picked again).
+pub fn store_no_folder() {
+    let last = load_last_cwd();
+    write_app_state(json!({ "last_cwd": last, "no_folder": true }));
+}
+
+/// Whether the last new conversation had no folder.
+pub fn last_no_folder() -> bool {
+    std::fs::read_to_string(app_state_path())
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.get("no_folder").and_then(Value::as_bool))
+        .unwrap_or(false)
+}
+
+fn write_app_state(v: Value) {
     let path = app_state_path();
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = std::fs::write(path, json!({ "last_cwd": cwd }).to_string());
+    let _ = std::fs::write(path, v.to_string());
+}
+
+/// `create_thread` args: `scratch: true` gives the conversation its own
+/// scratch folder instead of `cwd`. Returns the folder to use, if any.
+/// `remember`: start the next conversation without a folder too.
+pub fn take_scratch(args: &mut Value, remember: bool) -> Result<Option<String>, String> {
+    let wants = args
+        .as_object_mut()
+        .and_then(|o| o.remove("scratch"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if !wants {
+        return Ok(None);
+    }
+    let dir = scratch::create()?.to_string_lossy().into_owned();
+    if remember {
+        store_no_folder();
+    }
+    if let Some(o) = args.as_object_mut() {
+        o.insert("cwd".into(), Value::String(dir.clone()));
+    }
+    Ok(Some(dir))
+}
+
+/// `app_paths`: Prism's folders, and whether new conversations start without one.
+pub fn app_paths() -> Value {
+    let mut v = scratch::paths();
+    v["no_folder"] = Value::Bool(last_no_folder());
+    v
 }
 
 /// `list_projects` / `save_project` / `delete_project` (shared by real + mock).
@@ -766,15 +816,20 @@ impl Handler for Bridge {
                 Ok(serde_json::to_value(self.engine.test_provider(id).await).map_err(err)?)
             }
             "create_thread" => {
+                let mut args = args;
+                let scratch = take_scratch(&mut args, true)?;
                 let mut opts: ThreadOptions = serde_json::from_value(args)
                     .map_err(|e| format!("invalid thread options: {e}"))?;
                 if opts.cwd.as_os_str().is_empty() {
                     opts.cwd = PathBuf::from(default_cwd());
                 }
-                store_last_cwd(&opts.cwd.to_string_lossy());
+                if scratch.is_none() {
+                    store_last_cwd(&opts.cwd.to_string_lossy());
+                }
+                let cwd = opts.cwd.to_string_lossy().into_owned();
                 let handle = self.engine.spawn_thread(opts).await.map_err(err)?;
                 let id = self.attach(handle);
-                Ok(json!({ "thread_id": id }))
+                Ok(json!({ "thread_id": id, "cwd": cwd }))
             }
             "resume_thread" => {
                 let id = str_arg(&args, "thread_id")?;
@@ -808,7 +863,11 @@ impl Handler for Bridge {
                         op: Op::Shutdown,
                     });
                 }
+                let cwd = self.engine.get_thread(id).ok().map(|r| PathBuf::from(r.cwd));
                 self.engine.delete_thread(id).map_err(err)?;
+                if let Some(dir) = cwd {
+                    tokio::task::spawn_blocking(move || scratch::remove(&dir));
+                }
                 Ok(Value::Null)
             }
             "translate" => {
@@ -822,6 +881,7 @@ impl Handler for Bridge {
                 ))
             }
             "default_cwd" => Ok(Value::String(default_cwd())),
+            "app_paths" => Ok(app_paths()),
             // ── Image generation ─────────────────────────────────────────────
             "image_models" => {
                 let cfg = self.engine.config();

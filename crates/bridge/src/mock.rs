@@ -1971,6 +1971,8 @@ impl Handler for MockBridge {
             }
             "image_sessions" => Ok(json!([])),
             "create_thread" => {
+                let mut args = args;
+                crate::take_scratch(&mut args, false)?;
                 let cfg = self.inner.config.lock().unwrap().clone();
                 let id = uuid::Uuid::new_v4().to_string();
                 let get = |k: &str| {
@@ -2021,7 +2023,7 @@ impl Handler for MockBridge {
                     },
                 );
                 self.session_configured(&rec);
-                Ok(json!({ "thread_id": id }))
+                Ok(json!({ "thread_id": id, "cwd": rec.cwd }))
             }
             "resume_thread" => {
                 let id = s("thread_id")?;
@@ -2054,7 +2056,9 @@ impl Handler for MockBridge {
             }
             "delete_thread" => {
                 let id = s("thread_id")?;
-                self.inner.threads.lock().unwrap().remove(&id);
+                if let Some(t) = self.inner.threads.lock().unwrap().remove(&id) {
+                    crate::scratch::remove(std::path::Path::new(&t.record.cwd));
+                }
                 Ok(Value::Null)
             }
             "translate" => {
@@ -2063,6 +2067,7 @@ impl Handler for MockBridge {
                 Ok(Value::String(format!("（譯文）{text}")))
             }
             "default_cwd" => Ok(Value::String(crate::default_cwd())),
+            "app_paths" => Ok(crate::app_paths()),
             // Real extraction (no engine needed), so attachments work in the mock too.
             "extract_document" | "read_attachment" => crate::documents::call(cmd, &args)
                 .await

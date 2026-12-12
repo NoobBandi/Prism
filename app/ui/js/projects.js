@@ -26,8 +26,18 @@ export function projectFor(cwd) {
   return (state.projects || []).find((p) => norm(p.cwd) === c) || null;
 }
 
+/** True for a conversation's own scratch folder (a conversation without a folder). */
+export function isScratch(cwd) {
+  const root = state.paths?.scratch;
+  if (!cwd || !root) return false;
+  const c = norm(cwd).replace(/\\/g, '/');
+  const r = norm(root).replace(/\\/g, '/');
+  return c.startsWith(`${r}/`) && !c.slice(r.length + 1).includes('/');
+}
+
 /** Label for a folder: its project's name, else the folder's own name. */
 export function folderLabel(cwd) {
+  if (isScratch(cwd)) return t('folder.scratch');
   return projectFor(cwd)?.name || basename(cwd) || cwd || '—';
 }
 
@@ -46,7 +56,7 @@ export function shortPath(p) {
 export function recentFolders(limit = 5) {
   const map = new Map();
   for (const th of state.threads || []) {
-    if (!th.cwd || projectFor(th.cwd)) continue;
+    if (!th.cwd || projectFor(th.cwd) || isScratch(th.cwd)) continue;
     const at = th.updated_at || th.created_at || '';
     const cur = map.get(norm(th.cwd));
     if (!cur) map.set(norm(th.cwd), { path: th.cwd, at, n: 1 });
@@ -85,18 +95,24 @@ export async function removeProject(project) {
 export function folderMenuHtml() {
   const projects = state.projects || [];
   const recent = recentFolders();
-  const cur = norm(state.cwd);
+  const cur = state.noFolder ? null : norm(state.cwd);
   const item = (path, name, sub, ico) => html`<button type="button" class="pr-fm-item" data-glide-row role="menuitem" data-action="fm-pick" data-path="${path}" data-current="${norm(path) === cur}" title="${path}">
       <span class="pr-fm-ico">${icon(ico, 14)}</span>
       <span class="pr-fm-text"><span class="pr-fm-name">${name}</span><span class="pr-fm-path">${sub}</span></span>
       ${norm(path) === cur ? html`<span class="pr-fm-check">${icon('check', 13)}</span>` : ''}
     </button>`;
   return html`<div class="pr-fm" role="menu" data-exit data-glide-host>
+    <button type="button" class="pr-fm-item" data-glide-row role="menuitem" data-action="fm-none" data-testid="folder-none" data-current="${state.noFolder}">
+      <span class="pr-fm-ico">${icon('message', 14)}</span>
+      <span class="pr-fm-text"><span class="pr-fm-name">${t('folder.none')}</span><span class="pr-fm-path">${t('folder.noneSub')}</span></span>
+      ${state.noFolder ? html`<span class="pr-fm-check">${icon('check', 13)}</span>` : ''}
+    </button>
+    <div class="pr-fm-sep"></div>
     ${projects.length ? html`<div class="pr-fm-label">${t('folder.projects')}</div>${projects.map((p) => item(p.cwd, p.name, shortPath(p.cwd) + '/' + basename(p.cwd), 'folder'))}` : ''}
     ${recent.length ? html`<div class="pr-fm-label">${t('folder.recent')}</div>${recent.map((r) => item(r.path, basename(r.path) || r.path, shortPath(r.path), 'history'))}` : ''}
-    ${!projects.length && !recent.length && state.cwd ? item(state.cwd, basename(state.cwd) || state.cwd, shortPath(state.cwd), 'folder') : ''}
+    ${!projects.length && !recent.length && state.cwd && !isScratch(state.cwd) ? item(state.cwd, basename(state.cwd) || state.cwd, shortPath(state.cwd), 'folder') : ''}
     <div class="pr-fm-sep"></div>
     <button type="button" class="pr-fm-item is-action" data-glide-row role="menuitem" data-action="fm-open"><span class="pr-fm-ico">${icon('folder-plus', 14)}</span><span class="pr-fm-name">${t('folder.open')}</span></button>
-    ${projectFor(state.cwd) ? '' : html`<button type="button" class="pr-fm-item is-action" data-glide-row role="menuitem" data-action="fm-project"><span class="pr-fm-ico">${icon('star', 14)}</span><span class="pr-fm-name">${t('folder.newProject')}</span></button>`}
+    ${projectFor(state.cwd) || state.noFolder ? '' : html`<button type="button" class="pr-fm-item is-action" data-glide-row role="menuitem" data-action="fm-project"><span class="pr-fm-ico">${icon('star', 14)}</span><span class="pr-fm-name">${t('folder.newProject')}</span></button>`}
   </div>`;
 }

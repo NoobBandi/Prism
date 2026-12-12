@@ -128,6 +128,15 @@ impl CheckpointStore {
         Self::open_at(workspace, &prism_config::prism_home().join("checkpoints"))
     }
 
+    /// Delete the shadow repo of `workspace` (under `$PRISM_HOME`), if any.
+    /// For a folder that is about to go away; call it while it still exists.
+    pub fn forget(workspace: &Path) {
+        let Ok(ws) = workspace.canonicalize() else { return };
+        let hash = fnv1a64(ws.to_string_lossy().as_bytes());
+        let dir = prism_config::prism_home().join("checkpoints").join(format!("{hash:016x}"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// Like [`open`](Self::open) but with an explicit directory holding the
     /// shadow repos (used by tests; avoids depending on `$PRISM_HOME`).
     pub fn open_at(workspace: &Path, shadow_root: &Path) -> anyhow::Result<Self> {
