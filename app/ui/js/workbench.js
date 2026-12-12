@@ -18,6 +18,7 @@ import { confirmDialog } from './dialogs.js';
 import { mountDocument } from './docview.js';
 import { mountBrowser, toUrl, hostOf } from './browser.js';
 import { diffHtml } from './diff.js';
+import { renderMarkdownDoc } from './markdown.js';
 
 let root = null;
 let stage = null;
@@ -253,12 +254,78 @@ async function closeTab(id) {
 
 // ── File views ──────────────────────────────────────────────────────────────
 
+// Markdown files open as a rendered preview (like GitHub's Preview / Code);
+// "Source" shows the editor. Edits made in Source show up in the preview.
+const isMd = (tb) => tb.kind === 'file' && tb.info?.kind === 'text' && langOf(tb.name) === 'markdown';
+const mdView = (tb) => tb.mdView || 'preview';
+const dirOf = (p) => sep(p || '').replace(/\/[^/]*$/, '') || '/';
+const mdImages = new Map(); // absolute path → data URL | null | Promise
+
+function mdImage(tb, src) {
+  let rel = src.split(/[?#]/)[0];
+  try { rel = decodeURI(rel); } catch {}
+  const abs = joinPath(dirOf(tb.path), rel);
+  const hit = mdImages.get(abs);
+  if (hit !== undefined) return hit;
+  const p = transport
+    .call('file_read', { path: abs, root: tb.root || undefined })
+    .then((info) => (info?.kind === 'image' && info.data_url) || null)
+    .catch(() => null)
+    .then((url) => {
+      mdImages.set(abs, url);
+      return url;
+    });
+  mdImages.set(abs, p);
+  return p;
+}
+
+/** Show or update the preview of a Markdown tab whose editor lives in `content`. */
+function syncMd(tb, v, content) {
+  const view = isMd(tb) ? mdView(tb) : '';
+  content.dataset.md = view;
+  if (view !== 'preview') return;
+  if (!v.mdEl || v.mdEl.parentNode !== content) {
+    v.mdEl = document.createElement('div');
+    v.mdEl.className = 'pr-wb-md';
+    v.mdEl.dataset.testid = 'wb-md-preview';
+    v.mdEl.innerHTML = '<article class="pr-md pr-wb-md-doc"></article>';
+    content.appendChild(v.mdEl);
+    v.mdSrc = null;
+  }
+  const text = v.cm ? v.cm.state.doc.toString() : tb.info.text;
+  if (text === v.mdSrc) return;
+  v.mdSrc = text;
+  renderMarkdownDoc(v.mdEl.firstChild, text, { image: (src) => mdImage(tb, src) });
+}
+
+/** A link inside a Markdown preview: an anchor in the page, or another file. */
+function followMdLink(tb, href) {
+  const v = views.get(tb.id);
+  if (href.startsWith('#')) {
+    let id = href.slice(1);
+    try { id = decodeURIComponent(id); } catch {}
+    const h = [...(v?.mdEl?.querySelectorAll('[data-anchor]') || [])].find((x) => x.dataset.anchor === id.toLowerCase());
+    h?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
+  let rel = href.split(/[?#]/)[0];
+  try { rel = decodeURI(rel); } catch {}
+  if (rel) openFile(joinPath(dirOf(tb.path), rel), tb.root);
+}
+
 function fileHeadHtml(tb) {
   const info = tb.info || {};
   const editable = info.kind === 'text' && !info.readonly;
+  const md = isMd(tb) ? mdView(tb) : '';
   return html`
     <div class="pr-wb-crumbs" title="${tb.path}">${crumbs(tb)}${tb.dirty ? html`<span class="pr-wb-dirty">${t('wb.unsaved')}</span>` : ''}</div>
     <div class="pr-wb-actions">
+      ${md
+        ? html`<div class="pr-wb-seg" role="tablist" aria-label="${t('wb.mdToggle')}" data-testid="wb-md-toggle">
+            <button type="button" role="tab" data-wbact="md-view" data-view="preview" aria-selected="${md === 'preview'}">${t('wb.mdPreview')}</button>
+            <button type="button" role="tab" data-wbact="md-view" data-view="source" aria-selected="${md === 'source'}">${t('wb.mdSource')}</button>
+          </div>`
+        : ''}
       ${info.readonly && info.kind === 'text' ? html`<span class="pr-wb-badge">${t('wb.readonly')}</span>` : ''}
       ${editable ? html`<button type="button" class="pr-wb-tool" data-wbact="save" data-tip="${t('wb.save')}" data-tip-desc="⌘S" ${tb.dirty ? '' : raw('disabled')}>${icon('save', 14)}</button>` : ''}
       <button type="button" class="pr-wb-tool" data-wbact="copy-path" data-tip="${t('wb.copyPath')}">${icon('copy', 14)}</button>
@@ -380,6 +447,8 @@ function ensureView(tb) {
       tb.reloaded = false;
       mountEditor(tb, v, content);
     }
+    if (wantsEditor) syncMd(tb, v, content);
+    else delete content.dataset.md;
   }
   return v;
 }
@@ -490,6 +559,7 @@ async function mountEditor(tb, v, content) {
   });
   v.cm = new cm.EditorView({ state: state0, parent: content });
   v.saved = v.cm.state.doc;
+  syncMd(tb, v, content);
   if (tb.scrollTop) requestAnimationFrame(() => { v.cm.scrollDOM.scrollTop = tb.scrollTop; tb.scrollTop = 0; });
 }
 
@@ -763,6 +833,14 @@ export function initWorkbench(el, stageEl) {
         for (const v of views.values()) v.cm?.requestMeasure();
         return;
       }
+      case 'md-view': {
+        if (!tb || mdView(tb) === a.dataset.view) return;
+        tb.mdView = a.dataset.view;
+        touch(tb);
+        render();
+        if (tb.mdView === 'source') views.get(tb.id)?.cm?.focus();
+        return;
+      }
       case 'save': return tb && saveTab(tb);
       case 'reload': return tb && loadTab(tb, { keepScroll: true });
       case 'keep':
@@ -780,6 +858,16 @@ export function initWorkbench(el, stageEl) {
       default:
     }
   });
+  // Links in a Markdown preview.
+  const mdLink = (e) => {
+    const a = e.target.closest('.pr-wb-md [data-md-href]');
+    if (!a) return false;
+    const tb = tabs.find((x) => x.id === activeId);
+    if (tb) followMdLink(tb, a.dataset.mdHref);
+    return true;
+  };
+  root.addEventListener('click', (e) => { if (mdLink(e)) e.preventDefault(); });
+  root.addEventListener('keydown', (e) => { if (e.key === 'Enter' && mdLink(e)) e.preventDefault(); });
   // Middle-click closes a tab.
   root.addEventListener('auxclick', (e) => {
     const tab = e.target.closest('.pr-wb-tab');

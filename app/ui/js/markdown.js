@@ -119,6 +119,102 @@ function lastTextContainer(frag) {
   return null;
 }
 
+// A Markdown file opened in the workbench (README, notes …): the user's own
+// file, so images, relative links, task lists and plain HTML such as
+// <details> or <br> are shown. Scripts, styles, frames and forms are not, and
+// only http(s), mailto, #anchors and relative paths survive as URLs.
+const PURIFY_DOC = {
+  RETURN_DOM_FRAGMENT: true,
+  FORBID_TAGS: ['style', 'iframe', 'form', 'button', 'textarea', 'select', 'video', 'audio', 'source', 'object', 'embed', 'svg', 'math', 'link', 'meta', 'base'],
+  FORBID_ATTR: ['style', 'class', 'id', 'srcset', 'name', 'formaction'],
+  ALLOWED_URI_REGEXP: /^(?:https?:|mailto:|#|(?![a-z][a-z0-9+.-]*:))/i,
+};
+
+const isRelative = (u) => !!u && !/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(u);
+
+/** GitHub-style heading anchor: lower case, spaces to dashes, punctuation dropped. */
+function slug(text) {
+  return text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s+/g, '-');
+}
+
+/**
+ * Render a Markdown document into `el`. `image(src)` resolves a relative image
+ * path: it returns the URL right away when known, else a promise of it (null
+ * when the file cannot be read).
+ */
+export function renderMarkdownDoc(el, text, { image } = {}) {
+  const { src: md, math } = extractMath(text || '');
+  const frag = DOMPurify.sanitize(marked.parse(md), PURIFY_DOC);
+  insertMath(frag, math);
+  frag.querySelectorAll('pre').forEach((pre) => pre.replaceWith(codeCard(pre)));
+  frag.querySelectorAll('table').forEach((tb) => {
+    tb.classList.add('ag-v2-md-table');
+    const wrap = document.createElement('div');
+    wrap.className = 'pr-table-wrap';
+    tb.replaceWith(wrap);
+    wrap.appendChild(tb);
+  });
+  frag.querySelectorAll('blockquote').forEach((q) => q.classList.add('ag-v2-md-quote'));
+  frag.querySelectorAll('input').forEach((i) => {
+    if (i.getAttribute('type') !== 'checkbox') return i.remove();
+    i.setAttribute('disabled', '');
+    i.closest('li')?.classList.add('pr-md-task');
+  });
+  const seen = new Map();
+  frag.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach((h) => {
+    const base = slug(h.textContent || '');
+    const n = seen.get(base) || 0;
+    seen.set(base, n + 1);
+    h.dataset.anchor = n ? `${base}-${n}` : base;
+  });
+  frag.querySelectorAll('a[href]').forEach((a) => {
+    const href = a.getAttribute('href');
+    if (/^(?:https?:|mailto:)/i.test(href)) {
+      a.setAttribute('rel', 'noopener noreferrer');
+      a.setAttribute('target', '_blank');
+      a.dataset.external = '1';
+      return;
+    }
+    // In-document anchors and links to other files are handled by the workbench.
+    a.removeAttribute('href');
+    a.dataset.mdHref = href;
+    a.setAttribute('role', 'link');
+    a.setAttribute('tabindex', '0');
+    a.title = href;
+  });
+  // An image that cannot be read becomes a quiet label naming it.
+  const missing = (img, src) => {
+    const span = document.createElement('span');
+    span.className = 'pr-md-imgmiss';
+    span.title = t('wb.mdImageMissing', { p: src });
+    span.innerHTML = `${icon('image', 12).s}<span></span>`;
+    span.lastChild.textContent = img.getAttribute('alt') || src;
+    img.replaceWith(span);
+  };
+  const pending = [];
+  frag.querySelectorAll('img').forEach((img) => {
+    img.setAttribute('loading', 'lazy');
+    const src = img.getAttribute('src') || '';
+    if (!isRelative(src)) return;
+    img.removeAttribute('src');
+    img.dataset.mdSrc = src;
+    const got = image ? image(src) : null;
+    if (typeof got === 'string') img.setAttribute('src', got);
+    else if (got && typeof got.then === 'function') pending.push([src, got]);
+    else missing(img, src);
+  });
+  morphNodes(el, frag);
+  for (const [src, p] of pending) {
+    p.then((url) => {
+      el.querySelectorAll('img[data-md-src]').forEach((img) => {
+        if (img.dataset.mdSrc !== src) return;
+        if (url) img.setAttribute('src', url);
+        else missing(img, src);
+      });
+    });
+  }
+}
+
 /** Plain text with newlines preserved, safe. */
 export function renderPlain(el, text) {
   el.textContent = text || '';

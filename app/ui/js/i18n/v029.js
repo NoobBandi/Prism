@@ -13,6 +13,12 @@ export const zhTW = {
   'folder.scratch': '暫存資料夾',
   'folder.scratchLabel': '這個對話沒有指定資料夾',
   'folder.scratchHint': 'Agent 建立的檔案放在這個對話專用的暫存資料夾，刪除對話時會一起刪除。',
+
+  // ── Workbench: Markdown preview ──
+  'wb.mdPreview': '預覽',
+  'wb.mdSource': '原始碼',
+  'wb.mdToggle': '切換預覽與原始碼',
+  'wb.mdImageMissing': '找不到圖片：{p}',
 };
 
 export const en = {
@@ -27,4 +33,9 @@ export const en = {
   'folder.scratch': 'Scratch folder',
   'folder.scratchLabel': 'This conversation has no folder',
   'folder.scratchHint': 'Files the agent makes go in a scratch folder of its own, deleted together with the conversation.',
+
+  'wb.mdPreview': 'Preview',
+  'wb.mdSource': 'Source',
+  'wb.mdToggle': 'Switch between preview and source',
+  'wb.mdImageMissing': 'Image not found: {p}',
 };
