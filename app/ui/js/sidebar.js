@@ -14,6 +14,7 @@ import { projectFor, chatsOf, removeProject } from './projects.js';
 import { imageThumb, cachedThumb } from './images.js';
 import { SETTINGS_TABS, settingsTab } from './settings.js';
 import { updateState, installUpdate, hideUpdateCard } from './updater.js';
+import { writeClipboard } from './contextmenu.js';
 
 const PREVIEW = 5;
 let root;
@@ -30,9 +31,25 @@ function persistOpen() {
   lsSet('openProjects', [...openProjects]);
 }
 
+/** Path of a conversation's transcript (`$PRISM_HOME/threads/<id>.json`). */
+function transcriptPath(id) {
+  const dir = state.paths?.threads || '';
+  if (!dir) return `${id}.json`;
+  const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/';
+  return `${dir.replace(/[\\/]+$/, '')}${sep}${id}.json`;
+}
+
+function threadAction(act, id) {
+  if (!id) return;
+  if (act === 'open') actions.openThread(id);
+  else if (act === 'copy-id') writeClipboard(id, t('sidebar.copiedId'));
+  else if (act === 'copy-path') writeClipboard(transcriptPath(id), t('sidebar.copiedPath'));
+}
+
 export function initSidebar(el, acts) {
   root = el;
   actions = acts;
+  on('thread-action', (ev) => threadAction(ev.act, ev.id));
   root.addEventListener('click', async (e) => {
     const a = e.target.closest('[data-action]');
     if (!a) return;
@@ -65,8 +82,12 @@ export function initSidebar(el, acts) {
         break;
       }
       case 'open':
-        if (e.target.closest('[data-action="delete"]')) return;
+        if (e.target.closest('[data-action="delete"], [data-action="copy-id"]')) return;
         actions.openThread(a.dataset.id);
+        break;
+      case 'copy-id':
+        e.stopPropagation();
+        threadAction('copy-id', a.dataset.id);
         break;
       case 'delete': {
         e.stopPropagation();
@@ -338,6 +359,7 @@ function rowHtml(th) {
     ${active ? html`<span class="ag-v2-glide-bg" aria-hidden="true"></span>` : ''}
     <span class="ag-v2-row-title">${th.title || t('sidebar.untitled')}</span>
     ${running ? html`<span class="ag-v2-row-spinner-wrap"><span data-testid="status-loading-spinner"><span data-agent-state-dot></span><span data-agent-state-dot></span><span data-agent-state-dot></span></span></span>` : ''}
+    <span class="ag-v2-row-more pr-row-copy" data-action="copy-id" data-testid="conversation-copy-id" data-id="${th.id}" title="${t('sidebar.copyId')}" role="button">${icon('copy', 12)}</span>
     <span class="ag-v2-row-more pr-row-del" data-action="delete" data-id="${th.id}" title="${t('sidebar.delete')}" role="button">${icon('trash', 13)}</span>
   </button>`;
 }

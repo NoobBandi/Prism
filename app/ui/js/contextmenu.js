@@ -14,7 +14,7 @@ let actions = [];
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const key = (k) => (isMac ? `⌘${k}` : `Ctrl+${k}`);
 
-async function writeClipboard(text) {
+export async function writeClipboard(text, done = t('ctx.copied')) {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
@@ -25,7 +25,7 @@ async function writeClipboard(text) {
     document.execCommand('copy');
     ta.remove();
   }
-  emit('toast', { level: 'success', text: t('ctx.copied') });
+  emit('toast', { level: 'success', text: done });
 }
 
 function editableOf(el) {
@@ -35,6 +35,19 @@ function editableOf(el) {
 
 function buildItems(target) {
   const items = [];
+  // A conversation in the sidebar: open, copy its session id / transcript path, delete.
+  const row = target.closest?.('[data-testid="conversation-row-sidebar"]');
+  if (row?.dataset.id) {
+    const id = row.dataset.id;
+    const go = (act) => () => emit('thread-action', { act, id });
+    items.push({ id: 'thopen', label: t('sidebar.open'), icon: 'message', run: go('open') });
+    items.push('sep');
+    items.push({ id: 'thcopyid', label: t('sidebar.copyId'), icon: 'copy', run: go('copy-id') });
+    items.push({ id: 'thcopypath', label: t('sidebar.copyPath'), icon: 'file', run: go('copy-path') });
+    items.push('sep');
+    items.push({ id: 'thdelete', label: t('sidebar.delete'), icon: 'trash', run: () => row.querySelector('[data-action="delete"]')?.click() });
+    return items;
+  }
   const sel = window.getSelection();
   const selected = sel && !sel.isCollapsed ? sel.toString() : '';
   const field = editableOf(target);

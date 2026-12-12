@@ -1,5 +1,12 @@
 // UI strings added in v0.2.9. Merged into the main dictionaries by ../i18n.js.
 export const zhTW = {
+  // ── Conversation list: session id ──
+  'sidebar.copyId': '複製 Session ID',
+  'sidebar.copiedId': '已複製 Session ID',
+  'sidebar.copyPath': '複製對話紀錄檔路徑',
+  'sidebar.copiedPath': '已複製對話紀錄檔路徑',
+  'sidebar.open': '開啟對話',
+
   // ── No working folder ──
   'folder.none': '不指定資料夾',
   'folder.noneSub': '對話用自己的暫存資料夾',
@@ -9,6 +16,12 @@ export const zhTW = {
 };
 
 export const en = {
+  'sidebar.copyId': 'Copy session ID',
+  'sidebar.copiedId': 'Session ID copied',
+  'sidebar.copyPath': 'Copy transcript file path',
+  'sidebar.copiedPath': 'Transcript file path copied',
+  'sidebar.open': 'Open conversation',
+
   'folder.none': 'No folder',
   'folder.noneSub': 'Uses its own scratch folder',
   'folder.scratch': 'Scratch folder',

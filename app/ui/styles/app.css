@@ -125,6 +125,9 @@ body[data-theme="light"] { background: #f4f7fb; }
 .pr-ws-mark { display: inline-flex; margin-right: 2px; }
 .pr-ws-mark svg { border-radius: 5px; box-shadow: 0 0 0 1px var(--border-etched); }
 .pr-row-del svg { opacity: 0.8; }
+/* Copy-session-id sits left of the trash; the title makes room for both. */
+.ag-v2-row-more.pr-row-copy { right: 29px; }
+.ag-v2-stage [data-testid="conversation-row-sidebar"]:hover .ag-v2-row-title:has(~ .pr-row-copy) { padding-right: 46px; }
 .pr-row-del:hover { color: var(--danger) !important; }
 
 /* ── Home ─────────────────────────────────────────────────────────────────── */
@@ -1061,6 +1064,7 @@ img.pr-sh { object-fit: contain; }
 
 /* ── Workbench: diff tab (v0.2.7) ─────────────────────────────────────── */
 .pr-wb-content[data-kind="diff"] { overflow: auto; overscroll-behavior: contain; }
+
 .pr-wb-diff { padding: 6px 0 24px; }
 .pr-wb-diff .pr-diff { font-size: 12.5px; }
 .pr-wb-diff-step { padding: 14px 16px 6px; font: 500 11px/1 var(--ag-v2-font-sans); color: var(--muted-foreground); }
