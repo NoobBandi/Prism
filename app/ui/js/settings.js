@@ -1,6 +1,8 @@
-// Settings page: general (default model, approvals, effort, mode, language,
-// translator), providers (two-column page in providers/page.js), appearance
-// (themes, motion, mascot) and about (attribution).
+// Settings, in a dialog over the app (after Claude's): a section list with a
+// search box on the left, the section on the right. Sections: general
+// (default model, approvals, effort, mode, web, subagents, language,
+// translator), providers (two-column page in providers/page.js), MCP, skills,
+// appearance (themes, motion, mascot) and about (attribution).
 
 import { state, emit, on } from './state.js';
 import { transport } from './transport.js';
@@ -22,10 +24,15 @@ import { updateState, checkForUpdate, installUpdate } from './updater.js';
 
 const POLICIES = ['always_ask', 'dangerous_only', 'full_auto'];
 
-let root;
+let layer; // #settings-layer: scrim + dialog
+let root; // the dialog's content pane (#view-settings)
+let navEl;
 let tab = 'general';
+let query = ''; // the section list's search
+let lastFocus = null;
+let closeTimer = 0;
 
-/** Settings sections; the sidebar shows them as its child level while Settings is open. */
+/** Settings sections, with their icons in the section list. */
 export const SETTINGS_TABS = [
   { id: 'general', icon: 'sliders-tune' },
   { id: 'providers', icon: 'plug' },
@@ -39,13 +46,55 @@ export function settingsTab() {
   return tab;
 }
 
+/** Sections as the list groups them (a thin rule between groups). */
+const NAV_GROUPS = [['general', 'appearance'], ['providers', 'mcp', 'skills'], ['about']];
+const DOCS_URL = 'https://github.com/NoobBandi/Prism/tree/main/docs';
+const ISSUES_URL = 'https://github.com/NoobBandi/Prism/issues';
+
 function setTab(id) {
   tab = id;
   emit('settings-tab', id);
 }
 
 export function initSettings(el, { reloadConfig }) {
-  root = el;
+  layer = el;
+  setHtml(
+    layer,
+    html`<div class="pr-set-scrim" data-set-close></div>
+      <div class="pr-set-drag" data-tauri-drag-region></div>
+      <div class="pr-set-dialog" role="dialog" aria-modal="true" aria-labelledby="pr-set-title" data-testid="settings-dialog">
+        <header class="pr-set-dhead">
+          <h2 class="pr-set-dtitle" id="pr-set-title"></h2>
+          <button type="button" class="pr-set-x" data-set-close data-testid="settings-close"></button>
+        </header>
+        <div class="pr-set-dbody">
+          <nav class="pr-set-nav" data-testid="settings-nav"></nav>
+          <div class="pr-set-pane" id="view-settings"></div>
+        </div>
+      </div>`,
+  );
+  root = layer.querySelector('#view-settings');
+  navEl = layer.querySelector('.pr-set-nav');
+  layer.addEventListener('click', (e) => {
+    if (e.target.closest('[data-set-close]')) return closeSettingsModal();
+    const item = e.target.closest('[data-set-tab]');
+    if (item) selectTab(item.dataset.setTab);
+  });
+  navEl.addEventListener('input', (e) => {
+    if (e.target.matches('[data-set-search]')) onSearch(e.target.value);
+  });
+  navEl.addEventListener('keydown', (e) => {
+    // Enter in the search box opens the first matching section.
+    if (e.key === 'Enter' && e.target.matches('[data-set-search]') && !e.isComposing) {
+      const first = navEl.querySelector('[data-set-tab]');
+      if (first) selectTab(first.dataset.setTab);
+    }
+  });
+  // Capture: Esc closes Settings before the composer (which would stop the agent) sees it.
+  document.addEventListener('keydown', onEscape, true);
+  // A file opened from Settings (a skill, a config file) shows in the workbench behind it.
+  on('open-file', () => closeSettingsModal());
+  on('open-diff', () => closeSettingsModal());
   root.addEventListener('click', async (e) => {
     if (tab === 'providers' && (await onProvidersClick(e))) return;
     if (tab === 'skills' && (await onSkillsClick(e))) return;
@@ -73,26 +122,201 @@ export function initSettings(el, { reloadConfig }) {
   on('config', render);
   on('models', render);
   on('update', () => tab === 'about' && render());
-  on('view', (v) => {
-    // Custom subagent types depend on the open conversation's folder: read them again.
-    if (v === 'settings') {
-      agentList = null;
-      agentListErr = '';
-    }
-    if (v === 'settings' && tab === 'providers') onProvidersOpen();
-    if (v === 'settings' && tab === 'skills') loadSkills();
-    if (v === 'settings' && tab === 'mcp') loadMcp();
+  onLang(() => {
+    renderChrome();
+    renderNav();
     render();
   });
-  onLang(render);
+}
+
+/** Load what a section shows when it is opened. */
+function onTabOpen(id) {
+  if (id === 'providers') onProvidersOpen();
+  if (id === 'skills') loadSkills();
+  if (id === 'mcp') loadMcp();
+}
+
+function selectTab(id) {
+  if (!SETTINGS_TABS.some((x) => x.id === id)) return;
+  const changed = id !== tab;
+  setTab(id);
+  onTabOpen(id);
+  renderNav();
+  render();
+  if (changed) {
+    const sc = $('.pr-set-main', root);
+    if (sc) sc.scrollTop = 0;
+  }
+  markHits(true);
 }
 
 export function openSettingsTab(id) {
   setTab(id);
-  if (id === 'providers' && state.view === 'settings') onProvidersOpen();
-  if (id === 'skills') loadSkills();
-  if (id === 'mcp') loadMcp();
+  if (!state.settingsOpen) return;
+  onTabOpen(id);
+  renderNav();
   render();
+}
+
+// Everything but Settings (and what opens over it) is inert while it is open.
+const BEHIND = ['#titlebar', '#sidebar', '.ag-v2-main', '#workbench', '#inspector'];
+function setInert(on) {
+  for (const sel of BEHIND) document.querySelector(`#stage > ${sel}`)?.toggleAttribute('inert', on);
+}
+
+/** Open Settings (at section `id`, or where it was last). */
+export function openSettingsModal(id) {
+  if (id) setTab(id);
+  if (state.settingsOpen) {
+    if (id) selectTab(id);
+    return;
+  }
+  state.settingsOpen = true;
+  lastFocus = document.activeElement;
+  // Custom subagent types depend on the open conversation's folder: read them again.
+  agentList = null;
+  agentListErr = '';
+  query = '';
+  clearTimeout(closeTimer);
+  delete layer.dataset.closing;
+  layer.hidden = false;
+  setInert(true);
+  onTabOpen(tab);
+  renderChrome();
+  renderNav();
+  render();
+  emit('settings-open', true);
+  requestAnimationFrame(() => navEl.querySelector('[data-set-search]')?.focus({ preventScroll: true }));
+}
+
+export function closeSettingsModal() {
+  if (!state.settingsOpen) return;
+  state.settingsOpen = false;
+  query = '';
+  setInert(false);
+  layer.dataset.closing = '1';
+  closeTimer = setTimeout(() => {
+    layer.hidden = true;
+    delete layer.dataset.closing;
+    root.replaceChildren();
+  }, 160);
+  emit('settings-open', false);
+  if (lastFocus?.isConnected && lastFocus !== document.body) lastFocus.focus({ preventScroll: true });
+  lastFocus = null;
+}
+
+function onEscape(e) {
+  if (!state.settingsOpen || e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
+  // A dialog, the add-provider palette or a menu over Settings closes first.
+  if (document.querySelector('.pr-modal-layer:not([hidden]), .pr-ctx, .pr-qo-layer, .pr-lightbox, .ig-lightbox')) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const input = e.target.closest?.('[data-set-search]');
+  if (input && input.value) {
+    input.value = '';
+    onSearch('');
+    return;
+  }
+  closeSettingsModal();
+}
+
+// ── Dialog chrome: title, section list, search ──────────────────────────────
+
+function renderChrome() {
+  if (!layer) return;
+  layer.querySelector('.pr-set-dtitle').textContent = t('settings.title');
+  const x = layer.querySelector('.pr-set-x');
+  x.setAttribute('aria-label', t('settings.close'));
+  x.title = `${t('settings.close')} (Esc)`;
+  setHtml(x, icon('x', 16));
+}
+
+/** Plain text of a template, lower case (for the search). */
+const plain = (tpl) => {
+  const el = document.createElement('template');
+  el.innerHTML = tpl?.s ?? String(tpl ?? '');
+  return el.content.textContent.replace(/\s+/g, ' ').toLowerCase();
+};
+
+/** What a section can be found by: its name and the text it shows. */
+function tabText(id) {
+  const name = `${t(`settings.${id}`)} ${id}`.toLowerCase();
+  try {
+    switch (id) {
+      case 'general': return `${name} ${plain(generalHtml())}`;
+      case 'appearance': return `${name} ${plain(appearanceHtml())}`;
+      case 'about': return `${name} ${plain(aboutHtml())}`;
+      case 'skills': return `${name} ${plain(skillsPageHtml())}`;
+      case 'mcp': return `${name} ${plain(mcpPageHtml())}`;
+      case 'providers': {
+        const ps = Object.entries(cfg().providers || {}).map(([pid, p]) => `${pid} ${p.name || ''} ${(p.enabled_models || []).join(' ')}`);
+        return `${name} ${ps.join(' ')}`.toLowerCase();
+      }
+      default: return name;
+    }
+  } catch {
+    return name;
+  }
+}
+
+function matchingTabs(q) {
+  return SETTINGS_TABS.map((x) => x.id).filter((id) => tabText(id).includes(q));
+}
+
+function onSearch(value) {
+  query = value;
+  const q = query.trim().toLowerCase();
+  if (q) {
+    const hits = matchingTabs(q);
+    if (hits.length && !hits.includes(tab)) {
+      setTab(hits[0]);
+      onTabOpen(hits[0]);
+    }
+  }
+  renderNav();
+  render();
+  markHits(true);
+}
+
+function navHtml() {
+  const q = query.trim().toLowerCase();
+  const hits = q ? matchingTabs(q) : null;
+  const groups = NAV_GROUPS.map((g) => g.filter((id) => !hits || hits.includes(id))).filter((g) => g.length);
+  const item = (id) => {
+    const def = SETTINGS_TABS.find((x) => x.id === id);
+    return html`<button type="button" class="pr-set-nav-item" data-set-tab="${id}" data-active="${tab === id}" aria-current="${tab === id ? 'page' : 'false'}">${icon(def.icon, 15)}<span>${t(`settings.${id}`)}</span></button>`;
+  };
+  return html`
+    <label class="pr-set-search">${icon('search', 14)}<input type="text" data-set-search spellcheck="false" autocomplete="off" placeholder="${t('settings.search')}" aria-label="${t('settings.search')}" value="${query}" /></label>
+    <div class="pr-set-nav-list">
+      ${groups.length
+        ? groups.map((g, i) => html`${i ? html`<div class="pr-set-nav-sep" role="separator"></div>` : ''}${g.map(item)}`)
+        : html`<div class="pr-set-nav-empty">${t('settings.noMatch', { q: query.trim() })}</div>`}
+    </div>
+    <div class="pr-set-nav-foot">
+      <a class="pr-set-nav-link" href="${DOCS_URL}"><span>${t('settings.docs')}</span>${icon('external', 12)}</a>
+      <a class="pr-set-nav-link" href="${ISSUES_URL}"><span>${t('settings.issues')}</span>${icon('external', 12)}</a>
+    </div>`;
+}
+
+function renderNav() {
+  if (navEl && state.settingsOpen) morph(navEl, navHtml());
+}
+
+/** Outline what matches the search in the open section; scroll to the first. */
+function markHits(scroll = false) {
+  if (!root) return;
+  root.querySelectorAll('.is-hit').forEach((el) => el.classList.remove('is-hit'));
+  const q = query.trim().toLowerCase();
+  if (!q) return;
+  let first = null;
+  for (const el of root.querySelectorAll('.pr-set-row, .pr-set-card-title, .pr-skill-row, .pr-agent-type-row, .pr-theme-card, .pr-policy-card, .pv-row')) {
+    if (el.textContent.toLowerCase().includes(q)) {
+      el.classList.add('is-hit');
+      first ||= el;
+    }
+  }
+  if (first && scroll) first.scrollIntoView({ block: 'nearest' });
 }
 
 function cfg() {
@@ -449,13 +673,14 @@ function aboutHtml() {
 }
 
 export function render() {
-  if (!root || state.view !== 'settings') return;
-  // The section list lives in the main sidebar (sidebar.js), not in this view.
+  if (!root || !state.settingsOpen) return;
+  // The section list is the dialog's (navHtml); this is the section itself.
   if (tab === 'providers') {
     // Morph (not innerHTML) so typing, focus and scroll survive status updates.
     const tpl = html`<div class="pr-settings" data-testid="settings-view" data-tab="providers"><div class="pr-set-main pv-main">${providersPageHtml()}</div></div>`;
     if ($('.pr-settings[data-tab="providers"]', root)) morph(root, tpl);
     else setHtml(root, tpl);
+    markHits();
     return;
   }
   const body = tab === 'appearance' ? appearanceHtml() : tab === 'about' ? aboutHtml() : tab === 'skills' ? skillsPageHtml() : tab === 'mcp' ? mcpPageHtml() : generalHtml();
@@ -466,13 +691,11 @@ export function render() {
     html`
       <div class="pr-settings" data-testid="settings-view" data-tab="${tab}">
         <div class="pr-set-main ag-v2-scroll">
-          <div class="pr-set-inner">
-            <h2 class="pr-set-h">${t(`settings.${tab}`)}</h2>
-            ${body}
-          </div>
+          <div class="pr-set-inner">${body}</div>
         </div>
       </div>`,
   );
   const ns = $('.pr-set-main', root);
   if (ns) ns.scrollTop = scroll;
+  markHits();
 }

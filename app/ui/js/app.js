@@ -9,7 +9,7 @@ import { applyTheme, applyMotion, applySerif } from './theme.js';
 import { initChat, scrollToBottom, renderPlanDock } from './chat.js';
 import { initComposer, focusComposer, setComposerText } from './composer.js';
 import { initSidebar } from './sidebar.js';
-import { initSettings, render as renderSettings, openSettingsTab } from './settings.js';
+import { initSettings, openSettingsModal, closeSettingsModal } from './settings.js';
 import { initInspector, setInspectorOpen } from './inspector.js';
 import { initApproval, syncApproval } from './approval.js';
 import { initMascot } from './mascot.js';
@@ -91,7 +91,7 @@ initSidebar($('#sidebar'), { newChat, openThread, deleteThread, openSettings, ne
 initImages($('#view-images'));
 initGarden($('#view-garden'));
 initProjectsView($('#view-projects'), { openThread, startChat: startChatIn });
-initSettings($('#view-settings'), { reloadConfig });
+initSettings($('#settings-layer'), { reloadConfig });
 initInspector($('#inspector'));
 initApproval(stage);
 initMascot($('#mascot-stage'));
@@ -114,7 +114,7 @@ on('new-chat', () => newChat());
 on('open-projects', (next) => openProjectsView(next));
 on('open-settings', (tab) => openSettings(tab));
 on('projects-title', () => renderTitlebar());
-on('close-settings', () => setView(state.activeId ? 'chat' : 'home'));
+on('close-settings', () => closeSettingsModal());
 on('reload-config', (done) => reloadConfig().then(done, done));
 
 // The image studio's empty state shares the home backdrop; generating lights the aura.
@@ -129,6 +129,8 @@ on('image-empty', (empty) => {
 on('image-busy', (busy) => (stage.dataset.igBusy = String(busy)));
 
 function setView(v) {
+  // Going somewhere (⌘N, a search result …) closes Settings, which sits over the view.
+  closeSettingsModal();
   state.view = v;
   stage.dataset.view = v;
   const lit = v === 'home' || (v === 'images' && imagesEmpty);
@@ -137,7 +139,6 @@ function setView(v) {
   closePicker();
   closeVial();
   emit('view', v);
-  renderSettings();
   renderTitlebar();
   renderPlanDock();
   syncApproval();
@@ -161,7 +162,7 @@ titlebar.addEventListener('click', (e) => {
 
 function renderTitlebar() {
   const v = activeView();
-  const title = state.view === 'settings' ? t('settings.title') : state.view === 'images' ? currentImageTitle() : state.view === 'garden' ? t('garden.title') : state.view === 'projects' ? projectsTitle() : v ? v.title || state.threads.find((x) => x.id === v.id)?.title || t('sidebar.untitled') : t('sidebar.new');
+  const title = state.view === 'images' ? currentImageTitle() : state.view === 'garden' ? t('garden.title') : state.view === 'projects' ? projectsTitle() : v ? v.title || state.threads.find((x) => x.id === v.id)?.title || t('sidebar.untitled') : t('sidebar.new');
   const conn = transport.status;
   morph(
     titlebar,
@@ -433,8 +434,7 @@ async function deleteThread(id) {
 }
 
 function openSettings(tab) {
-  if (tab) openSettingsTab(tab);
-  setView('settings');
+  openSettingsModal(tab);
 }
 
 async function pickFolder() {
@@ -512,7 +512,7 @@ async function stop() {
 document.addEventListener('keydown', (e) => {
   const mod = e.metaKey || e.ctrlKey;
   if (!mod) return;
-  if ((e.key === 'k' || e.key === 'K') && !e.shiftKey && !e.altKey && state.view !== 'settings') {
+  if ((e.key === 'k' || e.key === 'K') && !e.shiftKey && !e.altKey && !state.settingsOpen) {
     // ⌘K searches chats; in Settings it stays "Add provider" (palette.js).
     if (document.querySelector('.pr-modal-layer:not(.pr-search-layer):not([hidden])')) return;
     e.preventDefault();
@@ -548,6 +548,7 @@ function selectAllScoped(e) {
   }
   const anchor = sel?.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
   let scope = anchor?.closest?.(SELECT_SCOPES);
+  if (!scope && state.settingsOpen) scope = $('#view-settings');
   if (!scope && state.view === 'chat') scope = $('#stream');
   if (!scope && state.view === 'images') scope = $('#view-images');
   if (!scope || !scope.textContent.trim()) {

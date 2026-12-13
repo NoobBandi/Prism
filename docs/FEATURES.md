@@ -70,7 +70,8 @@ A panel beside the conversation:
 
 ### Everything else
 
-- **Window layout**: one titlebar band with the macOS window controls, an icon rail (conversations, images, projects, garden, settings), and a collapsible panel beside it. Search (⌘K) opens from the title bar.
+- **Window layout**: one titlebar band with the macOS window controls, then a sidebar that collapses away entirely: new chat (⌘N) and the other places (images, projects, garden) at the top, the conversations, and Settings at the foot. Search (⌘K) opens from the title bar.
+- **Settings** open as a dialog over the app (⌘,), like Claude's: sections on the left with a search box that finds a setting by name and outlines it, the section on the right. Esc or a click outside closes it.
 - **Settings → Providers**: cloud and self-hosted providers side by side with status and model count. Enable models, see and override their context and capabilities, and preview a model sync before applying it. Add providers from a ⌘K palette.
 - **Inspector panel**: plan history grouped by run, checkpoints and run details.
 - **Projects page**: name a folder, add instructions specific to it, and see all of its conversations in one place.

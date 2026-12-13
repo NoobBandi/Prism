@@ -1,0 +1,114 @@
+/* Settings, as a dialog over the app (after Claude's settings) instead of a
+   page (Prism desktop app, GPL-3.0-only). A scrim; then a dialog with a header
+   (title, close) and two columns: the section list (search box, sections in
+   groups divided by a thin rule, links at the foot) and the open section.
+   Sections keep their markup from settings.js; in the dialog their cards turn
+   into flat sections with hairlines between rows. */
+
+.pr-set-layer {
+  position: absolute; inset: 0; z-index: 55; display: flex; align-items: center; justify-content: center;
+  padding: calc(var(--pr-top-h, 44px) + 8px) 32px 32px;
+}
+.pr-set-layer[hidden] { display: none; }
+.pr-set-scrim { position: absolute; inset: 0; background: rgba(4, 5, 8, 0.52); animation: prFade 180ms ease both; }
+#stage[data-theme="light"] .pr-set-scrim { background: rgba(15, 23, 42, 0.24); }
+/* The titlebar band still moves the window (Tauri); in a browser it closes like the rest of the scrim. */
+.pr-set-drag { display: none; position: absolute; left: 0; right: 0; top: 0; height: var(--pr-top-h, 44px); }
+html[data-shell="tauri"] .pr-set-drag { display: block; }
+
+.pr-set-dialog {
+  position: relative; width: min(1080px, 100%); height: min(820px, 100%); min-height: 0;
+  display: flex; flex-direction: column; overflow: hidden;
+  border-radius: 14px; background: var(--surface-1);
+  box-shadow: 0 28px 70px -18px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--border);
+  animation: prModalIn 260ms var(--ag-ease-out) both;
+}
+#stage[data-theme="light"] .pr-set-dialog { box-shadow: 0 28px 70px -24px rgba(15, 23, 42, 0.35), 0 0 0 1px var(--border); }
+.pr-set-layer[data-closing] .pr-set-dialog { animation: prModalOut 150ms var(--ag-ease-in) forwards; }
+.pr-set-layer[data-closing] .pr-set-scrim { animation: prFade 150ms ease reverse forwards; }
+#stage[data-motion="off"] :is(.pr-set-dialog, .pr-set-scrim) { animation: none; }
+@media (prefers-reduced-motion: reduce) { .pr-set-dialog, .pr-set-scrim { animation: none; } }
+
+/* Header */
+.pr-set-dhead {
+  flex: none; height: 46px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 0 10px 0 18px; border-bottom: 1px solid var(--border-etched);
+}
+.pr-set-dtitle { margin: 0; font: 600 14.5px/1 var(--ag-v2-font-sans); letter-spacing: -0.005em; color: var(--foreground); }
+.pr-set-x {
+  display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; flex: none;
+  border: 0; border-radius: 8px; background: transparent; color: var(--muted-foreground); cursor: pointer;
+  transition: background 100ms ease, color 100ms ease;
+}
+.pr-set-x:hover { background: var(--hover-wash); color: var(--foreground); }
+.pr-set-x:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent); outline-offset: -2px; }
+
+.pr-set-dbody { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 232px minmax(0, 1fr); }
+
+/* Section list */
+.pr-set-nav {
+  min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px;
+  padding: 14px 12px 12px; border-right: 1px solid var(--border-etched);
+}
+.pr-set-search {
+  flex: none; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; cursor: text;
+  background: color-mix(in srgb, var(--foreground) 5%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched);
+  color: var(--placeholder); transition: box-shadow 120ms ease;
+}
+.pr-set-search:focus-within { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 55%, var(--border)); }
+.pr-set-search svg { flex: none; }
+.pr-set-search input { all: unset; flex: 1 1 auto; min-width: 0; font: 13px/1.2 var(--ag-v2-font-sans); color: var(--foreground); }
+.pr-set-search input::placeholder { color: var(--placeholder); }
+.pr-set-nav-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; scrollbar-width: thin; }
+.pr-set-nav-item {
+  all: unset; box-sizing: border-box; flex: none; display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px;
+  border-radius: 8px; cursor: pointer; font: 450 13.5px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground);
+  transition: background 100ms ease, color 100ms ease;
+}
+.pr-set-nav-item svg { flex: none; color: var(--muted-foreground); transition: color 100ms ease; }
+.pr-set-nav-item > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-set-nav-item:hover { background: var(--hover-wash); color: var(--foreground); }
+.pr-set-nav-item:hover svg { color: var(--foreground); }
+.pr-set-nav-item[data-active="true"] { background: color-mix(in srgb, var(--foreground) 9%, transparent); color: var(--foreground); }
+.pr-set-nav-item[data-active="true"] svg { color: var(--foreground); }
+.pr-set-nav-item:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent); outline-offset: -2px; }
+.pr-set-nav-sep { flex: none; height: 1px; margin: 8px 10px; background: var(--border-etched); }
+.pr-set-nav-empty { padding: 8px 10px; font-size: 12.5px; line-height: 1.5; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.pr-set-nav-foot { flex: none; display: flex; flex-direction: column; gap: 1px; }
+.pr-set-nav-link {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 28px; padding: 0 8px 0 10px; border-radius: 7px;
+  font: 12.5px/1 var(--ag-v2-font-sans); color: var(--muted-foreground); text-decoration: none; transition: background 100ms ease, color 100ms ease;
+}
+.pr-set-nav-link svg { flex: none; color: var(--placeholder); }
+.pr-set-nav-link:hover { background: var(--hover-wash); color: var(--foreground); }
+.pr-set-nav-link:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent); outline-offset: -2px; }
+
+/* The open section */
+.pr-set-pane { position: relative; min-width: 0; min-height: 0; display: flex; }
+.pr-set-pane > .pr-settings { flex: 1 1 auto; min-width: 0; height: auto; }
+.pr-set-layer .pr-set-main { min-height: 0; overflow-y: auto; }
+.pr-set-layer .pr-set-inner { max-width: none; margin: 0; padding: 18px 28px 48px 24px; gap: 30px; }
+
+/* Cards become flat sections: a title, then rows divided by hairlines. */
+.pr-set-layer .pr-set-card { padding: 0; border-radius: 0; background: none; box-shadow: none; gap: 0; }
+.pr-set-layer .pr-set-card-title { padding: 0 0 6px; font-size: 14px; }
+.pr-set-layer .pr-set-card-title > svg { display: none; }
+.pr-set-layer .pr-set-row { padding: 12px 0; }
+.pr-set-layer .pr-set-label { font-size: 13.5px; }
+.pr-set-layer .pr-set-desc { font-size: 12.5px; line-height: 1.5; margin-top: 3px; }
+.pr-set-layer .pr-policy-grid, .pr-set-layer .pr-theme-grid { margin-top: 6px; }
+
+/* Providers keep their two columns, a little narrower here. */
+.pr-set-layer { --pv-list-w: 236px; }
+.pr-set-layer .pv-list-head h2 { font-size: 17px; }
+
+/* What the search found in the open section. */
+.pr-set-layer .is-hit {
+  border-radius: 4px; background: color-mix(in srgb, var(--primary) 9%, transparent);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--primary) 9%, transparent);
+}
+
+@media (max-width: 820px) {
+  .pr-set-layer { padding-left: 16px; padding-right: 16px; }
+  .pr-set-dbody { grid-template-columns: 188px minmax(0, 1fr); }
+}

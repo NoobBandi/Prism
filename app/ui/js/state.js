@@ -35,7 +35,9 @@ export const state = {
   activeId: null,
   /** thread_id -> ThreadView */
   views: new Map(),
-  view: 'home', // 'home' | 'chat' | 'settings'
+  view: 'home', // 'home' | 'chat' | 'images' | 'garden' | 'projects'
+  /** The Settings dialog is open (over the view). */
+  settingsOpen: false,
   cwd: '',
   /** The next new conversation gets no folder (its own scratch folder). */
   noFolder: false,

@@ -34,8 +34,7 @@ body[data-theme="light"] { background: #f4f7fb; }
 /* Views */
 .pr-view { position: relative; z-index: 2; flex: 1 1 auto; min-height: 0; display: none; flex-direction: column; }
 #stage[data-view="home"] .pr-view-chat,
-#stage[data-view="chat"] .pr-view-chat,
-#stage[data-view="settings"] .pr-view-settings { display: flex; }
+#stage[data-view="chat"] .pr-view-chat { display: flex; }
 .pr-conversation { flex: 1 1 auto; min-height: 0; }
 .ag-v2-stage .pr-conversation[data-testid="conversation-view"] { padding: 22px 24px 28px; }
 .pr-stream { padding-bottom: 8px; }
@@ -731,19 +730,21 @@ body[data-theme="light"] { background: #f4f7fb; }
 
 /* ── Window layout (after the Codex desktop app) ─────────────────────────────
    One titlebar band across the whole window (the macOS traffic lights live in
-   it), then: an icon rail that is always there (parent level), a panel beside
-   it that collapses (child level: conversations, or the settings sections), and
-   the content, inset with a rounded corner. tauri.conf.json centres the traffic
+   it), then: the sidebar (new chat and the other places, the conversations,
+   Settings at the foot), which collapses away entirely, and the content, inset
+   with a rounded corner. Settings opens as a dialog (settings.css). tauri.conf.json centres the traffic
    lights on the band: trafficLightPosition {x:16, y:22}, so they span x 16-70
    and the sidebar toggle sits at x 84 in both states. */
 #stage.prism-app {
-  --pr-top-h: 44px; --pr-rail-w: 56px; --pr-panel-w: 244px;
-  --pr-side-w: calc(var(--pr-rail-w) + var(--pr-panel-w)); --pr-lead-min: 96px;
+  --pr-top-h: 44px; --pr-panel-w: 260px;
+  --pr-side-w: var(--pr-panel-w); --pr-lead-min: 96px;
   display: grid; grid-template-columns: var(--pr-side-w) minmax(0, 1fr) auto auto; grid-template-rows: var(--pr-top-h) minmax(0, 1fr);
   background: var(--sidebar); transition: grid-template-columns 220ms cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 html[data-shell="tauri"] #stage.prism-app { --pr-lead-min: 152px; }
-#stage.prism-app:has(#sidebar[data-collapsed="true"]) { --pr-side-w: var(--pr-rail-w); }
+#stage.prism-app:has(#sidebar[data-collapsed="true"]) { --pr-side-w: 0px; }
+/* Collapsed: the content reaches the window's left edge. */
+#stage.prism-app:has(#sidebar[data-collapsed="true"]) > .ag-v2-main { border-left-color: transparent; border-top-left-radius: 0; }
 
 #stage > .pr-titlebar {
   grid-column: 1 / -1; grid-row: 1; height: var(--pr-top-h); flex: none; padding: 0; gap: 0;
@@ -781,18 +782,9 @@ html[data-shell="tauri"] .pr-tb-lead { padding-left: 84px; }
   display: flex; flex-direction: row; align-items: stretch; gap: 0; padding: 0;
   background: transparent; border-right: 0;
 }
-.pr-rail { flex: 0 0 var(--pr-rail-w); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 12px; }
-.pr-rail-btn {
-  display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; flex: none;
-  border: 0; border-radius: var(--ag-v2-r-md, 9px); background: transparent; color: var(--muted-foreground); cursor: pointer;
-  transition: background var(--ag-dur-1, 120ms) ease, color var(--ag-dur-1, 120ms) ease;
-}
-.pr-rail-btn:hover { background: var(--hover-wash); color: var(--foreground); }
-.pr-rail-btn[data-active="true"] { background: color-mix(in srgb, var(--foreground) 9%, transparent); color: var(--foreground); }
-.pr-rail-btn.is-foot { margin-top: auto; }
 .pr-panel { flex: none; width: var(--pr-panel-w); min-height: 0; overflow: hidden; transition: width 220ms cubic-bezier(0.2, 0.7, 0.2, 1), opacity 160ms ease; }
 #sidebar[data-collapsed="true"] .pr-panel { width: 0; opacity: 0; pointer-events: none; }
-.pr-panel-inner { width: var(--pr-panel-w); height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 0 10px 12px 2px; }
+.pr-panel-inner { width: var(--pr-panel-w); height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 0 10px 10px; }
 .pr-panel-head { display: flex; align-items: center; justify-content: space-between; height: 36px; flex: none; padding: 0 0 0 10px; }
 .pr-panel-title {
   color: var(--foreground); font-size: 18px; line-height: 1.2;
@@ -803,12 +795,12 @@ html[data-shell="tauri"] .pr-tb-lead { padding-left: 84px; }
   border: 0; border-radius: var(--ag-v2-r-sm); background: transparent; color: var(--muted-foreground); cursor: pointer;
 }
 .pr-panel-tool:hover, .pr-panel-tool[data-active="true"] { background: var(--hover-wash); color: var(--foreground); }
-.pr-sb-sub-nav { display: flex; flex-direction: column; gap: 2px; }
-.pr-sb-sub-item[data-active="true"] { background: var(--hover-wash); color: var(--foreground); }
-.pr-sb-sub-item[data-active="true"] svg { color: var(--primary); }
-@keyframes prSbIn { from { opacity: 0; transform: translateX(var(--pr-sb-dx, 14px)); } to { opacity: 1; transform: none; } }
-.pr-panel-inner[data-enter] { animation: prSbIn 200ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
-.pr-panel-inner[data-enter="back"] { --pr-sb-dx: -14px; }
+/* New chat and the places, under the title; Settings at the foot. */
+.pr-sb-nav { gap: 1px; }
+.pr-sb-item[data-active="true"] { background: var(--hover-wash); color: var(--foreground); }
+.pr-sb-item[data-active="true"] .ag-v2-new-chat-lead svg { color: var(--foreground); }
+.pr-sb-foot { flex: none; display: flex; flex-direction: column; padding-top: 6px; border-top: 1px solid var(--border-etched); }
+.pr-sb-item[data-update="true"] .ag-v2-new-chat-lead::after { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); }
 @media (prefers-reduced-motion: reduce) { .pr-panel, #stage.prism-app { transition: none; } }
 #stage[data-motion="off"] .pr-panel, #stage.prism-app[data-motion="off"] { transition: none; }
 
@@ -1201,9 +1193,8 @@ img.pr-sh { object-fit: contain; }
 .pr-plus-empty { display: flex; align-items: center; gap: 8px; padding: 10px 9px; font-size: 12px; color: var(--muted-foreground); }
 
 /* ── Sidebar: update card (v0.2.8) ─────────────────────────────────────── */
-.pr-sb-spacer { flex: 1 1 auto; }
 .pr-upd {
-  position: relative; flex: none; display: flex; align-items: center; gap: 9px; margin: 2px 0 0 6px; padding: 8px 6px 8px 10px; overflow: hidden;
+  position: relative; flex: none; display: flex; align-items: center; gap: 9px; margin: 2px 0 0; padding: 8px 6px 8px 10px; overflow: hidden;
   border-radius: 10px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border);
   animation: prUpdIn 260ms var(--pr-ease-out) both;
 }
@@ -1220,6 +1211,4 @@ img.pr-sh { object-fit: contain; }
 .pr-upd-x { flex: none; width: 24px; height: 24px; color: var(--placeholder); }
 .pr-upd-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: color-mix(in srgb, var(--primary) 14%, transparent); }
 .pr-upd-bar i { display: block; height: 100%; background: var(--primary); transition: width 200ms linear; }
-.pr-rail-btn.is-foot { position: relative; }
-.pr-rail-btn.is-foot[data-update="true"]::after { content: ""; position: absolute; top: 8px; right: 8px; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 2px var(--sidebar-bg, var(--background)); }
 .pr-upd-about { display: inline-flex; align-items: center; gap: 10px; }

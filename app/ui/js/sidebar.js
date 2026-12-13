@@ -1,6 +1,8 @@
-// Left sidebar: new chat, search, Projects (named folders, each expandable to
-// its conversations), other conversations by date, settings. Collapses to
-// Prism's zen rail. The working folder of a new chat is chosen at the composer.
+// Left sidebar: new chat and the other places (images, projects, garden),
+// Projects (named folders, each expandable to its conversations), other
+// conversations by date, and Settings at the foot. Collapses away entirely
+// (the titlebar keeps the toggle, search and new chat). The working folder of a
+// new chat is chosen at the composer.
 // DOM structure and class names derived from Obsidian Prism workbench/app.js
 // (https://github.com/RMvdesi/obsidian-prism, Copyright (C) 2026 RMvdesi, GPL-3.0);
 // modified for the Prism desktop app, 2026-11-28 to 2026-12-05.
@@ -12,7 +14,6 @@ import { t, onLang } from './i18n.js';
 import { confirmDialog } from './dialogs.js';
 import { projectFor, chatsOf, removeProject } from './projects.js';
 import { imageThumb, cachedThumb } from './images.js';
-import { SETTINGS_TABS, settingsTab } from './settings.js';
 import { updateState, installUpdate, hideUpdateCard } from './updater.js';
 import { writeClipboard } from './contextmenu.js';
 
@@ -104,21 +105,11 @@ export function initSidebar(el, acts) {
       case 'settings':
         actions.openSettings();
         break;
-      case 'settings-tab':
-        actions.openSettings(a.dataset.tab);
-        break;
       case 'update-install':
         installUpdate();
         break;
       case 'update-hide':
         hideUpdateCard();
-        break;
-      case 'settings-back':
-      case 'nav-chat':
-        if (state.view !== 'home' && state.view !== 'chat') emit('close-settings');
-        break;
-      case 'folder-rail':
-        emit('pick-folder');
         break;
       case 'toggle-search':
         searchOpen = !searchOpen;
@@ -204,7 +195,7 @@ export function initSidebar(el, acts) {
   on('running', renderSessions);
   on('cwd', render);
   on('view', render);
-  on('settings-tab', render);
+  on('settings-open', render);
   on('sidebar-toggle', toggleCollapsed);
   on('update', render);
   onLang(render);
@@ -218,28 +209,37 @@ function toggleCollapsed() {
   emit('sidebar-collapsed', state.prefs.sidebarCollapsed);
 }
 
-// Layout (after Codex): a parent icon rail that is always there, and a child
-// panel beside it that collapses. The panel shows the conversation list, or the
-// settings sections while Settings is open.
+// Layout (after Codex and Claude): the places sit under "New chat" in one
+// column with the conversations; Settings is at the foot and opens a dialog.
 const NAV = [
-  { id: 'chat', action: 'nav-chat', icon: 'message', label: 'proj.chats', testid: 'nav-chats' },
   { id: 'images', action: 'new-image', icon: 'image', label: 'ig.nav', testid: 'new-image-button' },
   { id: 'projects', action: 'proj-page', icon: 'folder', label: 'proj.nav', testid: 'projects-button' },
   { id: 'garden', action: 'new-garden', icon: 'sprout', label: 'garden.nav', testid: 'garden-button' },
 ];
 
-function section() {
+function navHtml() {
   const v = state.view;
-  return v === 'home' || v === 'chat' ? 'chat' : v;
+  return html`
+    <nav class="ag-v2-sidebar-actions pr-sb-nav" aria-label="Prism">
+      <button type="button" class="ag-v2-new-chat-btn pr-sb-item" data-testid="new-conversation-button" data-action="new" data-active="${v === 'home'}">
+        <span class="ag-v2-new-chat-lead">${icon('sparkles-pen', 14)}<span>${t('sidebar.new')}</span></span>
+        <span class="ag-v2-kbd-hint">⌘N</span>
+      </button>
+      ${NAV.map((n) => html`<button type="button" class="ag-v2-new-chat-btn pr-sb-item" data-testid="${n.testid}" data-action="${n.action}" data-active="${v === n.id}" aria-current="${v === n.id ? 'page' : 'false'}">
+        <span class="ag-v2-new-chat-lead">${icon(n.icon, 14)}<span>${t(n.label)}</span></span>
+      </button>`)}
+    </nav>`;
 }
 
-function railHtml() {
-  const sec = section();
-  return html`
-    <nav class="pr-rail" aria-label="Prism">
-      ${NAV.map((n) => html`<button type="button" class="pr-rail-btn" data-testid="${n.testid}" data-action="${n.action}" data-active="${sec === n.id}" aria-current="${sec === n.id ? 'page' : 'false'}" aria-label="${t(n.label)}" title="${t(n.label)}">${icon(n.icon, 16)}</button>`)}
-      <button type="button" class="pr-rail-btn is-foot" data-action="settings" data-active="${sec === 'settings'}" data-update="${!!updateState().info && updateState().status !== 'latest'}" aria-label="${t('sidebar.settings')}" title="${updateState().info ? t('upd.available', { v: updateState().info.version }) : t('sidebar.settings')}">${icon('settings-gear', 16)}</button>
-    </nav>`;
+function footHtml() {
+  const u = updateState();
+  const dot = !!u.info && u.status !== 'latest';
+  return html`<div class="pr-sb-foot">
+    <button type="button" class="ag-v2-new-chat-btn pr-sb-item" data-testid="settings-button" data-action="settings" data-active="${!!state.settingsOpen}" data-update="${dot}" title="${dot ? t('upd.available', { v: u.info.version }) : t('sidebar.settings')}">
+      <span class="ag-v2-new-chat-lead">${icon('settings-gear', 14)}<span>${t('sidebar.settings')}</span></span>
+      <span class="ag-v2-kbd-hint">⌘,</span>
+    </button>
+  </div>`;
 }
 
 function mainLevelHtml() {
@@ -247,14 +247,10 @@ function mainLevelHtml() {
     <div class="pr-panel-head">
       <span class="pr-panel-title">Prism</span>
     </div>
-    <div class="ag-v2-sidebar-actions">
-      <button type="button" class="ag-v2-new-chat-btn" data-testid="new-conversation-button" data-action="new">
-        <span class="ag-v2-new-chat-lead">${icon('sparkles-pen', 14)}<span>${t('sidebar.new')}</span></span>
-        <span class="ag-v2-kbd-hint">⌘N</span>
-      </button>
-    </div>
+    ${navHtml()}
     <div class="ag-v2-scroll ag-v2-sidebar-sessions" data-glide-host>${sessionsHtml()}</div>
-    ${updateCardHtml()}`;
+    ${updateCardHtml()}
+    ${footHtml()}`;
 }
 
 // "A new version is out" — at the foot of the panel, until it is installed or
@@ -281,33 +277,6 @@ function updateCardHtml() {
     ${busy ? '' : html`<button type="button" class="pr-icon-btn pr-upd-x" data-action="update-hide" aria-label="${t('upd.later')}" title="${t('upd.later')}">${icon('x', 12)}</button>`}
     ${u.status === 'downloading' ? html`<span class="pr-upd-bar" aria-hidden="true"><i style="width:${pct ?? 8}%"></i></span>` : ''}
   </div>`;
-}
-
-function settingsLevelHtml() {
-  const cur = settingsTab();
-  return html`
-    <div class="pr-panel-head"><span class="pr-panel-title">${t('settings.title')}</span></div>
-    <nav class="pr-sb-sub-nav" data-testid="sidebar-settings" aria-label="${t('settings.title')}">
-      ${SETTINGS_TABS.map((x) => html`<button type="button" class="ag-v2-new-chat-btn pr-sb-sub-item" data-action="settings-tab" data-tab="${x.id}" data-active="${cur === x.id}" aria-current="${cur === x.id ? 'page' : 'false'}">
-        <span class="ag-v2-new-chat-lead">${icon(x.icon, 14)}<span>${t(`settings.${x.id}`)}</span></span>
-      </button>`)}
-    </nav>
-    <div class="pr-sb-spacer"></div>
-    ${updateCardHtml()}`;
-}
-
-let lastLevel = null;
-/** Slide the panel content in from the side we are moving towards. */
-function animateLevel(level) {
-  const prev = lastLevel;
-  lastLevel = level;
-  if (prev === null || prev === level) return;
-  const stage = document.getElementById('stage');
-  if (stage?.dataset.motion === 'off' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const el = root.querySelector('.pr-panel-inner');
-  if (!el) return;
-  el.dataset.enter = level === 'settings' ? 'fwd' : 'back';
-  el.addEventListener('animationend', () => delete el.dataset.enter, { once: true });
 }
 
 function group(iso) {
@@ -353,7 +322,7 @@ function hydrateThumbs() {
 
 function rowHtml(th) {
   if (th.kind === 'image') return imageRowHtml(th);
-  const active = th.id === state.activeId && state.view !== 'settings';
+  const active = th.id === state.activeId && state.view === 'chat';
   const running = !!state.views.get(th.id)?.running;
   return html`<button type="button" data-testid="conversation-row-sidebar" data-glide-row data-action="open" data-id="${th.id}" data-active="${active}" data-running="${running}" title="${th.cwd}">
     ${active ? html`<span class="ag-v2-glide-bg" aria-hidden="true"></span>` : ''}
@@ -467,17 +436,12 @@ function renderSessions() {
 
 function render() {
   const collapsed = !!state.prefs.sidebarCollapsed;
-  const inSettings = state.view === 'settings';
-  root.dataset.level = inSettings ? 'settings' : 'main';
   root.dataset.collapsed = String(collapsed);
   root.dataset.searchOpen = String(searchOpen);
   morph(
     root,
-    html`
-      ${railHtml()}
-      <div class="pr-panel" aria-hidden="${collapsed}">
-        <div class="pr-panel-inner" data-level="${inSettings ? 'settings' : 'main'}">${inSettings ? settingsLevelHtml() : mainLevelHtml()}</div>
-      </div>`,
+    html`<div class="pr-panel" aria-hidden="${collapsed}" ${collapsed ? 'inert' : ''}>
+      <div class="pr-panel-inner">${mainLevelHtml()}</div>
+    </div>`,
   );
-  animateLevel(inSettings ? 'settings' : 'main');
 }

@@ -19,6 +19,13 @@ export const zhTW = {
   'wb.mdSource': '原始碼',
   'wb.mdToggle': '切換預覽與原始碼',
   'wb.mdImageMissing': '找不到圖片：{p}',
+
+  // ── Settings dialog ──
+  'settings.search': '搜尋設定',
+  'settings.noMatch': '找不到「{q}」',
+  'settings.close': '關閉設定',
+  'settings.docs': '說明文件',
+  'settings.issues': '回報問題',
 };
 
 export const en = {
@@ -38,4 +45,10 @@ export const en = {
   'wb.mdSource': 'Source',
   'wb.mdToggle': 'Switch between preview and source',
   'wb.mdImageMissing': 'Image not found: {p}',
+
+  'settings.search': 'Search settings',
+  'settings.noMatch': 'Nothing matches “{q}”',
+  'settings.close': 'Close settings',
+  'settings.docs': 'Documentation',
+  'settings.issues': 'Report an issue',
 };
