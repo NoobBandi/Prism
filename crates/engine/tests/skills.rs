@@ -54,10 +54,25 @@ fn project_skills_win_over_user_skills_and_bad_ones_are_reported() {
     assert!(plain.contains("- pdf: Work with PDF files"));
     assert!(!plain.contains("Switched off"));
     assert!(!plain.contains("Use pdftotext"));
+    // Naming a skill doesn't change the system prompt (earlier reasoning stays
+    // valid): its body goes with the message that named it, once.
     let asked = skills::prompt_section(&set, &[user("please use $pdf. thanks")]).unwrap();
-    assert!(asked.contains("<skill name=\"pdf\""));
-    assert!(asked.contains("Use pdftotext"));
-    assert!(!asked.contains("Project steps"));
+    assert_eq!(asked, plain);
+    let mut msgs = vec![user("hello"), user("please use $pdf. thanks"), user("again $pdf and $release")];
+    skills::inline_invoked(&set, &mut msgs);
+    assert_eq!(msgs[0].parts.len(), 1);
+    let second = msgs[1].parts.iter().map(|p| match p { prism_engine::protocol::Part::Text { text } => text.as_str(), _ => "" }).collect::<Vec<_>>();
+    assert_eq!(second.len(), 2);
+    assert!(second[1].starts_with("<skill name=\"pdf\""));
+    assert!(second[1].contains("Use pdftotext"));
+    assert!(!second[1].contains("Project steps"));
+    let third = msgs[2].parts.iter().map(|p| match p { prism_engine::protocol::Part::Text { text } => text.as_str(), _ => "" }).collect::<Vec<_>>();
+    assert_eq!(third.len(), 2, "pdf already given; release added");
+    assert!(third[1].starts_with("<skill name=\"release\""));
+    // The same input gives the same request every time.
+    let mut again = vec![user("hello"), user("please use $pdf. thanks"), user("again $pdf and $release")];
+    skills::inline_invoked(&set, &mut again);
+    assert_eq!(again, msgs);
 }
 
 #[test]

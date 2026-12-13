@@ -282,18 +282,21 @@ impl Thread {
 
     fn build_request(&self) -> ModelRequest {
         let agents_md = context::load_agents_md(&self.cwd);
+        let date = prompt::conversation_date(&self.rec.created_at);
         let mut system = match &self.subagent {
-            Some(role) => prompt::subagent_prompt(&self.cwd, self.rec.mode, agents_md.as_deref(), &role.agent, &role.instructions),
-            None => prompt::system_prompt(&self.cwd, self.rec.mode, agents_md.as_deref()),
+            Some(role) => prompt::subagent_prompt(&self.cwd, self.rec.mode, agents_md.as_deref(), &date, &role.agent, &role.instructions),
+            None => prompt::system_prompt_on(&self.cwd, self.rec.mode, agents_md.as_deref(), &date),
         };
         if let Some((name, ins)) = prism_config::projects::project_instructions(&self.cwd) {
             prompt::push_project_instructions(&mut system, &name, &ins);
         }
+        let mut messages = self.rec.messages.clone();
         if let Some(home) = &self.skills_home {
             let set = crate::skills::discover(&self.cwd, home, dirs::home_dir().as_deref(), &self.config.skills.disabled);
-            if let Some(sec) = crate::skills::prompt_section(&set, &self.rec.messages) {
+            if let Some(sec) = crate::skills::prompt_section(&set, &messages) {
                 system.push_str(&sec);
             }
+            crate::skills::inline_invoked(&set, &mut messages);
         }
         let mut tools = self.tools.specs(self.rec.mode);
         if self.subagents_enabled() {
@@ -302,7 +305,7 @@ impl Thread {
         ModelRequest {
             model: self.rec.model.clone(),
             system: Some(system),
-            messages: self.rec.messages.clone(),
+            messages,
             tools,
             effort: self.effective_effort(),
             max_output_tokens: self.max_output_tokens(),

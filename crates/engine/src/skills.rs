@@ -289,9 +289,10 @@ pub fn invoked<'a>(set: &'a SkillSet, messages: &[Message]) -> Vec<&'a Skill> {
     out
 }
 
-/// The system prompt section: the list, how to use it, and the bodies of the
-/// skills the user invoked with `$name`.
-pub fn prompt_section(set: &SkillSet, messages: &[Message]) -> Option<String> {
+/// The system prompt section: the list and how to use it. The bodies of the
+/// skills the user invoked with `$name` go with the message that named them
+/// ([`inline_invoked`]), so the system prompt stays the same all conversation.
+pub fn prompt_section(set: &SkillSet, _messages: &[Message]) -> Option<String> {
     let listed: Vec<&Skill> = set.enabled().take(MAX_LISTED).collect();
     if listed.is_empty() {
         return None;
@@ -305,18 +306,42 @@ Only load skills you need.\n\n",
     for sk in &listed {
         s.push_str(&format!("- {}: {}\n", sk.name, sk.description));
     }
-    for sk in invoked(set, messages) {
-        if let Ok(text) = std::fs::read_to_string(&sk.path) {
-            s.push_str(&format!(
-                "\n<skill name=\"{}\" folder=\"{}\">\nThe user asked for this skill (${}); follow it.\n\n{}\n</skill>\n",
-                sk.name,
-                sk.dir().display(),
-                sk.name,
-                body(&text).trim()
-            ));
+    Some(s)
+}
+
+fn skill_block(sk: &Skill) -> Option<String> {
+    let text = std::fs::read_to_string(&sk.path).ok()?;
+    Some(format!(
+        "<skill name=\"{}\" folder=\"{}\">\nThe user asked for this skill (${}); follow it.\n\n{}\n</skill>",
+        sk.name,
+        sk.dir().display(),
+        sk.name,
+        body(&text).trim()
+    ))
+}
+
+/// Add the body of each skill the user invoked with `$name` to the user
+/// message that first named it (in the request only, not the saved history).
+/// Earlier messages come out the same on every request, which keeps the
+/// model's earlier reasoning valid.
+pub fn inline_invoked(set: &SkillSet, messages: &mut [Message]) {
+    let mut seen: Vec<String> = Vec::new();
+    for i in 0..messages.len() {
+        if messages[i].role != prism_protocol::Role::User || seen.len() >= MAX_INVOKED {
+            continue;
+        }
+        let new: Vec<&Skill> = invoked(set, &messages[i..=i])
+            .into_iter()
+            .filter(|s| !seen.contains(&s.name))
+            .take(MAX_INVOKED - seen.len())
+            .collect();
+        for sk in new {
+            seen.push(sk.name.clone());
+            if let Some(text) = skill_block(sk) {
+                messages[i].parts.push(prism_protocol::Part::Text { text });
+            }
         }
     }
-    Some(s)
 }
 
 // ── The `skill` tool ────────────────────────────────────────────────────────

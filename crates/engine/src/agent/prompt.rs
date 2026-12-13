@@ -50,9 +50,24 @@ pub fn push_project_instructions(s: &mut String, name: &str, instructions: &str)
 }
 
 pub fn system_prompt(cwd: &Path, mode: AgentMode, agents_md: Option<&str>) -> String {
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    system_prompt_on(cwd, mode, agents_md, &today)
+}
+
+/// The day a conversation started (local), from its RFC 3339 `created_at`.
+/// The system prompt keeps that date for the whole conversation: a prompt
+/// that changes at midnight would invalidate the model's earlier reasoning
+/// (and the prompt cache).
+pub fn conversation_date(created_at: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(created_at)
+        .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|_| chrono::Local::now().format("%Y-%m-%d").to_string())
+}
+
+pub fn system_prompt_on(cwd: &Path, mode: AgentMode, agents_md: Option<&str>, date: &str) -> String {
     let mut s = String::with_capacity(4096);
     s.push_str(BASE);
-    push_environment(&mut s, cwd);
+    push_environment(&mut s, cwd, date);
     s.push_str("\n# Mode\n");
     s.push_str(match mode {
         AgentMode::Build => BUILD_MODE,
@@ -65,10 +80,10 @@ pub fn system_prompt(cwd: &Path, mode: AgentMode, agents_md: Option<&str>) -> St
 /// System prompt of a subagent. `mode` is `Plan` for a read-only agent;
 /// `agent` names the agent type and `instructions` are its own (a custom
 /// agent's Markdown body; may be empty).
-pub fn subagent_prompt(cwd: &Path, mode: AgentMode, agents_md: Option<&str>, agent: &str, instructions: &str) -> String {
+pub fn subagent_prompt(cwd: &Path, mode: AgentMode, agents_md: Option<&str>, date: &str, agent: &str, instructions: &str) -> String {
     let mut s = String::with_capacity(4096);
     s.push_str(SUBAGENT_BASE);
-    push_environment(&mut s, cwd);
+    push_environment(&mut s, cwd, date);
     s.push_str("\n# Mode\n");
     s.push_str(match mode {
         AgentMode::Build => SUBAGENT_BUILD,
@@ -82,7 +97,7 @@ pub fn subagent_prompt(cwd: &Path, mode: AgentMode, agents_md: Option<&str>, age
     s
 }
 
-fn push_environment(s: &mut String, cwd: &Path) {
+fn push_environment(s: &mut String, cwd: &Path, date: &str) {
     s.push_str("\n\n# Environment\n");
     s.push_str(&format!("- Working directory: {}\n", cwd.display()));
     s.push_str(&format!("- OS: {} ({})\n", std::env::consts::OS, std::env::consts::ARCH));
@@ -90,7 +105,7 @@ fn push_environment(s: &mut String, cwd: &Path) {
     if let Some(sh) = shell {
         s.push_str(&format!("- Shell: {sh}\n"));
     }
-    s.push_str(&format!("- Date: {}\n", chrono::Local::now().format("%Y-%m-%d")));
+    s.push_str(&format!("- Date: {date} (when this conversation started)\n"));
     if cwd.join(".git").exists() {
         s.push_str("- The working directory is a git repository.\n");
     }
@@ -116,5 +131,15 @@ mod tests {
         let p = system_prompt(Path::new("/tmp/x"), AgentMode::Build, None);
         assert!(p.contains("BUILD"));
         assert!(!p.contains("AGENTS.md"));
+    }
+
+    #[test]
+    fn the_date_is_the_day_the_conversation_started() {
+        // Midday UTC is the same calendar day from UTC-11 to UTC+11.
+        assert_eq!(conversation_date("2026-12-01T12:00:00Z"), "2026-12-01");
+        let p = system_prompt_on(Path::new("/tmp/x"), AgentMode::Build, None, "2026-12-01");
+        assert!(p.contains("- Date: 2026-12-01 (when this conversation started)"));
+        // Unreadable: today.
+        assert_eq!(conversation_date("?"), chrono::Local::now().format("%Y-%m-%d").to_string());
     }
 }
