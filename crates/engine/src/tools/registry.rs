@@ -75,14 +75,14 @@ impl ToolRegistry {
         n.sort();
         n
     }
-    /// Specs to advertise to the model. `Plan` mode: read-only tools only
-    /// (update_plan counts as read-only).
+    /// Specs to advertise to the model. `Plan` mode: only tools that can't
+    /// change files (read-only ones such as update_plan, and web_fetch).
     pub fn specs(&self, mode: AgentMode) -> Vec<ToolSpec> {
         let dynamic = self.dynamic_tools();
         self.tools
             .values()
             .chain(dynamic.iter())
-            .filter(|t| mode == AgentMode::Build || t.is_read_only())
+            .filter(|t| mode == AgentMode::Build || !t.changes_files())
             .map(|t| t.spec())
             .collect()
     }

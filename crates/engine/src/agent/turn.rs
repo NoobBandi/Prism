@@ -672,7 +672,7 @@ impl Thread {
             let early_error = if let Some(reason) = &call.invalid {
                 Some(reason.clone())
             } else if let Some(t) = &tool {
-                if self.rec.mode == AgentMode::Plan && !t.is_read_only() {
+                if self.rec.mode == AgentMode::Plan && t.changes_files() {
                     Some(format!("Tool '{}' is not available in plan mode (read-only). Propose the change in your plan instead.", call.name))
                 } else {
                     None
@@ -834,8 +834,10 @@ impl Thread {
             }
         }
 
-        // Allow-listed shell commands (ls, git status ...) don't change files: no snapshot.
-        let harmless = matches!(&kind, ApprovalKind::Command { command, .. } if policy::is_allow_listed(command, &self.config.shell));
+        // Tools that can't change files (web_fetch) and allow-listed shell
+        // commands (ls, git status ...) need no snapshot.
+        let harmless = !tool.changes_files()
+            || matches!(&kind, ApprovalKind::Command { command, .. } if policy::is_allow_listed(command, &self.config.shell));
         if !harmless {
             self.checkpoint(&checkpoint_label(&call.name, &kind))
                 .await?;

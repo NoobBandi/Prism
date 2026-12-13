@@ -1966,7 +1966,7 @@ impl Handler for MockBridge {
                 Ok(json!({
                     "agents": [
                         ag("general", "General-purpose agent for multi-step tasks that need both investigation and changes: implementing a well-specified part of a feature, fixing a bug in a known area, running and fixing tests. Has every tool of this conversation.", false, None),
-                        ag("explorer", "Fast read-only agent for finding and understanding things: where code is defined or used, how a feature works, what a log or document says. Cannot change files or run commands that change anything.", true, None),
+                        ag("explorer", "Fast read-only agent for finding and understanding things: where code is defined or used, how a feature works, what a log, document or web page says. Can read web pages; cannot change files or run commands that change anything.", true, None),
                         ag("reviewer", "Reviews a change for bugs, security problems and missing tests. Never edits files.", true, Some("~/demo/.prism/agents/reviewer.md")),
                     ],
                     "user_dir": "~/.prism/agents",

@@ -64,7 +64,7 @@ pub struct AgentDef {
     pub description: String,
     /// Extra system instructions (a custom agent's Markdown body).
     pub instructions: String,
-    /// Only read-only tools.
+    /// No tools that change files (reading files and web pages is fine).
     pub read_only: bool,
     /// Tool names it may use (`None` = every tool of the conversation).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -86,7 +86,8 @@ pub(crate) struct SubagentRole {
 
 const EXPLORER_INSTRUCTIONS: &str = "You explore and explain; you never change anything. \
 Search broadly first (grep, list_dir), then read the parts that matter. \
-Report concrete facts with file paths and line numbers, and say what you could not find.";
+For documentation or anything else on the web, read the pages themselves with web_fetch rather than relying on search snippets. \
+Report concrete facts with file paths and line numbers (or URLs), and say what you could not find.";
 
 /// The built-in agents: `general` and `explorer`.
 pub fn builtin_agents() -> Vec<AgentDef> {
@@ -102,7 +103,7 @@ pub fn builtin_agents() -> Vec<AgentDef> {
         },
         AgentDef {
             name: "explorer".into(),
-            description: "Fast read-only agent for finding and understanding things: where code is defined or used, how a feature works, what a log or document says. Cannot change files or run commands that change anything.".into(),
+            description: "Fast read-only agent for finding and understanding things: where code is defined or used, how a feature works, what a log, document or web page says. Can read web pages; cannot change files or run commands that change anything.".into(),
             instructions: EXPLORER_INSTRUCTIONS.into(),
             read_only: true,
             tools: None,

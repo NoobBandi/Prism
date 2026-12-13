@@ -88,7 +88,7 @@ enabled = true      # offer spawn_agent to the model (also in Settings)
 max_parallel = 4    # subagents at the same time (1–8); more wait their turn
 ```
 
-Two agent types are built in: `general` (every tool of the conversation) and `explorer` (read-only tools only). In plan mode every subagent is read-only.
+Two agent types are built in: `general` (every tool of the conversation) and `explorer` (no tools that change files; it can still read web pages with `web_fetch`, which asks like it always does). In plan mode every subagent is read-only.
 
 ### Custom agents
 
@@ -109,7 +109,7 @@ Do not edit files.
 
 - `name` (defaults to the file name) and `description` (when to use it; the model reads it) are required.
 - `tools` limits the tools; Claude Code's names (`Read`, `Grep`, `Glob`, `Bash`, `Edit`, `Write`, `WebFetch`) are understood, so its agent files work as they are.
-- `read_only: true` allows read-only tools only.
+- `read_only: true` allows only tools that can't change files (reading files and web pages).
 - `model` is a model of the conversation's provider. Leave it out, or write `inherit`, for the conversation's model; Claude Code's aliases (`sonnet`, `opus`, `haiku`) also mean the conversation's model.
 - The body is added to the subagent's instructions.
 

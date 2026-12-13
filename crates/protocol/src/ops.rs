@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::message::Effort;
 
-/// Agent mode. `Plan` exposes only read-only tools.
+/// Agent mode. `Plan` exposes only tools that can't change files (read-only
+/// tools, and web_fetch).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentMode {

@@ -70,6 +70,14 @@ pub trait Tool: Send + Sync {
     /// Read-only tools never need approval, may run in parallel and are the
     /// only tools exposed in `AgentMode::Plan`.
     fn is_read_only(&self) -> bool;
+    /// Whether a call can change files in the workspace. Tools that can't —
+    /// the read-only ones, and ones that only reach outside such as
+    /// `web_fetch` (which still asks for approval) — are offered in
+    /// `AgentMode::Plan` and to read-only subagents, and run without a
+    /// checkpoint before them.
+    fn changes_files(&self) -> bool {
+        !self.is_read_only()
+    }
     /// Describe the effect of this call for an approval dialog (diff preview,
     /// command line ...). Called only for non-read-only tools.
     async fn describe(

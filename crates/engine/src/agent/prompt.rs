@@ -19,7 +19,7 @@ Guidelines:
 
 const BUILD_MODE: &str = "Mode: BUILD. You may read and modify files and run commands (subject to user approval).";
 
-const PLAN_MODE: &str = "Mode: PLAN (read-only). You can only use read-only tools; you must not modify files or run commands that change anything. \
+const PLAN_MODE: &str = "Mode: PLAN (read-only). You can only use tools that don't change anything (reading files and web pages); you must not modify files or run commands that change anything. \
 Investigate the code as needed, then propose a clear, step-by-step implementation plan (files to change and how). \
 Use the update_plan tool if available to record the steps. Do not claim to have made changes.";
 
@@ -38,7 +38,7 @@ Guidelines:
 
 const SUBAGENT_BUILD: &str = "Mode: BUILD. You may read and modify files and run commands (subject to user approval).";
 
-const SUBAGENT_READ_ONLY: &str = "Mode: READ-ONLY. You can only use read-only tools; you must not modify files or run commands that change anything.";
+const SUBAGENT_READ_ONLY: &str = "Mode: READ-ONLY. You can only use tools that don't change anything (reading files and web pages); you must not modify files or run commands that change anything.";
 
 /// Build the full system prompt for a request.
 /// Instructions the user attached to the project (folder) of this conversation.

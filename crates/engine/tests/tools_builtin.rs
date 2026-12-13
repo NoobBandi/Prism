@@ -38,9 +38,11 @@ fn registry_specs() {
     }
     let mut plan: Vec<String> = reg.specs(AgentMode::Plan).into_iter().map(|s| s.name).collect();
     plan.sort();
-    assert_eq!(plan, vec!["grep", "list_dir", "read_file", "update_plan"]);
-    // web_fetch reaches the network, so it needs approval and is not offered in Plan mode.
+    assert_eq!(plan, vec!["grep", "list_dir", "read_file", "update_plan", "web_fetch"]);
+    // web_fetch reaches the network, so it needs approval; it can't change
+    // files, so Plan mode (and read-only subagents) still get it.
     assert!(!reg.is_read_only("web_fetch"));
+    assert!(!reg.get("web_fetch").unwrap().changes_files());
 }
 
 #[tokio::test]

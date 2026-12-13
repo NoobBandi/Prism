@@ -20,18 +20,18 @@ The full feature list. For what changed in each version, see the [release notes]
 - Provider-hosted web search for OpenAI (Responses API) and Anthropic models, with the sources shown in the conversation. It can be turned off in **Settings › General › Web**.
 - **MCP servers** (Settings › MCP): local commands or remote URLs. Paste an `mcpServers` block from Claude Desktop, Cursor or VS Code to import it. Each tool can be switched off on its own, and Prism asks before an MCP tool runs unless the server marks it read-only.
 - **Skills**: folders with a `SKILL.md`, found in `~/.prism/skills`, `~/.agents/skills` and the project's `.agents/skills` or `.prism/skills`. The model loads one when a task matches, or type `$` to pick one. The format is the one Codex and Claude use.
-- **Subagents** (`spawn_agent`): the agent can hand a task to a separate agent with its own fresh context, which returns only its report, so search results and logs stay out of the conversation. The model decides how many to start; up to four run at the same time and the rest wait their turn (`[agents] max_parallel` in `config.toml`). Built-in types: `general` (every tool) and `explorer` (read-only); add your own as Markdown files in the project's `.prism/agents/` or `~/.prism/agents/` (the format of Claude Code's agent files). Subagents inherit the conversation's model, folder and approval level, can't start subagents of their own, and their approval requests come to you like the agent's own. Switch them off in **Settings › General › Subagents**.
+- **Subagents** (`spawn_agent`): the agent can hand a task to a separate agent with its own fresh context, which returns only its report, so search results and logs stay out of the conversation. The model decides how many to start; up to four run at the same time and the rest wait their turn (`[agents] max_parallel` in `config.toml`). Built-in types: `general` (every tool) and `explorer` (read-only, but it can read web pages); add your own as Markdown files in the project's `.prism/agents/` or `~/.prism/agents/` (the format of Claude Code's agent files). Subagents inherit the conversation's model, folder and approval level, can't start subagents of their own, and their approval requests come to you like the agent's own. Switch them off in **Settings › General › Subagents**.
 
 ### Safety
 
 - Three approval levels: **Always ask**, **Ask for risky actions only**, **Full auto**.
 - Writes are limited to the workspace.
 - Shell commands go through an allow-list and a deny-list. Writes to sensitive paths (`.git/`, `.env*`, `.ssh/`, keys) always ask.
-- **Checkpoints**: before each change, the engine snapshots the workspace in a hidden shadow git repository, and you can restore any checkpoint from the timeline. Changes made through shell commands are included, and so are a subagent's edits (one snapshot before subagents that may write). Very large folders (a whole drive, your home folder, over 50,000 files or 1 GB) run without checkpoints, and files over 20 MB are left out.
+- **Checkpoints**: before each change, the engine snapshots the workspace in a hidden shadow git repository, and you can restore any checkpoint from the timeline. Changes made through shell commands are included, and so are a subagent's edits (one snapshot before subagents that may write). Tools that can't change files, such as `web_fetch`, take no snapshot. Very large folders (a whole drive, your home folder, over 50,000 files or 1 GB) run without checkpoints, and files over 20 MB are left out.
 
 ### Agent loop
 
-- **Build / Plan** modes. Interject while the agent is running, or cancel it at any time.
+- **Build / Plan** modes. Plan mode offers only tools that can't change anything (reading files and web pages). Interject while the agent is running, or cancel it at any time.
 - Configurable step limit and reasoning effort (off / low / medium / high).
 - Token metering and automatic compaction of the context.
 - `AGENTS.md` in the project is loaded into the instructions.

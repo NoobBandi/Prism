@@ -78,6 +78,10 @@ impl Tool for WebFetch {
     fn is_read_only(&self) -> bool {
         false
     }
+    /// It asks for approval (it reaches the network) but never touches files.
+    fn changes_files(&self) -> bool {
+        false
+    }
     async fn describe(&self, args: &serde_json::Value, _ctx: &ToolContext) -> Result<ApprovalKind, ToolError> {
         let a: Args = parse_args(args)?;
         Ok(ApprovalKind::Other { description: format!("fetch {}", clip_chars(&a.url, MAX_DESC_URL_CHARS)) })
