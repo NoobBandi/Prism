@@ -8,7 +8,7 @@ use futures::stream::FuturesUnordered;
 use futures::StreamExt;
 use prism_protocol::{
     AgentMode, ApprovalDecision, ApprovalKind, Event, Message, ModelRequest, Part, Role,
-    StreamEvent, TurnEndReason, Usage,
+    StopReason, StreamEvent, TurnEndReason, Usage,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -27,6 +27,8 @@ enum StepOutcome {
     Done {
         message: Message,
         usage: Option<Usage>,
+        /// Why the provider stopped (`None` if it didn't say).
+        stop: Option<StopReason>,
     },
     Cancelled {
         partial: Option<Message>,
@@ -388,8 +390,8 @@ impl Thread {
             let req_estimate =
                 context::estimate_request_tokens(req.system.as_deref(), &req.tools, &req.messages);
 
-            let (message, usage) = match self.stream_step(provider, req).await {
-                StepOutcome::Done { message, usage } => (message, usage),
+            let (message, usage, stop) = match self.stream_step(provider, req).await {
+                StepOutcome::Done { message, usage, stop } => (message, usage, stop),
                 StepOutcome::Cancelled { partial } => {
                     self.push_partial(partial);
                     return TurnEndReason::Interrupted;
@@ -443,7 +445,9 @@ impl Thread {
             self.account_usage(usage, req_estimate, output_estimate);
 
             if calls.is_empty() {
-                if !self.pending_user.is_empty() {
+                // The provider paused its own tool loop (a long hosted search):
+                // send the paused message back as it is and let it go on.
+                if stop == Some(StopReason::PauseTurn) || !self.pending_user.is_empty() {
                     continue;
                 }
                 return TurnEndReason::Completed;
@@ -505,6 +509,7 @@ impl Thread {
         };
         let mut asm = Assembler::default();
         let mut usage: Option<Usage> = None;
+        let mut stop: Option<StopReason> = None;
         let mut searches: HashMap<String, (Instant, String)> = HashMap::new();
         loop {
             let next = match self.drive(stream.next()).await {
@@ -537,7 +542,7 @@ impl Thread {
                     StreamEvent::ToolCallArgsDelta { id, delta } => asm.call_args(&id, &delta),
                     StreamEvent::ToolCallEnd { .. } => {}
                     StreamEvent::Usage { usage: u } => context::merge_usage(&mut usage, &u),
-                    StreamEvent::Done { .. } => {}
+                    StreamEvent::Done { stop_reason } => stop = Some(stop_reason),
                     StreamEvent::NativeBlock { provider, origin, index, block } => asm.native(provider, origin, index, block),
                     // The API set aside reasoning it could no longer use; the reply goes on.
                     StreamEvent::ThinkingDropped { reason, path } => {
@@ -552,6 +557,7 @@ impl Thread {
         StepOutcome::Done {
             message: asm.finish(),
             usage,
+            stop,
         }
     }
 

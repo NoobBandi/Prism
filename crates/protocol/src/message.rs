@@ -328,6 +328,9 @@ pub enum StopReason {
     ToolUse,
     MaxTokens,
     ContentFilter,
+    /// The provider paused a long turn of its own tools (Anthropic
+    /// `pause_turn`): send the message back as it is to let it continue.
+    PauseTurn,
     Other,
 }
 

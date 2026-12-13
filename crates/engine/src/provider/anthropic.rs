@@ -182,13 +182,42 @@ fn is_server_block(b: &Value) -> bool {
     t == "server_tool_use" || t.ends_with("_tool_result")
 }
 
-/// The response content stored for `host` ([`Part::Native`]), if any.
-fn native_content<'a>(m: &'a Message, host: Option<&str>) -> Option<&'a Vec<Value>> {
+/// The response content stored for `host` ([`Part::Native`]) as received,
+/// Prism's own [`CONTAINER_BLOCK`] included.
+fn native_raw<'a>(m: &'a Message, host: Option<&str>) -> Option<&'a Vec<Value>> {
     let host = host?;
     m.parts.iter().find_map(|p| match p {
         Part::Native { provider, origin, content } if provider == NATIVE && origin == host => content.as_array(),
         _ => None,
     })
+}
+
+/// A block Prism adds to the stored copy itself (not sent back as content).
+fn is_meta_block(b: &Value) -> bool {
+    b.get("type").and_then(Value::as_str) == Some(CONTAINER_BLOCK)
+}
+
+/// The content blocks to send back for `host`; `None` when there is no copy
+/// (or nothing in it but Prism's own blocks).
+fn native_content(m: &Message, host: Option<&str>) -> Option<Vec<Value>> {
+    let blocks: Vec<Value> = native_raw(m, host)?.iter().filter(|b| !is_meta_block(b)).cloned().collect();
+    (!blocks.is_empty()).then_some(blocks)
+}
+
+/// The code-execution container to pass when a request continues the turn of
+/// the last assistant message (after `pause_turn`, or with the results of its
+/// tool calls): hosted search with dynamic filtering runs in a container, and
+/// a paused run can only go on in the same one.
+pub fn turn_container(messages: &[Message], host: &str) -> Option<String> {
+    let last = messages.iter().rposition(|m| m.role == Role::Assistant)?;
+    if messages[last + 1..].iter().any(|m| m.role != Role::Tool) {
+        return None;
+    }
+    native_raw(&messages[last], Some(host))?
+        .iter()
+        .find(|b| is_meta_block(b))
+        .and_then(|b| b.get("id").and_then(Value::as_str))
+        .map(str::to_string)
 }
 
 /// Like [`convert_messages`], for a request to `host`: an assistant message
@@ -210,7 +239,7 @@ pub fn convert_messages_for(messages: &[Message], host: Option<&str>, server_too
                 continue;
             }
             Role::Assistant if native_content(m, host).is_some() => {
-                let mut blocks = native_content(m, host).cloned().unwrap_or_default();
+                let mut blocks = native_content(m, host).unwrap_or_default();
                 if !server_tools {
                     blocks.retain(|b| !is_server_block(b));
                 }
@@ -360,9 +389,14 @@ pub fn build_request_body_with(req: &ModelRequest, base_url: &str, style: Thinki
             .collect();
         if web_search {
             // Anthropic's hosted search (runs on their side; results stream back).
-            tools.push(json!({"type": "web_search_20250305", "name": "web_search", "max_uses": 5}));
+            tools.push(web_search_tool(&req.model));
         }
         body.insert("tools".into(), Value::Array(tools));
+    }
+    if web_search {
+        if let Some(id) = turn_container(&req.messages, &host) {
+            body.insert("container".into(), json!(id));
+        }
     }
 
     let mut max_tokens = req.max_output_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
@@ -430,6 +464,99 @@ pub fn build_request_body_with(req: &ModelRequest, base_url: &str, style: Thinki
 /// [`Part::Native`] provider name for this adapter.
 pub const NATIVE: &str = "anthropic";
 
+/// Type of the block Prism adds to a stored reply for its code-execution
+/// container (`{"type": CONTAINER_BLOCK, "id": …}`); never sent as content.
+pub const CONTAINER_BLOCK: &str = "prism.container";
+
+/// Hosted web search with dynamic filtering: Claude filters the results with
+/// code before they reach the context.
+pub const WEB_SEARCH_LATEST: &str = "web_search_20260318";
+/// Plain hosted web search, for models without programmatic tool calling.
+pub const WEB_SEARCH_BASIC: &str = "web_search_20250305";
+/// Searches allowed in one turn (every request of an agent turn counts
+/// together). Filtered results take little context; plain ones go into it
+/// whole, so they get fewer.
+pub const SEARCH_MAX_USES: u32 = 20;
+pub const SEARCH_MAX_USES_BASIC: u32 = 10;
+
+/// Whether `model` runs hosted search with dynamic filtering (it needs
+/// programmatic tool calling): Opus and Sonnet 4.6 and later, Haiku 5.5 and
+/// later, Fable and Mythos. Anything else, unknown ids included, gets the
+/// plain search.
+pub fn dynamic_search(model: &str) -> bool {
+    let m = model.to_ascii_lowercase();
+    let Some(pos) = m.find("claude-") else { return false };
+    let parts: Vec<&str> = m[pos + "claude-".len()..].split(['-', '.', '@', ':']).collect();
+    let family = parts.first().copied().unwrap_or("");
+    if family == "fable" || family == "mythos" {
+        return true;
+    }
+    let num = |s: Option<&&str>| s.filter(|x| !x.is_empty() && x.len() <= 2).and_then(|x| x.parse::<u32>().ok());
+    let Some(major) = num(parts.get(1)) else { return false };
+    let v = major * 10 + num(parts.get(2)).unwrap_or(0);
+    match family {
+        "opus" | "sonnet" => v >= 46,
+        "haiku" => v >= 55,
+        _ => false,
+    }
+}
+
+/// The hosted web search tool for `model`.
+pub fn web_search_tool(model: &str) -> Value {
+    if dynamic_search(model) {
+        json!({"type": WEB_SEARCH_LATEST, "name": "web_search", "max_uses": SEARCH_MAX_USES})
+    } else {
+        json!({"type": WEB_SEARCH_BASIC, "name": "web_search", "max_uses": SEARCH_MAX_USES_BASIC})
+    }
+}
+
+/// Switch the body's hosted search to the plain version. Returns whether it
+/// had the filtering one.
+pub fn use_basic_search(body: &mut Value) -> bool {
+    let Some(tools) = body.get_mut("tools").and_then(Value::as_array_mut) else { return false };
+    let mut changed = false;
+    for t in tools.iter_mut().filter(|t| t["type"] == WEB_SEARCH_LATEST) {
+        *t = json!({"type": WEB_SEARCH_BASIC, "name": "web_search", "max_uses": SEARCH_MAX_USES_BASIC});
+        changed = true;
+    }
+    if changed {
+        // The container only serves the filtering search.
+        if let Some(o) = body.as_object_mut() {
+            o.remove("container");
+        }
+    }
+    changed
+}
+
+/// A 400 saying the hosted search must be called directly (the model has no
+/// programmatic tool calling, so no dynamic filtering).
+pub fn search_needs_direct(body: &str) -> bool {
+    body.contains("allowed_callers")
+}
+
+/// A 400 about the code-execution container (expired or unknown).
+pub fn container_refused(body: &str) -> bool {
+    let b = body.to_ascii_lowercase();
+    b.contains("container") && !b.contains("allowed_callers")
+}
+
+/// The request without the stored container ids (a new container is made).
+/// `None` when it had none.
+pub fn without_container(req: &ModelRequest) -> Option<ModelRequest> {
+    let mut out = req.clone();
+    let mut changed = false;
+    for m in out.messages.iter_mut().filter(|m| m.role == Role::Assistant) {
+        for p in m.parts.iter_mut() {
+            if let Part::Native { content: Value::Array(blocks), .. } = p {
+                let n = blocks.len();
+                blocks.retain(|b| !is_meta_block(b));
+                changed |= blocks.len() != n;
+            }
+        }
+    }
+    changed.then_some(out)
+}
+
 /// Beta that lets a request ask for stale thinking blocks to be dropped.
 pub const BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
 
@@ -486,7 +613,7 @@ pub fn without_thinking(req: &ModelRequest) -> Option<ModelRequest> {
             }
         }
         // A copy left with nothing in it is rebuilt from the other parts.
-        m.parts.retain(|p| !matches!(p, Part::Native { content: Value::Array(b), .. } if b.is_empty()));
+        m.parts.retain(|p| !matches!(p, Part::Native { content: Value::Array(b), .. } if b.iter().all(is_meta_block)));
     }
     changed.then_some(out)
 }
@@ -524,6 +651,14 @@ pub struct AnthropicParser {
     raw: HashMap<u64, (Value, String)>,
     /// Completed blocks, emitted together once the message is complete.
     native: Vec<(u64, Value)>,
+    /// The code-execution container the reply ran in (dynamic filtering).
+    container: Option<String>,
+}
+
+/// A container id from a `container` field (`{"id": …}` or the bare id).
+fn container_id(v: Option<&Value>) -> Option<String> {
+    let v = v?;
+    v.get("id").and_then(Value::as_str).or_else(|| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
 impl AnthropicParser {
@@ -616,6 +751,7 @@ fn map_stop(s: &str) -> StopReason {
         "tool_use" => StopReason::ToolUse,
         "max_tokens" | "model_context_window_exceeded" => StopReason::MaxTokens,
         "refusal" => StopReason::ContentFilter,
+        "pause_turn" => StopReason::PauseTurn,
         _ => StopReason::Other,
     }
 }
@@ -638,6 +774,9 @@ impl SseParser for AnthropicParser {
             "message_start" => {
                 if let Some(u) = v.get("message").and_then(|m| m.get("usage")) {
                     self.merge_usage(u);
+                }
+                if let Some(c) = container_id(v.get("message").and_then(|m| m.get("container"))) {
+                    self.container = Some(c);
                 }
                 // Thinking blocks the API dropped (block binding): report them.
                 let changes = v.get("message").and_then(|m| m.get("input_transformations")).and_then(Value::as_array);
@@ -694,6 +833,9 @@ impl SseParser for AnthropicParser {
                         }
                         Block::Redacted
                     }
+                    // Only searches are shown; the code that filters them (dynamic
+                    // filtering) stays in the stored copy.
+                    "server_tool_use" if cb.get("name").and_then(Value::as_str).is_some_and(|n| n != "web_search") => Block::Other,
                     "server_tool_use" => {
                         let id = cb.get("id").and_then(|t| t.as_str()).unwrap_or_default().to_string();
                         let input = cb
@@ -863,6 +1005,10 @@ impl SseParser for AnthropicParser {
                 if let Some(u) = v.get("usage") {
                     self.merge_usage(u);
                 }
+                let c = container_id(v.get("delta").and_then(|d| d.get("container"))).or_else(|| container_id(v.get("container")));
+                if let Some(c) = c {
+                    self.container = Some(c);
+                }
             }
             "message_stop" => self.finished = true,
             _ => {}
@@ -895,6 +1041,9 @@ impl SseParser for AnthropicParser {
         if open.is_empty() && self.raw.is_empty() && !self.origin.is_empty() {
             let mut native = std::mem::take(&mut self.native);
             native.sort_by_key(|(i, _)| *i);
+            if let Some(id) = self.container.take() {
+                native.push((u64::MAX, json!({"type": CONTAINER_BLOCK, "id": id})));
+            }
             for (index, block) in native {
                 out.push(StreamEvent::NativeBlock {
                     provider: NATIVE.into(),
@@ -942,6 +1091,8 @@ pub struct AnthropicProvider {
     learned: std::sync::Mutex<HashMap<String, ThinkingStyle>>,
     /// Models that refused the thinking block-binding controls.
     no_binding: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Models that refused hosted search with dynamic filtering.
+    basic_search: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 impl AnthropicProvider {
@@ -956,6 +1107,7 @@ impl AnthropicProvider {
             meta: common::meta_client(),
             learned: std::sync::Mutex::new(HashMap::new()),
             no_binding: std::sync::Mutex::new(Default::default()),
+            basic_search: std::sync::Mutex::new(Default::default()),
         }
     }
 
@@ -966,6 +1118,9 @@ impl AnthropicProvider {
     ) -> Result<EventStream, ProviderError> {
         let host = host_of(&self.base_url);
         let mut body = build_request_body_with(request, &self.base_url, style);
+        if self.basic_search.lock().map(|s| s.contains(&request.model)).unwrap_or(false) {
+            use_basic_search(&mut body);
+        }
         // On Anthropic's API, stale thinking is dropped instead of failing the request.
         let refused = self.no_binding.lock().map(|s| s.contains(&request.model)).unwrap_or(false);
         let binding = host.ends_with("anthropic.com") && !refused && add_block_binding(&mut body, style);
@@ -1041,6 +1196,28 @@ impl Provider for AnthropicProvider {
             .and_then(|m| m.get(&request.model).copied());
         let style = learned.unwrap_or_else(|| thinking_style(&request.model));
         let first = match self.send_stream(&request, style).await {
+            // Hosted search with dynamic filtering refused (no programmatic tool
+            // calling on this model): the plain search, remembered.
+            Err(ProviderError::Http { status: 400, body }) if search_needs_direct(&body) && request.web_search => {
+                let new = self.basic_search.lock().map(|mut s| s.insert(request.model.clone())).unwrap_or(false);
+                if new {
+                    tracing::info!(provider = %self.id, model = %request.model, "dynamic web search refused; using the plain search");
+                    self.send_stream(&request, style).await
+                } else {
+                    Err(ProviderError::Http { status: 400, body })
+                }
+            }
+            // The turn's code-execution container is gone: go on in a new one.
+            Err(ProviderError::Http { status: 400, body }) if container_refused(&body) => match without_container(&request) {
+                Some(fresh) => {
+                    tracing::warn!(provider = %self.id, model = %request.model, "container refused; resending without it");
+                    self.send_stream(&fresh, style).await
+                }
+                None => Err(ProviderError::Http { status: 400, body }),
+            },
+            other => other,
+        };
+        let first = match first {
             // Model or endpoint without the block-binding controls: resend without, remember it.
             Err(ProviderError::Http { status: 400, body }) if binding_unsupported(&body) => {
                 let known = self.no_binding.lock().map(|s| s.contains(&request.model)).unwrap_or(true);
