@@ -151,7 +151,6 @@ titlebar.addEventListener('click', (e) => {
   if (!a) return;
   if (a.dataset.action === 'sidebar-toggle') emit('sidebar-toggle');
   if (a.dataset.action === 'tb-search') openSearch({ openThread, openImage });
-  if (a.dataset.action === 'tb-new') newChat();
   if (a.dataset.action === 'inspector') setInspectorOpen(!state.prefs.inspectorOpen);
   if (a.dataset.action === 'workbench') toggleWorkbench();
   if (a.dataset.action === 'usage') {
@@ -170,7 +169,6 @@ function renderTitlebar() {
       <div class="pr-tb-lead" data-tauri-drag-region>
         <button type="button" class="pr-tb-btn" data-action="sidebar-toggle" data-testid="sidebar-toggle" aria-label="${state.prefs.sidebarCollapsed ? t('sidebar.expand') : t('sidebar.collapse')}" title="${state.prefs.sidebarCollapsed ? t('sidebar.expand') : t('sidebar.collapse')}">${icon('panel-left', 15)}</button>
         <button type="button" class="pr-tb-btn" data-action="tb-search" data-testid="search-open" aria-label="${t('sidebar.search')}" title="${t('search.title')} ⌘K">${icon('search', 15)}</button>
-        ${state.prefs.sidebarCollapsed ? html`<button type="button" class="pr-tb-btn" data-action="tb-new" aria-label="${t('sidebar.new')}" title="${t('sidebar.new')} ⌘N">${icon('sparkles-pen', 15)}</button>` : ''}
       </div>
       <div class="ag-v2-titlebar-left" data-tauri-drag-region>
         <span class="pr-tb-title" data-tauri-drag-region>

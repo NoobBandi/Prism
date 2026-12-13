@@ -52,12 +52,15 @@ html[data-shell="tauri"] .pr-set-drag { display: block; }
 }
 .pr-set-search {
   flex: none; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; cursor: text;
-  background: color-mix(in srgb, var(--foreground) 5%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched);
-  color: var(--placeholder); transition: box-shadow 120ms ease;
+  background: color-mix(in srgb, var(--foreground) 5%, transparent); color: var(--placeholder);
+  transition: background 120ms ease;
 }
-.pr-set-search:focus-within { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 55%, var(--border)); }
+/* One quiet field: no ring, no colour, a touch lighter while typing. */
+.pr-set-search:focus-within { background: color-mix(in srgb, var(--foreground) 8%, transparent); }
+.pr-set-search:focus-within svg { color: var(--muted-foreground); }
 .pr-set-search svg { flex: none; }
 .pr-set-search input { all: unset; flex: 1 1 auto; min-width: 0; font: 13px/1.2 var(--ag-v2-font-sans); color: var(--foreground); }
+.prism-app .pr-set-search input:focus-visible { outline: none; }
 .pr-set-search input::placeholder { color: var(--placeholder); }
 .pr-set-nav-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; scrollbar-width: thin; }
 .pr-set-nav-item {
@@ -97,6 +100,49 @@ html[data-shell="tauri"] .pr-set-drag { display: block; }
 .pr-set-layer .pr-set-label { font-size: 13.5px; }
 .pr-set-layer .pr-set-desc { font-size: 12.5px; line-height: 1.5; margin-top: 3px; }
 .pr-set-layer .pr-policy-grid, .pr-set-layer .pr-theme-grid { margin-top: 6px; }
+
+/* Fields in the dialog: a neutral border when focused, no coloured ring on top of it. */
+.prism-app .pr-set-layer :is(input, select, textarea):focus-visible { outline: none; }
+.pr-set-layer :is(.pr-input-field, .pr-select, .pv-input):focus {
+  border-color: color-mix(in srgb, var(--foreground) 30%, var(--border)); box-shadow: none;
+}
+
+/* About: the app first (icon, name, version, update), then details and credits. */
+.pr-ab-hero { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 18px 0 6px; }
+.pr-ab-icon { display: inline-flex; border-radius: 17px; box-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--border-etched); }
+.pr-ab-icon svg { display: block; border-radius: 17px; }
+#stage[data-theme="light"] .pr-ab-icon { box-shadow: 0 12px 28px -14px rgba(15, 23, 42, 0.45), 0 0 0 1px var(--border-etched); }
+.pr-ab-name {
+  margin: 14px 0 0; color: var(--foreground); font-size: 26px; line-height: 1.15;
+  font-family: var(--ag-v2-display-font); font-weight: var(--ag-v2-display-weight); letter-spacing: var(--ag-v2-display-tracking);
+}
+.pr-ab-tag { margin: 4px 0 0; font-size: 13px; color: var(--muted-foreground); }
+.pr-ab-ver { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 10px; margin-top: 14px; max-width: 100%; }
+.pr-ab-chip {
+  height: 22px; display: inline-flex; align-items: center; padding: 0 8px; border-radius: 6px; font-size: 11.5px;
+  color: var(--secondary-foreground); background: color-mix(in srgb, var(--foreground) 6%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched);
+}
+.pr-ab-status { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 12.5px; color: var(--muted-foreground); }
+.pr-ab-status > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px; }
+.pr-ab-status i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--placeholder); }
+.pr-ab-status[data-tone="ok"] i { background: var(--success); }
+.pr-ab-status[data-tone="new"] { color: var(--foreground); }
+.pr-ab-status[data-tone="new"] i { background: var(--primary); }
+.pr-ab-status[data-tone="warn"] i { background: var(--warning); }
+.pr-ab-status[data-tone="busy"] i { background: var(--primary); animation: prAbPulse 1.2s ease-in-out infinite; }
+@keyframes prAbPulse { 50% { opacity: 0.35; } }
+.pr-ab-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 16px; }
+.pr-ab-actions .pr-btn { height: 30px; }
+.pr-ab-link { text-decoration: none; color: var(--secondary-foreground); }
+.pr-ab-link svg { color: var(--placeholder); }
+.pr-ab-val { font-size: 12px; color: var(--secondary-foreground); }
+.pr-ab-ext { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; color: var(--secondary-foreground); font-size: 12px; }
+.pr-ab-ext svg { color: var(--placeholder); }
+.pr-ab-ext:hover, .pr-ab-ext:hover svg { color: var(--foreground); }
+.pr-ab-data { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+.pr-ab-data .pr-ab-val { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-ab-data .pr-btn-ghost { flex: none; }
+#stage[data-motion="off"] .pr-ab-status i { animation: none; }
 
 /* Providers keep their two columns, a little narrower here. */
 .pr-set-layer { --pv-list-w: 236px; }

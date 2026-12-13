@@ -105,6 +105,7 @@ export function initSettings(el, { reloadConfig }) {
       else checkForUpdate({ manual: true });
       return;
     }
+    if (e.target.closest('[data-action="about-reveal"]')) return revealData();
     onClick(e, reloadConfig);
   });
   root.addEventListener('input', (e) => tab === 'providers' && onProvidersInput(e));
@@ -636,37 +637,67 @@ function withLink(text, label, href) {
   return html`${before}<a class="pr-about-link" href="${href}" title="${href}">${label}</a>${after}`;
 }
 
-// Settings › About: version, and "Check for updates" (the sidebar card does
-// the installing).
-function updateLine() {
+// Settings › About: the app, its version and updates (the sidebar card does
+// the installing), where its data lives, and the credit to Obsidian Prism.
+const REPO_URL = 'https://github.com/NoobBandi/Prism';
+const RELEASES_URL = `${REPO_URL}/releases`;
+
+/** The update status under the version: tone + words (nothing before the first check). */
+function updateStatus() {
   const u = updateState();
-  if (u.status === 'checking') return t('upd.checking');
-  if (u.checkError) return t('upd.checkFailed', { e: u.checkError });
-  if (u.info) return t('upd.available', { v: u.info.version });
-  if (u.status === 'latest') return t('upd.latest');
-  return '';
+  if (u.status === 'checking') return { tone: 'busy', text: t('upd.checking') };
+  if (u.checkError) return { tone: 'warn', text: t('upd.checkFailed', { e: u.checkError }) };
+  if (u.info) return { tone: 'new', text: t('upd.available', { v: u.info.version }) };
+  if (u.status === 'latest') return { tone: 'ok', text: t('upd.latest') };
+  return null;
 }
 
 function updateButton() {
   const u = updateState();
   const busy = ['checking', 'downloading', 'installing', 'restarting'].includes(u.status);
   const install = u.info && ['available', 'error'].includes(u.status);
-  return html`<span class="pr-upd-about">
-    <span class="pr-mono">v${state.appVersion}</span>
-    <button type="button" class="pr-btn-ghost" data-action="${install ? 'about-update-install' : 'about-update-check'}" data-testid="about-update" ${busy ? 'disabled' : ''}>${install ? t('upd.install') : t('upd.check')}</button>
-  </span>`;
+  return html`<button type="button" class="pr-btn ${install ? 'is-primary' : ''}" data-action="${install ? 'about-update-install' : 'about-update-check'}" data-testid="about-update" ${busy ? 'disabled' : ''}>${busy ? html`<span class="pr-spin is-xs"></span>` : icon(install ? 'download' : 'refresh', 13)}<span>${install ? t('upd.install') : t('upd.check')}</span></button>`;
+}
+
+async function revealData() {
+  const dir = state.paths?.home;
+  if (!dir) return;
+  try {
+    if (window.__TAURI__?.opener?.revealItemInDir) await window.__TAURI__.opener.revealItemInDir(dir);
+    else emit('toast', { level: 'info', text: tilde(dir) });
+  } catch (err) {
+    emit('toast', { level: 'error', text: String(err?.message || err) });
+  }
 }
 
 function aboutHtml() {
+  const st = updateStatus();
+  const home = state.paths?.home;
   return html`
-    <section class="pr-set-card pr-about">
-      <div class="pr-about-hero">${brandMark(44)}<div><div class="pr-about-name">Prism</div><div class="pr-set-desc">${t('app.tagline')} · v${state.appVersion}</div></div></div>
-      ${row(t('upd.version'), updateLine(), updateButton())}
-      ${row(t('about.license'), '', html`<span class="pr-mono">GPL-3.0-only</span>`)}
-      ${row(t('about.transport'), '', html`<span class="pr-mono">${transport.kind}${state.mock ? ' · mock' : ''}</span>`)}
+    <section class="pr-ab-hero" data-testid="about-hero">
+      <span class="pr-ab-icon">${brandMark(72)}</span>
+      <h3 class="pr-ab-name">Prism</h3>
+      <p class="pr-ab-tag">${t('app.tagline')}</p>
+      <div class="pr-ab-ver">
+        <span class="pr-ab-chip pr-mono">v${state.appVersion}</span>
+        ${st ? html`<span class="pr-ab-status" data-tone="${st.tone}" title="${st.text}"><i></i><span>${st.text}</span></span>` : ''}
+      </div>
+      <div class="pr-ab-actions">
+        ${updateButton()}
+        <a class="pr-btn pr-ab-link" href="${RELEASES_URL}">${t('about.releases')}${icon('external', 12)}</a>
+      </div>
     </section>
     <section class="pr-set-card">
-      <div class="pr-set-card-title">${icon('star', 14)}<span>${t('about.credits')}</span></div>
+      <div class="pr-set-card-title"><span>${t('about.info')}</span></div>
+      ${row(t('about.license'), '', html`<span class="pr-mono pr-ab-val">GPL-3.0-only</span>`)}
+      ${row(t('about.source'), '', html`<a class="pr-ab-ext" href="${REPO_URL}"><span class="pr-mono">github.com/NoobBandi/Prism</span>${icon('external', 12)}</a>`)}
+      ${home
+        ? row(t('about.data'), t('about.dataDesc'), html`<span class="pr-ab-data"><span class="pr-mono pr-ab-val" title="${home}">${tilde(home)}</span><button type="button" class="pr-btn-ghost" data-action="about-reveal">${t('about.reveal')}</button></span>`)
+        : ''}
+      ${row(t('about.transport'), '', html`<span class="pr-mono pr-ab-val">${transport.kind}${state.mock ? ' · mock' : ''}</span>`)}
+    </section>
+    <section class="pr-set-card">
+      <div class="pr-set-card-title"><span>${t('about.credits')}</span></div>
       <p class="pr-about-p">${withLink(t('about.creditsBody'), 'Obsidian Prism', 'https://github.com/RMvdesi/obsidian-prism')}</p>
       <p class="pr-about-p pr-mono pr-dim">Obsidian Prism — Copyright (C) 2026 RMvdesi</p>
     </section>`;

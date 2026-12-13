@@ -642,9 +642,6 @@ body[data-theme="light"] { background: #f4f7fb; }
 .pr-theme-preview b { border-radius: 99px; height: 6px; width: 40%; align-self: center; justify-self: end; }
 .pr-theme-name { text-align: left; padding: 0 2px; }
 .pr-switch { flex-shrink: 0; cursor: pointer; }
-.pr-about-hero { display: flex; align-items: center; gap: 14px; padding-bottom: 6px; }
-.pr-about-hero svg { border-radius: 12px; box-shadow: var(--elevation-1); }
-.pr-about-name { font-size: 18px; font-weight: 600; color: var(--foreground); }
 .pr-about-p { margin: 0 0 8px; font-size: 12.5px; line-height: 1.65; color: var(--secondary-foreground); }
 .pr-about-link { color: var(--link); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--link) 35%, transparent); }
 .pr-about-link:hover { border-bottom-color: var(--link); }
@@ -731,20 +728,19 @@ body[data-theme="light"] { background: #f4f7fb; }
 /* ── Window layout (after the Codex desktop app) ─────────────────────────────
    One titlebar band across the whole window (the macOS traffic lights live in
    it), then: the sidebar (new chat and the other places, the conversations,
-   Settings at the foot), which collapses away entirely, and the content, inset
-   with a rounded corner. Settings opens as a dialog (settings.css). tauri.conf.json centres the traffic
+   Settings at the foot), which collapses to a rail of those places' icons, and
+   the content, inset with a rounded corner. Settings opens as a dialog
+   (settings.css). tauri.conf.json centres the traffic
    lights on the band: trafficLightPosition {x:16, y:22}, so they span x 16-70
    and the sidebar toggle sits at x 84 in both states. */
 #stage.prism-app {
-  --pr-top-h: 44px; --pr-panel-w: 260px;
+  --pr-top-h: 44px; --pr-panel-w: 260px; --pr-mini-w: 56px;
   --pr-side-w: var(--pr-panel-w); --pr-lead-min: 96px;
   display: grid; grid-template-columns: var(--pr-side-w) minmax(0, 1fr) auto auto; grid-template-rows: var(--pr-top-h) minmax(0, 1fr);
   background: var(--sidebar); transition: grid-template-columns 220ms cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 html[data-shell="tauri"] #stage.prism-app { --pr-lead-min: 152px; }
-#stage.prism-app:has(#sidebar[data-collapsed="true"]) { --pr-side-w: 0px; }
-/* Collapsed: the content reaches the window's left edge. */
-#stage.prism-app:has(#sidebar[data-collapsed="true"]) > .ag-v2-main { border-left-color: transparent; border-top-left-radius: 0; }
+#stage.prism-app:has(#sidebar[data-collapsed="true"]) { --pr-side-w: var(--pr-mini-w); }
 
 #stage > .pr-titlebar {
   grid-column: 1 / -1; grid-row: 1; height: var(--pr-top-h); flex: none; padding: 0; gap: 0;
@@ -800,9 +796,24 @@ html[data-shell="tauri"] .pr-tb-lead { padding-left: 84px; }
 .pr-sb-item[data-active="true"] { background: var(--hover-wash); color: var(--foreground); }
 .pr-sb-item[data-active="true"] .ag-v2-new-chat-lead svg { color: var(--foreground); }
 .pr-sb-foot { flex: none; display: flex; flex-direction: column; padding-top: 6px; border-top: 1px solid var(--border-etched); }
+/* Collapsed: the places as icons in a narrow rail (the panel slides shut beside it). */
+.pr-mini {
+  flex: none; width: 0; min-height: 0; overflow: hidden; opacity: 0; display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 4px 0 12px; transition: width 220ms cubic-bezier(0.2, 0.7, 0.2, 1), opacity 160ms ease;
+}
+#sidebar[data-collapsed="true"] .pr-mini { width: var(--pr-mini-w); opacity: 1; }
+.pr-mini-btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; flex: none;
+  border: 0; border-radius: var(--ag-v2-r-md, 9px); background: transparent; color: var(--muted-foreground); cursor: pointer;
+  transition: background var(--ag-dur-1, 120ms) ease, color var(--ag-dur-1, 120ms) ease;
+}
+.pr-mini-btn:hover { background: var(--hover-wash); color: var(--foreground); }
+.pr-mini-btn[data-active="true"] { background: color-mix(in srgb, var(--foreground) 9%, transparent); color: var(--foreground); }
+.pr-mini-btn[data-update="true"]::after { content: ""; position: absolute; top: 8px; right: 8px; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 2px var(--sidebar); }
+.pr-mini-gap { flex: 1 1 auto; }
 .pr-sb-item[data-update="true"] .ag-v2-new-chat-lead::after { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); }
-@media (prefers-reduced-motion: reduce) { .pr-panel, #stage.prism-app { transition: none; } }
-#stage[data-motion="off"] .pr-panel, #stage.prism-app[data-motion="off"] { transition: none; }
+@media (prefers-reduced-motion: reduce) { .pr-panel, .pr-mini, #stage.prism-app { transition: none; } }
+#stage[data-motion="off"] :is(.pr-panel, .pr-mini), #stage.prism-app[data-motion="off"] { transition: none; }
 
 /* ── Workbench: side panel with files (v0.2.2) ───────────────────────────────
    Beside the conversation, inset like the content area. Resizable from its

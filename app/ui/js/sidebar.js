@@ -1,8 +1,8 @@
 // Left sidebar: new chat and the other places (images, projects, garden),
 // Projects (named folders, each expandable to its conversations), other
-// conversations by date, and Settings at the foot. Collapses away entirely
-// (the titlebar keeps the toggle, search and new chat). The working folder of a
-// new chat is chosen at the composer.
+// conversations by date, and Settings at the foot. Collapsed, only their icons
+// stay, in a narrow rail. The working folder of a new chat is chosen at the
+// composer.
 // DOM structure and class names derived from Obsidian Prism workbench/app.js
 // (https://github.com/RMvdesi/obsidian-prism, Copyright (C) 2026 RMvdesi, GPL-3.0);
 // modified for the Prism desktop app, 2026-11-28 to 2026-12-05.
@@ -231,6 +231,19 @@ function navHtml() {
     </nav>`;
 }
 
+/** Collapsed: the same places as icons only (new chat, the places, Settings at the foot). */
+function miniHtml() {
+  const v = state.view;
+  const u = updateState();
+  const dot = !!u.info && u.status !== 'latest';
+  const btn = (action, ico, label, active, testid, extra = '') => html`<button type="button" class="pr-mini-btn" data-action="${action}" data-testid="${testid}" data-active="${active}" aria-current="${active ? 'page' : 'false'}" aria-label="${label}" data-tip="${label}" data-tip-side="right" ${extra}>${icon(ico, 16)}</button>`;
+  return html`
+    ${btn('new', 'sparkles-pen', `${t('sidebar.new')} ⌘N`, v === 'home', 'mini-new')}
+    ${NAV.map((n) => btn(n.action, n.icon, t(n.label), v === n.id, `mini-${n.id}`))}
+    <span class="pr-mini-gap"></span>
+    <button type="button" class="pr-mini-btn" data-action="settings" data-testid="mini-settings" data-active="${!!state.settingsOpen}" data-update="${dot}" aria-label="${t('sidebar.settings')}" data-tip="${dot ? t('upd.available', { v: u.info.version }) : `${t('sidebar.settings')} ⌘,`}" data-tip-side="right">${icon('settings-gear', 16)}</button>`;
+}
+
 function footHtml() {
   const u = updateState();
   const dot = !!u.info && u.status !== 'latest';
@@ -440,8 +453,9 @@ function render() {
   root.dataset.searchOpen = String(searchOpen);
   morph(
     root,
-    html`<div class="pr-panel" aria-hidden="${collapsed}" ${collapsed ? 'inert' : ''}>
-      <div class="pr-panel-inner">${mainLevelHtml()}</div>
-    </div>`,
+    html`<nav class="pr-mini" aria-label="Prism" aria-hidden="${!collapsed}" ${collapsed ? '' : 'inert'}>${miniHtml()}</nav>
+      <div class="pr-panel" aria-hidden="${collapsed}" ${collapsed ? 'inert' : ''}>
+        <div class="pr-panel-inner">${mainLevelHtml()}</div>
+      </div>`,
   );
 }

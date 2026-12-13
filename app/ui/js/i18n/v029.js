@@ -26,6 +26,14 @@ export const zhTW = {
   'settings.close': '關閉設定',
   'settings.docs': '說明文件',
   'settings.issues': '回報問題',
+
+  // ── Settings › About ──
+  'about.info': '資訊',
+  'about.source': '原始碼',
+  'about.data': '資料位置',
+  'about.dataDesc': '設定、對話紀錄、技能與 checkpoints',
+  'about.reveal': '打開資料夾',
+  'about.releases': '版本紀錄',
 };
 
 export const en = {
@@ -51,4 +59,11 @@ export const en = {
   'settings.close': 'Close settings',
   'settings.docs': 'Documentation',
   'settings.issues': 'Report an issue',
+
+  'about.info': 'Details',
+  'about.source': 'Source code',
+  'about.data': 'Data folder',
+  'about.dataDesc': 'Settings, conversations, skills and checkpoints',
+  'about.reveal': 'Show folder',
+  'about.releases': 'Release notes',
 };

@@ -42,6 +42,13 @@ function place(el) {
   t.dataset.side = 'top';
   const w = t.offsetWidth;
   const h = t.offsetHeight;
+  // `data-tip-side="right"`: beside the control (a rail of icons along the left edge).
+  if (el.dataset.tipSide === 'right') {
+    t.dataset.side = 'right';
+    const y = Math.max(8, Math.min(r.top + r.height / 2 - h / 2, window.innerHeight - h - 8));
+    t.style.transform = `translate(${Math.round(r.right + 8)}px, ${Math.round(y)}px)`;
+    return;
+  }
   let top = r.top - h - 8;
   if (top < 8) {
     top = r.bottom + 8;
