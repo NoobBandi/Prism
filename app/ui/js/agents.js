@@ -21,8 +21,6 @@ const tn = (key, n) => {
   return n === 1 && t(one) !== one ? t(one, { n }) : t(key, { n });
 };
 const secsSince = (t0) => (t0 ? Math.max(0, Math.round((Date.now() - t0) / 1000)) : 0);
-/** First line of Markdown as plain text (no `code` ticks, **bold** marks, heading or quote markers). */
-const plainLine = (md) => String(md || '').split('\n').map((l) => l.replace(/`|\*\*|^\s*(#+|>|[-*]|\d+\.)\s+/g, '').trim()).find(Boolean) || '';
 const clip = (s, n) => {
   const one = String(s || '').replace(/\s+/g, ' ').trim();
   return one.length > n ? `${one.slice(0, n)}…` : one;
@@ -57,50 +55,61 @@ function stepCount(sub) {
   return (sub?.blocks || []).filter((x) => x.kind === 'tool').length;
 }
 
-/** What a running subagent is doing now, or the first line of a finished one's report. */
+const isLive = (b) => b.status === 'running' || b.status === 'awaiting';
+
+/** What a running subagent is doing now ("Read src/lib.rs"); why a failed one stopped. */
 function nowLine(b) {
   const sub = b.sub;
-  if (b.status === 'running' || b.status === 'awaiting') {
+  if (isLive(b)) {
     const last = sub?.blocks[sub.blocks.length - 1];
     if (!last) return { text: t('agents.starting') };
     if (last.kind === 'tool') {
-      const what = clip(argsSummary(last.name, last.args).replace(/^\$ /, ''), 70);
-      if (last.status === 'awaiting') return { text: `${t('tool.awaiting')} · ${toolVerb(last.name)} ${what}`, warn: true };
+      const what = clip(argsSummary(last.name, last.args).replace(/^\$ /, ''), 90);
+      // "Waiting for approval" is the badge on the right; here, what it wants to do.
+      if (last.status === 'awaiting') return { verb: toolVerb(last.name), text: what, warn: true };
       return { verb: toolVerb(last.name), text: what };
     }
     if (last.kind === 'reasoning' && !last.done) return { text: t('think.streaming') };
     if (last.kind === 'text' && !last.done) return { text: clip(last.text.slice(-160).replace(/`|\*\*/g, ''), 90) };
     return { text: t('trace.working') };
   }
-  const rep = lastText(sub);
-  if (rep) return { text: clip(plainLine(rep.text), 110), done: true };
-  if (b.status === 'error') return { text: clip(b.output, 110), bad: true };
+  if (b.status === 'error' && !lastText(sub)) return { text: clip(b.output, 110), bad: true };
   return null;
 }
 
-function slotHtml(b) {
-  if (b.status === 'running') return raw('<span class="pr-spin is-sm" aria-hidden="true"></span>');
+/** Status mark. In a group only the group head spins; a lone subagent spins itself. */
+function slotHtml(b, lone) {
+  if (b.status === 'running') return lone ? raw('<span class="pr-spin is-sm" aria-hidden="true"></span>') : raw('<span class="pr-agent-ring" aria-hidden="true"></span>');
   if (b.status === 'awaiting') return icon('shield-alert', 13);
   if (b.status === 'error') return icon('x-circle', 13);
   if (b.status === 'denied') return icon('ban', 13);
-  return icon('check-circle', 13);
+  return icon('check', 13);
 }
 
-function metaHtml(b) {
+function secsOf(b) {
+  return isLive(b) ? secsSince(b.startedAt) : Math.round((b.duration_ms || 0) / 1000);
+}
+
+/** Steps, tokens and model: the row's tooltip, not its text. */
+function detailTitle(b) {
   const n = stepCount(b.sub);
   const usage = b.sub?.usage?.total;
   const tokens = usage ? (usage.input_tokens || 0) + (usage.output_tokens || 0) : 0;
-  const live = b.status === 'running' || b.status === 'awaiting';
-  const secs = live ? secsSince(b.startedAt) : Math.round((b.duration_ms || 0) / 1000);
+  const s = b.sub?.session;
+  return [n ? tn('agents.steps', n) : '', tokens ? t('agents.tokens', { n: fmtTokens(tokens) }) : '', s?.model ? modelLabel(s.provider, s.model) : '']
+    .filter(Boolean)
+    .join(' · ');
+}
+
+function metaHtml(b) {
+  const secs = secsOf(b);
   const sum = totals(b.changes || []);
   return html`<span class="pr-agent-meta">
     ${b.status === 'awaiting' ? html`<span class="pr-tool-badge is-warn">${t('tool.awaiting')}</span>` : ''}
     ${b.status === 'error' ? html`<span class="pr-tool-badge is-bad">${b.subReason === 'interrupted' ? t('agents.stopped') : t('tool.error')}</span>` : ''}
     ${b.status === 'denied' ? html`<span class="pr-tool-badge is-muted">${t('agents.stopped')}</span>` : ''}
     ${statHtml(sum.added, sum.removed, 'pr-tool-stat')}
-    ${n ? html`<span class="pr-agent-stat">${tn('agents.steps', n)}</span>` : ''}
-    ${tokens ? html`<span class="pr-agent-stat is-dim">${t('agents.tokens', { n: fmtTokens(tokens) })}</span>` : ''}
-    ${secs ? html`<span class="pr-agent-stat is-dim">${fmtDuration(secs * 1000)}</span>` : ''}
+    ${secs ? html`<span class="pr-agent-time">${fmtDuration(secs * 1000)}</span>` : ''}
   </span>`;
 }
 
@@ -123,26 +132,27 @@ function stepsHtml(b, report) {
   return rows.map((x) => (x.kind === 'tool' ? toolCardHtml(x) : noteHtml(x)));
 }
 
-function agentHtml(b) {
+function agentHtml(b, lone) {
   const a = argsOf(b);
-  const now = nowLine(b);
-  const live = b.status === 'running' || b.status === 'awaiting';
+  const now = b.open ? null : nowLine(b);
+  const live = isLive(b);
   // The report is the last text once the subagent has finished.
   const report = !live && b.subReason ? lastText(b.sub) : null;
   const s = b.sub?.session;
   const model = s?.model ? modelLabel(s.provider, s.model) : '';
   const readOnly = s ? s.mode === 'plan' : b.read_only;
+  const type = a.agent && a.agent !== 'general' ? agentLabel(a.agent) : '';
   return html`
     <div class="pr-agent" data-key="${b.id}" data-block="${b.id}" data-status="${b.status}" data-open="${!!b.open}">
-      <button type="button" class="pr-agent-head" data-action="toggle-agent" aria-expanded="${!!b.open}">
-        <span class="pr-agent-slot"><span class="pr-agent-glyph">${slotHtml(b)}</span>${icon('chevron-down', 12, 'pr-agent-chev')}</span>
-        <span class="pr-agent-type" data-agent="${a.agent}" title="${readOnly ? t('agents.readOnly') : ''}">${agentLabel(a.agent)}</span>
+      <button type="button" class="pr-agent-head" data-action="toggle-agent" aria-expanded="${!!b.open}" title="${detailTitle(b)}">
+        <span class="pr-agent-slot"><span class="pr-agent-glyph">${slotHtml(b, lone)}</span>${icon('chevron-down', 12, 'pr-agent-chev')}</span>
         <span class="pr-agent-title">${a.title}</span>
+        ${type ? html`<span class="pr-agent-type">${type}</span>` : ''}
+        ${now
+          ? html`<span class="pr-agent-now" data-warn="${!!now.warn}" data-bad="${!!now.bad}">${now.verb ? html`<b>${now.verb}</b> ` : ''}${now.text}</span>`
+          : html`<span class="pr-agent-gap"></span>`}
         ${metaHtml(b)}
       </button>
-      ${now && !b.open
-        ? html`<div class="pr-agent-now" data-done="${!!now.done}" data-warn="${!!now.warn}" data-bad="${!!now.bad}">${now.verb ? html`<b>${now.verb}</b>` : ''}<span>${now.text}</span></div>`
-        : ''}
       <div class="pr-agent-body" ${b.open ? '' : raw('inert')}>
         <div class="pr-agent-clip">
           <div class="pr-agent-detail">
@@ -151,7 +161,7 @@ function agentHtml(b) {
               <div class="pr-agent-prompt">${a.prompt}</div>
             </div>
             <div class="pr-agent-sec">
-              <div class="pr-tool-sec-label">${t('agents.process')}</div>
+              <div class="pr-tool-sec-label">${t('agents.process')}${detailTitle(b) ? html` · <span>${detailTitle(b)}</span>` : ''}</div>
               <div class="pr-agent-steps">${stepsHtml(b, report)}</div>
             </div>
             ${report
@@ -168,25 +178,47 @@ function agentHtml(b) {
     </div>`;
 }
 
-function groupHeadHtml(blocks) {
-  if (blocks.length < 2) return '';
-  const running = blocks.filter((b) => b.status === 'running' || b.status === 'awaiting').length;
-  const failed = blocks.filter((b) => b.status === 'error').length;
-  const state = running ? tn('agents.running', running) : failed ? t('agents.failed', { n: failed }) : t('agents.allDone');
-  return html`<div class="pr-agents-head" data-live="${running > 0}">
-    ${icon('agents', 13)}<span class="pr-agents-count">${t('agents.count', { n: blocks.length })}</span><span class="pr-agents-state">· ${state}</span>
-  </div>`;
+/** Whether a group shows its rows: open while any runs, folded once all are done; a click wins. */
+function groupOpen(blocks) {
+  const first = blocks[0];
+  if (first.groupOpen !== undefined) return first.groupOpen;
+  return blocks.some(isLive);
+}
+
+function groupHeadHtml(blocks, open) {
+  const running = blocks.filter(isLive).length;
+  const failed = blocks.filter((b) => b.status === 'error' || b.status === 'denied').length;
+  const done = blocks.length - running - failed;
+  const n = blocks.length;
+  const glyph = running ? raw('<span class="pr-spin is-sm" aria-hidden="true"></span>') : failed ? icon('x-circle', 13) : icon('check', 13);
+  const label = running ? t('agents.groupRunning', { n }) : t('agents.groupDone', { n });
+  const state = running ? (done ? t('agents.doneOf', { n: done }) : '') : failed ? t('agents.failed', { n: failed }) : '';
+  const t0 = Math.min(...blocks.map((b) => b.startedAt || Infinity));
+  const secs = running && Number.isFinite(t0) ? secsSince(t0) : Math.max(...blocks.map(secsOf));
+  return html`<button type="button" class="pr-agents-head" data-action="toggle-agents" data-block="${blocks[0].id}" data-live="${running > 0}" data-failed="${failed > 0 && !running}" aria-expanded="${open}">
+    <span class="pr-agent-slot"><span class="pr-agent-glyph">${glyph}</span>${icon('chevron-down', 12, 'pr-agent-chev')}</span>
+    <span class="pr-agents-label">${label}</span>
+    ${state ? html`<span class="pr-agents-state">· ${state}</span>` : ''}
+    ${secs ? html`<span class="pr-agent-time">${fmtDuration(secs * 1000)}</span>` : ''}
+  </button>`;
 }
 
 /** Inner markup of an agents segment (consecutive spawn_agent blocks). */
 export function agentsHtml(seg) {
-  return html`${groupHeadHtml(seg.blocks)}<div class="pr-agents-list">${seg.blocks.map(agentHtml)}</div>`;
+  if (seg.blocks.length < 2) return html`<div class="pr-agents-list is-lone">${agentHtml(seg.blocks[0], true)}</div>`;
+  const open = groupOpen(seg.blocks);
+  return html`<div class="pr-agents-group" data-open="${open}">
+    ${groupHeadHtml(seg.blocks, open)}
+    <div class="pr-agents-body" ${open ? '' : raw('inert')}><div class="pr-agents-clip">
+      <div class="pr-agents-list">${seg.blocks.map((b) => agentHtml(b, false))}</div>
+    </div></div>
+  </div>`;
 }
 
 /** Changes when anything shown in the segment changes (live ones tick every second). */
 export function agentsKey(seg) {
   const live = seg.blocks.some((b) => b.status === 'running' || b.status === 'awaiting');
-  const parts = seg.blocks.map((b) => `${b.id}.${b.rev}.${(b.sub?.blocks || []).map((x) => x.rev).join('')}`);
+  const parts = seg.blocks.map((b) => `${b.id}.${b.rev}.${b.groupOpen}.${(b.sub?.blocks || []).map((x) => x.rev).join('')}`);
   return `${parts.join('|')}|${live ? Math.floor(Date.now() / 1000) : ''}`;
 }
 

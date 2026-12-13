@@ -100,13 +100,15 @@
 .pr-pd-ico { flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--muted-foreground); }
 .pr-pd-ico.is-done { color: var(--success); animation: pdPop 380ms var(--pr-ease-out) both; }
 .pr-pd-ring { width: 11px; height: 11px; box-sizing: border-box; border-radius: 50%; border: 1.8px solid color-mix(in srgb, var(--foreground) 22%, transparent); border-top-color: color-mix(in srgb, var(--foreground) 90%, transparent); animation: pdSpin .9s linear infinite; }
-.pr-pd-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 12.5px/1.3 var(--ag-v2-font-sans); color: var(--secondary-foreground); animation: pdText 260ms var(--pr-ease-out) both; }
+.pr-pd-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 12.5px/1.3 var(--ag-v2-font-sans); color: var(--secondary-foreground); animation: pdText 260ms var(--pr-ease-out) both; }
 .pr-pd-text.is-live { color: transparent; background: linear-gradient(90deg, var(--muted-foreground) 0%, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%, var(--muted-foreground) 100%);
   background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; animation: pdText 260ms var(--pr-ease-out) both, pdShimmer 2.4s linear infinite; }
-.pr-pd-pips { flex: none; display: inline-flex; gap: 3px; }
+.pr-pd-pips { flex: none; display: inline-flex; gap: 3px; margin-left: auto; }
 .pr-pd-pips i { width: 12px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--foreground) 14%, transparent); transition: background 300ms ease; }
 .pr-pd-pips i[data-status="completed"] { background: color-mix(in srgb, var(--foreground) 62%, transparent); }
-.pr-pd-pips i[data-status="in_progress"] { background: linear-gradient(90deg, var(--p1), var(--p2)); animation: agPulseDot 1.3s ease-in-out infinite; }
+.pr-pd-pips i[data-status="in_progress"] { background: color-mix(in srgb, var(--foreground) 36%, transparent); }
+/* More steps in progress than the one named ("+2"). */
+.pr-pd-more { flex: none; height: 16px; padding: 0 5px; display: inline-flex; align-items: center; border-radius: 5px; font: 500 10.5px/1 var(--ag-v2-font-mono); color: var(--muted-foreground); box-shadow: inset 0 0 0 1px var(--border-etched); font-variant-numeric: tabular-nums; }
 .pr-plan-dock[data-state="done"] .pr-pd-pips i { background: var(--success); }
 .pr-pd-count { flex: none; font: 11px/1 var(--ag-v2-font-mono); color: var(--muted-foreground); }
 .pr-pd-head .pr-plan-chev { flex: none; margin-left: 0; color: var(--placeholder); transition: transform 200ms ease; }

@@ -178,6 +178,14 @@ function onStreamClick(e) {
   const found = blockEl ? findBlock(v, +blockEl.dataset.block) : { b: null, parent: null };
   const b = found.b;
   switch (act.dataset.action) {
+    case 'toggle-agents':
+      // A group of subagents: `groupOpen` on its first block (unset = automatic).
+      if (b) {
+        b.groupOpen = act.getAttribute('aria-expanded') !== 'true';
+        b.rev++;
+        schedule();
+      }
+      break;
     case 'toggle-thinking':
     case 'toggle-tool':
     case 'toggle-agent':
@@ -1086,9 +1094,13 @@ export function scrollToBottom() {
 
 // ── Plan dock (above composer) ──────────────────────────────────────────────
 
-function planIcon(s) {
+/** In progress: a half-filled ring in the text color (not a coloured dot), so
+ *  several steps running at once (subagents) stay quiet. */
+export const HALF_RING = '<svg class="pr-plan-half" width="13" height="13" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5.6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M7 3.6a3.4 3.4 0 0 1 0 6.8z" fill="currentColor"/></svg>';
+
+export function planIcon(s) {
   if (s === 'completed') return icon('check-circle', 13);
-  if (s === 'in_progress') return raw('<span class="pr-plan-live"></span>');
+  if (s === 'in_progress') return raw(HALF_RING);
   return icon('circle', 13);
 }
 
@@ -1172,10 +1184,12 @@ function renderPlanDock() {
   }
   planDock.dataset.state = phase;
   const current = items.find((i) => i.status === 'in_progress') || (!allDone && items.find((i) => i.status !== 'completed'));
+  const alsoLive = Math.max(0, items.filter((i) => i.status === 'in_progress').length - 1);
   const lead = allDone
     ? html`<span class="pr-pd-ico is-done">${icon('check', 12)}</span><span class="pr-pd-text">${t('plan.allDone', { n: items.length })}</span>`
     : html`<span class="pr-pd-ico">${view.running ? html`<span class="pr-pd-ring"></span>` : icon('history', 12)}</span>
-        <span class="pr-pd-text ${view.running ? 'is-live' : ''}" data-key="cur-${current?.step || ''}">${current?.step || t('plan.title')}</span>`;
+        <span class="pr-pd-text ${view.running ? 'is-live' : ''}" data-key="cur-${current?.step || ''}">${current?.step || t('plan.title')}</span>
+        ${alsoLive ? html`<span class="pr-pd-more" title="${t('plan.alsoLive', { n: alsoLive })}">+${alsoLive}</span>` : ''}`;
   morph(
     planDock,
     html`<div class="pr-pd-sheet">

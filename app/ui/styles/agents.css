@@ -1,91 +1,78 @@
-/* Subagents (spawn_agent) in the conversation: one quiet card per subagent
-   — status glyph, agent type, task title, live activity line — that unfolds
-   into the task, the subagent's own steps and its report. Subagents started
-   together share a group with a one-line summary. */
+/* Subagents (spawn_agent) in the conversation. Rows like tool rows, not
+   cards: one line per subagent (status mark, title, type, what it is doing,
+   time), monochrome except for failures and "needs you". Several started
+   together sit under one head row ("Running 3 subagents") on a hairline rail;
+   only that head spins, and the group folds once all are done. Steps, tokens
+   and model are in the tooltip and the unfolded detail. */
 
-.pr-agents { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 4px; }
-.pr-agents-head {
-  display: flex; align-items: center; gap: 6px; height: 22px; padding-left: 2px;
-  font: 500 12px/1 var(--ag-v2-font-sans); color: var(--muted-foreground); font-variant-numeric: tabular-nums;
-}
-.pr-agents-head svg { flex: none; color: var(--placeholder); }
-.pr-agents-head[data-live="true"] svg { color: var(--primary); }
-.pr-agents-state { color: var(--placeholder); }
-.pr-agents-list { display: flex; flex-direction: column; gap: 6px; }
+.pr-agents { margin: 2px 0 4px; }
+.pr-agents-group { display: flex; flex-direction: column; }
 
-.pr-agent {
-  border-radius: 10px; background: color-mix(in srgb, var(--surface-1) 85%, transparent);
-  box-shadow: inset 0 0 0 1px var(--border-etched); overflow: hidden;
-  transition: box-shadow 160ms ease;
-}
-.pr-agent[data-status="running"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 26%, var(--border-etched)); }
-.pr-agent[data-status="awaiting"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 45%, transparent); }
-
-.pr-agent-head {
-  all: unset; box-sizing: border-box; width: 100%; min-width: 0; height: 36px; padding: 0 10px;
-  display: flex; align-items: center; gap: 8px; cursor: pointer; text-align: left;
+.pr-agents-head, .pr-agent-head {
+  all: unset; box-sizing: border-box; width: calc(100% + 6px); margin: 0 -3px; padding: 0 3px; height: 28px; min-width: 0;
+  display: flex; align-items: center; gap: 8px; border-radius: 7px; cursor: pointer; text-align: left;
   transition: background 100ms ease;
 }
-.pr-agent-head:hover { background: var(--hover-wash); }
-.pr-agent-head:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent); outline-offset: -2px; border-radius: 10px; }
-.pr-agent-slot { position: relative; width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--success); }
-.pr-agent[data-status="running"] .pr-agent-slot { color: var(--primary); }
-.pr-agent[data-status="awaiting"] .pr-agent-slot { color: var(--warning); }
-.pr-agent[data-status="error"] .pr-agent-slot { color: var(--danger); }
-.pr-agent[data-status="denied"] .pr-agent-slot { color: var(--placeholder); }
+.pr-agents-head:hover, .pr-agent-head:hover { background: var(--hover-wash); }
+.pr-agents-head:focus-visible, .pr-agent-head:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent); outline-offset: -1px; }
+
+/* Status mark, swapped for a chevron on hover / when open (as tool rows). */
+.pr-agent-slot { position: relative; width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--placeholder); }
 .pr-agent-glyph, .pr-agent-chev { grid-area: 1 / 1; display: inline-flex; }
 .pr-agent-glyph { transition: opacity 100ms ease; }
-.pr-agent-chev { opacity: 0; color: var(--placeholder); transform: rotate(-90deg); transition: opacity 150ms ease, transform 150ms ease; }
-.pr-agent-head:hover .pr-agent-glyph, .pr-agent[data-open="true"] .pr-agent-glyph { opacity: 0; }
-.pr-agent-head:hover .pr-agent-chev, .pr-agent[data-open="true"] .pr-agent-chev { opacity: 1; }
-.pr-agent[data-open="true"] .pr-agent-chev { transform: rotate(0deg); }
+.pr-agent-chev { opacity: 0; transform: rotate(-90deg); transition: opacity 150ms ease, transform 150ms ease; }
+.pr-agents-head:hover .pr-agent-glyph, .pr-agents-group[data-open="true"] > .pr-agents-head:not([data-live="true"]) .pr-agent-glyph,
+.pr-agent-head:hover .pr-agent-glyph, .pr-agent[data-open="true"] > .pr-agent-head .pr-agent-glyph { opacity: 0; }
+.pr-agents-head:hover .pr-agent-chev, .pr-agents-group[data-open="true"] > .pr-agents-head:not([data-live="true"]) .pr-agent-chev,
+.pr-agent-head:hover .pr-agent-chev, .pr-agent[data-open="true"] > .pr-agent-head .pr-agent-chev { opacity: 1; }
+.pr-agents-group[data-open="true"] > .pr-agents-head .pr-agent-chev, .pr-agent[data-open="true"] > .pr-agent-head .pr-agent-chev { transform: rotate(0deg); }
+.pr-agent[data-status="awaiting"] .pr-agent-slot { color: var(--warning); }
+.pr-agent[data-status="error"] .pr-agent-slot, .pr-agents-head[data-failed="true"] .pr-agent-slot { color: var(--danger); }
+/* A subagent still working, in a group: a still ring (the head's spinner is the motion). */
+.pr-agent-ring { width: 9px; height: 9px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--foreground) 38%, transparent); }
 
-.pr-agent-type {
-  flex: none; height: 20px; padding: 0 7px; display: inline-flex; align-items: center; border-radius: 6px;
-  font: 600 10.5px/1 var(--ag-v2-font-sans); letter-spacing: 0.02em; white-space: nowrap;
-  color: var(--secondary-foreground); background: color-mix(in srgb, var(--foreground) 6%, transparent);
-}
-.pr-agent-type[data-agent="explorer"] { color: color-mix(in srgb, var(--primary) 78%, var(--foreground)); background: color-mix(in srgb, var(--primary) 13%, transparent); }
-.pr-agent-type[data-agent="general"] { color: color-mix(in srgb, var(--success) 72%, var(--foreground)); background: color-mix(in srgb, var(--success) 13%, transparent); }
+.pr-agents-label { flex: none; font: 500 12.5px/1 var(--ag-v2-font-sans); color: var(--foreground); }
+.pr-agents-state { flex: none; font: 12px/1 var(--ag-v2-font-sans); color: var(--placeholder); }
+.pr-agents-head .pr-agent-time { margin-left: auto; }
+
+.pr-agents-body { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 260ms cubic-bezier(0.23, 1, 0.32, 1), opacity 200ms ease; }
+.pr-agents-group[data-open="true"] > .pr-agents-body { grid-template-rows: 1fr; opacity: 1; }
+.pr-agents-clip { min-height: 0; overflow: hidden; }
+.pr-agents-list { display: flex; flex-direction: column; min-width: 0; }
+.pr-agents-group .pr-agents-list { margin-left: 7.5px; padding-left: 11px; border-left: 1px solid var(--border-etched); }
+
+.pr-agent { min-width: 0; }
 .pr-agent-title {
-  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font: 500 13px/1.2 var(--ag-v2-font-sans); color: var(--foreground);
+  flex: 0 1 auto; min-width: 0; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: 450 13px/1.2 var(--ag-v2-font-sans); color: var(--foreground);
 }
+.pr-agents-list.is-lone .pr-agent-title { max-width: 60%; }
 .pr-agent[data-status="denied"] .pr-agent-title { color: var(--muted-foreground); }
-.pr-agent-meta { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; padding-left: 6px; }
-.pr-agent-stat { font: 11px/1 var(--ag-v2-font-mono); color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.pr-agent-stat.is-dim { color: var(--placeholder); }
-
-/* What it is doing now (running) or the first line of its report (done). */
+.pr-agent-type { flex: none; font: 12px/1 var(--ag-v2-font-sans); color: var(--placeholder); white-space: nowrap; }
+/* What it is doing now: muted, one line, fading out at the edge. */
 .pr-agent-now {
-  display: flex; align-items: baseline; gap: 6px; min-width: 0; margin-top: -5px; padding: 0 12px 9px 34px;
-  font: 12px/1.45 var(--ag-v2-font-sans); color: var(--muted-foreground);
+  flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap;
+  font: 11.5px/1.2 var(--ag-v2-font-mono); color: var(--placeholder);
+  -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent);
 }
-.pr-agent-now > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pr-agent-now b { flex: none; font-weight: 500; color: var(--secondary-foreground); }
-.pr-agent[data-status="running"] .pr-agent-now > span {
-  background-image: linear-gradient(90deg, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%);
-  background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
-  animation: prShimmerInk 1.8s linear infinite;
-}
-.pr-agent-now[data-warn="true"], .pr-agent[data-status] .pr-agent-now[data-warn="true"] > span { color: var(--warning); background: none; animation: none; }
+.pr-agent-now b { font: 500 12px/1 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.pr-agent-now[data-warn="true"], .pr-agent-now[data-warn="true"] b { color: var(--warning); }
 .pr-agent-now[data-bad="true"] { color: var(--danger); }
-.pr-agent-now[data-done="true"] { color: var(--placeholder); }
+.pr-agent-gap { flex: 1 1 auto; }
+.pr-agent-meta { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; padding-left: 4px; }
+.pr-agent-time { flex: none; font: 11px/1 var(--ag-v2-font-mono); color: var(--placeholder); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
+/* Unfolded: task, steps and report, aligned with the title. */
 .pr-agent-body {
   display: grid; grid-template-rows: 0fr; opacity: 0;
   transition: grid-template-rows 300ms cubic-bezier(0.23, 1, 0.32, 1), opacity 300ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 .pr-agent[data-open="true"] > .pr-agent-body { grid-template-rows: 1fr; opacity: 1; }
 .pr-agent-clip { min-height: 0; overflow: hidden; }
-.pr-agent-detail {
-  display: flex; flex-direction: column; gap: 12px; padding: 10px 12px 12px 34px;
-  border-top: 1px solid var(--border-etched);
-}
+.pr-agent-detail { display: flex; flex-direction: column; gap: 12px; padding: 6px 0 12px 24px; }
 .pr-agent-prompt {
-  max-height: 168px; overflow: auto; scrollbar-width: thin; padding: 8px 10px; border-radius: 8px;
-  font: 12.5px/1.6 var(--ag-v2-font-sans); color: var(--secondary-foreground); white-space: pre-wrap; word-break: break-word;
-  background: var(--code-bg); box-shadow: inset 0 0 0 1px var(--border-etched);
+  max-height: 140px; overflow: auto; scrollbar-width: thin; padding-left: 10px; border-left: 2px solid var(--border-etched);
+  font: 12.5px/1.6 var(--ag-v2-font-sans); color: var(--muted-foreground); white-space: pre-wrap; word-break: break-word;
 }
 .pr-agent-steps { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .pr-agent-steps .pr-tool-head { width: 100%; margin: 0; }
@@ -99,6 +86,10 @@
 .pr-agent-report { font-size: 13.5px; }
 .pr-agent-report > :first-child { margin-top: 0; }
 .pr-agent-report > :last-child { margin-bottom: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pr-agents-body, .pr-agent-body { transition: none; }
+}
 
 /* Approval dialog: which subagent asks. */
 .pr-approve-from { display: flex; align-items: center; gap: 5px; margin-bottom: 4px; font: 500 11.5px/1.3 var(--ag-v2-font-sans); color: var(--muted-foreground); }

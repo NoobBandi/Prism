@@ -1,7 +1,7 @@
 // Right-hand inspector: plan, checkpoint timeline (restore), usage / cost.
 
 import { state, activeView, emit, on } from './state.js';
-import { stopFollowing } from './chat.js';
+import { stopFollowing, planIcon } from './chat.js';
 import { transport } from './transport.js';
 import { html, setHtml, fmtTokens, fmtUsd, fmtDateTime, lsSet } from './util.js';
 import { icon } from './icons.js';
@@ -128,7 +128,7 @@ const stateCat = (g) => (g.state === 'done' ? 'done' : g.state === 'active' || g
 
 function planStepsHtml(items) {
   return html`<ol class="pr-plan-list is-insp">${items.map(
-    (it) => html`<li class="pr-plan-item" data-status="${it.status}"><span class="pr-plan-ico">${it.status === 'completed' ? icon('check-circle', 13) : it.status === 'in_progress' ? html`<span class="pr-plan-live"></span>` : icon('circle', 13)}</span><span class="pr-plan-step">${it.step}</span></li>`,
+    (it) => html`<li class="pr-plan-item" data-status="${it.status}"><span class="pr-plan-ico">${planIcon(it.status)}</span><span class="pr-plan-step">${it.step}</span></li>`,
   )}</ol>`;
 }
 

@@ -18,6 +18,9 @@ export const zhTW = {
   'agents.running': '{n} 個子任務進行中',
   'agents.failed': '{n} 個沒有完成',
   'agents.allDone': '全部完成',
+  'agents.groupRunning': '執行 {n} 個子任務',
+  'agents.groupDone': '已執行 {n} 個子任務',
+  'agents.doneOf': '{n} 個完成',
   'agents.askedBy': '子任務「{label}」',
 
   // ── Settings › General ──
@@ -51,6 +54,9 @@ export const en = {
   'agents.running.one': '1 subagent working',
   'agents.failed': '{n} did not finish',
   'agents.allDone': 'All done',
+  'agents.groupRunning': 'Running {n} subagents',
+  'agents.groupDone': 'Ran {n} subagents',
+  'agents.doneOf': '{n} done',
   'agents.askedBy': 'Subagent “{label}”',
 
   'agents.title': 'Subagents',

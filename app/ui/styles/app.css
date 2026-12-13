@@ -358,7 +358,9 @@ body[data-theme="light"] { background: #f4f7fb; }
 .pr-plan-list.is-insp { padding: 0; gap: 6px; }
 .pr-plan-item { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; line-height: 1.5; color: var(--secondary-foreground); }
 .pr-plan-item[data-status="completed"] .pr-plan-step { color: var(--muted-foreground); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted-foreground) 50%, transparent); }
-.pr-plan-item[data-status="in_progress"] .pr-plan-step { color: var(--foreground); font-weight: 500; }
+.pr-plan-item[data-status="in_progress"] .pr-plan-step { color: var(--foreground); }
+.pr-plan-item[data-status="in_progress"] .pr-plan-ico { color: var(--secondary-foreground); }
+.pr-plan-item[data-status="pending"] .pr-plan-step { color: var(--muted-foreground); }
 .pr-plan-ico { width: 16px; height: 19px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--placeholder); }
 .pr-plan-item[data-status="completed"] .pr-plan-ico { color: var(--success); }
 .pr-plan-live { width: 8px; height: 8px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); animation: agPulseDot 1.3s ease-in-out infinite; }
