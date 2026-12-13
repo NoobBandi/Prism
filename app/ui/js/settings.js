@@ -162,9 +162,6 @@ async function onChange(e, reloadConfig) {
     case 'max_steps':
       next.max_steps = Math.max(1, Math.min(500, +el.value || 50));
       break;
-    case 'agents_max_parallel':
-      next.agents = { ...agentsCfg(next), max_parallel: Math.max(1, Math.min(8, Math.round(+el.value) || 4)) };
-      break;
     case 'language':
       next.language = el.value;
       setLang(el.value);
@@ -264,8 +261,10 @@ async function onClick(e, reloadConfig) {
 // ── Templates ───────────────────────────────────────────────────────────────
 
 const webSearchOn = (c) => c?.web?.native_search !== false;
-/** `[agents]` with its defaults (the bridge leaves the section out while it is default). */
-const agentsCfg = (c) => ({ enabled: c?.agents?.enabled !== false, max_parallel: c?.agents?.max_parallel ?? 4 });
+/** `[agents]` with its defaults (the bridge leaves the section out while it is default).
+ *  How many run at once (`max_parallel`) stays in config.toml: the model decides how many
+ *  to start, and the default limit only keeps servers and rate limits from being swamped. */
+const agentsCfg = (c) => ({ ...(c?.agents || {}), enabled: c?.agents?.enabled !== false });
 
 // Subagent types for Settings › General (list_agents), loaded when the card is shown.
 let agentList = null;
@@ -295,7 +294,6 @@ function agentsCardHtml(c) {
     <section class="pr-set-card" data-card="agents">
       <div class="pr-set-card-title">${icon('agents', 14)}<span>${t('agents.title')}</span></div>
       ${row(t('agents.enable'), t('agents.enableDesc'), switchBtn('toggle-agents', a.enabled))}
-      ${a.enabled ? row(t('agents.parallel'), t('agents.parallelDesc'), html`<input class="pr-input-field is-num" type="number" min="1" max="8" data-field="agents_max_parallel" value="${a.max_parallel}" />`) : ''}
       ${a.enabled
         ? html`<div class="pr-agent-types">
             <div class="pr-set-label">${t('agents.list')}</div>

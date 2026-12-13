@@ -80,9 +80,11 @@ A skill is a folder with a `SKILL.md`. Prism looks for skills in:
 
 The agent can hand a task to a subagent (the `spawn_agent` tool): a separate agent with its own context that returns only its report. It inherits the conversation's provider, model, reasoning effort, approval level and folder, and cannot start subagents itself.
 
+The model decides how many subagents to start (up to 12 in one step). At most four run at the same time; the others wait their turn, so a self-hosted server or a provider's rate limit isn't swamped. The limit is not in the app's settings; change it in `config.toml` if you need to:
+
 ```toml
 [agents]
-enabled = true      # offer spawn_agent to the model
+enabled = true      # offer spawn_agent to the model (also in Settings)
 max_parallel = 4    # subagents at the same time (1–8); more wait their turn
 ```
 
@@ -111,4 +113,4 @@ Do not edit files.
 - `model` is a model of the conversation's provider. Leave it out, or write `inherit`, for the conversation's model; Claude Code's aliases (`sonnet`, `opus`, `haiku`) also mean the conversation's model.
 - The body is added to the subagent's instructions.
 
-**Settings › General › Subagents** switches subagents on and off, sets how many run at once and lists the types found for the open conversation's folder.
+**Settings › General › Subagents** switches subagents on and off and lists the types found for the open conversation's folder.
