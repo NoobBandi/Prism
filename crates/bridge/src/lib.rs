@@ -442,10 +442,18 @@ impl Bridge {
         if tokio::runtime::Handle::try_current().is_ok() {
             engine.start_mcp();
             let mut rx = engine.mcp_subscribe();
-            let sink = sink.clone();
+            let mcp_sink = sink.clone();
             tokio::spawn(async move {
                 while rx.changed().await.is_ok() {
-                    sink(json!({ "thread_id": Value::Null, "event": { "type": "mcp_changed" } }));
+                    mcp_sink(json!({ "thread_id": Value::Null, "event": { "type": "mcp_changed" } }));
+                }
+            });
+            // Background processes: every change goes to its conversation's UI.
+            let mut jobs = engine.background().subscribe();
+            let job_sink = sink.clone();
+            tokio::spawn(async move {
+                while let Ok((thread_id, job)) = jobs.recv().await {
+                    job_sink(json!({ "thread_id": thread_id, "event": { "type": "background", "job": job } }));
                 }
             });
         }
@@ -589,6 +597,12 @@ impl Bridge {
 impl Handler for Bridge {
     async fn shutdown(&self) {
         // Bounded: a stuck server must not keep the app from quitting.
+        let bg = self.engine.background().clone();
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(4),
+            async move { bg.stop_all(std::time::Duration::from_secs(3)).await },
+        )
+        .await;
         let _ = tokio::time::timeout(std::time::Duration::from_secs(3), self.engine.mcp_shutdown()).await;
     }
 
@@ -891,6 +905,20 @@ impl Handler for Bridge {
             }
             "default_cwd" => Ok(Value::String(default_cwd())),
             "app_paths" => Ok(app_paths()),
+            // ── Background processes ─────────────────────────────────────────
+            "background_list" => {
+                let conv = args.get("thread_id").and_then(Value::as_str).filter(|s| !s.is_empty());
+                Ok(serde_json::to_value(self.engine.background().list(conv)).map_err(err)?)
+            }
+            "background_output" => {
+                let id = str_arg(&args, "id")?;
+                let from = args.get("from").and_then(Value::as_u64).unwrap_or(0);
+                Ok(serde_json::to_value(self.engine.background().output(id, from, 64 * 1024)).map_err(err)?)
+            }
+            "background_stop" => {
+                let id = str_arg(&args, "id")?;
+                Ok(serde_json::to_value(self.engine.background().stop(id).await).map_err(err)?)
+            }
             // ── Image generation ─────────────────────────────────────────────
             "image_models" => {
                 let cfg = self.engine.config();

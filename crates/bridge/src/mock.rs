@@ -28,6 +28,8 @@ const CONTEXT_WINDOW: u64 = 262_144;
 
 struct MockThread {
     record: ThreadRecord,
+    /// Background processes started in this conversation (`background` script).
+    jobs: Vec<prism_protocol::BackgroundJob>,
     running: bool,
     cancel: Option<watch::Sender<bool>>,
     approvals: HashMap<String, oneshot::Sender<ApprovalDecision>>,
@@ -481,6 +483,7 @@ price = "$5"  # $x$ stays code
 
 const ANSWER_CHAT: &str = "Prism 分成三層：\n\n1. **介面**（Tauri + Prism 外觀）只負責送出 `Op`、接收 `Event`。\n2. **橋接**（`crates/bridge`）把 Tauri IPC 或 WebSocket 轉成同一個 `call()`。\n3. **引擎**（`prism-engine`）負責多模型轉接、agent 迴圈、工具與權限。\n\n| 層 | 語言 | 職責 |\n| --- | --- | --- |\n| UI | JS / CSS | 主題、動畫、對話畫面 |\n| Bridge | Rust | 指令分派、事件轉送 |\n| Engine | Rust | Provider、Agent、Tools |\n\n```rust\nlet handle = engine.spawn_thread(opts).await?;\nhandle.ops.send(Submission { id, op: Op::UserMessage { text, images: vec![] } })?;\n```\n\n> 介面永遠不直接碰 API 或檔案。\n";
 
+const REASONING_SERVER: &str = "使用者要改前端。開發伺服器要一直跑著才能看結果，所以用背景執行開起來（shell background: true），拿到 id 之後用 shell_output 讀日誌，確認 API 有沒有錯。";
 const REASONING_SUB: &str = "使用者要我同時處理三件事：找設定檔的讀取流程、檢查測試涵蓋範圍、新增 greet 函式。三件事彼此獨立，可以各派一個子任務並行：前兩個只需要讀，用 explorer；第三個要改檔，用 general，並限定只改 src/lib.rs。";
 const REASONING_AGENT: &str = "任務：在專案中加入一個 `greet` 函式並寫測試。先讀 `src/lib.rs` 了解現有結構，再列出資料夾確認測試位置。修改檔案需要使用者確認，所以會送出 write_file 的確認請求。";
 
@@ -532,6 +535,18 @@ fn attachment_names(text: &str) -> Vec<String> {
         })
         .collect()
 }
+
+/// The mock dev server's log: (line, "url" when it is the address).
+const DEV_LOG: &[(&str, &str)] = &[
+    ("  VITE v7.1.2  ready in 412 ms", ""),
+    ("  ➜  Local:   http://localhost:5173/", "url"),
+    ("  ➜  Network: use --host to expose", ""),
+    ("10:24:01 [vite] hmr update /src/App.tsx", ""),
+    ("10:24:07 [vite] hmr update /src/components/Header.tsx", ""),
+    ("10:24:12 GET /api/todos 200 4ms", ""),
+    ("10:24:19 GET /api/todos 500 9ms", ""),
+    ("10:24:19 [vite] hmr update /src/api/todos.ts", ""),
+];
 
 impl MockBridge {
     pub fn new(sink: EventSink) -> Self {
@@ -756,6 +771,7 @@ impl MockBridge {
         let math = ["math", "公式", "數學"].iter().any(|k| lower.contains(k));
         let rejected = ["400", "bad request"].iter().any(|k| lower.contains(k));
         let subagents = ["subagent", "子任務", "子代理", "平行", "parallel"].iter().any(|k| lower.contains(k));
+        let server = ["server", "dev server", "devserver", "伺服器", "serve"].iter().any(|k| lower.contains(k));
         let reason = if !files.is_empty() || images > 0 {
             self.attachment_script(&tid, &files, images, &mut cancel)
                 .await
@@ -765,6 +781,8 @@ impl MockBridge {
             self.answer_script(&tid, ANSWER_MATH, &mut cancel).await
         } else if rejected {
             self.rejected_script(&tid, &mut cancel).await
+        } else if server {
+            self.server_script(&tid, &mut cancel).await
         } else if subagents {
             self.subagent_script(&tid, turn.unwrap_or(1), &mut cancel).await
         } else if long {
@@ -1470,6 +1488,115 @@ impl MockBridge {
         Some(TurnEndReason::Completed)
     }
 
+    /// Add (or change) a job and tell the UI.
+    fn push_job(&self, tid: &str, f: impl FnOnce(&mut Vec<prism_protocol::BackgroundJob>)) -> Option<prism_protocol::BackgroundJob> {
+        let job = self.with_thread(tid, |t| {
+            f(&mut t.jobs);
+            t.jobs.last().cloned()
+        })??;
+        self.emit(tid, Event::Background { job: job.clone() });
+        Some(job)
+    }
+
+    async fn server_script(
+        &self,
+        tid: &str,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> Option<TurnEndReason> {
+        if !Self::pause(cancel, 300).await {
+            return None;
+        }
+        if !self.stream_text(tid, REASONING_SERVER, true, cancel).await {
+            return None;
+        }
+        let intro = "我先在背景把開發伺服器開起來，再改程式碼。";
+        if !self.stream_text(tid, intro, false, cancel).await {
+            return None;
+        }
+        self.emit(tid, Event::AssistantMessageComplete { text: intro.into() });
+        self.emit(tid, Event::ToolCallBegin {
+            call_id: "call_serve".into(),
+            name: "shell".into(),
+            arguments: json!({ "command": "npm run dev", "background": true }),
+            read_only: false,
+        });
+        if !Self::pause(cancel, 500).await {
+            return None;
+        }
+        let cwd = self.with_thread(tid, |t| t.record.cwd.clone()).unwrap_or_default();
+        let job = self.push_job(tid, |jobs| {
+            jobs.push(prism_protocol::BackgroundJob {
+                id: "bg1".into(),
+                command: "npm run dev".into(),
+                cwd: cwd.clone(),
+                pid: Some(48213),
+                status: prism_protocol::BackgroundStatus::Running,
+                exit_code: None,
+                started_at: now(),
+                ended_at: None,
+                url: Some("http://localhost:5173/".into()),
+                tail: DEV_LOG[..2].iter().map(|(l, _)| l.trim().to_string()).collect(),
+                output_bytes: 86,
+                call_id: Some("call_serve".into()),
+                by_subagent: false,
+            });
+        })?;
+        self.emit(tid, Event::ToolCallEnd {
+            call_id: "call_serve".into(),
+            output: format!(
+                "Started in the background (id: {}, pid 48213).\nIt is serving at http://localhost:5173/\nOutput so far:\n{}\n[running; read later output with shell_output {{\"id\":\"bg1\"}}, stop it with shell_stop]",
+                job.id, DEV_LOG[..2].iter().map(|(l, _)| *l).collect::<Vec<_>>().join("\n")
+            ),
+            is_error: false,
+            truncated: false,
+            duration_ms: 2_900,
+        });
+        self.record_tools(tid, &[("call_serve", "shell", json!({ "command": "npm run dev", "background": true }), "Started in the background (id: bg1)")]);
+        if !Self::pause(cancel, 700).await {
+            return None;
+        }
+        let more = "伺服器起來了。接著加一個重新整理按鈕，然後看伺服器日誌確認 API 的錯誤。";
+        if !self.stream_text(tid, more, false, cancel).await {
+            return None;
+        }
+        self.usage(tid, 18_400, 260);
+        // Later output (the server keeps logging), then the agent reads it.
+        if !Self::pause(cancel, 1_200).await {
+            return None;
+        }
+        self.push_job(tid, |jobs| {
+            if let Some(j) = jobs.first_mut() {
+                j.tail = DEV_LOG[2..6].iter().map(|(l, _)| l.trim().to_string()).collect();
+                j.output_bytes = 412;
+            }
+        });
+        self.emit(tid, Event::ToolCallBegin {
+            call_id: "call_out".into(),
+            name: "shell_output".into(),
+            arguments: json!({ "id": "bg1" }),
+            read_only: true,
+        });
+        if !Self::pause(cancel, 400).await {
+            return None;
+        }
+        let log = DEV_LOG[2..6].iter().map(|(l, _)| *l).collect::<Vec<_>>().join("\n");
+        self.emit(tid, Event::ToolCallEnd {
+            call_id: "call_out".into(),
+            output: format!("bg1 · running for 12s · npm run dev\nAddress: http://localhost:5173/\n--- new output ---\n{log}"),
+            is_error: false,
+            truncated: false,
+            duration_ms: 3,
+        });
+        self.record_tools(tid, &[("call_out", "shell_output", json!({ "id": "bg1" }), "…GET /api/todos 500…")]);
+        let answer = "伺服器在背景跑著（http://localhost:5173/）。日誌裡 `GET /api/todos` 回 500，我先看一下那個路由。\n\n你可以按下面的「npm run dev」打開日誌查看，或把它停掉。";
+        if !self.stream_text(tid, answer, false, cancel).await {
+            return None;
+        }
+        self.emit(tid, Event::AssistantMessageComplete { text: answer.into() });
+        self.record_assistant(tid, vec![Part::Text { text: answer.into() }]);
+        Some(TurnEndReason::Completed)
+    }
+
     /// Three subagents at once (`spawn_agent`): two read-only explorers and a
     /// worker whose edit needs approval, like the engine's subagents.
     async fn subagent_script(
@@ -1959,6 +2086,50 @@ impl Handler for MockBridge {
                     "user_dir": "~/.prism/skills",
                 }))
             }
+            "background_list" => {
+                let conv = args.get("thread_id").and_then(Value::as_str).filter(|s| !s.is_empty());
+                let jobs = self.inner.threads.lock().unwrap();
+                let mut out = Vec::new();
+                for (tid, t) in jobs.iter() {
+                    if conv.is_none_or(|c| c == tid) {
+                        out.extend(t.jobs.iter().cloned());
+                    }
+                }
+                Ok(serde_json::to_value(out).unwrap())
+            }
+            "background_output" => {
+                let id = s("id")?;
+                let from = args.get("from").and_then(Value::as_u64).unwrap_or(0);
+                let jobs = self.inner.threads.lock().unwrap();
+                for t in jobs.values() {
+                    if let Some(j) = t.jobs.iter().find(|j| j.id == id) {
+                        let text = if j.status == prism_protocol::BackgroundStatus::Running || from == 0 {
+                            DEV_LOG.iter().map(|(l, _)| *l).collect::<Vec<_>>().join("
+")
+                        } else {
+                            String::new()
+                        };
+                        let next = if from == 0 { j.output_bytes } else { from };
+                        return Ok(json!({ "text": text, "next": next, "skipped": 0, "job": j }));
+                    }
+                }
+                Ok(Value::Null)
+            }
+            "background_stop" => {
+                let id = s("id")?;
+                let mut jobs = self.inner.threads.lock().unwrap();
+                for t in jobs.values_mut() {
+                    if let Some(j) = t.jobs.iter_mut().find(|j| j.id == id) {
+                        j.status = prism_protocol::BackgroundStatus::Stopped;
+                        j.ended_at = Some(now());
+                        j.exit_code = None;
+                        let job = j.clone();
+                        let _ = &job;
+                        return Ok(serde_json::to_value(&job).unwrap());
+                    }
+                }
+                Ok(Value::Null)
+            }
             "list_agents" => {
                 let ag = |name: &str, desc: &str, read_only: bool, path: Option<&str>| {
                     json!({ "name": name, "description": desc, "instructions": "", "read_only": read_only, "path": path })
@@ -2283,6 +2454,7 @@ impl Handler for MockBridge {
                 self.inner.threads.lock().unwrap().insert(
                     id.clone(),
                     MockThread {
+                    jobs: Vec::new(),
                         record: rec.clone(),
                         running: false,
                         cancel: None,

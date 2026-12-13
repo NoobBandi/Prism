@@ -90,6 +90,11 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
   - `{"type":"provider_updated","provider":"p","generation":7}`: the thread
     noticed changed provider settings and rebuilt its connection before the next
     request. Show a one-line notice ("Provider settings updated").
+  - `{"type":"background","job":BackgroundJob}`: a background process started,
+    printed its address, ended or was stopped. `job`: `{id, command, cwd, pid,
+    status: "running"|"exited"|"stopped"|"failed", exit_code, started_at,
+    ended_at?, url?, tail: [last lines], output_bytes, call_id, by_subagent}`.
+    Its output is read with `background_output`.
   - `{"type":"subagent","call_id":"c7","event":Event}`: something the subagent
     started by `spawn_agent` call `c7` did — `event` is one of the subagent's
     own events (`session_configured`, `text_delta`, `tool_call_begin`,
@@ -457,6 +462,9 @@ from the preset — currently Qwen — or set in config); hosts are not sniffed.
 | cmd | args | result |
 | --- | --- | --- |
 | `ping` | – | `{ mock: bool }` |
+| `background_list` | `{thread_id?}` | `BackgroundJob[]` (a conversation's, or all) |
+| `background_output` | `{id, from?}` | `{text, next, skipped, job}` — output after byte `from` (the newest 64 KB; `skipped` bytes were dropped) |
+| `background_stop` | `{id}` | `BackgroundJob` after it stopped (null: unknown id) |
 | `list_agents` | `{cwd?}` | `{ agents: [{name, description, instructions, read_only, tools?, model?, path?}], user_dir, project_dir }` — subagent types (built-ins have no `path`) |
 
 Tauri-only extras: `pick_folder` → `string|null` (native dialog).
@@ -479,7 +487,9 @@ answers like LM Studio (`server_mismatch`); `location:"cloud"` without
 `api_key`/`provider_id` → `needs_key`; anything else → an Ollama with 4 models.
 Of the image commands the mock only answers `image_models` and `image_sessions`.
 A prompt with `subagent`, `parallel`, `子任務` or `平行` runs three subagents
-at once (two explorers and a worker whose edit asks for approval).
+at once (two explorers and a worker whose edit asks for approval). A prompt with
+`server`, `dev server`, `伺服器` or `serve` leaves an `npm run dev` running in
+the background, reads its log and shows the list and the output tab.
 `read_attachment` and `extract_document` are real in the mock too: they read
 the file you give them (no engine needed).
 
