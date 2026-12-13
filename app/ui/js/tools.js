@@ -5,6 +5,7 @@ import { html, raw, fmtDuration } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
 import { statHtml, totals } from './changes.js';
+import { jobState } from './background.js';
 
 const TOOL_ICON = {
   read_file: 'file',
@@ -53,6 +54,22 @@ function pathHtml(text) {
 }
 
 const PATHY = new Set(['read_file', 'write_file', 'edit_file', 'list_dir', 'apply_patch']);
+
+/** A `shell` call that left a process running (attached by state.js). */
+function jobHtml(b) {
+  const j = b.job;
+  const st = jobState(j);
+  return html`<div class="pr-tool-job" data-status="${j.status}">
+    <span class="pr-tool-job-dot" data-tone="${st.tone}" aria-hidden="true"></span>
+    <span class="pr-tool-job-state">${st.text}</span>
+    ${j.url ? html`<button type="button" class="pr-tool-open-btn" data-action="open-url" data-url="${j.url}">${icon('globe', 12)}<span>${j.url.replace(/^https?:\/\//, '')}</span></button>` : ''}
+    <span class="pr-tool-job-gap"></span>
+    <button type="button" class="pr-tool-open-btn" data-action="open-job" data-id="${j.id}">${icon('terminal', 12)}<span>${t('bg.output')}</span></button>
+    ${j.status === 'running'
+      ? html`<button type="button" class="pr-tool-open-btn is-stop" data-action="stop-job" data-id="${j.id}" ${j.stopping ? 'disabled' : ''}>${j.stopping ? html`<span class="pr-spin is-xs"></span>` : icon('stop', 11)}<span>${j.stopping ? t('bg.stopping') : t('bg.stop')}</span></button>`
+      : ''}
+  </div>`;
+}
 
 function str(v) {
   return typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v);
@@ -184,6 +201,7 @@ export function toolCardHtml(b) {
         <span class="pr-tool-label">${toolVerb(b.name)}</span>
         ${summary ? html`<span class="pr-tool-chip ${mono ? 'is-mono' : ''} ${b.name === 'shell' ? 'is-cmd' : ''}">${sumHtml}</span>` : ''}
         <span class="pr-tool-meta">
+          ${b.job ? html`<span class="pr-tool-badge is-live" data-tone="${jobState(b.job).tone}">${jobState(b.job).text}</span>` : ''}
           ${hostedSearch && sources.length ? html`<span class="pr-tool-dur">${t('web.sources', { n: sources.length })}</span>` : ''}
           ${b.status === 'awaiting' ? html`<span class="pr-tool-badge is-warn">${t('tool.awaiting')}</span>` : ''}
           ${b.status === 'denied' ? html`<span class="pr-tool-badge is-muted">${t('tool.denied')}</span>` : ''}
@@ -198,6 +216,7 @@ export function toolCardHtml(b) {
             ${openTargets(b).length
               ? html`<div class="pr-tool-open">${openTargets(b).map((p) => html`<button type="button" class="pr-tool-open-btn" data-action="open-file" data-path="${p}">${icon('file-code', 12)}<span>${t('wb.openIn', { name: p.split('/').pop() })}</span></button>`)}</div>`
               : ''}
+            ${b.job ? jobHtml(b) : ''}
             ${web && b.status === 'ok' && (sources.length || hostedSearch) ? sourcesHtml(b, sources) : ''}
             ${hostedSearch ? '' : html`<div class="pr-tool-sec">
               <div class="pr-tool-sec-label">${t('tool.args')} · <span class="pr-mono">${b.name}</span></div>

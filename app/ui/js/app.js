@@ -17,6 +17,7 @@ import { initRipple, rippleInvalidate, rippleBurst } from './ripple.js';
 import { promptDialog, toast } from './dialogs.js';
 import { resetDraftFromConfig, normalizeEffort, rederiveDraft } from './session.js';
 import { closePicker, togglePicker } from './picker.js';
+import { loadJobs, loadAllJobs } from './background.js';
 import { errorLine, errorDetailText, refreshChangedModels, keyChanged } from './providers/core.js';
 import { loadChatgpt, maybeWelcome } from './providers/chatgpt.js';
 import { openAddPalette } from './providers/palette.js';
@@ -247,6 +248,7 @@ transport.on((payload) => {
   const hint = applyEvent(view, ev);
   const isActive = id === state.activeId;
   if (hint.blocks) emit('blocks', id);
+  if (ev.type === 'background') loadAllJobs();
   if (hint.session) emit('session', id);
   if (hint.plan) emit('plan', id);
   if (hint.usage) emit('usage', id);
@@ -312,7 +314,7 @@ async function boot() {
       emit('session');
       setView(state.activeId ? 'chat' : 'home');
     }
-    await Promise.all([loadThreads(), loadProjects(), loadImageSessions(), loadChatgpt()]);
+    await Promise.all([loadThreads(), loadProjects(), loadImageSessions(), loadChatgpt(), loadAllJobs()]);
     booted = true;
     maybeWelcome();
     renderTitlebar();
@@ -410,6 +412,7 @@ async function openThread(id) {
       emit('active');
       emit('session', id);
       fillContextWindow(view);
+      loadJobs(id);
     } catch (e) {
       // A brand-new thread is only persisted after its first message.
       view.loaded = true;

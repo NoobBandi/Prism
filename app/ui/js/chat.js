@@ -4,7 +4,7 @@
 // (https://github.com/RMvdesi/obsidian-prism, Copyright (C) 2026 RMvdesi, GPL-3.0);
 // modified for the Prism desktop app, 2026-11-28 to 2026-12-05.
 
-import { state, activeView, emit, on, addUserBlock, findBlock } from './state.js';
+import { state, activeView, emit, on, addUserBlock, findBlock, attachJobs } from './state.js';
 import { transport } from './transport.js';
 import { html, raw, setHtml, toNode, morph, morphElement, $, fmtDuration, fmtTime, modelBrand } from './util.js';
 import { icon, modelGlyph, modelLogo } from './icons.js';
@@ -19,6 +19,7 @@ import { parseMessage, withPrompt, fileChipHtml, imageChipHtml, openLightbox } f
 import { homeSlotHtml } from './providers/onboard.js';
 import { isFocused } from './power.js';
 import { isSpawn, agentsHtml, agentsKey, fillReports, runningLabel } from './agents.js';
+import { openJob, stopJob } from './background.js';
 
 let scrollEl;
 let streamEl;
@@ -60,6 +61,13 @@ export function initChat(els) {
     }
   });
 
+  // Background processes: their `shell` rows show the state.
+  on('background', () => {
+    const v = activeView();
+    if (!v) return;
+    attachJobs(v);
+    schedule();
+  });
   on('blocks', (id) => id === state.activeId && schedule());
   on('active', () => {
     rendered = { viewId: null, els: new Map(), segs: new Map() };
@@ -164,6 +172,8 @@ function onStreamClick(e) {
   }
   if (act?.dataset.action === 'open-url') return emit('open-url', { url: act.dataset.url });
   if (act?.dataset.action === 'open-file') return emit('open-file', { path: act.dataset.path, cwd: v?.session?.cwd || '' });
+  if (act?.dataset.action === 'open-job') return openJob(act.dataset.id);
+  if (act?.dataset.action === 'stop-job') return stopJob(act.dataset.id);
   if (act?.dataset.action === 'open-diff' && v) {
     const key = act.closest('[data-foot]')?.dataset.foot;
     const f = segmentsOf(v).find((s) => s.key === key)?.files?.find((x) => x.path === act.dataset.path);

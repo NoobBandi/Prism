@@ -10,6 +10,7 @@
 // unless you have unsaved edits, in which case a bar offers to reload.
 
 import { state, on, emit, activeView } from './state.js';
+import { jobLabel, jobState, stopJob, refreshBackground } from './background.js';
 import { transport } from './transport.js';
 import { html, raw, setHtml, lsGet, lsSet } from './util.js';
 import { icon } from './icons.js';
@@ -154,6 +155,7 @@ function initResize(handle) {
 // ── Tabs ────────────────────────────────────────────────────────────────────
 
 function tabIcon(tab) {
+  if (tab.kind === 'job') return icon('terminal', 13);
   if (tab.kind === 'browser') return icon('globe', 13);
   if (tab.kind === 'diff') return icon('file-edit', 13);
   if (tab.kind === 'file') return icon(tab.info?.kind === 'image' ? 'image' : tab.info?.kind === 'document' ? 'file' : 'file-code', 13);
@@ -161,6 +163,7 @@ function tabIcon(tab) {
 }
 
 function tabName(tb) {
+  if (tb.kind === 'job') return jobLabel(state.jobs.get(tb.jobId) || { command: tb.jobId });
   if (tb.kind === 'browser') return tb.title || hostOf(tb.url) || t('br.newTab');
   if (tb.kind === 'diff') return t('wb.diffTab', { name: tb.name });
   return tb.name;
@@ -169,7 +172,7 @@ function tabName(tb) {
 function tabsHtml() {
   return html`${tabs.map(
     (tb) => html`<div class="pr-wb-tab" role="tab" data-tab="${tb.id}" data-active="${tb.id === activeId}" aria-selected="${tb.id === activeId}" title="${tb.kind === 'browser' ? tb.url || '' : tb.path}">
-      <button type="button" class="pr-wb-tab-main" data-wbact="select" data-id="${tb.id}">${tabIcon(tb)}<span class="pr-wb-tab-name">${tabName(tb)}</span></button>
+      <button type="button" class="pr-wb-tab-main" data-wbact="select" data-id="${tb.id}">${tabIcon(tb)}<span class="pr-wb-tab-name">${tabName(tb)}</span>${tb.kind === 'job' && state.jobs.get(tb.jobId)?.status === 'running' ? html`<span class="pr-wb-tab-live" aria-hidden="true"></span>` : ''}</button>
       <button type="button" class="pr-wb-tab-x" data-wbact="close" data-id="${tb.id}" data-dirty="${!!tb.dirty}" aria-label="${t('wb.close')}" data-tip="${t('wb.close')}">${icon('x', 12)}<span class="pr-wb-dot" aria-hidden="true"></span></button>
     </div>`,
   )}`;
@@ -226,6 +229,11 @@ function render() {
       v.br?.destroy();
       v.el.remove();
       views.delete(id);
+      const jv = jobViews.get(id);
+      if (jv) {
+        clearTimeout(jv.timer);
+        jobViews.delete(id);
+      }
     }
   }
   root.querySelector(`.pr-wb-tab[data-active="true"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -401,6 +409,19 @@ function ensureView(tb) {
       content.dataset.kind = 'browser';
       v.br = mountBrowser(content, tb, { onChange: () => renameTab(tb) });
     }
+    if (tb.kind === 'job') {
+      el.classList.add('is-job');
+      const content = el.querySelector('.pr-wb-content');
+      content.dataset.kind = 'job';
+      jobView(tb, content);
+    }
+  }
+  if (tb.kind === 'job') {
+    if (v.rev !== tb.rev) {
+      v.rev = tb.rev;
+      renderJob(tb, v);
+    }
+    return v;
   }
   if (tb.kind === 'diff') {
     if (v.rev !== tb.rev) {
@@ -591,6 +612,105 @@ function refreshChrome(tb) {
   if (v) setHtml(v.el.querySelector('.pr-wb-filehead'), fileHeadHtml(tb));
   const x = root.querySelector(`.pr-wb-tab-x[data-id="${tb.id}"]`);
   if (x) x.dataset.dirty = String(!!tb.dirty);
+}
+
+// ── Background process output ───────────────────────────────────────────────
+
+/** Where each job tab has read to, and whether it follows the end. */
+const jobViews = new Map(); // tab id -> { next, follow, timer, el }
+
+function jobView(tb, content) {
+  setHtml(
+    content,
+    html`<div class="pr-wb-job">
+      <div class="pr-wb-jobhead"></div>
+      <div class="pr-wb-jobout ag-v2-scroll" role="log" aria-live="polite"></div>
+    </div>`,
+  );
+  const v = jobViews.get(tb.id) || { next: 0, follow: true, timer: 0 };
+  v.el = content;
+  jobViews.set(tb.id, v);
+  pollJob(tb);
+}
+
+function pollJob(tb) {
+  const v = jobViews.get(tb.id);
+  if (!v) return;
+  clearTimeout(v.timer);
+  const step = async () => {
+    if (!jobViews.has(tb.id) || !tabs.some((t) => t.id === tb.id)) return;
+    try {
+      // From where this tab has read to: the whole output the first time.
+      const chunk = await transport.call('background_output', { id: tb.jobId, from: v.next });
+      if (chunk?.job) state.jobs.set(tb.jobId, chunk.job);
+      if (chunk) appendOutput(tb, v, chunk);
+    } catch {}
+    renderJobHead(tb, v, state.jobs.get(tb.jobId));
+    renameTab(tb);
+    if (state.jobs.get(tb.jobId)?.status === 'running' && jobViews.has(tb.id)) v.timer = setTimeout(step, 1000);
+  };
+  step();
+}
+
+function renderJobHead(tb, v, job) {
+  const head = v.el.querySelector('.pr-wb-jobhead');
+  const j = state.jobs.get(tb.jobId) || job;
+  if (!head || !j) return;
+  const st = jobState(j);
+  const k = `${j.status}|${j.url}|${st.text}|${v.follow}`;
+  if (head.dataset.k === k) return;
+  head.dataset.k = k;
+  setHtml(
+    head,
+    html`<span class="pr-wb-job-dot" data-tone="${st.tone}" aria-hidden="true"></span>
+      <span class="pr-wb-job-cmd pr-mono" title="${j.cwd}">${j.command}</span>
+      <span class="pr-wb-job-state">${st.text}</span>
+      <span class="pr-wb-grow"></span>
+      ${j.url ? html`<button type="button" class="pr-btn-ghost pr-wb-job-btn" data-wbact="job-url" data-id="${tb.id}" title="${j.url}">${icon('globe', 12)}<span>${t('bg.open')}</span></button>` : ''}
+      ${j.status === 'running'
+        ? html`<button type="button" class="pr-btn-ghost pr-wb-job-btn" data-wbact="job-stop" data-id="${tb.id}" ${j.stopping ? 'disabled' : ''}>${icon('stop', 11)}<span>${j.stopping ? t('bg.stopping') : t('bg.stop')}</span></button>`
+        : ''}
+      <button type="button" class="pr-btn-ghost pr-wb-job-btn" data-wbact="job-follow" data-id="${tb.id}" data-on="${v.follow}" title="${t('bg.follow')}">${icon('chevron-down', 12)}<span>${t('bg.follow')}</span></button>`,
+  );
+}
+
+function appendOutput(tb, v, chunk) {
+  const out = v.el.querySelector('.pr-wb-jobout');
+  if (!out) return;
+  const atEnd = out.scrollHeight - out.scrollTop - out.clientHeight < 24;
+  if (chunk.skipped) {
+    const note = document.createElement('div');
+    note.className = 'pr-wb-job-skip';
+    note.textContent = t('bg.skipped', { n: chunk.skipped });
+    out.appendChild(note);
+  }
+  if (chunk.text) {
+    // A text node: output is not markup.
+    out.appendChild(document.createTextNode(chunk.text));
+  }
+  v.next = chunk.next ?? v.next;
+  if (v.follow || atEnd) out.scrollTop = out.scrollHeight;
+}
+
+function renderJob(tb, v) {
+  renderJobHead(tb, v, state.jobs.get(tb.jobId));
+}
+
+/** Open a process's output in the workbench (one tab per process). */
+export function openJobTab(job) {
+  if (!root || !job) return;
+  state.jobs.set(job.id, job);
+  let tb = tabs.find((x) => x.kind === 'job' && x.jobId === job.id);
+  if (!tb) {
+    tb = { id: `t${++seq}`, kind: 'job', jobId: job.id, rev: 0 };
+    tabs.push(tb);
+  }
+  if (!isOpen()) setMode(stage.dataset.wbLast === 'max' ? 'max' : 'open');
+  activeId = tb.id;
+  render();
+  const v = jobViews.get(tb.id);
+  if (v) renderJobHead(tb, v, state.jobs.get(tb.jobId));
+  return tb;
 }
 
 async function loadTab(tb, { keepScroll = false } = {}) {
@@ -821,6 +941,28 @@ export function initWorkbench(el, stageEl) {
     const tb = tabs.find((x) => x.id === (id || activeId));
     switch (a.dataset.wbact) {
       case 'select': return select(id);
+      case 'job-stop': {
+        const jt = tabs.find((x) => x.id === id);
+        if (jt) await stopJob(jt.jobId);
+        refreshBackground();
+        return;
+      }
+      case 'job-url': {
+        const jt = tabs.find((x) => x.id === id);
+        const url = jt && state.jobs.get(jt.jobId)?.url;
+        if (url) openUrl(url);
+        return;
+      }
+      case 'job-follow': {
+        const jv = jobViews.get(id);
+        if (jv) {
+          jv.follow = a.dataset.on !== 'true';
+          const out = jv.el?.querySelector('.pr-wb-jobout');
+          if (out && jv.follow) out.scrollTop = out.scrollHeight;
+          renderJobHead(tabs.find((x) => x.id === id), jv, state.jobs.get(tabs.find((x) => x.id === id)?.jobId));
+        }
+        return;
+      }
       case 'close': return closeTab(id);
       case 'quick-open': return quickOpen();
       case 'new-browser': return openUrl('');
@@ -887,6 +1029,19 @@ export function initWorkbench(el, stageEl) {
   on('open-file', ({ path, cwd }) => openFile(path, cwd || currentRoot()));
   on('open-diff', (f) => openDiff(f, f.cwd || currentRoot()));
   on('open-url', ({ url }) => openUrl(url));
+  on('open-job', (job) => openJobTab(job));
+  // A process changed (state, last lines): its tab's head and name follow.
+  on('background', () => {
+    let touched = false;
+    for (const tb of tabs.filter((x) => x.kind === 'job')) {
+      const v = jobViews.get(tb.id);
+      if (!v) continue;
+      renderJobHead(tb, v, state.jobs.get(tb.jobId));
+      renameTab(tb);
+      touched = true;
+    }
+    if (touched) render();
+  });
   on('files-changed', onFilesChanged);
   onLang(() => {
     for (const tb of tabs) touch(tb);

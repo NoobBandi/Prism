@@ -72,6 +72,16 @@ export function fmtDuration(ms) {
   return `${Math.floor(s / 60)}m${Math.round(s % 60)}s`;
 }
 
+/** "12s", "4m", "2h" since an RFC 3339 time (for live things). */
+export function timeAgo(iso) {
+  const ms = Date.now() - Date.parse(iso || '');
+  if (!Number.isFinite(ms) || ms < 0) return '0s';
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  return `${Math.floor(s / 3600)}h`;
+}
+
 export function fmtTime(iso, lang) {
   try {
     const d = new Date(iso);

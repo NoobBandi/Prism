@@ -32,6 +32,8 @@ export const state = {
   imagePending: new Map(),
   /** Projects from projects.json: { id, name, cwd, instructions } */
   projects: [],
+  /** Background processes the app knows of, by id (the open conversation's and not). */
+  jobs: new Map(),
   activeId: null,
   /** thread_id -> ThreadView */
   views: new Map(),
@@ -76,6 +78,8 @@ export function newView(id) {
     checkpoints: [],
     approvals: [],
     loaded: false,
+    /** Background processes of this conversation, by id (see state.jobs). */
+    jobs: new Map(),
     /** output-token throughput estimate */
     rate: null,
     streamChars: 0,
@@ -258,6 +262,9 @@ export function applyEvent(view, ev) {
       touch(b);
       break;
     }
+    case 'background':
+      if (ev.job) view.jobs.set(ev.job.id, ev.job);
+      break;
     case 'approval_request': {
       view.approvals.push(ev);
       const b = findTool(view, ev.call_id);
@@ -434,6 +441,23 @@ export function loadRecord(view, rec) {
   }
   view.blocks = blocks;
   view.loaded = true;
+}
+
+/** Hand each background process to the `shell` row that started it (and back). */
+export function attachJobs(view) {
+  if (!view.jobs.size) return;
+  const rows = view.blocks.filter((b) => b.kind === 'tool');
+  const before = new Map(rows.map((b) => [b, b.job && `${b.job.id}|${b.job.status}|${b.job.stopping ? 1 : 0}|${b.job.url}`]));
+  for (const tool of rows) tool.job = null;
+  for (const job of view.jobs.values()) {
+    const row = job.call_id ? findTool(view, job.call_id) : null;
+    if (row) row.job = job;
+  }
+  // A row whose process changed is redrawn (the badge says its state).
+  for (const b of rows) {
+    const now = b.job && `${b.job.id}|${b.job.status}|${b.job.stopping ? 1 : 0}|${b.job.url}`;
+    if (before.get(b) !== now) touch(b);
+  }
 }
 
 /** A subagent's view from its saved record (ThreadRecord.subagents). */
