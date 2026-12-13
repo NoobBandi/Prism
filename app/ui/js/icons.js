@@ -95,10 +95,10 @@ export function icon(name, size = 14, cls = '') {
   );
 }
 
-/** Prism brand mark (the logo, simplified to the prism triangle). */
+/** Prism brand mark: the app icon (assets/logo.svg), cropped to its rounded square. */
 export function brandMark(size = 18) {
   return raw(
-    `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="pr-bm-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4c8df6"/><stop offset=".45" stop-color="#9b72cb"/><stop offset=".75" stop-color="#d96570"/><stop offset="1" stop-color="#f2b84b"/></linearGradient></defs><rect width="24" height="24" rx="6.5" fill="#12151e"/><path d="M12 4.6c.9 0 1.4.7 1.9 1.5l5.4 9.4c.6 1 .9 1.6.5 2.5-.4.8-1.1 1.1-2.2 1.1H6.4c-1.1 0-1.8-.3-2.2-1.1-.4-.9-.1-1.5.5-2.5l5.4-9.4c.5-.8 1-1.5 1.9-1.5Z" fill="url(#pr-bm-g)"/><path d="M12 4.6 9.6 15.2 12 19 14.4 15.2Z" fill="#fff" fill-opacity=".28"/></svg>`,
+    `<svg width="${size}" height="${size}" viewBox="100 100 824 824" aria-hidden="true"><defs><linearGradient id="pr-bm-bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1D2029"/><stop offset="1" stop-color="#12141A"/></linearGradient><clipPath id="pr-bm-tri"><path d="M512 270 L740 676 Q752 700 726 700 L298 700 Q272 700 284 676 Z"/></clipPath></defs><rect x="100" y="100" width="824" height="824" rx="186" fill="url(#pr-bm-bg)"/><g clip-path="url(#pr-bm-tri)"><path d="M200 560 L840 470 L840 520 L200 610 Z" fill="#E8836F"/><path d="M200 610 L840 520 L840 570 L200 660 Z" fill="#EDB861"/><path d="M200 660 L840 570 L840 620 L200 710 Z" fill="#7CC08E"/><path d="M200 710 L840 620 L840 670 L200 760 Z" fill="#6FA8E8"/><path d="M200 760 L840 670 L840 760 L200 850 Z" fill="#9A86E0"/></g><path d="M512 270 L740 676 Q752 700 726 700 L298 700 Q272 700 284 676 Z" fill="none" stroke="#F3F5F9" stroke-width="34" stroke-linejoin="round"/></svg>`,
   );
 }
 

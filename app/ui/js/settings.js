@@ -445,7 +445,6 @@ function aboutHtml() {
       <div class="pr-set-card-title">${icon('star', 14)}<span>${t('about.credits')}</span></div>
       <p class="pr-about-p">${withLink(t('about.creditsBody'), 'Obsidian Prism', 'https://github.com/RMvdesi/obsidian-prism')}</p>
       <p class="pr-about-p pr-mono pr-dim">Obsidian Prism — Copyright (C) 2026 RMvdesi</p>
-      <p class="pr-about-p">${t('about.thirdParty')}</p>
     </section>`;
 }
 
