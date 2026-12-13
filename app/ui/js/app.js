@@ -272,7 +272,11 @@ transport.on((payload) => {
   }
   if (ev.type === 'tool_call_end' && !ev.is_error && isActive) {
     const b = view.blocks.find((x) => x.kind === 'tool' && x.call_id === ev.call_id);
-    if (b && /write|patch|edit/.test(b.name)) emit('files-changed', { cwd: view.session?.cwd || '', paths: (b.changes || []).map((c) => c.path) });
+    if (b && (/write|patch|edit/.test(b.name) || b.changes?.length)) emit('files-changed', { cwd: view.session?.cwd || '', paths: (b.changes || []).map((c) => c.path) });
+  }
+  // A subagent wrote files: refresh the workbench like for the main agent.
+  if (ev.type === 'subagent' && ev.event?.type === 'file_changes' && isActive) {
+    emit('files-changed', { cwd: view.session?.cwd || '', paths: (ev.event.changes || []).map((c) => c.path) });
   }
   if (ev.type === 'session_configured' && !ev.context_window) fillContextWindow(view);
 });

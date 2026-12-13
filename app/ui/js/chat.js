@@ -4,7 +4,7 @@
 // (https://github.com/RMvdesi/obsidian-prism, Copyright (C) 2026 RMvdesi, GPL-3.0);
 // modified for the Prism desktop app, 2026-11-28 to 2026-12-05.
 
-import { state, activeView, emit, on, addUserBlock } from './state.js';
+import { state, activeView, emit, on, addUserBlock, findBlock } from './state.js';
 import { transport } from './transport.js';
 import { html, raw, setHtml, toNode, morph, morphElement, $, fmtDuration, fmtTime, modelBrand } from './util.js';
 import { icon, modelGlyph, modelLogo } from './icons.js';
@@ -18,6 +18,7 @@ import { parseFences } from './editor.js';
 import { parseMessage, withPrompt, fileChipHtml, imageChipHtml, openLightbox } from './attachments.js';
 import { homeSlotHtml } from './providers/onboard.js';
 import { isFocused } from './power.js';
+import { isSpawn, agentsHtml, agentsKey, fillReports, runningLabel } from './agents.js';
 
 let scrollEl;
 let streamEl;
@@ -173,14 +174,18 @@ function onStreamClick(e) {
   if (img) return openLightbox(img.getAttribute('src'), img.getAttribute('alt') || '');
   if (!act || !v) return;
   const blockEl = act.closest('[data-block]');
-  const b = blockEl ? v.blocks.find((x) => x.id === +blockEl.dataset.block) : null;
+  // Rows inside a subagent card belong to the subagent's view.
+  const found = blockEl ? findBlock(v, +blockEl.dataset.block) : { b: null, parent: null };
+  const b = found.b;
   switch (act.dataset.action) {
     case 'toggle-thinking':
     case 'toggle-tool':
+    case 'toggle-agent':
       if (b) {
         if (b.kind === 'reasoning') b.userToggled = true;
         b.open = !b.open;
         b.rev++;
+        if (found.parent) found.parent.rev++;
         schedule();
       }
       break;
@@ -646,7 +651,8 @@ function homeHtml() {
 function runStatusHtml(view) {
   const last = view.blocks[view.blocks.length - 1];
   let label = t('think.streaming');
-  if (last?.kind === 'tool' && last.status === 'running') label = `${t('tool.running')} · ${last.name}`;
+  if (isSpawn(last) && runningLabel(view)) label = runningLabel(view);
+  else if (last?.kind === 'tool' && last.status === 'running') label = `${t('tool.running')} · ${last.name}`;
   else if (last?.kind === 'tool' && last.status === 'awaiting') label = t('tool.awaiting');
   else if (last?.kind === 'text' && !last.done) label = '…';
   const secs = Math.round((Date.now() - view.turnStartedAt) / 1000);
@@ -686,7 +692,11 @@ function segmentsOf(view) {
       needHead = false;
     }
     const last = segs[segs.length - 1];
-    if (ACTIVITY.has(b.kind)) {
+    if (isSpawn(b)) {
+      // Subagents get cards of their own; ones started together share a group.
+      if (last && last.agents) last.blocks.push(b);
+      else segs.push({ key: `a${b.id}`, agents: true, blocks: [b] });
+    } else if (ACTIVITY.has(b.kind)) {
       if (last && last.group) last.blocks.push(b);
       else segs.push({ key: `g${b.id}`, group: true, blocks: [b] });
     } else {
@@ -862,6 +872,22 @@ function render() {
         node = next;
         segs.set(seg.key, node);
       }
+    } else if (seg.agents) {
+      node = segs.get(seg.key);
+      if (!node) {
+        node = document.createElement('section');
+        node.className = 'pr-agents';
+        node.dataset.agents = seg.key;
+        enter(node);
+        segs.set(seg.key, node);
+      }
+      const k = `${agentsKey(seg)}|${getLang()}`;
+      if (node.dataset.k !== k) {
+        morph(node, agentsHtml(seg));
+        node.dataset.k = k;
+        fillReports(node, seg);
+      }
+      for (const b of seg.blocks) seenBlocks.add(b.id);
     } else {
       node = segs.get(seg.key);
       if (!node) {

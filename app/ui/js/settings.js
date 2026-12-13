@@ -74,6 +74,11 @@ export function initSettings(el, { reloadConfig }) {
   on('models', render);
   on('update', () => tab === 'about' && render());
   on('view', (v) => {
+    // Custom subagent types depend on the open conversation's folder: read them again.
+    if (v === 'settings') {
+      agentList = null;
+      agentListErr = '';
+    }
     if (v === 'settings' && tab === 'providers') onProvidersOpen();
     if (v === 'settings' && tab === 'skills') loadSkills();
     if (v === 'settings' && tab === 'mcp') loadMcp();
@@ -157,6 +162,9 @@ async function onChange(e, reloadConfig) {
     case 'max_steps':
       next.max_steps = Math.max(1, Math.min(500, +el.value || 50));
       break;
+    case 'agents_max_parallel':
+      next.agents = { ...agentsCfg(next), max_parallel: Math.max(1, Math.min(8, Math.round(+el.value) || 4)) };
+      break;
     case 'language':
       next.language = el.value;
       setLang(el.value);
@@ -198,6 +206,14 @@ async function onClick(e, reloadConfig) {
       state.config = next;
       render();
       saveConfig(next, reloadConfig);
+      break;
+    }
+    case 'toggle-agents': {
+      const next = structuredClone(cfg());
+      next.agents = { ...agentsCfg(next), enabled: !agentsCfg(next).enabled };
+      state.config = next;
+      render();
+      saveConfig(next, reloadConfig, { quiet: true });
       break;
     }
     case 'toggle-web-search': {
@@ -248,6 +264,56 @@ async function onClick(e, reloadConfig) {
 // ── Templates ───────────────────────────────────────────────────────────────
 
 const webSearchOn = (c) => c?.web?.native_search !== false;
+/** `[agents]` with its defaults (the bridge leaves the section out while it is default). */
+const agentsCfg = (c) => ({ enabled: c?.agents?.enabled !== false, max_parallel: c?.agents?.max_parallel ?? 4 });
+
+// Subagent types for Settings › General (list_agents), loaded when the card is shown.
+let agentList = null;
+let agentListErr = '';
+let agentListLoading = false;
+const tilde = (p) => String(p || '').replace(/^\/(Users|home)\/[^/]+/, '~');
+
+async function loadAgentList() {
+  if (agentListLoading) return;
+  agentListLoading = true;
+  try {
+    const cwd = state.views?.get?.(state.activeId)?.session?.cwd || state.cwd || '';
+    agentList = await transport.call('list_agents', { cwd });
+    agentListErr = '';
+  } catch (e) {
+    agentListErr = String(e?.message || e);
+  }
+  agentListLoading = false;
+  render();
+}
+
+function agentsCardHtml(c) {
+  const a = agentsCfg(c);
+  if (a.enabled && !agentList && !agentListErr) loadAgentList();
+  const list = agentList?.agents || [];
+  return html`
+    <section class="pr-set-card" data-card="agents">
+      <div class="pr-set-card-title">${icon('agents', 14)}<span>${t('agents.title')}</span></div>
+      ${row(t('agents.enable'), t('agents.enableDesc'), switchBtn('toggle-agents', a.enabled))}
+      ${a.enabled ? row(t('agents.parallel'), t('agents.parallelDesc'), html`<input class="pr-input-field is-num" type="number" min="1" max="8" data-field="agents_max_parallel" value="${a.max_parallel}" />`) : ''}
+      ${a.enabled
+        ? html`<div class="pr-agent-types">
+            <div class="pr-set-label">${t('agents.list')}</div>
+            ${agentListErr ? html`<div class="pr-set-desc">${t('agents.loadFail', { e: agentListErr })}</div>` : ''}
+            ${list.map((d) => html`<div class="pr-agent-type-row">
+              <div class="pr-agent-type-name"><span class="pr-mono">${d.name}</span>
+                <span class="pr-mtag">${d.path ? t('agents.custom') : t('agents.builtin')}</span>
+                ${d.read_only ? html`<span class="pr-mtag">${t('agents.readOnly')}</span>` : ''}
+                ${d.model ? html`<span class="pr-mtag pr-mono">${d.model}</span>` : ''}
+              </div>
+              <div class="pr-set-desc">${d.description}</div>
+              ${d.path ? html`<div class="pr-agent-type-path pr-mono">${tilde(d.path)}</div>` : ''}
+            </div>`)}
+            <p class="pr-set-desc pr-agent-types-hint">${t('agents.customHint', { dir: tilde(agentList?.user_dir || '~/.prism/agents') + '/' })}</p>
+          </div>`
+        : ''}
+    </section>`;
+}
 const switchBtn = (action, on) => html`<button type="button" class="ag-v2-switch pr-switch" data-action="${action}" data-on="${!!on}" aria-pressed="${!!on}"></button>`;
 
 function select(field, value, options) {
@@ -304,6 +370,7 @@ function generalHtml() {
       <div class="pr-set-card-title">${icon('globe', 14)}<span>${t('gen.web')}</span></div>
       ${row(t('gen.webSearch'), t('gen.webSearchDesc'), switchBtn('toggle-web-search', webSearchOn(c)))}
     </section>
+    ${agentsCardHtml(c)}
     <section class="pr-set-card">
       <div class="pr-set-card-title">${icon('languages', 14)}<span>${t('gen.language')} · ${t('gen.translator')}</span></div>
       ${row(t('gen.language'), '', select('language', getLang(), LANGUAGES.map((l) => ({ value: l.id, label: l.label }))))}

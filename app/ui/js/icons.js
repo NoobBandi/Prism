@@ -6,6 +6,8 @@ import { LOGOS } from './logos.js';
 
 const EXTRA = {
   download: '<path d="M12 4v11"/><path d="m7 10.5 5 5 5-5"/><path d="M5 19.5h14"/>',
+  // Subagents: one agent handing work to three.
+  agents: '<circle cx="12" cy="5.5" r="2.3"/><circle cx="5" cy="18.5" r="2.3"/><circle cx="12" cy="18.5" r="2.3"/><circle cx="19" cy="18.5" r="2.3"/><path d="M12 7.8v8.4M10.7 7.4 6.2 16.4M13.3 7.4l4.5 9"/>',
   // Prism refraction: one beam in, three spectral beams out (light → image).
   'prism-ray': '<path d="M10.4 4.8 17.4 18.2H3.4Z"/><path d="M1.4 13.4 6.9 11.9"/><path d="M14.2 11 21.6 8.4" stroke="var(--p1,#4c8df6)"/><path d="M15.1 12.8 21.6 12.6" stroke="var(--p3,#d96570)"/><path d="M16 14.6 21.6 16.8" stroke="var(--p4,#f2b84b)"/>',
   // Magic wand with three glints.

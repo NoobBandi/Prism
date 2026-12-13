@@ -130,6 +130,21 @@ function findTool(view, callId) {
   return null;
 }
 
+/** Name of the tool that starts a subagent (its block carries the subagent's view in `sub`). */
+export const SPAWN_TOOL = 'spawn_agent';
+
+/** A block by id, also inside subagents' views; `parent` is the spawn block that holds it. */
+export function findBlock(view, id) {
+  for (const b of view.blocks) {
+    if (b.id === id) return { b, parent: null };
+    if (b.sub) {
+      const inner = b.sub.blocks.find((x) => x.id === id);
+      if (inner) return { b: inner, parent: b };
+    }
+  }
+  return { b: null, parent: null };
+}
+
 /** Apply one engine event to a view. Returns a hint object for renderers. */
 export function applyEvent(view, ev) {
   const hint = { blocks: true };
@@ -228,6 +243,19 @@ export function applyEvent(view, ev) {
       }
       break;
     }
+    case 'subagent': {
+      // A subagent's own event: it builds the subagent's view on its spawn block.
+      const b = findTool(view, ev.call_id);
+      if (!b || !ev.event) {
+        hint.blocks = false;
+        break;
+      }
+      b.sub ||= newView(`${view.id}/${ev.call_id}`);
+      applyEvent(b.sub, ev.event);
+      if (ev.event.type === 'turn_complete') b.subReason = ev.event.reason;
+      touch(b);
+      break;
+    }
     case 'approval_request': {
       view.approvals.push(ev);
       const b = findTool(view, ev.call_id);
@@ -281,6 +309,12 @@ export function applyEvent(view, ev) {
       for (const b of view.blocks) {
         if (b.kind === 'tool' && (b.status === 'running' || b.status === 'awaiting')) {
           b.status = ev.reason === 'interrupted' ? 'denied' : 'error';
+          touch(b);
+        }
+        // A subagent that never said it ended (the app lost it): end its view too.
+        if (b.sub?.running) {
+          applyEvent(b.sub, { type: 'turn_complete', reason: ev.reason === 'interrupted' ? 'interrupted' : 'error' });
+          b.subReason ||= ev.reason === 'interrupted' ? 'interrupted' : 'error';
           touch(b);
         }
       }
@@ -375,6 +409,11 @@ export function loadRecord(view, rec) {
         blocks.push(block('text', { text: p.text, done: true }));
       } else if (p.type === 'tool_call') {
         const b = block('tool', { call_id: p.id, name: p.name, args: p.arguments, read_only: false, status: 'ok', output: '', open: false, changes: changes[p.id] });
+        const sr = p.name === SPAWN_TOOL ? rec.subagents?.[p.id] : null;
+        if (sr) {
+          b.sub = subagentView(`${view.id}/${p.id}`, sr);
+          b.subReason = sr.reason || null;
+        }
         tools.set(p.id, b);
         blocks.push(b);
       } else if (p.type === 'tool_result') {
@@ -393,4 +432,21 @@ export function loadRecord(view, rec) {
   }
   view.blocks = blocks;
   view.loaded = true;
+}
+
+/** A subagent's view from its saved record (ThreadRecord.subagents). */
+function subagentView(id, sr) {
+  const v = newView(id);
+  loadRecord(v, {
+    title: sr.description,
+    provider: sr.provider,
+    model: sr.model,
+    cwd: '',
+    mode: sr.mode,
+    messages: sr.messages || [],
+    file_changes: sr.file_changes || {},
+    total_usage: sr.total_usage,
+    context_tokens: 0,
+  });
+  return v;
 }

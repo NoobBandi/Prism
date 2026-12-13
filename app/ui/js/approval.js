@@ -45,7 +45,17 @@ async function decide(decision) {
   view.approvals.shift();
   const tool = view.blocks.find((b) => b.kind === 'tool' && b.call_id === req.call_id);
   if (tool) {
-    tool.status = decision === 'deny' ? 'denied' : 'running';
+    if (req.subagent) {
+      // A subagent asked: its own row takes the answer; the subagent goes on either way.
+      tool.status = 'running';
+      const own = tool.sub?.blocks.find((b) => b.kind === 'tool' && b.call_id === req.subagent.call_id);
+      if (own) {
+        own.status = decision === 'deny' ? 'denied' : 'running';
+        own.rev++;
+      }
+    } else {
+      tool.status = decision === 'deny' ? 'denied' : 'running';
+    }
     tool.rev++;
   }
   emit('blocks', view.id);
@@ -135,7 +145,10 @@ export function syncApproval() {
       <div class="pr-modal pr-approve" role="dialog" aria-modal="true" aria-labelledby="pr-approve-title" data-kind="${kind}">
         <div class="pr-approve-head">
           <span class="pr-approve-glyph">${icon(glyph, 16)}</span>
-          <div class="pr-approve-title" id="pr-approve-title">${title}</div>
+          <div class="pr-approve-title" id="pr-approve-title">
+            ${req.subagent ? html`<span class="pr-approve-from">${icon('agents', 12)}${t('agents.askedBy', { label: req.subagent.label })}</span>` : ''}
+            ${title}
+          </div>
           ${more > 0 ? html`<span class="pr-approve-queue">${t('approval.queue', { n: more })}</span>` : ''}
         </div>
         <div class="pr-approve-body">${bodyHtml(req)}</div>
