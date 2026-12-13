@@ -17,7 +17,8 @@ Prism reads, edits and runs commands in your project folder, and asks before it 
 - **Any model.** Cloud presets (OpenAI, Anthropic, Gemini, DeepSeek, OpenRouter, Qwen…), self-hosted servers on this computer or your LAN, and sign-in with a ChatGPT plan.
 - **You stay in control.** Three approval levels, writes limited to the workspace, and a checkpoint before every change that you can roll back.
 - **A workbench beside the chat.** Open changed files as diffs, edit code, read PDFs, Word, spreadsheets and slides, or browse the web.
-- **Extensible.** MCP servers and Skills, in the same formats Codex and Claude use.
+- **Extensible.** MCP servers, Skills and custom subagents, in the same formats Codex and Claude use.
+- **Subagents.** The agent can hand tasks to subagents that work in parallel with their own context and report back; each one has a live card you can unfold.
 - **Pleasant to use.** Plan dock, collapsible thinking, attachments, math, English and Traditional Chinese, and updates that install themselves.
 
 See [docs/FEATURES.md](docs/FEATURES.md) for the full list.

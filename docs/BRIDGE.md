@@ -90,6 +90,18 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
   - `{"type":"provider_updated","provider":"p","generation":7}`: the thread
     noticed changed provider settings and rebuilt its connection before the next
     request. Show a one-line notice ("Provider settings updated").
+  - `{"type":"subagent","call_id":"c7","event":Event}`: something the subagent
+    started by `spawn_agent` call `c7` did — `event` is one of the subagent's
+    own events (`session_configured`, `text_delta`, `tool_call_begin`,
+    `file_changes`, `token_usage`, `turn_complete` …). The `spawn_agent` call's
+    own `tool_call_end` carries the subagent's report.
+  - `approval_request` may carry `"subagent":{"call_id":"w1","label":"…"}`: a
+    subagent asks; `call_id` of the request is then the `spawn_agent` call and
+    `subagent.call_id` the subagent's own call. Answer with `Op::Approval` to
+    the same thread as usual.
+  - Thread records (`get_thread`) have `subagents`: `{ <spawn call id>:
+    {agent, description, provider, model, mode, messages, file_changes?,
+    total_usage, reason?} }` with each subagent's whole history.
 - **Config events** (`thread_id: null`; older UI code ignores them):
 
   ```json
@@ -445,6 +457,7 @@ from the preset — currently Qwen — or set in config); hosts are not sniffed.
 | cmd | args | result |
 | --- | --- | --- |
 | `ping` | – | `{ mock: bool }` |
+| `list_agents` | `{cwd?}` | `{ agents: [{name, description, instructions, read_only, tools?, model?, path?}], user_dir, project_dir }` — subagent types (built-ins have no `path`) |
 
 Tauri-only extras: `pick_folder` → `string|null` (native dialog).
 
@@ -465,6 +478,8 @@ Tauri-only extras: `pick_folder` → `string|null` (native dialog).
 answers like LM Studio (`server_mismatch`); `location:"cloud"` without
 `api_key`/`provider_id` → `needs_key`; anything else → an Ollama with 4 models.
 Of the image commands the mock only answers `image_models` and `image_sessions`.
+A prompt with `subagent`, `parallel`, `子任務` or `平行` runs three subagents
+at once (two explorers and a worker whose edit asks for approval).
 `read_attachment` and `extract_document` are real in the mock too: they read
 the file you give them (no engine needed).
 

@@ -75,3 +75,40 @@ A skill is a folder with a `SKILL.md`. Prism looks for skills in:
 - the project's `.agents/skills` or `.prism/skills`
 
 **Settings › Skills** lists them, switches them on and off, and creates a new one from a template.
+
+## Subagents
+
+The agent can hand a task to a subagent (the `spawn_agent` tool): a separate agent with its own context that returns only its report. It inherits the conversation's provider, model, reasoning effort, approval level and folder, and cannot start subagents itself.
+
+```toml
+[agents]
+enabled = true      # offer spawn_agent to the model
+max_parallel = 4    # subagents at the same time (1–8); more wait their turn
+```
+
+Two agent types are built in: `general` (every tool of the conversation) and `explorer` (read-only tools only). In plan mode every subagent is read-only.
+
+### Custom agents
+
+Add a Markdown file to `.prism/agents/` in the project (or a parent folder up to the git root), or to `~/.prism/agents/` for every project. The project's file wins over yours, and a file named like a built-in type replaces it:
+
+```markdown
+---
+name: reviewer
+description: Reviews a change for bugs, security problems and missing tests. Use after code was written.
+tools: read_file, grep, list_dir, shell
+read_only: true
+model: qwen3-coder-flash
+---
+
+Review like an owner. Lead with concrete findings, with file paths and line numbers.
+Do not edit files.
+```
+
+- `name` (defaults to the file name) and `description` (when to use it; the model reads it) are required.
+- `tools` limits the tools; Claude Code's names (`Read`, `Grep`, `Glob`, `Bash`, `Edit`, `Write`, `WebFetch`) are understood, so its agent files work as they are.
+- `read_only: true` allows read-only tools only.
+- `model` is a model of the conversation's provider. Leave it out, or write `inherit`, for the conversation's model; Claude Code's aliases (`sonnet`, `opus`, `haiku`) also mean the conversation's model.
+- The body is added to the subagent's instructions.
+
+**Settings › General › Subagents** switches subagents on and off, sets how many run at once and lists the types found for the open conversation's folder.
