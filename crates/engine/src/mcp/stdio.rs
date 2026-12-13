@@ -150,10 +150,19 @@ async fn write_line(stdin: &tokio::sync::Mutex<Option<ChildStdin>>, msg: &Value)
     line.push('\n');
     let mut guard = stdin.lock().await;
     let w = guard.as_mut().ok_or_else(|| McpError::Failed("the server's input is closed".into()))?;
-    w.write_all(line.as_bytes())
-        .await
-        .map_err(|e| McpError::Failed(format!("could not write to the server: {e}")))?;
-    w.flush().await.map_err(|e| McpError::Failed(format!("could not write to the server: {e}")))
+    w.write_all(line.as_bytes()).await.map_err(write_error)?;
+    w.flush().await.map_err(write_error)
+}
+
+/// A failed write to the server. A broken pipe means the process closed its
+/// input — it exited (a server that crashes at start often does so before
+/// the first message is written): say that, not "Broken pipe".
+fn write_error(e: std::io::Error) -> McpError {
+    if e.kind() == std::io::ErrorKind::BrokenPipe {
+        McpError::Failed("the server process exited".into())
+    } else {
+        McpError::Failed(format!("could not write to the server: {e}"))
+    }
 }
 
 #[async_trait]
@@ -319,4 +328,17 @@ fn login_shell_path() -> Option<String> {
     let mut out = String::new();
     std::io::Read::read_to_string(&mut child.stdout.take()?, &mut out).ok()?;
     out.lines().find_map(|l| l.strip_prefix("__PRISM_PATH__")).map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_broken_pipe_says_the_server_exited() {
+        let e = write_error(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
+        assert_eq!(e.to_string(), McpError::Failed("the server process exited".into()).to_string());
+        let other = write_error(std::io::Error::other("disk on fire"));
+        assert!(other.to_string().contains("could not write to the server: disk on fire"));
+    }
 }
