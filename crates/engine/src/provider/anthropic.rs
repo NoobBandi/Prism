@@ -204,6 +204,23 @@ fn native_content(m: &Message, host: Option<&str>) -> Option<Vec<Value>> {
     (!blocks.is_empty()).then_some(blocks)
 }
 
+/// The stored reply has a hosted tool call still waiting for its result (Claude
+/// called it together with client tools, so the API holds it until their
+/// results come back). The message carrying those results may then hold
+/// nothing but `tool_result` blocks.
+fn has_pending_server_call(m: &Message, host: Option<&str>) -> bool {
+    let Some(blocks) = native_raw(m, host) else { return false };
+    blocks.iter().filter(|b| b.get("type").and_then(Value::as_str) == Some("server_tool_use")).any(|b| {
+        let id = b.get("id").and_then(Value::as_str).unwrap_or("");
+        !blocks.iter().any(|r| r.get("tool_use_id").and_then(Value::as_str) == Some(id))
+    })
+}
+
+/// Prism's own note to the model after tool results (the plan reminder).
+fn is_reminder(text: &str) -> bool {
+    text.starts_with("<system-reminder>")
+}
+
 /// The code-execution container to pass when a request continues the turn of
 /// the last assistant message (after `pause_turn`, or with the results of its
 /// tool calls): hosted search with dynamic filtering runs in a container, and
@@ -229,7 +246,12 @@ pub fn turn_container(messages: &[Message], host: &str) -> Option<String> {
 pub fn convert_messages_for(messages: &[Message], host: Option<&str>, server_tools: bool) -> (Vec<Value>, Vec<String>) {
     let mut extra_system = Vec::new();
     let mut out: Vec<(String, Vec<Value>)> = Vec::new();
+    // Set after a reply that waits on a hosted tool: only tool results may follow.
+    let mut results_only = false;
     for m in messages {
+        if m.role == Role::Assistant {
+            results_only = server_tools && has_pending_server_call(m, host);
+        }
         let (role, blocks): (&str, Vec<Value>) = match m.role {
             Role::System => {
                 let t = m.text();
@@ -302,6 +324,7 @@ pub fn convert_messages_for(messages: &[Message], host: Option<&str>, server_too
                             }
                             blocks.push(b);
                         }
+                        Part::Text { text } if results_only && is_reminder(text) => {}
                         Part::Text { text } if !text.is_empty() => blocks.push(text_block(text)),
                         Part::Image { mime, data } => blocks.push(json!({
                             "type": "image",

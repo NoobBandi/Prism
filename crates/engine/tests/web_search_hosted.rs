@@ -229,3 +229,36 @@ fn filtering_code_is_kept_but_not_shown_and_a_pause_is_reported() {
     assert_eq!(native[0].1["input"]["code"], "r = await web_search({'query': 'rust'})");
     assert_eq!(native[3], (u64::MAX, json!({"type": "prism.container", "id": "cnt_7"})));
 }
+
+#[test]
+fn a_reminder_is_left_out_while_a_hosted_call_waits() {
+    use prism_engine::protocol::{Part, Role};
+    let url = "https://api.anthropic.com";
+    let reminder = "<system-reminder>update the plan</system-reminder>";
+    let results = Message {
+        role: Role::Tool,
+        parts: vec![
+            Part::ToolResult { call_id: "toolu_1".into(), content: "ok".into(), is_error: false },
+            Part::Text { text: reminder.into() },
+        ],
+    };
+    // Claude called web search and a client tool at once: the search waits.
+    let waiting = native_reply(json!([
+        {"type": "server_tool_use", "id": "srvtoolu_w", "name": "web_search", "input": {"query": "x"}},
+        {"type": "tool_use", "id": "toolu_1", "name": "read_file", "input": {"path": "a"}}
+    ]));
+    let b = anthropic::build_request_body(&req_for("claude-opus-5-5", vec![Message::user_text("go"), waiting, results.clone()]), url);
+    let content = b["messages"][2]["content"].as_array().unwrap();
+    assert_eq!(content.len(), 1, "{content:?}");
+    assert_eq!(content[0]["type"], "tool_result");
+    // A finished search (its result is in the reply): the reminder goes along.
+    let done = native_reply(json!([
+        {"type": "server_tool_use", "id": "srvtoolu_w", "name": "web_search", "input": {"query": "x"}},
+        {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_w", "content": []},
+        {"type": "tool_use", "id": "toolu_1", "name": "read_file", "input": {"path": "a"}}
+    ]));
+    let b = anthropic::build_request_body(&req_for("claude-opus-5-5", vec![Message::user_text("go"), done, results]), url);
+    let content = b["messages"][2]["content"].as_array().unwrap();
+    assert_eq!(content.len(), 2);
+    assert_eq!(content[1]["text"], reminder);
+}
