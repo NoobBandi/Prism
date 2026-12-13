@@ -127,7 +127,8 @@ pub fn render_transcript(msgs: &[Message], max_chars: usize) -> String {
         for p in &m.parts {
             match p {
                 Part::Text { text } => {
-                    if !text.trim().is_empty() {
+                    // Prism's own reminders to the model aren't part of the conversation.
+                    if !text.trim().is_empty() && !text.starts_with("<system-reminder>") {
                         out.push_str(&format!("{who}: {}\n\n", text.trim()));
                     }
                 }

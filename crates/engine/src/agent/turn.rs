@@ -49,6 +49,39 @@ pub(super) struct Call {
     pub(super) invalid: Option<String>,
 }
 
+/// Tool calls without a plan update after which the model is reminded.
+pub(crate) const PLAN_REMINDER_EVERY: usize = 10;
+
+pub(crate) const PLAN_REMINDER: &str = "<system-reminder>The plan shown to the user still has unfinished steps and hasn't been updated for a while. \
+If you have finished steps, call update_plan now to mark them completed (and set the step you are on to in_progress). \
+If the plan no longer fits the work, update it. Before your final answer the plan must show what is actually done. \
+Don't mention this reminder to the user.</system-reminder>";
+
+/// The reminder to add after this round's tool results: the plan has steps
+/// left and [`PLAN_REMINDER_EVERY`] tool calls went by since it was last
+/// updated (or since the last reminder).
+pub(crate) fn plan_reminder(plan: &[prism_protocol::PlanItem], messages: &[Message]) -> Option<&'static str> {
+    if plan.is_empty() || plan.iter().all(|i| i.status == prism_protocol::PlanStatus::Completed) {
+        return None;
+    }
+    let mut calls = 0;
+    for m in messages.iter().rev() {
+        let reminded = m.role == Role::Tool && m.parts.iter().any(|p| matches!(p, Part::Text { text } if text == PLAN_REMINDER));
+        if reminded {
+            break;
+        }
+        for p in m.parts.iter().rev() {
+            if let Part::ToolCall { name, .. } = p {
+                if name == "update_plan" {
+                    return (calls >= PLAN_REMINDER_EVERY).then_some(PLAN_REMINDER);
+                }
+                calls += 1;
+            }
+        }
+    }
+    (calls >= PLAN_REMINDER_EVERY).then_some(PLAN_REMINDER)
+}
+
 /// Builds the assistant message from stream events, keeping part order.
 #[derive(Default)]
 struct Assembler {
@@ -453,7 +486,15 @@ impl Thread {
                 return TurnEndReason::Completed;
             }
 
-            let (results, cancelled) = self.run_tools(calls).await;
+            let (mut results, cancelled) = self.run_tools(calls).await;
+            self.drain_tool_events();
+            if !cancelled {
+                if let Some(text) = plan_reminder(&self.rec.plan, &self.rec.messages) {
+                    // After the results, and kept in the history (later requests
+                    // send it again unchanged; the UI doesn't show it).
+                    results.push(Part::Text { text: text.to_string() });
+                }
+            }
             self.rec.messages.push(Message {
                 role: Role::Tool,
                 parts: results,
@@ -891,6 +932,40 @@ impl Thread {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn plan(statuses: &[prism_protocol::PlanStatus]) -> Vec<prism_protocol::PlanItem> {
+        statuses.iter().enumerate().map(|(i, s)| prism_protocol::PlanItem { step: format!("s{i}"), status: *s }).collect()
+    }
+    fn asst_calls(names: &[&str]) -> Message {
+        Message {
+            role: Role::Assistant,
+            parts: names.iter().enumerate().map(|(i, n)| Part::ToolCall { id: format!("c{i}"), name: n.to_string(), arguments: serde_json::json!({}) }).collect(),
+        }
+    }
+
+    #[test]
+    fn plan_reminder_after_ten_calls_without_an_update() {
+        use prism_protocol::PlanStatus::*;
+        let open = plan(&[Completed, InProgress, Pending]);
+        let nine = vec!["shell"; 9];
+        let mut msgs = vec![Message::user_text("go"), asst_calls(&["update_plan"]), asst_calls(&nine)];
+        assert_eq!(plan_reminder(&open, &msgs), None);
+        msgs.push(asst_calls(&["shell"]));
+        assert_eq!(plan_reminder(&open, &msgs), Some(PLAN_REMINDER));
+        // Not with a finished plan, or none.
+        assert_eq!(plan_reminder(&plan(&[Completed, Completed]), &msgs), None);
+        assert_eq!(plan_reminder(&[], &msgs), None);
+        // Updated in this round: nothing to say.
+        msgs.push(asst_calls(&["shell", "update_plan"]));
+        assert_eq!(plan_reminder(&open, &msgs), None);
+        // Once reminded, the next one comes ten calls later.
+        let mut msgs = vec![asst_calls(&["update_plan"]), asst_calls(&["shell"; 12])];
+        msgs.push(Message { role: Role::Tool, parts: vec![Part::Text { text: PLAN_REMINDER.into() }] });
+        msgs.push(asst_calls(&["shell"; 9]));
+        assert_eq!(plan_reminder(&open, &msgs), None);
+        msgs.push(asst_calls(&["shell"]));
+        assert_eq!(plan_reminder(&open, &msgs), Some(PLAN_REMINDER));
+    }
 
     #[test]
     fn assembler_orders_parts_and_parses_args() {

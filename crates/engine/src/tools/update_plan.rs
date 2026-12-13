@@ -43,7 +43,10 @@ impl Tool for UpdatePlan {
         "Create or update the step-by-step plan for the current task; it is shown to the user. \
          Send the FULL list each time (it replaces the previous plan). Each item has a short `step` \
          description and a `status`: pending, in_progress or completed. Keep at most one step \
-         in_progress. Use it for multi-step tasks; skip it for trivial ones."
+         in_progress. Use it for multi-step tasks; skip it for trivial ones. Keep it current as you \
+         work: mark a step completed as soon as it is done and move in_progress to the next one. \
+         Before your final answer, update it so it shows what is actually done (finished steps \
+         completed; steps that no longer apply removed)."
     }
     fn parameters(&self) -> serde_json::Value {
         json!({

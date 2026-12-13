@@ -907,3 +907,33 @@ async fn native_blocks_are_saved_and_sent_back() {
     assert_eq!(reqs.len(), 2);
     assert_eq!(reqs[1].messages[1], *a);
 }
+
+/// A plan left with open steps while the model keeps working: after ten tool
+/// calls a reminder follows the tool results, and stays in the history.
+#[tokio::test]
+async fn a_stale_plan_gets_a_reminder() {
+    let ten: Vec<(String, &str, &str)> = (0..10).map(|i| (format!("e{i}"), "echo", r#"{"text":"x"}"#)).collect();
+    let ten: Vec<(&str, &str, &str)> = ten.iter().map(|(a, b, c)| (a.as_str(), *b, *c)).collect();
+    let mut h = start(
+        vec![
+            Step::Events(calls(&[("p1", "update_plan", "{}")])),
+            Step::Events(calls(&ten)),
+            Step::Events(text("done")),
+        ],
+        Opts { policy: ApprovalPolicy::FullAuto, ..Default::default() },
+    );
+    h.next().await;
+    h.say("go");
+    let (_, reason) = h.until_turn_complete().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    let rec = h.record();
+    let texts = |m: &Message| m.parts.iter().filter_map(|p| match p { Part::Text { text } => Some(text.clone()), _ => None }).collect::<Vec<_>>();
+    assert_eq!(rec.messages[2].role, Role::Tool);
+    assert!(texts(&rec.messages[2]).is_empty(), "the plan was just made");
+    assert_eq!(rec.messages[4].role, Role::Tool);
+    let t = texts(&rec.messages[4]);
+    assert_eq!(t.len(), 1);
+    assert!(t[0].contains("call update_plan now"));
+    assert_eq!(h.provider.requests()[2].messages[4], rec.messages[4]);
+    assert_history_valid(&rec.messages);
+}
