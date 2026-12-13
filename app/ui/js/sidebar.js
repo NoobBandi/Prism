@@ -236,12 +236,12 @@ function miniHtml() {
   const v = state.view;
   const u = updateState();
   const dot = !!u.info && u.status !== 'latest';
-  const btn = (action, ico, label, active, testid, extra = '') => html`<button type="button" class="pr-mini-btn" data-action="${action}" data-testid="${testid}" data-active="${active}" aria-current="${active ? 'page' : 'false'}" aria-label="${label}" data-tip="${label}" data-tip-side="right" ${extra}>${icon(ico, 16)}</button>`;
+  const btn = (action, ico, label, active, testid, extra = '') => html`<button type="button" class="pr-sb-rail-btn" data-action="${action}" data-testid="${testid}" data-active="${active}" aria-current="${active ? 'page' : 'false'}" aria-label="${label}" data-tip="${label}" data-tip-side="right" ${extra}>${icon(ico, 16)}</button>`;
   return html`
     ${btn('new', 'sparkles-pen', `${t('sidebar.new')} ⌘N`, v === 'home', 'mini-new')}
     ${NAV.map((n) => btn(n.action, n.icon, t(n.label), v === n.id, `mini-${n.id}`))}
-    <span class="pr-mini-gap"></span>
-    <button type="button" class="pr-mini-btn" data-action="settings" data-testid="mini-settings" data-active="${!!state.settingsOpen}" data-update="${dot}" aria-label="${t('sidebar.settings')}" data-tip="${dot ? t('upd.available', { v: u.info.version }) : `${t('sidebar.settings')} ⌘,`}" data-tip-side="right">${icon('settings-gear', 16)}</button>`;
+    <span class="pr-sb-rail-gap"></span>
+    <button type="button" class="pr-sb-rail-btn" data-action="settings" data-testid="mini-settings" data-active="${!!state.settingsOpen}" data-update="${dot}" aria-label="${t('sidebar.settings')}" data-tip="${dot ? t('upd.available', { v: u.info.version }) : `${t('sidebar.settings')} ⌘,`}" data-tip-side="right">${icon('settings-gear', 16)}</button>`;
 }
 
 function footHtml() {
@@ -453,7 +453,7 @@ function render() {
   root.dataset.searchOpen = String(searchOpen);
   morph(
     root,
-    html`<nav class="pr-mini" aria-label="Prism" aria-hidden="${!collapsed}" ${collapsed ? '' : 'inert'}>${miniHtml()}</nav>
+    html`<nav class="pr-sb-rail" aria-label="Prism" aria-hidden="${!collapsed}" ${collapsed ? '' : 'inert'}>${miniHtml()}</nav>
       <div class="pr-panel" aria-hidden="${collapsed}" ${collapsed ? 'inert' : ''}>
         <div class="pr-panel-inner">${mainLevelHtml()}</div>
       </div>`,
