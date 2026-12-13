@@ -67,7 +67,7 @@ async fn run(p: &dyn Provider, req: ModelRequest) -> Result<Collected> {
             StreamEvent::ToolCallEnd { .. } => {}
             StreamEvent::Usage { usage } => c.usage = Some(usage),
             StreamEvent::Done { stop_reason } => c.stop = Some(stop_reason),
-            StreamEvent::WebSearch { .. } => {}
+            StreamEvent::WebSearch { .. } | StreamEvent::NativeBlock { .. } | StreamEvent::ThinkingDropped { .. } => {}
         }
     }
     if c.stop.is_none() {

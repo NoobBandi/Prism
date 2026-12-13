@@ -44,6 +44,18 @@ pub enum Part {
         #[serde(default)]
         is_error: bool,
     },
+    /// The provider's own copy of an assistant message, sent back to that
+    /// provider verbatim instead of being rebuilt from the other parts (which
+    /// still carry the text, reasoning and tool calls for everything else).
+    /// Anthropic: the response's `content` array, in order — thinking blocks
+    /// are bound to everything before them, so it must come back unchanged.
+    Native {
+        /// Adapter family, e.g. "anthropic".
+        provider: String,
+        /// Host that produced it; replayed only to the same host.
+        origin: String,
+        content: serde_json::Value,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -350,6 +362,21 @@ pub enum StreamEvent {
     },
     Done {
         stop_reason: StopReason,
+    },
+    /// One complete content block as the provider sent it (see [`Part::Native`]).
+    NativeBlock {
+        provider: String,
+        origin: String,
+        index: u64,
+        block: serde_json::Value,
+    },
+    /// The provider dropped an earlier reasoning block it could no longer use
+    /// (Anthropic `input_transformations`): `reason` such as
+    /// `prefix_binding_mismatch`, `path` such as `messages.49.content.1`.
+    ThinkingDropped {
+        reason: String,
+        #[serde(default)]
+        path: String,
     },
     /// The provider's own web search (not a tool Prism runs): `done: false`
     /// when it starts, `done: true` with what it found.

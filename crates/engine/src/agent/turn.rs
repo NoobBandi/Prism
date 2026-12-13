@@ -51,6 +51,10 @@ pub(super) struct Call {
 #[derive(Default)]
 struct Assembler {
     parts: Vec<APart>,
+    /// The provider's own blocks by index (`StreamEvent::NativeBlock`), kept
+    /// as [`Part::Native`] so the message goes back to it unchanged.
+    native: Vec<(u64, serde_json::Value)>,
+    native_from: Option<(String, String)>,
 }
 
 enum APart {
@@ -104,6 +108,10 @@ impl Assembler {
             });
         }
     }
+    fn native(&mut self, provider: String, origin: String, index: u64, block: serde_json::Value) {
+        self.native_from.get_or_insert((provider, origin));
+        self.native.push((index, block));
+    }
     fn call_start(&mut self, id: String, name: String) {
         self.parts.push(APart::Call {
             id,
@@ -127,8 +135,8 @@ impl Assembler {
     }
 
     /// Complete message (tool-call arguments parsed; invalid JSON stored as `{"_raw": ...}`).
-    fn finish(self) -> Message {
-        let mut parts = Vec::with_capacity(self.parts.len());
+    fn finish(mut self) -> Message {
+        let mut parts = Vec::with_capacity(self.parts.len() + 1);
         for p in self.parts {
             match p {
                 APart::Text(t) => {
@@ -150,6 +158,15 @@ impl Assembler {
                     });
                 }
             }
+        }
+        if let Some((provider, origin)) = self.native_from.take() {
+            self.native.sort_by_key(|(i, _)| *i);
+            let content = self.native.into_iter().map(|(_, b)| b).collect();
+            parts.push(Part::Native {
+                provider,
+                origin,
+                content: serde_json::Value::Array(content),
+            });
         }
         Message {
             role: Role::Assistant,
@@ -518,6 +535,11 @@ impl Thread {
                     StreamEvent::ToolCallEnd { .. } => {}
                     StreamEvent::Usage { usage: u } => context::merge_usage(&mut usage, &u),
                     StreamEvent::Done { .. } => {}
+                    StreamEvent::NativeBlock { provider, origin, index, block } => asm.native(provider, origin, index, block),
+                    // The API set aside reasoning it could no longer use; the reply goes on.
+                    StreamEvent::ThinkingDropped { reason, path } => {
+                        tracing::warn!(thread = %self.rec.id, %reason, %path, "provider dropped an earlier thinking block");
+                    }
                     StreamEvent::WebSearch { id, query, done, sources, error } => {
                         self.on_web_search(&mut searches, id, query, done, sources, error);
                     }

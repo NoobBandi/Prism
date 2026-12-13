@@ -19,11 +19,31 @@ const TRIM_MIN_CHARS: usize = 400;
 const TRIM_KEEP_CHARS: usize = 200;
 
 /// Replace old, long tool results with a short stub. The newest tool outputs
-/// totalling `protect_tokens` are left untouched. Returns whether anything changed.
+/// totalling `protect_tokens` are left untouched. Returns whether anything
+/// changed. Reasoning after the first change is dropped ([`drop_reasoning`]).
 pub fn trim_old_tool_outputs(msgs: &mut [Message], protect_tokens: u64) -> bool {
+    let first = trim_tool_outputs(msgs, protect_tokens);
+    if let Some(i) = first {
+        drop_reasoning(&mut msgs[i..]);
+    }
+    first.is_some()
+}
+
+/// Remove the reasoning (and the provider's verbatim copy, which carries it)
+/// from assistant messages. Used on everything after an edit to the history:
+/// Anthropic binds each thinking block to all that came before it, so after a
+/// change those blocks would be refused; text and tool calls stay.
+pub fn drop_reasoning(msgs: &mut [Message]) {
+    for m in msgs.iter_mut().filter(|m| m.role == Role::Assistant) {
+        m.parts.retain(|p| !matches!(p, Part::Reasoning { .. } | Part::Native { .. }));
+    }
+}
+
+/// Trim old tool results; the index of the earliest message changed.
+fn trim_tool_outputs(msgs: &mut [Message], protect_tokens: u64) -> Option<usize> {
     let mut seen = 0u64;
-    let mut changed = false;
-    for m in msgs.iter_mut().rev() {
+    let mut first = None;
+    for (idx, m) in msgs.iter_mut().enumerate().rev() {
         if m.role != Role::Tool {
             continue;
         }
@@ -39,11 +59,11 @@ pub fn trim_old_tool_outputs(msgs: &mut [Message], protect_tokens: u64) -> bool 
                 }
                 let head: String = content.chars().take(TRIM_KEEP_CHARS).collect();
                 *content = format!("{head}\n…\n{TRIM_MARKER}");
-                changed = true;
+                first = Some(idx);
             }
         }
     }
-    changed
+    first
 }
 
 /// Choose the index where the kept (recent) history starts. Everything before
@@ -112,7 +132,7 @@ pub fn render_transcript(msgs: &[Message], max_chars: usize) -> String {
                     }
                 }
                 Part::Image { mime, .. } => out.push_str(&format!("{who}: [image {mime}]\n\n")),
-                Part::Reasoning { .. } => {}
+                Part::Reasoning { .. } | Part::Native { .. } => {}
                 Part::ToolCall {
                     name, arguments, ..
                 } => {
@@ -171,9 +191,11 @@ pub fn summary_request(model: &str, old: &[Message], max_transcript_chars: usize
     }
 }
 
-/// Replace `msgs[..boundary]` with one summary message.
+/// Replace `msgs[..boundary]` with one summary message. The kept turns lose
+/// their reasoning: it was written with the full history before it.
 pub fn apply_summary(msgs: &[Message], boundary: usize, summary: &str) -> Vec<Message> {
-    let tail = &msgs[boundary.min(msgs.len())..];
+    let mut tail = msgs[boundary.min(msgs.len())..].to_vec();
+    drop_reasoning(&mut tail);
     let mut out = Vec::with_capacity(tail.len() + 2);
     out.push(Message::user_text(format!(
         "{SUMMARY_PREFIX}{}",
@@ -182,7 +204,7 @@ pub fn apply_summary(msgs: &[Message], boundary: usize, summary: &str) -> Vec<Me
     if tail.first().map(|m| m.role == Role::User).unwrap_or(false) {
         out.push(Message::assistant_text(SUMMARY_ACK));
     }
-    out.extend_from_slice(tail);
+    out.extend(tail);
     out
 }
 

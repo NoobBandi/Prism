@@ -173,6 +173,31 @@ fn text_block(text: &str) -> Value {
 /// Convert neutral messages to Anthropic `messages` (+ extra system text found
 /// in `Role::System` messages, returned separately).
 pub fn convert_messages(messages: &[Message]) -> (Vec<Value>, Vec<String>) {
+    convert_messages_for(messages, None, false)
+}
+
+/// A hosted tool's call or result (`server_tool_use`, `web_search_tool_result`, …).
+fn is_server_block(b: &Value) -> bool {
+    let t = b.get("type").and_then(Value::as_str).unwrap_or("");
+    t == "server_tool_use" || t.ends_with("_tool_result")
+}
+
+/// The response content stored for `host` ([`Part::Native`]), if any.
+fn native_content<'a>(m: &'a Message, host: Option<&str>) -> Option<&'a Vec<Value>> {
+    let host = host?;
+    m.parts.iter().find_map(|p| match p {
+        Part::Native { provider, origin, content } if provider == NATIVE && origin == host => content.as_array(),
+        _ => None,
+    })
+}
+
+/// Like [`convert_messages`], for a request to `host`: an assistant message
+/// that host produced goes back exactly as it was received (thinking blocks
+/// are bound to everything before them, so rebuilding it from parts — merged
+/// text, dropped citations or server-tool blocks — would invalidate them).
+/// `server_tools`: the request offers the hosted tools; without them their
+/// blocks are left out (a call to a tool the request doesn't have is refused).
+pub fn convert_messages_for(messages: &[Message], host: Option<&str>, server_tools: bool) -> (Vec<Value>, Vec<String>) {
     let mut extra_system = Vec::new();
     let mut out: Vec<(String, Vec<Value>)> = Vec::new();
     for m in messages {
@@ -183,6 +208,13 @@ pub fn convert_messages(messages: &[Message]) -> (Vec<Value>, Vec<String>) {
                     extra_system.push(t);
                 }
                 continue;
+            }
+            Role::Assistant if native_content(m, host).is_some() => {
+                let mut blocks = native_content(m, host).cloned().unwrap_or_default();
+                if !server_tools {
+                    blocks.retain(|b| !is_server_block(b));
+                }
+                ("assistant", blocks)
             }
             Role::Assistant => {
                 let mut blocks = Vec::new();
@@ -280,8 +312,11 @@ pub fn build_request_body(req: &ModelRequest, base_url: &str) -> Value {
 
 /// Build the full streaming request body with an explicit thinking shape.
 pub fn build_request_body_with(req: &ModelRequest, base_url: &str, style: ThinkingStyle) -> Value {
-    let is_anthropic_cloud = host_of(base_url).ends_with("anthropic.com");
-    let (mut messages, extra_system) = convert_messages(&req.messages);
+    let host = host_of(base_url);
+    let is_anthropic_cloud = host.ends_with("anthropic.com");
+    // Hosted search only on Anthropic's own API (compatible servers reject it).
+    let web_search = req.web_search && is_anthropic_cloud;
+    let (mut messages, extra_system) = convert_messages_for(&req.messages, Some(&host), web_search);
     let mut system_parts: Vec<String> = Vec::new();
     if let Some(s) = req.system.as_deref().filter(|s| !s.is_empty()) {
         system_parts.push(s.to_string());
@@ -317,8 +352,6 @@ pub fn build_request_body_with(req: &ModelRequest, base_url: &str, style: Thinki
     }
     body.insert("messages".into(), Value::Array(messages));
 
-    // Hosted search only on Anthropic's own API (compatible servers reject it).
-    let web_search = req.web_search && is_anthropic_cloud;
     if !req.tools.is_empty() || web_search {
         let mut tools: Vec<Value> = req
             .tools
@@ -394,6 +427,70 @@ pub fn build_request_body_with(req: &ModelRequest, base_url: &str, style: Thinki
     Value::Object(body)
 }
 
+/// [`Part::Native`] provider name for this adapter.
+pub const NATIVE: &str = "anthropic";
+
+/// Beta that lets a request ask for stale thinking blocks to be dropped.
+pub const BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
+
+/// Ask the API to drop, not reject, thinking blocks that no longer match the
+/// conversation before them (`thinking.block_binding.prefix_mismatch_behavior`).
+/// Only with adaptive thinking (the only shape that takes it). Returns whether
+/// the body changed; the request then needs the [`BINDING_BETA`] header.
+pub fn add_block_binding(body: &mut Value, style: ThinkingStyle) -> bool {
+    let ThinkingStyle::Adaptive { can_disable, .. } = style else { return false };
+    let binding = json!({"prefix_mismatch_behavior": "drop_block"});
+    let has_effort = body.get("output_config").is_some();
+    match body.get_mut("thinking") {
+        Some(t) if t["type"] == "adaptive" => {
+            t["block_binding"] = binding;
+            true
+        }
+        Some(_) => false,
+        // Effort "off" on a model that always thinks: the field was left out
+        // (adaptive by default); spell it out to carry the binding.
+        None if !can_disable && has_effort => {
+            body["thinking"] = json!({"type": "adaptive", "block_binding": binding});
+            true
+        }
+        None => false,
+    }
+}
+
+/// A 400 about the binding controls themselves (endpoint or model without them).
+pub fn binding_unsupported(body: &str) -> bool {
+    !is_signature_error(body) && (body.contains("block_binding") || body.contains(BINDING_BETA))
+}
+
+/// A 400 refusing a thinking block from earlier in the conversation (its
+/// signature no longer matches what came before it, or can't be read).
+pub fn is_signature_error(body: &str) -> bool {
+    let b = body.to_ascii_lowercase();
+    b.contains("signature") && b.contains("thinking")
+}
+
+/// The request without any earlier reasoning: thinking parts and the thinking
+/// blocks of verbatim copies removed. `None` when there was none to remove.
+pub fn without_thinking(req: &ModelRequest) -> Option<ModelRequest> {
+    let mut out = req.clone();
+    let mut changed = false;
+    for m in out.messages.iter_mut().filter(|m| m.role == Role::Assistant) {
+        let before = m.parts.len();
+        m.parts.retain(|p| !matches!(p, Part::Reasoning { .. }));
+        changed |= m.parts.len() != before;
+        for p in m.parts.iter_mut() {
+            if let Part::Native { content: Value::Array(blocks), .. } = p {
+                let n = blocks.len();
+                blocks.retain(|b| !matches!(b.get("type").and_then(Value::as_str), Some("thinking" | "redacted_thinking")));
+                changed |= blocks.len() != n;
+            }
+        }
+        // A copy left with nothing in it is rebuilt from the other parts.
+        m.parts.retain(|p| !matches!(p, Part::Native { content: Value::Array(b), .. } if b.is_empty()));
+    }
+    changed.then_some(out)
+}
+
 #[derive(Debug)]
 enum Block {
     Text,
@@ -421,11 +518,62 @@ pub struct AnthropicParser {
     stop: Option<StopReason>,
     finished: bool,
     any_tool: bool,
+    /// Host the stream comes from (stamped on [`StreamEvent::NativeBlock`]).
+    origin: String,
+    /// Each open block as received so far, plus its raw tool input JSON.
+    raw: HashMap<u64, (Value, String)>,
+    /// Completed blocks, emitted together once the message is complete.
+    native: Vec<(u64, Value)>,
 }
 
 impl AnthropicParser {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A parser that also reports each complete block as received from `origin`.
+    pub fn with_origin(origin: impl Into<String>) -> Self {
+        Self { origin: origin.into(), ..Self::default() }
+    }
+
+    /// Fold a `content_block_delta` into the raw copy of block `idx`.
+    fn raw_delta(&mut self, idx: u64, delta: &Value) {
+        let Some((block, input)) = self.raw.get_mut(&idx) else { return };
+        let s = |k: &str| delta.get(k).and_then(|t| t.as_str()).unwrap_or("");
+        let mut append = |field: &str, add: &str| {
+            let cur = block.get(field).and_then(|t| t.as_str()).unwrap_or("").to_string();
+            block[field] = Value::String(cur + add);
+        };
+        match delta.get("type").and_then(|t| t.as_str()).unwrap_or("") {
+            "text_delta" => append("text", s("text")),
+            "thinking_delta" => append("thinking", s("thinking")),
+            "signature_delta" => append("signature", s("signature")),
+            "input_json_delta" => input.push_str(s("partial_json")),
+            "citations_delta" => {
+                if let Some(c) = delta.get("citation") {
+                    if !block.get("citations").is_some_and(Value::is_array) {
+                        block["citations"] = json!([]);
+                    }
+                    if let Some(a) = block["citations"].as_array_mut() {
+                        a.push(c.clone());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Close the raw copy of block `idx`.
+    fn raw_stop(&mut self, idx: u64) {
+        let Some((mut block, input)) = self.raw.remove(&idx) else { return };
+        if !input.trim().is_empty() {
+            // Same rule as the parts: unparsable (truncated) input goes back as {}.
+            block["input"] = serde_json::from_str::<Value>(&input)
+                .ok()
+                .filter(Value::is_object)
+                .unwrap_or_else(|| json!({}));
+        }
+        self.native.push((idx, block));
     }
 
     fn merge_usage(&mut self, u: &Value) {
@@ -491,10 +639,19 @@ impl SseParser for AnthropicParser {
                 if let Some(u) = v.get("message").and_then(|m| m.get("usage")) {
                     self.merge_usage(u);
                 }
+                // Thinking blocks the API dropped (block binding): report them.
+                let changes = v.get("message").and_then(|m| m.get("input_transformations")).and_then(Value::as_array);
+                for t in changes.into_iter().flatten() {
+                    if t.get("type").and_then(Value::as_str) == Some("thinking_dropped") {
+                        let g = |k: &str| t.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+                        out.push(StreamEvent::ThinkingDropped { reason: g("reason"), path: g("path") });
+                    }
+                }
             }
             "content_block_start" => {
                 let idx = v.get("index").and_then(|i| i.as_u64()).unwrap_or(0);
                 let cb = v.get("content_block").cloned().unwrap_or(Value::Null);
+                self.raw.insert(idx, (cb.clone(), String::new()));
                 let block = match cb.get("type").and_then(|t| t.as_str()).unwrap_or("") {
                     "text" => {
                         if let Some(t) = cb
@@ -582,7 +739,12 @@ impl SseParser for AnthropicParser {
                             .unwrap_or_default()
                             .to_string();
                         let id = if id.is_empty() {
-                            format!("toolu_{}", common::short_id())
+                            let id = format!("toolu_{}", common::short_id());
+                            // The tool result answers the synthesized id: keep the copy in step.
+                            if let Some((b, _)) = self.raw.get_mut(&idx) {
+                                b["id"] = json!(id);
+                            }
+                            id
                         } else {
                             id
                         };
@@ -613,6 +775,7 @@ impl SseParser for AnthropicParser {
             "content_block_delta" => {
                 let idx = v.get("index").and_then(|i| i.as_u64()).unwrap_or(0);
                 let delta = v.get("delta").cloned().unwrap_or(Value::Null);
+                self.raw_delta(idx, &delta);
                 let s = |k: &str| {
                     delta
                         .get(k)
@@ -660,6 +823,7 @@ impl SseParser for AnthropicParser {
             }
             "content_block_stop" => {
                 let idx = v.get("index").and_then(|i| i.as_u64()).unwrap_or(0);
+                self.raw_stop(idx);
                 let block = self.blocks.remove(&idx);
                 if let Some(Block::Server { id, input }) = &block {
                     let args: Value = serde_json::from_str(input).unwrap_or(Value::Null);
@@ -726,6 +890,20 @@ impl SseParser for AnthropicParser {
             })
             .collect();
         open.sort();
+        // The verbatim copy only when every block arrived whole (and the caller
+        // said where the stream came from: replay goes only to the same host).
+        if open.is_empty() && self.raw.is_empty() && !self.origin.is_empty() {
+            let mut native = std::mem::take(&mut self.native);
+            native.sort_by_key(|(i, _)| *i);
+            for (index, block) in native {
+                out.push(StreamEvent::NativeBlock {
+                    provider: NATIVE.into(),
+                    origin: self.origin.clone(),
+                    index,
+                    block,
+                });
+            }
+        }
         for (i, id) in open {
             self.blocks.remove(&i);
             out.push(StreamEvent::ToolCallEnd { id });
@@ -747,6 +925,11 @@ pub fn parse_sse(body: &str) -> Result<Vec<StreamEvent>, ProviderError> {
     common::parse_sse_body(body, AnthropicParser::new())
 }
 
+/// [`parse_sse`] for a stream from `origin` (also reports the verbatim blocks).
+pub fn parse_sse_from(body: &str, origin: &str) -> Result<Vec<StreamEvent>, ProviderError> {
+    common::parse_sse_body(body, AnthropicParser::with_origin(origin))
+}
+
 pub struct AnthropicProvider {
     id: String,
     base_url: String,
@@ -757,6 +940,8 @@ pub struct AnthropicProvider {
     meta: reqwest::Client,
     /// Thinking shape learned from a 400 that named the other one, per model.
     learned: std::sync::Mutex<HashMap<String, ThinkingStyle>>,
+    /// Models that refused the thinking block-binding controls.
+    no_binding: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 impl AnthropicProvider {
@@ -770,6 +955,7 @@ impl AnthropicProvider {
             client: common::http_client(),
             meta: common::meta_client(),
             learned: std::sync::Mutex::new(HashMap::new()),
+            no_binding: std::sync::Mutex::new(Default::default()),
         }
     }
 
@@ -778,21 +964,46 @@ impl AnthropicProvider {
         request: &ModelRequest,
         style: ThinkingStyle,
     ) -> Result<EventStream, ProviderError> {
-        let body = build_request_body_with(request, &self.base_url, style);
+        let host = host_of(&self.base_url);
+        let mut body = build_request_body_with(request, &self.base_url, style);
+        // On Anthropic's API, stale thinking is dropped instead of failing the request.
+        let refused = self.no_binding.lock().map(|s| s.contains(&request.model)).unwrap_or(false);
+        let binding = host.ends_with("anthropic.com") && !refused && add_block_binding(&mut body, style);
+        let beta = binding.then(|| self.beta_header(BINDING_BETA));
         stream_with_retry(|| {
-            let rb = self
+            let mut rb = self
                 .request(&self.client, reqwest::Method::POST, "v1/messages")
                 .header("accept", "text/event-stream")
                 .json(&body);
+            if let Some(b) = &beta {
+                rb = rb.header("anthropic-beta", b);
+            }
+            let host = host.clone();
             async move {
                 let resp = send_checked(rb).await?;
                 Ok(drive_parser(
                     common::response_events(resp),
-                    AnthropicParser::new(),
+                    AnthropicParser::with_origin(host),
                 ))
             }
         })
         .await
+    }
+
+    /// `anthropic-beta` value adding `beta` to any the provider's headers set.
+    fn beta_header(&self, beta: &str) -> String {
+        let mut all: Vec<String> = self
+            .headers
+            .get_all("anthropic-beta")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(',').map(|s| s.trim().to_string()))
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !all.iter().any(|b| b == beta) {
+            all.push(beta.to_string());
+        }
+        all.join(",")
     }
 
     fn request(
@@ -829,7 +1040,35 @@ impl Provider for AnthropicProvider {
             .ok()
             .and_then(|m| m.get(&request.model).copied());
         let style = learned.unwrap_or_else(|| thinking_style(&request.model));
-        match self.send_stream(&request, style).await {
+        let first = match self.send_stream(&request, style).await {
+            // Model or endpoint without the block-binding controls: resend without, remember it.
+            Err(ProviderError::Http { status: 400, body }) if binding_unsupported(&body) => {
+                let known = self.no_binding.lock().map(|s| s.contains(&request.model)).unwrap_or(true);
+                if known {
+                    Err(ProviderError::Http { status: 400, body })
+                } else {
+                    tracing::info!(provider = %self.id, model = %request.model, "thinking block binding refused; sending without it");
+                    if let Ok(mut s) = self.no_binding.lock() {
+                        s.insert(request.model.clone());
+                    }
+                    self.send_stream(&request, style).await
+                }
+            }
+            other => other,
+        };
+        // Earlier reasoning refused (a proxy without the binding controls, or a
+        // conversation edited before this version): send once more without it.
+        let first = match first {
+            Err(ProviderError::Http { status: 400, body }) if is_signature_error(&body) => match without_thinking(&request) {
+                Some(stripped) => {
+                    tracing::warn!(provider = %self.id, model = %request.model, "earlier thinking refused; resending without it");
+                    self.send_stream(&stripped, style).await
+                }
+                None => Err(ProviderError::Http { status: 400, body }),
+            },
+            other => other,
+        };
+        match first {
             // The endpoint told us the other thinking shape is required: resend once, remember it.
             Err(ProviderError::Http { status: 400, body }) if request.effort.is_some() => {
                 match style_from_error(&body, style) {

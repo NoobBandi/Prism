@@ -46,6 +46,8 @@ pub fn estimate_message_tokens(m: &Message) -> u64 {
                 name, arguments, ..
             } => 8 + estimate_text_tokens(name) + estimate_text_tokens(&arguments.to_string()),
             Part::ToolResult { content, .. } => 8 + estimate_text_tokens(content),
+            // A copy of the parts above in the provider's own shape: not counted twice.
+            Part::Native { .. } => 0,
         };
     }
     n

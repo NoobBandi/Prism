@@ -872,3 +872,38 @@ async fn rewind_drops_the_prompt_and_everything_after_it() {
     let last_req = h.provider.requests().pop().unwrap();
     assert_eq!(last_req.messages.len(), 3);
 }
+
+/// The provider's verbatim blocks are kept with the assistant message (after
+/// its other parts) and go back in the next request unchanged, in index order.
+#[tokio::test]
+async fn native_blocks_are_saved_and_sent_back() {
+    let native = |index: u64, block: serde_json::Value| StreamEvent::NativeBlock { provider: "anthropic".into(), origin: "api.anthropic.com".into(), index, block };
+    let mut first = vec![
+        StreamEvent::ReasoningDelta { text: "hmm".into() },
+        StreamEvent::ReasoningSignature { signature: "S".into() },
+    ];
+    first.extend(calls(&[("c1", "echo", r#"{"text":"x"}"#)]));
+    // Out of order on purpose: the message keeps them by index.
+    let at = first.len() - 2;
+    first.insert(at, native(1, serde_json::json!({"type": "tool_use", "id": "c1", "name": "echo", "input": {"text": "x"}})));
+    first.insert(at, native(0, serde_json::json!({"type": "thinking", "thinking": "hmm", "signature": "S"})));
+    let mut h = start(vec![Step::Events(first), Step::Events(text("fine"))], Opts { policy: ApprovalPolicy::FullAuto, ..Default::default() });
+    h.next().await;
+    h.say("go");
+    let (_, reason) = h.until_turn_complete().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    let rec = h.record();
+    let a = &rec.messages[1];
+    assert!(matches!(a.parts.first(), Some(Part::Reasoning { .. })));
+    match a.parts.last() {
+        Some(Part::Native { provider, origin, content }) => {
+            assert_eq!((provider.as_str(), origin.as_str()), ("anthropic", "api.anthropic.com"));
+            assert_eq!(content[0]["type"], "thinking");
+            assert_eq!(content[1]["type"], "tool_use");
+        }
+        p => panic!("expected the verbatim copy last, got {p:?}"),
+    }
+    let reqs = h.provider.requests();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(reqs[1].messages[1], *a);
+}
