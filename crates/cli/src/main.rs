@@ -177,7 +177,7 @@ async fn run(cli: Cli) -> Result<i32> {
     let config =
         Config::load().with_context(|| format!("loading {}", pconfig::config_path().display()))?;
     let engine = Engine::new(config);
-    match &cli.command {
+    let code = match &cli.command {
         Some(Command::Models { provider }) => list_models(&engine, provider).await,
         Some(Command::Threads) => list_threads(&engine),
         Some(Command::Exec { prompt, json }) => {
@@ -192,7 +192,10 @@ async fn run(cli: Cli) -> Result<i32> {
             s.repl(&engine).await
         }
         Some(Command::Config { .. }) => unreachable!(),
-    }
+    };
+    // A server the agent started must not outlive the terminal it was started from.
+    engine.background().stop_all(std::time::Duration::from_secs(3)).await;
+    code
 }
 
 fn set_key(provider: &str) -> Result<i32> {

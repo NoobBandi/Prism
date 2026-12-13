@@ -411,6 +411,8 @@ struct Running {
     reason: Option<TurnEndReason>,
     error: Option<String>,
     changes: Vec<FileChange>,
+    /// The subagent's own id: owner of the background processes it starts.
+    owner: String,
 }
 
 enum Wake {
@@ -529,6 +531,10 @@ impl Thread {
                 Wake::Msg(Some(Msg::Done(idx, out))) => {
                     if let Some(r) = running.remove(&idx) {
                         asks.retain(|_, a| a.0 != idx);
+                        // Like Claude Code: what a subagent left running stops with it.
+                        if let Some(bg) = &self.background {
+                            bg.stop_owner(&r.owner).await;
+                        }
                         results[idx] = Some(self.finish_subagent(&calls[idx], r, out));
                     }
                 }
@@ -559,8 +565,12 @@ impl Thread {
             store: None,
             checkpoints: None,
             skills_home: self.skills_home.clone(),
+            background: self.background.clone(),
         };
+        let owner = rec.id.clone();
         let mut child = Thread::new(env, rec, op_rx, ev_tx);
+        // Its background processes show in this conversation (and stop when it ends).
+        child.conversation = self.conversation.clone();
         child.subagent = Some(SubagentRole { agent: job.def.name.clone(), instructions: job.def.instructions.clone() });
         child.session = self.session.clone();
         child.native_search_refused = self.native_search_refused;
@@ -590,6 +600,7 @@ impl Thread {
             reason: None,
             error: None,
             changes: Vec::new(),
+            owner,
         }
     }
 

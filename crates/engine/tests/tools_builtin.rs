@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 fn ctx(dir: &Path) -> (ToolContext, tokio::sync::mpsc::UnboundedReceiver<Event>) {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     (
-        ToolContext { cwd: dir.to_path_buf(), shell_rules: Default::default(), cancel: CancellationToken::new(), events: tx },
+        ToolContext { cwd: dir.to_path_buf(), shell_rules: Default::default(), cancel: CancellationToken::new(), events: tx, background: None },
         rx,
     )
 }
@@ -29,8 +29,8 @@ async fn run(dir: &Path, tool: &str, args: serde_json::Value) -> Result<prism_en
 fn registry_specs() {
     let reg = ToolRegistry::builtin();
     let build: Vec<String> = reg.specs(AgentMode::Build).into_iter().map(|s| s.name).collect();
-    assert_eq!(build.len(), 8);
-    for n in ["read_file", "list_dir", "grep", "write_file", "apply_patch", "shell", "update_plan", "web_fetch"] {
+    assert_eq!(build.len(), 10);
+    for n in ["read_file", "list_dir", "grep", "write_file", "apply_patch", "shell", "update_plan", "web_fetch", "shell_output", "shell_stop"] {
         assert!(build.contains(&n.to_string()), "{n}");
         let spec = reg.get(n).unwrap().spec();
         assert_eq!(spec.parameters["type"], "object");
@@ -38,7 +38,7 @@ fn registry_specs() {
     }
     let mut plan: Vec<String> = reg.specs(AgentMode::Plan).into_iter().map(|s| s.name).collect();
     plan.sort();
-    assert_eq!(plan, vec!["grep", "list_dir", "read_file", "update_plan", "web_fetch"]);
+    assert_eq!(plan, vec!["grep", "list_dir", "read_file", "shell_output", "shell_stop", "update_plan", "web_fetch"]);
     // web_fetch reaches the network, so it needs approval; it can't change
     // files, so Plan mode (and read-only subagents) still get it.
     assert!(!reg.is_read_only("web_fetch"));

@@ -33,6 +33,8 @@ impl ToolRegistry {
         r.register(Arc::new(super::WriteFile));
         r.register(Arc::new(super::ApplyPatch));
         r.register(Arc::new(super::Shell));
+        r.register(Arc::new(super::ShellOutput));
+        r.register(Arc::new(super::ShellStop));
         r.register(Arc::new(super::UpdatePlan));
         r.register(Arc::new(super::WebFetch));
         r

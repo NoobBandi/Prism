@@ -142,7 +142,33 @@ impl Renderer {
         self.at_line_start = true;
     }
 
-    /// One quiet line per step of a subagent (its text stays in its report).
+    /// Background processes: started (with its address), ended, stopped.
+    fn background_event(&mut self, job: &prism_protocol::BackgroundJob) {
+        use prism_protocol::BackgroundStatus::*;
+        let what = match job.status {
+            Running => format!(
+                "{CYAN}↳ background{RESET} {BOLD}{}{RESET} {DIM}({}, pid {}){RESET}",
+                job.command,
+                job.id,
+                job.pid.map(|p| p.to_string()).unwrap_or_else(|| "?".into())
+            ),
+            Exited => format!(
+                "{DIM}↳ background {} ended ({}): {}{RESET}",
+                job.id,
+                job.exit_code.map(|c| format!("exit code {c}")).unwrap_or_else(|| "killed".into()),
+                job.command
+            ),
+            Stopped => format!("{DIM}↳ background {} stopped: {}{RESET}", job.id, job.command),
+            Failed => format!("{YELLOW}↳ background {} lost: {}{RESET}", job.id, job.command),
+        };
+        self.line(&what);
+        if job.status == Running {
+            if let Some(u) = &job.url {
+                self.line(&format!("  {DIM}serving at {u}{RESET}"));
+            }
+        }
+    }
+
     fn subagent_event(&mut self, call_id: &str, ev: &Event) {
         let label = self.agents.get(call_id).cloned().unwrap_or_else(|| "subagent".into());
         match ev {
@@ -302,6 +328,7 @@ impl Renderer {
                 }
             }
             Event::Subagent { call_id, event } => self.subagent_event(call_id, event),
+            Event::Background { job } => self.background_event(job),
             Event::ToolCallEnd {
                 call_id,
                 output,

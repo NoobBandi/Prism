@@ -2220,6 +2220,7 @@ mod tests {
                 shell_rules: Default::default(),
                 cancel: cancel.clone(),
                 events: tx,
+                background: None,
             },
             cancel,
         )

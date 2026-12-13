@@ -63,7 +63,8 @@ fn plan_mode_offers_web_fetch_but_nothing_that_writes() {
     for t in ["write_file", "apply_patch", "shell"] {
         assert!(!plan.contains(&t.to_string()), "{t} offered in plan mode");
     }
-    assert_eq!(ToolRegistry::builtin().specs(AgentMode::Build).len(), 8);
+    // The 8 file / shell / web tools, plus the 2 for background processes.
+    assert_eq!(ToolRegistry::builtin().specs(AgentMode::Build).len(), 10);
 }
 
 fn names_of(specs: Vec<ToolSpec>) -> Vec<String> {

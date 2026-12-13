@@ -100,6 +100,8 @@ pub struct ThreadEnv {
     pub checkpoints: Option<CheckpointOpener>,
     /// `$PRISM_HOME`, for user skills. None disables skills (tests).
     pub skills_home: Option<PathBuf>,
+    /// Background processes (`shell` with `background: true`). None: not available.
+    pub background: Option<Arc<crate::tools::Background>>,
 }
 
 /// A fresh, empty thread record.
@@ -209,6 +211,9 @@ pub(crate) struct Thread {
     native_search_refused: bool,
     /// Set when this thread is a subagent of another one.
     subagent: Option<subagent::SubagentRole>,
+    background: Option<Arc<crate::tools::Background>>,
+    /// The conversation shown to the user (a subagent's is its parent's).
+    conversation: String,
 
     events: mpsc::UnboundedSender<Event>,
     ops: mpsc::UnboundedReceiver<Submission>,
@@ -259,6 +264,8 @@ impl Thread {
             checkpoints_disabled: false,
             native_search_refused: false,
             subagent: None,
+            background: env.background,
+            conversation: rec.id.clone(),
             rec,
             cwd,
             provider: None,

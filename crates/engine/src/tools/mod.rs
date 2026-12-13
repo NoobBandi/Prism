@@ -30,6 +30,9 @@ pub struct ToolContext {
     pub shell_rules: prism_config::ShellRules,
     pub cancel: CancellationToken,
     pub events: EventSink,
+    /// Background processes (`shell` with `background: true`, `shell_output`,
+    /// `shell_stop`); `None` where they aren't available (tests).
+    pub background: Option<background::BackgroundScope>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -103,6 +106,7 @@ pub trait Tool: Send + Sync {
 pub type DynTool = Arc<dyn Tool>;
 
 pub mod apply_patch;
+pub mod background;
 pub mod grep;
 pub mod list_dir;
 pub mod read_file;
@@ -114,6 +118,7 @@ pub mod web_fetch;
 pub mod write_file;
 
 pub use apply_patch::ApplyPatch;
+pub use background::{Background, BackgroundScope, ShellOutput, ShellStop};
 pub use grep::Grep;
 pub use list_dir::ListDir;
 pub use read_file::ReadFile;

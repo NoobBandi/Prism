@@ -99,6 +99,55 @@ pub struct SubagentRef {
     pub label: String,
 }
 
+/// State of a background process (see [`BackgroundJob`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackgroundStatus {
+    Running,
+    /// Ended by itself (`exit_code`, if it had one).
+    Exited,
+    /// Stopped by the user, the agent or Prism.
+    Stopped,
+    /// Could not be watched any more (the wait failed).
+    Failed,
+}
+
+/// A command the agent left running in the background (a dev server, a
+/// watcher, a long build): `shell` with `background: true`, or a foreground
+/// command moved there at its timeout.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundJob {
+    /// Short id the model and the UI use (`bg1`, `bg2` …).
+    pub id: String,
+    pub command: String,
+    /// Working directory (absolute).
+    pub cwd: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    pub status: BackgroundStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    /// RFC 3339.
+    pub started_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<String>,
+    /// First local address it printed (`http://localhost:5173/`), for "Open".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Its last few non-empty output lines.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tail: Vec<String>,
+    /// Bytes of output so far.
+    #[serde(default)]
+    pub output_bytes: u64,
+    /// The `shell` call that started it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<String>,
+    /// Started by a subagent (it stops when the subagent finishes).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_subagent: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
@@ -155,6 +204,9 @@ pub enum Event {
         call_id: String,
         event: Box<Event>,
     },
+    /// A background process of this conversation started, printed its
+    /// address, ended or was stopped. Its output is read on demand.
+    Background { job: BackgroundJob },
     ApprovalRequest {
         request_id: String,
         call_id: String,

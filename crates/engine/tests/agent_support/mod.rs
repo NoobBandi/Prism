@@ -328,11 +328,13 @@ pub struct Opts {
     pub live_config: Option<Arc<std::sync::Mutex<Config>>>,
     /// Tools offered next to the fixed ones (MCP).
     pub extra_tools: Option<prism_engine::tools::ToolSource>,
+    /// Background processes (None: not available, as before).
+    pub background: Option<std::sync::Arc<prism_engine::tools::Background>>,
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Self { policy: ApprovalPolicy::AlwaysAsk, mode: AgentMode::Build, window: 100_000, config: Config::default(), messages: vec![], live_config: None, extra_tools: None }
+        Self { policy: ApprovalPolicy::AlwaysAsk, mode: AgentMode::Build, window: 100_000, config: Config::default(), messages: vec![], live_config: None, extra_tools: None, background: None }
     }
 }
 
@@ -347,6 +349,12 @@ pub fn start(steps: Vec<Step>, o: Opts) -> Harness {
         services: Arc::new(MockServices { provider: provider.clone(), window: o.window, live_config: o.live_config.clone() }),
         tools: {
             let mut r = registry(writer.clone());
+            if o.background.is_some() {
+                // Background tests run real commands (and read from the registry).
+                r.register(Arc::new(prism_engine::tools::Shell));
+                r.register(Arc::new(prism_engine::tools::ShellOutput));
+                r.register(Arc::new(prism_engine::tools::ShellStop));
+            }
             if let Some(src) = o.extra_tools {
                 r.set_dynamic(src);
             }
@@ -355,6 +363,7 @@ pub fn start(steps: Vec<Step>, o: Opts) -> Harness {
         store: Some(prism_engine::store::ThreadStore::new(dir.path())),
         checkpoints: Some(Arc::new(move |_p: &Path| Ok(cps.clone() as Arc<dyn Checkpointer>))),
         skills_home: None,
+        background: o.background.clone(),
     };
     let mut rec = agent::new_record("t1".into(), dir.path(), "mock".into(), "mock-model".into(), Effort::Medium, o.mode, o.policy);
     rec.messages = o.messages;

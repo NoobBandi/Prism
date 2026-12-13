@@ -655,6 +655,12 @@ impl Thread {
             shell_rules: self.config.shell.clone(),
             cancel: self.cancel.child_token(),
             events: self.tool_events_tx.clone(),
+            background: self.background.as_ref().map(|jobs| crate::tools::BackgroundScope {
+                jobs: jobs.clone(),
+                conversation: self.conversation.clone(),
+                owner: self.rec.id.clone(),
+                call_id: None,
+            }),
         }
     }
 
@@ -793,7 +799,12 @@ impl Thread {
         batch: Vec<(usize, DynTool)>,
         results: &mut [Option<Part>],
     ) -> bool {
-        let ctx = self.tool_context();
+        let mut ctx = self.tool_context();
+        // The first call of the batch: a process it starts in the background is
+        // attributed to its own row (the others' results come in data order).
+        if let Some(b) = ctx.background.as_mut() {
+            b.call_id = Some(calls[batch[0].0].id.clone());
+        }
         let mut set = FuturesUnordered::new();
         for (idx, tool) in batch {
             let call = &calls[idx];
@@ -831,7 +842,10 @@ impl Thread {
             arguments: call.args.clone(),
             read_only: false,
         });
-        let ctx = self.tool_context();
+        let mut ctx = self.tool_context();
+        if let Some(b) = ctx.background.as_mut() {
+            b.call_id = Some(call.id.clone());
+        }
 
         let kind = {
             let t = tool.clone();

@@ -223,6 +223,8 @@ struct Inner {
     checkpoints: Option<CheckpointOpener>,
     /// MCP server connections (started by [`Engine::start_mcp`]).
     mcp: crate::mcp::McpManager,
+    /// Background processes of every conversation.
+    background: Arc<crate::tools::Background>,
 }
 
 fn probe_key(provider: &str, model: &str) -> String {
@@ -612,6 +614,7 @@ impl Engine {
                 tools_override,
                 checkpoints,
                 mcp: crate::mcp::McpManager::new(),
+                background: crate::tools::Background::new(),
             }),
         };
         engine.inner.load_probes();
@@ -715,7 +718,13 @@ impl Engine {
             store: Some(self.inner.store.clone()),
             checkpoints: self.inner.checkpoints.clone(),
             skills_home,
+            background: Some(self.inner.background.clone()),
         }
+    }
+
+    /// Background processes (`shell` with `background: true`) of every conversation.
+    pub fn background(&self) -> &Arc<crate::tools::Background> {
+        &self.inner.background
     }
 
     /// Start the configured MCP servers (in the background; call from inside
@@ -871,6 +880,7 @@ impl Engine {
     }
 
     pub fn delete_thread(&self, thread_id: &str) -> anyhow::Result<()> {
+        self.inner.background.forget_conversation(thread_id);
         self.inner.store.delete(thread_id)
     }
 

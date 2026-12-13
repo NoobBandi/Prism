@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 fn ctx(dir: &Path) -> ToolContext {
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-    ToolContext { cwd: dir.to_path_buf(), shell_rules: Default::default(), cancel: CancellationToken::new(), events: tx }
+    ToolContext { cwd: dir.to_path_buf(), shell_rules: Default::default(), cancel: CancellationToken::new(), events: tx, background: None }
 }
 
 #[tokio::test]

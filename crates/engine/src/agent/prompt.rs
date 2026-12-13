@@ -33,6 +33,7 @@ Guidelines:
 - Paths are relative to the working directory unless absolute. Stay inside the working directory.
 - Some tool calls require user approval. If a call is denied, do not retry it unchanged; work around it or report it.
 - If a tool returns an error, read it carefully and fix the cause instead of repeating the same call.
+- Background processes you start (a server to test against) are stopped when you finish; say in your report what you learned from them.
 - Finish with one final message: a complete, self-contained report for the main agent. Say what you found or did, with file paths (and line numbers where useful), and anything you could not finish. Be concise; do not paste whole files.
 - Write the report in the language of the task.";
 

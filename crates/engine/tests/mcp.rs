@@ -139,7 +139,7 @@ async fn wait_for(m: &McpManager, name: &str, state: &str) -> prism_protocol::Mc
 
 fn ctx() -> ToolContext {
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-    ToolContext { cwd: std::env::temp_dir(), shell_rules: Default::default(), cancel: Default::default(), events: tx }
+    ToolContext { cwd: std::env::temp_dir(), shell_rules: Default::default(), cancel: Default::default(), events: tx, background: None }
 }
 
 fn tool(tools: &[DynTool], name: &str) -> DynTool {

@@ -66,6 +66,17 @@ bearer_token_env_var = "CORP_MCP_TOKEN"
 
 In the app, **Settings › MCP** can also import an `mcpServers` block pasted from Claude Desktop, Cursor or VS Code.
 
+## Background processes
+
+`shell` with `background: true` leaves a command running (a dev server, a
+watcher, a build) and returns at once; `shell_output` reads what it printed
+since the last read, `shell_stop` stops it. A foreground command that reaches
+its timeout moves to the background rather than being killed (a `sleep` still
+times out). Nothing to configure; they stop when you stop them, the
+conversation is deleted or Prism quits, and a subagent's stop with the
+subagent. Up to eight run at once per conversation, and each keeps its newest
+1 MB of output in memory.
+
 ## Skills
 
 A skill is a folder with a `SKILL.md`. Prism looks for skills in:
