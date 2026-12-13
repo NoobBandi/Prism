@@ -60,7 +60,9 @@ async fn simple_text_turn() {
 
     let req = &h.provider.requests()[0];
     assert!(req.system.as_ref().unwrap().contains("BUILD"));
-    assert_eq!(req.tools.len(), 6);
+    // The six test tools + spawn_agent (subagents are on by default).
+    assert_eq!(req.tools.len(), 7);
+    assert!(req.tools.iter().any(|t| t.name == "spawn_agent"));
     assert_eq!(req.effort, Some(Effort::Medium));
     assert_eq!(
         req.max_output_tokens,
@@ -153,7 +155,9 @@ async fn approval_approve_checkpoints_then_runs() {
             approval,
             tool,
             call_id,
+            subagent,
         } => {
+            assert!(subagent.is_none());
             assert_eq!(tool, "write_file");
             assert_eq!(call_id, "c1");
             (request_id.clone(), approval.clone())

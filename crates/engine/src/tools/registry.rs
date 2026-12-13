@@ -10,6 +10,9 @@ use super::DynTool;
 /// Tools that come and go while a conversation runs (MCP servers).
 pub type ToolSource = Arc<dyn Fn() -> Vec<DynTool> + Send + Sync>;
 
+/// Which tools a filtered registry keeps (see [`ToolRegistry::filtered`]).
+pub type ToolFilter = Arc<dyn Fn(&dyn super::Tool) -> bool + Send + Sync>;
+
 #[derive(Clone, Default)]
 pub struct ToolRegistry {
     tools: BTreeMap<String, DynTool>,
@@ -50,6 +53,16 @@ impl ToolRegistry {
     }
     pub fn get(&self, name: &str) -> Option<DynTool> {
         self.tools.get(name).cloned().or_else(|| self.dynamic_tools().into_iter().find(|t| t.name() == name))
+    }
+    /// A copy offering only the tools `keep` accepts (dynamic ones included,
+    /// checked on every lookup).
+    pub fn filtered(&self, keep: ToolFilter) -> Self {
+        let tools = self.tools.iter().filter(|(_, t)| keep(t.as_ref())).map(|(k, t)| (k.clone(), t.clone())).collect();
+        let dynamic = self.dynamic.clone().map(|src| -> ToolSource {
+            let keep = keep.clone();
+            Arc::new(move || src().into_iter().filter(|t| keep(t.as_ref())).collect())
+        });
+        Self { tools, dynamic }
     }
     /// Whether `name` is a registered read-only tool (unknown tools: false).
     pub fn is_read_only(&self, name: &str) -> bool {

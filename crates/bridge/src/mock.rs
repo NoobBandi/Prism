@@ -673,6 +673,7 @@ impl MockBridge {
                 call_id: call_id.into(),
                 tool: tool.into(),
                 approval: kind,
+                subagent: None,
             },
         );
         rx.await.ok()
@@ -2009,6 +2010,7 @@ impl Handler for MockBridge {
                     total_usage: Usage::default(),
                     context_tokens: 0,
                     file_changes: Default::default(),
+                    subagents: Default::default(),
                 };
                 // The mock never persists last_cwd: it would overwrite the real ~/.prism/app-state.json.
                 self.inner.threads.lock().unwrap().insert(

@@ -186,7 +186,7 @@ pub fn parse_frontmatter(text: &str, folder: &str) -> Result<(String, String), S
     Ok((name, description))
 }
 
-fn frontmatter(text: &str) -> Option<&str> {
+pub(crate) fn frontmatter(text: &str) -> Option<&str> {
     let t = text.strip_prefix('\u{feff}').unwrap_or(text);
     let rest = t.strip_prefix("---")?;
     let rest = rest.strip_prefix("\r\n").or_else(|| rest.strip_prefix('\n'))?;
@@ -202,7 +202,7 @@ fn frontmatter(text: &str) -> Option<&str> {
 
 /// A top-level scalar from simple YAML: `key: value`, quoted values, and
 /// `>` / `|` block scalars (joined into one line). Whitespace is collapsed.
-fn field(fm: &str, key: &str) -> Option<String> {
+pub(crate) fn field(fm: &str, key: &str) -> Option<String> {
     let lines: Vec<&str> = fm.lines().collect();
     for (i, line) in lines.iter().enumerate() {
         if line.starts_with(' ') || line.starts_with('\t') {

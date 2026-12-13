@@ -443,10 +443,14 @@ impl Session {
                 request_id,
                 tool,
                 approval,
+                subagent,
                 ..
             } => {
                 if !self.json {
                     self.r.approval(&tool, &approval);
+                    if let Some(s) = &subagent {
+                        self.r.line(&format!("  {DIM}asked by subagent: {}{RESET}", s.label));
+                    }
                 }
                 if self.auto_approve {
                     if !self.json {

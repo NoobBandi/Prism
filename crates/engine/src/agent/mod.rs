@@ -34,6 +34,7 @@ use crate::tools::ToolRegistry;
 
 mod compact;
 pub mod prompt;
+pub mod subagent;
 mod turn;
 
 /// Workspace snapshotting used before mutating tool calls.
@@ -129,6 +130,7 @@ pub fn new_record(
         total_usage: Usage::default(),
         context_tokens: 0,
         file_changes: Default::default(),
+        subagents: Default::default(),
     }
 }
 
@@ -205,6 +207,8 @@ pub(crate) struct Thread {
     msgs_at_usage: usize,
     /// The provider refused its hosted web search once; don't ask again.
     native_search_refused: bool,
+    /// Set when this thread is a subagent of another one.
+    subagent: Option<subagent::SubagentRole>,
 
     events: mpsc::UnboundedSender<Event>,
     ops: mpsc::UnboundedReceiver<Submission>,
@@ -254,6 +258,7 @@ impl Thread {
             checkpointer: None,
             checkpoints_disabled: false,
             native_search_refused: false,
+            subagent: None,
             rec,
             cwd,
             provider: None,
@@ -375,7 +380,8 @@ impl Thread {
         self.emit(Event::provider_error(info));
     }
 
-    async fn run(mut self) {
+    /// Model info, cost so far and the provider adapter; announces the session.
+    async fn prepare(&mut self) {
         self.model_info = self
             .services
             .model_info(&self.rec.provider, &self.rec.model)
@@ -390,6 +396,10 @@ impl Thread {
             ));
         }
         self.emit_session_configured();
+    }
+
+    async fn run(mut self) {
+        self.prepare().await;
         if !self.rec.plan.is_empty() {
             self.emit(Event::PlanUpdate {
                 items: self.rec.plan.clone(),
@@ -542,9 +552,10 @@ impl Thread {
         self.save();
     }
 
-    /// Drop line counts of tool calls that are no longer in the history.
+    /// Drop line counts and subagent records of tool calls that are no longer
+    /// in the history.
     fn prune_file_changes(&mut self) {
-        if self.rec.file_changes.is_empty() {
+        if self.rec.file_changes.is_empty() && self.rec.subagents.is_empty() {
             return;
         }
         let live: std::collections::HashSet<String> = self
@@ -554,6 +565,7 @@ impl Thread {
             .flat_map(|m| m.tool_calls().map(|(id, _, _)| id.to_string()).collect::<Vec<_>>())
             .collect();
         self.rec.file_changes.retain(|id, _| live.contains(id));
+        self.rec.subagents.retain(|id, _| live.contains(id));
     }
 
     async fn edit_user_message(&mut self, from_end: usize, original: &str, text: String) {

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::events::{CheckpointInfo, FileChange, PlanItem};
+use crate::events::{CheckpointInfo, FileChange, PlanItem, TurnEndReason};
 use crate::message::{Effort, Message, Usage};
 use crate::ops::{AgentMode, ApprovalPolicy};
 
@@ -45,6 +45,32 @@ pub struct ThreadRecord {
     /// Files written by each tool call (by call id), for the UI's line counts.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub file_changes: std::collections::BTreeMap<String, Vec<FileChange>>,
+    /// Subagents this conversation started, by the `spawn_agent` call id.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub subagents: std::collections::BTreeMap<String, SubagentRecord>,
+}
+
+/// What a subagent did: its whole history, kept so the UI can show its steps
+/// after the conversation is reopened. The parent's history has only the
+/// subagent's final report (as the `spawn_agent` result).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SubagentRecord {
+    /// Agent type (`general`, `explorer` or a custom agent's name).
+    pub agent: String,
+    /// Short title of the task.
+    pub description: String,
+    pub provider: String,
+    pub model: String,
+    pub mode: AgentMode,
+    /// The subagent's history: its task prompt first.
+    pub messages: Vec<Message>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub file_changes: std::collections::BTreeMap<String, Vec<FileChange>>,
+    #[serde(default)]
+    pub total_usage: Usage,
+    /// How it ended (None: it never finished, e.g. the app quit).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<TurnEndReason>,
 }
 
 #[cfg(test)]

@@ -785,6 +785,12 @@ impl Engine {
         Ok(file)
     }
 
+    /// Agents the model can start as subagents in a working directory:
+    /// the built-ins and custom agent files (Settings › Subagents).
+    pub fn agents(&self, cwd: &Path) -> Vec<crate::agent::subagent::AgentDef> {
+        crate::agent::subagent::discover(cwd, Some(&self.inner.home))
+    }
+
     /// Skills for a working directory (Settings › Skills).
     pub fn skills(&self, cwd: &Path) -> crate::skills::SkillSet {
         crate::skills::discover(cwd, &self.inner.home, dirs::home_dir().as_deref(), &self.config().skills.disabled)

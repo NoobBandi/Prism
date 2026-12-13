@@ -498,9 +498,39 @@ pub struct Config {
     pub web: WebConfig,
     #[serde(default, skip_serializing_if = "SkillsConfig::is_default")]
     pub skills: SkillsConfig,
+    #[serde(default, skip_serializing_if = "AgentsConfig::is_default")]
+    pub agents: AgentsConfig,
     /// MCP servers, keyed by name (`[mcp_servers.<name>]`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mcp_servers: BTreeMap<String, McpServerConfig>,
+}
+
+/// Subagents (`[agents]`): the model can hand a task to a separate agent with
+/// its own context (see prism_engine::agent::subagent).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentsConfig {
+    /// Offer the `spawn_agent` tool to the model.
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// Subagents that run at the same time (1–8); more wait their turn.
+    #[serde(default = "default_max_parallel")]
+    pub max_parallel: u32,
+}
+
+fn default_max_parallel() -> u32 {
+    4
+}
+
+impl Default for AgentsConfig {
+    fn default() -> Self {
+        Self { enabled: true, max_parallel: default_max_parallel() }
+    }
+}
+
+impl AgentsConfig {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Skills (folders with a SKILL.md; see prism_engine::skills).
@@ -581,6 +611,7 @@ impl Default for Config {
             shell: ShellRules::default(),
             web: WebConfig::default(),
             skills: SkillsConfig::default(),
+            agents: AgentsConfig::default(),
             mcp_servers: BTreeMap::new(),
         }
     }

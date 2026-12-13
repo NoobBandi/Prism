@@ -1,0 +1,768 @@
+//! Subagents: the `spawn_agent` tool.
+//!
+//! The model hands one task to a separate agent with a fresh context. Only the
+//! subagent's final report comes back as the tool result, so search results,
+//! file contents and logs stay out of the main conversation. Several
+//! `spawn_agent` calls in one assistant message run at the same time (up to
+//! `[agents] max_parallel`; the rest wait). Modelled on Claude Code's Agent
+//! tool and Codex's subagents:
+//!
+//! - A subagent is a [`Thread`] of its own (the same loop, tools, compaction
+//!   and approvals) that is not saved on its own. It inherits the
+//!   conversation's provider, model, effort, approval policy, "allow for this
+//!   conversation" answers and working folder. Subagents can't start
+//!   subagents (one level, like Codex's default).
+//! - Agent types: `general` (every tool) and `explorer` (read-only), plus
+//!   custom agents: Markdown files with `name` / `description` frontmatter in
+//!   `.prism/agents/` (the project) and `$PRISM_HOME/agents/` (the user), the
+//!   format of Claude Code's agent files. A custom agent can limit its tools,
+//!   be read-only or use another model of the same provider.
+//! - Its events reach the front-end wrapped in [`Event::Subagent`]. Its
+//!   approval requests are also sent as this thread's
+//!   [`Event::ApprovalRequest`] (with `subagent` set), and the answer is passed
+//!   on, so every front-end can answer them without knowing about subagents.
+//! - Before subagents that may change files the conversation takes one
+//!   checkpoint, so restoring it undoes their edits as well.
+//! - The subagent's whole history is kept in the parent's record
+//!   (`ThreadRecord::subagents`) so the UI can show its steps later.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use prism_protocol::{
+    AgentMode, ApprovalDecision, ApprovalKind, Event, FileChange, FileChangeKind, Op, Part, Role,
+    SubagentRecord, SubagentRef, Submission, ThreadRecord, ToolSpec, TurnEndReason,
+};
+use serde::Serialize;
+use serde_json::{json, Value};
+use tokio::sync::mpsc;
+
+use super::turn::Call;
+use super::{new_id, new_record, user_message, Thread, ThreadEnv};
+use crate::tools::{Tool, ToolOutput, ToolRegistry};
+
+/// Name of the tool the model calls.
+pub const SPAWN_TOOL: &str = "spawn_agent";
+/// Subagents one assistant message may start.
+pub const MAX_PER_STEP: usize = 12;
+/// Upper bound for `[agents] max_parallel`.
+pub const MAX_PARALLEL: u32 = 8;
+/// How long interrupted subagents get to stop before they are dropped.
+const STOP_GRACE: Duration = Duration::from_secs(10);
+/// Largest custom agent file read (bytes).
+const MAX_AGENT_BYTES: u64 = 128 * 1024;
+
+/// One kind of subagent the model can start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AgentDef {
+    pub name: String,
+    /// When to use it (shown to the model).
+    pub description: String,
+    /// Extra system instructions (a custom agent's Markdown body).
+    pub instructions: String,
+    /// Only read-only tools.
+    pub read_only: bool,
+    /// Tool names it may use (`None` = every tool of the conversation).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<String>>,
+    /// A model id of the conversation's provider (`None` = the conversation's model).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The file it was read from (`None` = built in).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathBuf>,
+}
+
+/// What makes a thread a subagent (see [`Thread::subagent`]).
+#[derive(Debug, Clone)]
+pub(crate) struct SubagentRole {
+    pub agent: String,
+    pub instructions: String,
+}
+
+const EXPLORER_INSTRUCTIONS: &str = "You explore and explain; you never change anything. \
+Search broadly first (grep, list_dir), then read the parts that matter. \
+Report concrete facts with file paths and line numbers, and say what you could not find.";
+
+/// The built-in agents: `general` and `explorer`.
+pub fn builtin_agents() -> Vec<AgentDef> {
+    vec![
+        AgentDef {
+            name: "general".into(),
+            description: "General-purpose agent for multi-step tasks that need both investigation and changes: implementing a well-specified part of a feature, fixing a bug in a known area, running and fixing tests. Has every tool of this conversation.".into(),
+            instructions: String::new(),
+            read_only: false,
+            tools: None,
+            model: None,
+            path: None,
+        },
+        AgentDef {
+            name: "explorer".into(),
+            description: "Fast read-only agent for finding and understanding things: where code is defined or used, how a feature works, what a log or document says. Cannot change files or run commands that change anything.".into(),
+            instructions: EXPLORER_INSTRUCTIONS.into(),
+            read_only: true,
+            tools: None,
+            model: None,
+            path: None,
+        },
+    ]
+}
+
+/// Folders custom agents are read from for `cwd`, highest precedence first:
+/// `.prism/agents` in the working directory and each parent up to the git
+/// repository root, then `$PRISM_HOME/agents`.
+pub fn agent_roots(cwd: &Path, prism_home: &Path) -> Vec<PathBuf> {
+    let mut dirs = vec![cwd.to_path_buf()];
+    if !cwd.join(".git").exists() {
+        let mut d = cwd.parent();
+        while let Some(p) = d {
+            dirs.push(p.to_path_buf());
+            if p.join(".git").exists() {
+                break;
+            }
+            d = p.parent();
+        }
+        if !dirs.last().is_some_and(|p| p.join(".git").exists()) {
+            dirs.truncate(1);
+        }
+    }
+    let mut out: Vec<PathBuf> = dirs.into_iter().map(|d| d.join(".prism").join("agents")).collect();
+    out.push(prism_home.join("agents"));
+    out
+}
+
+/// Every agent for `cwd`: the built-ins (or custom agents that replace them by
+/// name) first, then the other custom agents. Files that can't be used are
+/// skipped (and logged). `prism_home: None` = built-ins only.
+pub fn discover(cwd: &Path, prism_home: Option<&Path>) -> Vec<AgentDef> {
+    let mut custom: Vec<AgentDef> = Vec::new();
+    let mut seen = HashSet::new();
+    for root in prism_home.map(|h| agent_roots(cwd, h)).unwrap_or_default() {
+        let Ok(rd) = std::fs::read_dir(&root) else { continue };
+        let mut files: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("md")) && p.is_file())
+            .collect();
+        files.sort();
+        for file in files {
+            let key = file.canonicalize().unwrap_or_else(|_| file.clone());
+            if !seen.insert(key) {
+                continue;
+            }
+            match load_agent(&file) {
+                Ok(def) if custom.iter().any(|d| d.name == def.name) => {}
+                Ok(def) => custom.push(def),
+                Err(e) => tracing::warn!(path = %file.display(), "agent file skipped: {e}"),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for b in builtin_agents() {
+        match custom.iter().position(|d| d.name == b.name) {
+            Some(i) => out.push(custom.remove(i)),
+            None => out.push(b),
+        }
+    }
+    out.extend(custom);
+    out
+}
+
+fn load_agent(file: &Path) -> Result<AgentDef, String> {
+    let len = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
+    if len > MAX_AGENT_BYTES {
+        return Err(format!("larger than {} KB", MAX_AGENT_BYTES / 1024));
+    }
+    let text = std::fs::read_to_string(file).map_err(|e| format!("cannot read: {e}"))?;
+    let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    parse_agent(&text, &stem, Some(file.to_path_buf()))
+}
+
+/// A custom agent from its file: frontmatter `name` (default: the file name),
+/// `description` (required), optional `tools` (a comma list or YAML list;
+/// Claude Code's tool names are understood), `read_only: true` and `model`;
+/// the Markdown body is the agent's instructions.
+pub fn parse_agent(text: &str, stem: &str, path: Option<PathBuf>) -> Result<AgentDef, String> {
+    use crate::skills::{body, field, frontmatter};
+    let fm = frontmatter(text).ok_or("the file must start with a --- frontmatter block (name, description)")?;
+    let name = field(fm, "name").filter(|s| !s.is_empty()).unwrap_or_else(|| stem.to_string());
+    if name.is_empty() || name.chars().count() > crate::skills::MAX_NAME_LEN {
+        return Err(format!("the name must have 1 to {} characters", crate::skills::MAX_NAME_LEN));
+    }
+    if !name.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.')) {
+        return Err("use letters, digits, '-', '_' or '.' in the name".into());
+    }
+    let description = field(fm, "description").unwrap_or_default();
+    if description.is_empty() {
+        return Err("description is missing (it tells the model when to use the agent)".into());
+    }
+    if description.chars().count() > crate::skills::MAX_DESCRIPTION_LEN {
+        return Err(format!("description is longer than {} characters", crate::skills::MAX_DESCRIPTION_LEN));
+    }
+    let tools = field(fm, "tools").map(|v| tool_list(&v)).filter(|v| !v.is_empty());
+    let flag = |k: &str| field(fm, k).is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "yes" | "on"));
+    let read_only = flag("read_only") || flag("read-only") || flag("readonly");
+    // Claude Code's model aliases mean nothing to other providers: use the conversation's model.
+    let model = field(fm, "model").filter(|m| {
+        !m.is_empty() && !matches!(m.to_ascii_lowercase().as_str(), "inherit" | "sonnet" | "opus" | "haiku" | "fable")
+    });
+    Ok(AgentDef {
+        name,
+        description,
+        instructions: body(text).trim().to_string(),
+        read_only,
+        tools,
+        model,
+        path,
+    })
+}
+
+/// Tool names from a `tools:` value (`read_file, grep`, `[Read, Grep]`,
+/// `- Read - Grep`). Claude Code's names map to Prism's.
+fn tool_list(v: &str) -> Vec<String> {
+    // `Bash(git diff:*)` → `Bash`: drop the parenthesized rules first.
+    let mut plain = String::with_capacity(v.len());
+    let mut depth = 0u32;
+    for c in v.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            c if depth == 0 => plain.push(c),
+            _ => {}
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    for raw in plain.split([',', ' ', '\t']) {
+        let t = raw.trim().trim_matches(|c| matches!(c, '[' | ']' | '"' | '\'' | '-'));
+        if t.is_empty() {
+            continue;
+        }
+        let name = match t {
+            "Read" => "read_file",
+            "Write" => "write_file",
+            "Edit" | "MultiEdit" | "NotebookEdit" => "apply_patch",
+            "Bash" => "shell",
+            "Grep" => "grep",
+            "Glob" | "LS" => "list_dir",
+            "WebFetch" | "WebSearch" => "web_fetch",
+            "TodoWrite" => "update_plan",
+            "Skill" => "skill",
+            other => other,
+        };
+        if !out.iter().any(|x| x == name) {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
+/// The `spawn_agent` tool as the model sees it.
+pub fn spawn_spec(defs: &[AgentDef]) -> ToolSpec {
+    let mut description = String::from(
+        "Start a subagent: a separate agent with its own fresh context that works on one task and returns only its final report to you.\n\n\
+Use it when (a) the work splits into independent parts that can run at the same time: call this tool several times in the same response to run them in parallel; or (b) a side task, such as searching a large codebase or reading many files, would flood this conversation with output you don't need to keep. \
+Don't use it for simple tasks you can do with a few tool calls, and don't delegate work that needs the user's input.\n\n\
+The subagent knows nothing about this conversation: the prompt must contain everything it needs (goal, relevant files, constraints, what you already know) and say what its report should contain. \
+You see only the report, not its steps. Subagents work in the same folder: never give two parallel subagents the same files to edit. Check important claims in a report before you rely on them.\n\nAgents:\n",
+    );
+    for d in defs {
+        let ro = if d.read_only { " (read-only)" } else { "" };
+        description.push_str(&format!("- {}{ro}: {}\n", d.name, d.description));
+    }
+    let names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
+    ToolSpec {
+        name: SPAWN_TOOL.into(),
+        description: description.trim_end().to_string(),
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "description": { "type": "string", "description": "A short title of the task (3-6 words), shown to the user." },
+                "prompt": { "type": "string", "description": "The complete task for the subagent, with all the context it needs and what its report should contain." },
+                "agent": { "type": "string", "enum": names, "description": "Which agent to use. Default: general." }
+            },
+            "required": ["description", "prompt"]
+        }),
+    }
+}
+
+/// A `spawn_agent` call, checked and resolved.
+#[derive(Debug, Clone)]
+struct Job {
+    def: AgentDef,
+    description: String,
+    prompt: String,
+    read_only: bool,
+    model: String,
+}
+
+fn clip(s: &str, n: usize) -> String {
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.chars().count() > n {
+        format!("{}…", s.chars().take(n).collect::<String>())
+    } else {
+        s
+    }
+}
+
+fn job_from(args: &Value, defs: &[AgentDef], mode: AgentMode, model: &str) -> Result<Job, String> {
+    let text = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|k| args.get(*k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()))
+            .map(str::to_string)
+    };
+    let prompt = text(&["prompt", "task", "instructions"])
+        .ok_or_else(|| format!("{SPAWN_TOOL} needs a `prompt`: the complete task for the subagent."))?;
+    let name = text(&["agent", "subagent_type", "type"]).unwrap_or_else(|| "general".into());
+    let def = defs
+        .iter()
+        .find(|d| d.name == name)
+        .or_else(|| defs.iter().find(|d| d.name.eq_ignore_ascii_case(&name)))
+        .ok_or_else(|| {
+            let names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
+            format!("Unknown agent '{name}'. Available agents: {}.", names.join(", "))
+        })?
+        .clone();
+    let description = text(&["description", "title"])
+        .map(|d| clip(&d, 80))
+        .unwrap_or_else(|| clip(prompt.lines().next().unwrap_or(""), 60));
+    Ok(Job {
+        read_only: def.read_only || mode == AgentMode::Plan,
+        model: def.model.clone().unwrap_or_else(|| model.to_string()),
+        def,
+        description,
+        prompt,
+    })
+}
+
+/// The tools a subagent of `def` gets from the conversation's registry.
+fn child_tools(parent: &ToolRegistry, def: &AgentDef) -> ToolRegistry {
+    match &def.tools {
+        None => parent.clone(),
+        Some(names) => {
+            let names: HashSet<String> = names.iter().cloned().collect();
+            parent.filtered(Arc::new(move |t: &dyn Tool| names.contains(t.name())))
+        }
+    }
+}
+
+/// The subagent's report: the text of its last assistant message that has some.
+fn final_report(messages: &[prism_protocol::Message]) -> Option<String> {
+    messages
+        .iter()
+        .rev()
+        .filter(|m| m.role == Role::Assistant)
+        .map(|m| m.text())
+        .find(|t| !t.trim().is_empty())
+        .map(|t| t.trim().to_string())
+}
+
+/// One line per file the subagent changed (merged by path, first-touch order).
+fn changes_summary(changes: &[FileChange]) -> String {
+    let mut merged: Vec<(String, FileChangeKind, u32, u32)> = Vec::new();
+    for c in changes {
+        match merged.iter_mut().find(|m| m.0 == c.path) {
+            Some(m) => {
+                m.2 += c.added;
+                m.3 += c.removed;
+                if c.kind == FileChangeKind::Deleted || m.1 != FileChangeKind::Created {
+                    m.1 = c.kind;
+                }
+            }
+            None => merged.push((c.path.clone(), c.kind, c.added, c.removed)),
+        }
+    }
+    merged
+        .iter()
+        .map(|(p, k, a, r)| {
+            let k = match k {
+                FileChangeKind::Created => "created",
+                FileChangeKind::Modified => "modified",
+                FileChangeKind::Deleted => "deleted",
+            };
+            format!("- {p} ({k}, +{a} -{r})")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn submission(op: Op) -> Submission {
+    Submission { id: new_id(), op }
+}
+
+/// Messages from the tasks that run the subagents.
+#[allow(clippy::large_enum_variant)] // events pass through; boxing each delta buys nothing
+enum Msg {
+    Event(usize, Event),
+    /// The subagent's task ended: its record and cost (`None`: it panicked or was dropped).
+    Done(usize, Option<Box<(ThreadRecord, Option<f64>)>>),
+}
+
+/// A subagent that is running.
+struct Running {
+    ops: mpsc::UnboundedSender<Submission>,
+    abort: tokio::task::AbortHandle,
+    started: Instant,
+    job: Job,
+    reason: Option<TurnEndReason>,
+    error: Option<String>,
+    changes: Vec<FileChange>,
+}
+
+enum Wake {
+    Cancel,
+    Deadline,
+    Op(Option<Submission>),
+    Msg(Option<Msg>),
+}
+
+/// An approval request of a subagent that waits for the user: (call index, tool, what).
+type Ask = (usize, String, ApprovalKind);
+
+impl Thread {
+    /// Whether this thread offers `spawn_agent` (never inside a subagent).
+    pub(super) fn subagents_enabled(&self) -> bool {
+        self.subagent.is_none() && self.config.agents.enabled
+    }
+
+    pub(super) fn agent_defs(&self) -> Vec<AgentDef> {
+        discover(&self.cwd, self.skills_home.as_deref())
+    }
+
+    /// Run the `spawn_agent` calls `batch` (indices into `calls`) at the same
+    /// time. Fills `results`; returns true if the turn was interrupted.
+    pub(super) async fn run_subagents(&mut self, calls: &[Call], batch: Vec<usize>, results: &mut [Option<Part>]) -> bool {
+        let defs = self.agent_defs();
+        let jobs: Vec<(usize, Result<Job, String>)> = batch
+            .iter()
+            .enumerate()
+            .map(|(k, &idx)| {
+                let job = match job_from(&calls[idx].args, &defs, self.rec.mode, &self.rec.model) {
+                    Ok(_) if k >= MAX_PER_STEP => Err(format!("Too many subagents in one step (at most {MAX_PER_STEP}). Start the rest after these have finished.")),
+                    other => other,
+                };
+                (idx, job)
+            })
+            .collect();
+        // One snapshot before agents that may change files: restoring it undoes their edits too.
+        let writers: Vec<&str> = jobs.iter().filter_map(|(_, j)| j.as_ref().ok()).filter(|j| !j.read_only).map(|j| j.description.as_str()).collect();
+        if !writers.is_empty() {
+            let label = format!("before {SPAWN_TOOL}: {}", clip(&writers.join(", "), 60));
+            if self.checkpoint(&label).await.is_err() {
+                return true;
+            }
+        }
+        let mut queue: VecDeque<(usize, Job)> = VecDeque::new();
+        for (idx, job) in jobs {
+            let call = &calls[idx];
+            self.emit(Event::ToolCallBegin {
+                call_id: call.id.clone(),
+                name: call.name.clone(),
+                arguments: call.args.clone(),
+                read_only: job.as_ref().map(|j| j.read_only).unwrap_or(true),
+            });
+            match job {
+                Ok(job) => queue.push_back((idx, job)),
+                Err(e) => results[idx] = Some(self.finish_call(call, Ok(ToolOutput::err(e)), 0)),
+            }
+        }
+        if queue.is_empty() {
+            return false;
+        }
+
+        let max_parallel = self.config.agents.max_parallel.clamp(1, MAX_PARALLEL) as usize;
+        let (tx, mut rx) = mpsc::unbounded_channel::<Msg>();
+        let mut running: HashMap<usize, Running> = HashMap::new();
+        let mut asks: HashMap<String, Ask> = HashMap::new();
+        let mut policy = self.rec.approval_policy;
+        let mut cancelled = false;
+        let mut deadline: Option<tokio::time::Instant> = None;
+        loop {
+            while !cancelled && running.len() < max_parallel {
+                let Some((idx, job)) = queue.pop_front() else { break };
+                let r = self.start_subagent(idx, job, &tx);
+                running.insert(idx, r);
+            }
+            if running.is_empty() {
+                break;
+            }
+            let cancel = self.cancel.clone();
+            let ops_closed = self.ops_closed;
+            let until = deadline.unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_secs(86_400));
+            let wake = tokio::select! {
+                biased;
+                _ = cancel.cancelled(), if !cancelled => Wake::Cancel,
+                _ = tokio::time::sleep_until(until), if deadline.is_some() => Wake::Deadline,
+                op = self.ops.recv(), if !ops_closed => Wake::Op(op),
+                m = rx.recv() => Wake::Msg(m),
+            };
+            match wake {
+                Wake::Cancel => {
+                    cancelled = true;
+                    deadline = Some(tokio::time::Instant::now() + STOP_GRACE);
+                    for r in running.values() {
+                        let _ = r.ops.send(submission(Op::Interrupt));
+                    }
+                }
+                Wake::Deadline => {
+                    // Still not stopped: drop them (each reports `Done(None)`).
+                    deadline = None;
+                    for r in running.values() {
+                        r.abort.abort();
+                    }
+                }
+                Wake::Op(op) => {
+                    self.handle_turn_op(op).await;
+                    self.pass_on_answers(&mut asks, &running);
+                    if self.rec.approval_policy != policy {
+                        policy = self.rec.approval_policy;
+                        for r in running.values() {
+                            let _ = r.ops.send(submission(Op::SetApprovalPolicy { policy }));
+                        }
+                    }
+                }
+                Wake::Msg(Some(Msg::Event(idx, ev))) => self.on_subagent_event(&calls[idx], idx, ev, &mut running, &mut asks),
+                Wake::Msg(Some(Msg::Done(idx, out))) => {
+                    if let Some(r) = running.remove(&idx) {
+                        asks.retain(|_, a| a.0 != idx);
+                        results[idx] = Some(self.finish_subagent(&calls[idx], r, out));
+                    }
+                }
+                Wake::Msg(None) => break,
+            }
+        }
+        cancelled
+    }
+
+    fn start_subagent(&mut self, idx: usize, job: Job, tx: &mpsc::UnboundedSender<Msg>) -> Running {
+        let (op_tx, op_rx) = mpsc::unbounded_channel::<Submission>();
+        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<Event>();
+        let mode = if job.read_only { AgentMode::Plan } else { AgentMode::Build };
+        let mut rec = new_record(
+            new_id(),
+            &self.cwd,
+            self.rec.provider.clone(),
+            job.model.clone(),
+            self.rec.effort,
+            mode,
+            self.rec.approval_policy,
+        );
+        rec.title = job.description.clone();
+        let env = ThreadEnv {
+            config: self.config.clone(),
+            services: self.services.clone(),
+            tools: child_tools(&self.tools, &job.def),
+            store: None,
+            checkpoints: None,
+            skills_home: self.skills_home.clone(),
+        };
+        let mut child = Thread::new(env, rec, op_rx, ev_tx);
+        child.subagent = Some(SubagentRole { agent: job.def.name.clone(), instructions: job.def.instructions.clone() });
+        child.session = self.session.clone();
+        child.native_search_refused = self.native_search_refused;
+        let prompt = job.prompt.clone();
+        let task = tokio::spawn(async move {
+            child.prepare().await;
+            let turn: Pin<Box<dyn Future<Output = ()> + Send + '_>> = Box::pin(child.run_turn(user_message(prompt, vec![])));
+            turn.await;
+            (child.rec, child.cost)
+        });
+        let abort = task.abort_handle();
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            while let Some(ev) = ev_rx.recv().await {
+                if tx.send(Msg::Event(idx, ev)).is_err() {
+                    break;
+                }
+            }
+            let out = task.await.ok().map(Box::new);
+            let _ = tx.send(Msg::Done(idx, out));
+        });
+        Running {
+            ops: op_tx,
+            abort,
+            started: Instant::now(),
+            job,
+            reason: None,
+            error: None,
+            changes: Vec::new(),
+        }
+    }
+
+    /// Pass the user's answers to subagents' approval requests on.
+    fn pass_on_answers(&mut self, asks: &mut HashMap<String, Ask>, running: &HashMap<usize, Running>) {
+        let ready: Vec<String> = asks.keys().filter(|id| self.approvals.contains_key(*id)).cloned().collect();
+        for id in ready {
+            let (Some(decision), Some((idx, tool, kind))) = (self.approvals.remove(&id), asks.remove(&id)) else { continue };
+            // "Allow for this conversation" holds for the conversation too.
+            if decision == ApprovalDecision::ApproveForSession {
+                self.session.record(&tool, &kind);
+            }
+            if let Some(r) = running.get(&idx) {
+                let _ = r.ops.send(submission(Op::Approval { request_id: id, decision }));
+            }
+        }
+    }
+
+    fn on_subagent_event(
+        &mut self,
+        call: &Call,
+        idx: usize,
+        ev: Event,
+        running: &mut HashMap<usize, Running>,
+        asks: &mut HashMap<String, Ask>,
+    ) {
+        let Some(r) = running.get_mut(&idx) else { return };
+        match &ev {
+            Event::ShutdownComplete | Event::TitleChanged { .. } => return,
+            Event::FileChanges { changes, .. } => r.changes.extend(changes.iter().cloned()),
+            Event::TurnComplete { reason, .. } => r.reason = Some(*reason),
+            Event::Error { message, .. } => r.error = Some(message.clone()),
+            _ => {}
+        }
+        let ask = match &ev {
+            Event::ApprovalRequest { request_id, call_id, tool, approval, .. } => {
+                Some((request_id.clone(), call_id.clone(), tool.clone(), approval.clone()))
+            }
+            _ => None,
+        };
+        self.emit(Event::Subagent { call_id: call.id.clone(), event: Box::new(ev) });
+        if let Some((request_id, sub_call, tool, approval)) = ask {
+            asks.insert(request_id.clone(), (idx, tool.clone(), approval.clone()));
+            self.emit(Event::ApprovalRequest {
+                request_id,
+                call_id: call.id.clone(),
+                tool,
+                approval,
+                subagent: Some(SubagentRef { call_id: sub_call, label: r.job.description.clone() }),
+            });
+        }
+    }
+
+    /// The `spawn_agent` result of a subagent that ended.
+    fn finish_subagent(&mut self, call: &Call, r: Running, out: Option<Box<(ThreadRecord, Option<f64>)>>) -> Part {
+        let ms = r.started.elapsed().as_millis() as u64;
+        let Some((rec, cost)) = out.map(|b| *b) else {
+            return self.finish_call(call, Ok(ToolOutput::err("The subagent stopped before it could finish.")), ms);
+        };
+        let reason = r.reason.unwrap_or(TurnEndReason::Error);
+        let report = final_report(&rec.messages);
+        let last = |prefix: &str| report.as_deref().map(|t| format!("\n\n{prefix}\n\n{t}")).unwrap_or_default();
+        let (mut content, is_error) = match reason {
+            TurnEndReason::Completed => (report.clone().unwrap_or_else(|| "The subagent finished without writing a report.".into()), false),
+            TurnEndReason::MaxSteps => (format!("The subagent reached the step limit before it finished.{}", last("Its last message:")), false),
+            TurnEndReason::Interrupted => (format!("The subagent was interrupted by the user.{}", last("Its last message:")), true),
+            TurnEndReason::Error => (format!("The subagent failed: {}", r.error.as_deref().unwrap_or("unknown error")), true),
+        };
+        if !r.changes.is_empty() {
+            content.push_str("\n\nFiles changed by the subagent:\n");
+            content.push_str(&changes_summary(&r.changes));
+        }
+        // Its tokens count toward this conversation.
+        self.rec.total_usage.add(&rec.total_usage);
+        if let Some(c) = cost {
+            self.cost = Some(self.cost.unwrap_or(0.0) + c);
+        }
+        self.emit_token_usage();
+        self.rec.subagents.insert(
+            call.id.clone(),
+            SubagentRecord {
+                agent: r.job.def.name.clone(),
+                description: r.job.description.clone(),
+                provider: rec.provider,
+                model: rec.model,
+                mode: rec.mode,
+                messages: rec.messages,
+                file_changes: rec.file_changes,
+                total_usage: rec.total_usage,
+                reason: Some(reason),
+            },
+        );
+        self.finish_call(call, Ok(ToolOutput { content, is_error, changes: r.changes }), ms)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtins_and_spec() {
+        let defs = builtin_agents();
+        assert_eq!(defs.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["general", "explorer"]);
+        let spec = spawn_spec(&defs);
+        assert_eq!(spec.name, SPAWN_TOOL);
+        assert!(spec.description.contains("- explorer (read-only):"));
+        assert_eq!(spec.parameters["properties"]["agent"]["enum"], json!(["general", "explorer"]));
+    }
+
+    #[test]
+    fn custom_agent_file() {
+        let text = "---\nname: reviewer\ndescription: Reviews code for bugs.\ntools: Read, Grep, Glob, Bash(git diff:*)\nmodel: sonnet\n---\n\nReview like an owner.\n";
+        let d = parse_agent(text, "file", None).unwrap();
+        assert_eq!(d.name, "reviewer");
+        assert_eq!(d.tools.as_deref(), Some(&["read_file".to_string(), "grep".into(), "list_dir".into(), "shell".into()][..]));
+        assert_eq!(d.model, None, "Claude aliases fall back to the conversation's model");
+        assert_eq!(d.instructions, "Review like an owner.");
+        assert!(!d.read_only);
+
+        let d = parse_agent("---\ndescription: x\nread_only: true\nmodel: qwen-small\ntools:\n  - read_file\n  - grep\n---\nbody", "scout", None).unwrap();
+        assert_eq!(d.name, "scout");
+        assert!(d.read_only);
+        assert_eq!(d.model.as_deref(), Some("qwen-small"));
+        assert_eq!(d.tools.as_deref(), Some(&["read_file".to_string(), "grep".into()][..]));
+
+        assert!(parse_agent("no frontmatter", "x", None).is_err());
+        assert!(parse_agent("---\nname: a b\ndescription: x\n---\n", "x", None).is_err());
+        assert!(parse_agent("---\nname: a\n---\n", "x", None).is_err());
+    }
+
+    #[test]
+    fn discovery_and_precedence() {
+        let home = tempfile::tempdir().unwrap();
+        let proj = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(proj.path().join(".git")).unwrap();
+        let pa = proj.path().join(".prism/agents");
+        let ua = home.path().join("agents");
+        std::fs::create_dir_all(&pa).unwrap();
+        std::fs::create_dir_all(&ua).unwrap();
+        std::fs::write(pa.join("explorer.md"), "---\ndescription: project explorer\nread_only: true\n---\nP").unwrap();
+        std::fs::write(ua.join("explorer.md"), "---\ndescription: user explorer\n---\nU").unwrap();
+        std::fs::write(ua.join("docs.md"), "---\ndescription: writes docs\n---\nD").unwrap();
+        std::fs::write(ua.join("broken.md"), "nothing").unwrap();
+        std::fs::write(ua.join("notes.txt"), "---\ndescription: not md\n---\n").unwrap();
+        let defs = discover(proj.path(), Some(home.path()));
+        let names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["general", "explorer", "docs"]);
+        assert_eq!(defs[1].description, "project explorer", "the project's file wins");
+        assert!(defs[1].path.is_some());
+        assert_eq!(discover(proj.path(), None).len(), 2);
+    }
+
+    #[test]
+    fn jobs_from_arguments() {
+        let defs = builtin_agents();
+        let j = job_from(&json!({"description": "find uses", "prompt": "Find X", "agent": "Explorer"}), &defs, AgentMode::Build, "m").unwrap();
+        assert_eq!(j.def.name, "explorer");
+        assert!(j.read_only);
+        assert_eq!(j.model, "m");
+        let j = job_from(&json!({"prompt": "Fix the bug in a.rs\nmore"}), &defs, AgentMode::Build, "m").unwrap();
+        assert_eq!(j.def.name, "general");
+        assert!(!j.read_only);
+        assert_eq!(j.description, "Fix the bug in a.rs");
+        let j = job_from(&json!({"prompt": "x", "subagent_type": "general"}), &defs, AgentMode::Plan, "m").unwrap();
+        assert!(j.read_only, "plan mode keeps every subagent read-only");
+        assert!(job_from(&json!({"description": "d"}), &defs, AgentMode::Build, "m").unwrap_err().contains("prompt"));
+        assert!(job_from(&json!({"prompt": "p", "agent": "nope"}), &defs, AgentMode::Build, "m").unwrap_err().contains("general, explorer"));
+    }
+
+    #[test]
+    fn summary_merges_paths() {
+        let fc = |p: &str, k, a, r| FileChange { path: p.into(), kind: k, added: a, removed: r, diff: String::new() };
+        let s = changes_summary(&[fc("a.rs", FileChangeKind::Created, 3, 0), fc("b.rs", FileChangeKind::Modified, 1, 1), fc("a.rs", FileChangeKind::Modified, 2, 1)]);
+        assert_eq!(s, "- a.rs (created, +5 -1)\n- b.rs (modified, +1 -1)");
+    }
+}

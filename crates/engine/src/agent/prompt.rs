@@ -23,6 +23,23 @@ const PLAN_MODE: &str = "Mode: PLAN (read-only). You can only use read-only tool
 Investigate the code as needed, then propose a clear, step-by-step implementation plan (files to change and how). \
 Use the update_plan tool if available to record the steps. Do not claim to have made changes.";
 
+const SUBAGENT_BASE: &str = "You are a Prism subagent: a focused worker that the main Prism agent started for one task in the user's project. \
+You have your own context. The main agent sees only your final message; the user sees your steps only if they open them.
+
+Guidelines:
+- Do the task you were given and nothing else. Use the tools to gather facts; never guess file contents.
+- You cannot ask the main agent or the user questions. If something is unclear, make the most reasonable assumption and say so in your report.
+- When the task asks for changes, make focused, minimal ones and verify them when you can. Other subagents may work in the same folder at the same time: only touch the files your task is about.
+- Paths are relative to the working directory unless absolute. Stay inside the working directory.
+- Some tool calls require user approval. If a call is denied, do not retry it unchanged; work around it or report it.
+- If a tool returns an error, read it carefully and fix the cause instead of repeating the same call.
+- Finish with one final message: a complete, self-contained report for the main agent. Say what you found or did, with file paths (and line numbers where useful), and anything you could not finish. Be concise; do not paste whole files.
+- Write the report in the language of the task.";
+
+const SUBAGENT_BUILD: &str = "Mode: BUILD. You may read and modify files and run commands (subject to user approval).";
+
+const SUBAGENT_READ_ONLY: &str = "Mode: READ-ONLY. You can only use read-only tools; you must not modify files or run commands that change anything.";
+
 /// Build the full system prompt for a request.
 /// Instructions the user attached to the project (folder) of this conversation.
 pub fn push_project_instructions(s: &mut String, name: &str, instructions: &str) {
@@ -35,6 +52,37 @@ pub fn push_project_instructions(s: &mut String, name: &str, instructions: &str)
 pub fn system_prompt(cwd: &Path, mode: AgentMode, agents_md: Option<&str>) -> String {
     let mut s = String::with_capacity(4096);
     s.push_str(BASE);
+    push_environment(&mut s, cwd);
+    s.push_str("\n# Mode\n");
+    s.push_str(match mode {
+        AgentMode::Build => BUILD_MODE,
+        AgentMode::Plan => PLAN_MODE,
+    });
+    push_agents_md(&mut s, agents_md);
+    s
+}
+
+/// System prompt of a subagent. `mode` is `Plan` for a read-only agent;
+/// `agent` names the agent type and `instructions` are its own (a custom
+/// agent's Markdown body; may be empty).
+pub fn subagent_prompt(cwd: &Path, mode: AgentMode, agents_md: Option<&str>, agent: &str, instructions: &str) -> String {
+    let mut s = String::with_capacity(4096);
+    s.push_str(SUBAGENT_BASE);
+    push_environment(&mut s, cwd);
+    s.push_str("\n# Mode\n");
+    s.push_str(match mode {
+        AgentMode::Build => SUBAGENT_BUILD,
+        AgentMode::Plan => SUBAGENT_READ_ONLY,
+    });
+    if !instructions.trim().is_empty() {
+        s.push_str(&format!("\n\n# Agent instructions ({agent})\n"));
+        s.push_str(instructions.trim());
+    }
+    push_agents_md(&mut s, agents_md);
+    s
+}
+
+fn push_environment(s: &mut String, cwd: &Path) {
     s.push_str("\n\n# Environment\n");
     s.push_str(&format!("- Working directory: {}\n", cwd.display()));
     s.push_str(&format!("- OS: {} ({})\n", std::env::consts::OS, std::env::consts::ARCH));
@@ -46,16 +94,13 @@ pub fn system_prompt(cwd: &Path, mode: AgentMode, agents_md: Option<&str>) -> St
     if cwd.join(".git").exists() {
         s.push_str("- The working directory is a git repository.\n");
     }
-    s.push_str("\n# Mode\n");
-    s.push_str(match mode {
-        AgentMode::Build => BUILD_MODE,
-        AgentMode::Plan => PLAN_MODE,
-    });
+}
+
+fn push_agents_md(s: &mut String, agents_md: Option<&str>) {
     if let Some(md) = agents_md {
         s.push_str("\n\n# Project instructions (AGENTS.md)\nThe project provides these instructions; follow them unless they conflict with the user's request.\n\n");
         s.push_str(md);
     }
-    s
 }
 
 #[cfg(test)]

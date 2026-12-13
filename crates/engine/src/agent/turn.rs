@@ -39,12 +39,12 @@ enum StepOutcome {
 
 /// A tool call taken from the assistant message.
 #[derive(Debug, Clone)]
-struct Call {
-    id: String,
-    name: String,
-    args: serde_json::Value,
+pub(super) struct Call {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) args: serde_json::Value,
     /// Set when the model produced invalid JSON arguments.
-    invalid: Option<String>,
+    pub(super) invalid: Option<String>,
 }
 
 /// Builds the assistant message from stream events, keeping part order.
@@ -265,7 +265,10 @@ impl Thread {
 
     fn build_request(&self) -> ModelRequest {
         let agents_md = context::load_agents_md(&self.cwd);
-        let mut system = prompt::system_prompt(&self.cwd, self.rec.mode, agents_md.as_deref());
+        let mut system = match &self.subagent {
+            Some(role) => prompt::subagent_prompt(&self.cwd, self.rec.mode, agents_md.as_deref(), &role.agent, &role.instructions),
+            None => prompt::system_prompt(&self.cwd, self.rec.mode, agents_md.as_deref()),
+        };
         if let Some((name, ins)) = prism_config::projects::project_instructions(&self.cwd) {
             prompt::push_project_instructions(&mut system, &name, &ins);
         }
@@ -275,11 +278,15 @@ impl Thread {
                 system.push_str(&sec);
             }
         }
+        let mut tools = self.tools.specs(self.rec.mode);
+        if self.subagents_enabled() {
+            tools.push(super::subagent::spawn_spec(&self.agent_defs()));
+        }
         ModelRequest {
             model: self.rec.model.clone(),
             system: Some(system),
             messages: self.rec.messages.clone(),
-            tools: self.tools.specs(self.rec.mode),
+            tools,
             effort: self.effective_effort(),
             max_output_tokens: self.max_output_tokens(),
             temperature: None,
@@ -580,7 +587,7 @@ impl Thread {
     }
 
     /// Record a finished call: truncate output, emit `ToolCallEnd`.
-    fn finish_call(
+    pub(super) fn finish_call(
         &mut self,
         call: &Call,
         out: Result<ToolOutput, ToolError>,
@@ -623,6 +630,17 @@ impl Thread {
         let mut i = 0;
         while i < n && !cancelled {
             let call = calls[i].clone();
+            // Consecutive `spawn_agent` calls run together, at the same time.
+            let is_spawn = |c: &Call| c.name == super::subagent::SPAWN_TOOL && c.invalid.is_none();
+            if self.subagents_enabled() && is_spawn(&call) {
+                let mut j = i;
+                while j < n && is_spawn(&calls[j]) {
+                    j += 1;
+                }
+                cancelled = self.run_subagents(&calls, (i..j).collect(), &mut results).await;
+                i = j;
+                continue;
+            }
             // Validation errors are answered immediately.
             let tool = self.tools.get(&call.name);
             let read_only = tool.as_ref().map(|t| t.is_read_only()).unwrap_or(false);
@@ -779,6 +797,7 @@ impl Thread {
                     call_id: call.id.clone(),
                     tool: call.name.clone(),
                     approval: kind.clone(),
+                    subagent: None,
                 });
                 match self.wait_approval(&request_id).await? {
                     ApprovalDecision::Approve => {}

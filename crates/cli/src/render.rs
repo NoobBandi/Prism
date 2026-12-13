@@ -29,6 +29,8 @@ pub struct Renderer {
     /// Whether the cursor is at the start of a line.
     at_line_start: bool,
     calls: HashMap<String, String>,
+    /// Task titles of running subagents, by their `spawn_agent` call id.
+    agents: HashMap<String, String>,
     pub last_usage: Option<UsageSnapshot>,
     pub show_reasoning: bool,
 }
@@ -39,6 +41,7 @@ impl Default for Renderer {
             stream: Stream::None,
             at_line_start: true,
             calls: HashMap::new(),
+            agents: HashMap::new(),
             last_usage: None,
             show_reasoning: true,
         }
@@ -137,6 +140,33 @@ impl Renderer {
         out(s);
         out("\n");
         self.at_line_start = true;
+    }
+
+    /// One quiet line per step of a subagent (its text stays in its report).
+    fn subagent_event(&mut self, call_id: &str, ev: &Event) {
+        let label = self.agents.get(call_id).cloned().unwrap_or_else(|| "subagent".into());
+        match ev {
+            Event::ToolCallBegin { name, arguments, .. } => {
+                let summary = args_summary(name, arguments);
+                self.line(&format!("  {DIM}│ {label} · {name} {summary}{RESET}"));
+            }
+            Event::ToolCallEnd { is_error: true, output, .. } => {
+                let first: String = output.lines().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(120).collect();
+                self.line(&format!("  {DIM}│ {label} ·{RESET} {RED}failed: {first}{RESET}"));
+            }
+            Event::Warning { message } => self.line(&format!("  {DIM}│ {label} ·{RESET} {YELLOW}{message}{RESET}")),
+            Event::Error { message, .. } => self.line(&format!("  {DIM}│ {label} ·{RESET} {RED}{message}{RESET}")),
+            Event::TurnComplete { reason, .. } => {
+                let how = match reason {
+                    prism_protocol::TurnEndReason::Completed => format!("{GREEN}done{RESET}"),
+                    prism_protocol::TurnEndReason::Interrupted => format!("{YELLOW}interrupted{RESET}"),
+                    prism_protocol::TurnEndReason::MaxSteps => format!("{YELLOW}step limit reached{RESET}"),
+                    prism_protocol::TurnEndReason::Error => format!("{RED}failed{RESET}"),
+                };
+                self.line(&format!("  {DIM}│ {label} ·{RESET} {how}"));
+            }
+            _ => {}
+        }
     }
 
     fn write_stream(&mut self, kind: Stream, delta: &str) {
@@ -262,8 +292,16 @@ impl Renderer {
             } => {
                 let summary = args_summary(name, arguments);
                 self.calls.insert(call_id.clone(), name.clone());
-                self.line(&format!("{CYAN}⏺ {name}{RESET} {summary}"));
+                if name == "spawn_agent" {
+                    let label = arguments.get("description").and_then(|v| v.as_str()).unwrap_or("subagent");
+                    let agent = arguments.get("agent").and_then(|v| v.as_str()).unwrap_or("general");
+                    self.agents.insert(call_id.clone(), label.to_string());
+                    self.line(&format!("{CYAN}⏺ subagent{RESET} {BOLD}{label}{RESET} {DIM}({agent}){RESET}"));
+                } else {
+                    self.line(&format!("{CYAN}⏺ {name}{RESET} {summary}"));
+                }
             }
+            Event::Subagent { call_id, event } => self.subagent_event(call_id, event),
             Event::ToolCallEnd {
                 call_id,
                 output,

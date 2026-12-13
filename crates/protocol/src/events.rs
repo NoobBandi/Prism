@@ -90,6 +90,15 @@ pub struct CheckpointInfo {
     pub turn: u32,
 }
 
+/// Which subagent asked for an approval (see `Event::ApprovalRequest`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubagentRef {
+    /// The subagent's own tool call that needs the approval.
+    pub call_id: String,
+    /// Short title of the subagent's task.
+    pub label: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
@@ -139,11 +148,22 @@ pub enum Event {
         call_id: String,
         changes: Vec<FileChange>,
     },
+    /// Something a subagent did: `event` is one of the subagent's own events
+    /// (text, reasoning, tool calls, usage, turn end …). `call_id` is the
+    /// `spawn_agent` call of this thread that started it.
+    Subagent {
+        call_id: String,
+        event: Box<Event>,
+    },
     ApprovalRequest {
         request_id: String,
         call_id: String,
         tool: String,
         approval: ApprovalKind,
+        /// Set when a subagent asks: `call_id` is then the `spawn_agent` call
+        /// that started it. Answer with `Op::Approval` to this thread as usual.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subagent: Option<SubagentRef>,
     },
     PlanUpdate {
         items: Vec<PlanItem>,
