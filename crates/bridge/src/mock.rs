@@ -13,8 +13,8 @@ use prism_config::{
 use prism_protocol::{
     FileChange, FileChangeKind,
     AgentMode, ApprovalDecision, ApprovalKind, ApprovalPolicy, CheckpointInfo, ErrorCode, Event,
-    Message, ModelInfo, Op, Part, PlanItem, PlanStatus, ProviderErrorInfo, Role, ThreadRecord,
-    ThreadSummary, TurnEndReason, Usage,
+    Message, ModelInfo, Op, Part, PlanItem, PlanStatus, ProviderErrorInfo, Role, SubagentRecord,
+    SubagentRef, ThreadRecord, ThreadSummary, TurnEndReason, Usage,
 };
 use serde_json::{json, Value};
 use tokio::sync::{oneshot, watch};
@@ -481,6 +481,7 @@ price = "$5"  # $x$ stays code
 
 const ANSWER_CHAT: &str = "Prism 分成三層：\n\n1. **介面**（Tauri + Prism 外觀）只負責送出 `Op`、接收 `Event`。\n2. **橋接**（`crates/bridge`）把 Tauri IPC 或 WebSocket 轉成同一個 `call()`。\n3. **引擎**（`prism-engine`）負責多模型轉接、agent 迴圈、工具與權限。\n\n| 層 | 語言 | 職責 |\n| --- | --- | --- |\n| UI | JS / CSS | 主題、動畫、對話畫面 |\n| Bridge | Rust | 指令分派、事件轉送 |\n| Engine | Rust | Provider、Agent、Tools |\n\n```rust\nlet handle = engine.spawn_thread(opts).await?;\nhandle.ops.send(Submission { id, op: Op::UserMessage { text, images: vec![] } })?;\n```\n\n> 介面永遠不直接碰 API 或檔案。\n";
 
+const REASONING_SUB: &str = "使用者要我同時處理三件事：找設定檔的讀取流程、檢查測試涵蓋範圍、新增 greet 函式。三件事彼此獨立，可以各派一個子任務並行：前兩個只需要讀，用 explorer；第三個要改檔，用 general，並限定只改 src/lib.rs。";
 const REASONING_AGENT: &str = "任務：在專案中加入一個 `greet` 函式並寫測試。先讀 `src/lib.rs` 了解現有結構，再列出資料夾確認測試位置。修改檔案需要使用者確認，所以會送出 write_file 的確認請求。";
 
 const DIFF: &str = "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,5 +1,13 @@\n //! Demo crate.\n \n-pub fn add(a: i32, b: i32) -> i32 {\n-    a + b\n+/// Adds two numbers.\n+pub fn add(a: i32, b: i32) -> i32 {\n+    a + b\n+}\n+\n+/// Greets someone by name.\n+pub fn greet(name: &str) -> String {\n+    format!(\"Hello, {name}!\")\n }\n";
@@ -659,13 +660,39 @@ impl MockBridge {
         tool: &str,
         kind: ApprovalKind,
     ) -> Option<ApprovalDecision> {
+        match self.ask(tid, call_id, tool, kind, None)? {
+            Ok(d) => Some(d),
+            Err(rx) => rx.await.ok(),
+        }
+    }
+
+    /// Send an approval request; `Ok` when the policy answers it right away,
+    /// otherwise the receiver of the user's answer. `subagent`: (the spawn
+    /// call, the subagent's own call, its task title), like the engine.
+    fn ask(
+        &self,
+        tid: &str,
+        call_id: &str,
+        tool: &str,
+        kind: ApprovalKind,
+        subagent: Option<(&str, &str)>,
+    ) -> Option<Result<ApprovalDecision, oneshot::Receiver<ApprovalDecision>>> {
         let policy = self.with_thread(tid, |t| t.record.approval_policy)?;
         if policy == ApprovalPolicy::FullAuto {
-            return Some(ApprovalDecision::Approve);
+            return Some(Ok(ApprovalDecision::Approve));
         }
         let request_id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel();
         self.with_thread(tid, |t| t.approvals.insert(request_id.clone(), tx));
+        if let Some((sub_call, _)) = subagent {
+            self.sub(tid, call_id, Event::ApprovalRequest {
+                request_id: request_id.clone(),
+                call_id: sub_call.into(),
+                tool: tool.into(),
+                approval: kind.clone(),
+                subagent: None,
+            });
+        }
         self.emit(
             tid,
             Event::ApprovalRequest {
@@ -673,10 +700,28 @@ impl MockBridge {
                 call_id: call_id.into(),
                 tool: tool.into(),
                 approval: kind,
-                subagent: None,
+                subagent: subagent.map(|(c, label)| SubagentRef { call_id: c.into(), label: label.into() }),
             },
         );
-        rx.await.ok()
+        Some(Err(rx))
+    }
+
+    /// One event of the subagent started by `spawn_agent` call `call_id`.
+    fn sub(&self, tid: &str, call_id: &str, ev: Event) {
+        self.emit(tid, Event::Subagent { call_id: call_id.into(), event: Box::new(ev) });
+    }
+
+    /// Stream text (or thinking) of a subagent, a little faster than the main agent.
+    async fn sub_text(&self, tid: &str, call_id: &str, text: &str, reasoning: bool, cancel: &mut watch::Receiver<bool>) -> bool {
+        let chars: Vec<char> = text.chars().collect();
+        for chunk in chars.chunks(6) {
+            let delta: String = chunk.iter().collect();
+            self.sub(tid, call_id, if reasoning { Event::ReasoningDelta { delta } } else { Event::TextDelta { delta } });
+            if !Self::pause(cancel, 16).await {
+                return false;
+            }
+        }
+        true
     }
 
     async fn run_turn(
@@ -710,6 +755,7 @@ impl MockBridge {
         let web = ["上網", "網頁", "web"].iter().any(|k| lower.contains(k));
         let math = ["math", "公式", "數學"].iter().any(|k| lower.contains(k));
         let rejected = ["400", "bad request"].iter().any(|k| lower.contains(k));
+        let subagents = ["subagent", "子任務", "子代理", "平行", "parallel"].iter().any(|k| lower.contains(k));
         let reason = if !files.is_empty() || images > 0 {
             self.attachment_script(&tid, &files, images, &mut cancel)
                 .await
@@ -719,6 +765,8 @@ impl MockBridge {
             self.answer_script(&tid, ANSWER_MATH, &mut cancel).await
         } else if rejected {
             self.rejected_script(&tid, &mut cancel).await
+        } else if subagents {
+            self.subagent_script(&tid, turn.unwrap_or(1), &mut cancel).await
         } else if long {
             self.long_script(&tid, &mut cancel).await
         } else if agent {
@@ -1422,6 +1470,211 @@ impl MockBridge {
         Some(TurnEndReason::Completed)
     }
 
+    /// Three subagents at once (`spawn_agent`): two read-only explorers and a
+    /// worker whose edit needs approval, like the engine's subagents.
+    async fn subagent_script(
+        &self,
+        tid: &str,
+        turn: u32,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> Option<TurnEndReason> {
+        const A: &str = "call_sub_a";
+        const B: &str = "call_sub_b";
+        const C: &str = "call_sub_c";
+        let (provider, model, cwd, effort, policy) = self.with_thread(tid, |t| {
+            (t.record.provider.clone(), t.record.model.clone(), t.record.cwd.clone(), t.record.effort, t.record.approval_policy)
+        })?;
+        if !Self::pause(cancel, 300).await {
+            return None;
+        }
+        if !self.stream_text(tid, REASONING_SUB, true, cancel).await {
+            return None;
+        }
+        let intro = "這三件事彼此獨立，我派三個子任務同時處理。";
+        if !self.stream_text(tid, intro, false, cancel).await {
+            return None;
+        }
+        self.emit(tid, Event::AssistantMessageComplete { text: intro.into() });
+        let jobs = [
+            (A, "explorer", "找出設定檔的讀取流程", "找出 Prism 讀取 ~/.prism/config.toml 的完整流程：從哪個函式開始、經過哪些檔案、錯誤怎麼處理。回報檔案路徑與行號。"),
+            (B, "explorer", "檢查測試涵蓋範圍", "列出 crates/engine/tests 裡和 agent loop 有關的測試，說明哪些情境還沒有測到。"),
+            (C, "general", "新增 greet 函式", "在 src/lib.rs 新增 `pub fn greet(name: &str) -> String`，回傳 `Hello, {name}!`，並補一個測試。只改 src/lib.rs。"),
+        ];
+        // Like the engine: one checkpoint (the worker may edit), then the agents start.
+        let cp = CheckpointInfo {
+            id: format!("cp-{turn}-sub"),
+            label: "before spawn_agent: 新增 greet 函式".into(),
+            created_at: now(),
+            turn,
+        };
+        self.with_thread(tid, |t| t.record.checkpoints.push(cp.clone()));
+        self.emit(tid, Event::CheckpointCreated { checkpoint: cp });
+        for (id, agent, desc, prompt) in jobs {
+            self.emit(tid, Event::ToolCallBegin {
+                call_id: id.into(),
+                name: "spawn_agent".into(),
+                arguments: json!({ "description": desc, "agent": agent, "prompt": prompt }),
+                read_only: agent == "explorer",
+            });
+        }
+        for (id, agent, ..) in jobs {
+            self.sub(tid, id, Event::SessionConfigured {
+                thread_id: uuid::Uuid::new_v4().to_string(),
+                provider: provider.clone(),
+                model: model.clone(),
+                cwd: cwd.clone(),
+                effort,
+                mode: if agent == "explorer" { AgentMode::Plan } else { AgentMode::Build },
+                approval_policy: policy,
+                context_window: Some(CONTEXT_WINDOW),
+            });
+            self.sub(tid, id, Event::TurnStarted { turn_id: uuid::Uuid::new_v4().to_string() });
+        }
+        let begin = |id: &str, call: &str, name: &str, args: Value, ro: bool| {
+            self.sub(tid, id, Event::ToolCallBegin { call_id: call.into(), name: name.into(), arguments: args, read_only: ro });
+        };
+        let end = |id: &str, call: &str, out: &str, err: bool, ms: u64| {
+            self.sub(tid, id, Event::ToolCallEnd { call_id: call.into(), output: out.into(), is_error: err, truncated: false, duration_ms: ms });
+        };
+        let usage = |id: &str, input: u64, output: u64| {
+            let u = Usage { input_tokens: input, output_tokens: output, cached_input_tokens: 0, reasoning_tokens: 0 };
+            self.sub(tid, id, Event::TokenUsage { last: u, total: u, context_tokens: input + output, context_window: Some(CONTEXT_WINDOW), cost_usd: None });
+            u
+        };
+
+        // Round 1: all three look around at once.
+        if !self.sub_text(tid, A, "先找設定檔載入的進入點。", true, cancel).await {
+            return None;
+        }
+        begin(A, "a1", "grep", json!({ "pattern": "fn load", "path": "crates/config" }), true);
+        if !self.sub_text(tid, B, "列出測試資料夾。", true, cancel).await {
+            return None;
+        }
+        begin(B, "b1", "list_dir", json!({ "path": "crates/engine/tests" }), true);
+        begin(C, "c1", "read_file", json!({ "path": "src/lib.rs" }), true);
+        if !Self::pause(cancel, 700).await {
+            return None;
+        }
+        let a1 = "crates/config/src/lib.rs:612: pub fn load() -> anyhow::Result<Config> {\ncrates/config/src/lib.rs:640: pub fn load_from(path: &Path) -> anyhow::Result<Config> {";
+        let b1 = "agent_compaction.rs\nagent_engine.rs\nagent_loop.rs\nagent_support/\nsubagents.rs\ntools_builtin.rs";
+        let c1 = "1\t//! Demo crate.\n2\t\n3\tpub fn add(a: i32, b: i32) -> i32 {\n4\t    a + b\n5\t}\n";
+        end(A, "a1", a1, false, 38);
+        end(B, "b1", b1, false, 4);
+        end(C, "c1", c1, false, 3);
+        begin(A, "a2", "read_file", json!({ "path": "crates/config/src/lib.rs", "start_line": 600, "end_line": 680 }), true);
+        begin(B, "b2", "grep", json!({ "pattern": "#\\[tokio::test\\]", "path": "crates/engine/tests/agent_loop.rs" }), true);
+        if !Self::pause(cancel, 500).await {
+            return None;
+        }
+        end(A, "a2", "600\t/// Load ~/.prism/config.toml (or $PRISM_HOME/config.toml) …\n612\tpub fn load() -> anyhow::Result<Config> {\n613\t    let path = config_path();\n614\t    if !path.exists() { return Ok(Config::default()); }\n615\t    load_from(&path)\n616\t}", false, 6);
+        end(B, "b2", "crates/engine/tests/agent_loop.rs:15: #[tokio::test]\n… 31 matches", false, 9);
+
+        // The worker wants to edit: its approval comes up while the others go on.
+        let patch = "*** Begin Patch\n*** Update File: src/lib.rs\n@@\n pub fn add(a: i32, b: i32) -> i32 {\n     a + b\n }\n+\n+/// Greets someone by name.\n+pub fn greet(name: &str) -> String {\n+    format!(\"Hello, {name}!\")\n+}\n*** End Patch";
+        begin(C, "c2", "apply_patch", json!({ "patch": patch }), false);
+        let answer = self.ask(tid, C, "apply_patch", ApprovalKind::FileChange { path: "src/lib.rs".into(), diff: DIFF.into() }, Some(("c2", "新增 greet 函式")))?;
+
+        let report_a = "設定檔由 `prism_config::load()`（crates/config/src/lib.rs:612）讀取：\n\n1. `config_path()` 決定路徑（`$PRISM_HOME/config.toml` 或 `~/.prism/config.toml`）。\n2. 檔案不存在時回傳 `Config::default()`。\n3. `load_from()`（:640）解析 TOML，錯誤以 `anyhow` 帶檔名回報。";
+        if !self.sub_text(tid, A, report_a, false, cancel).await {
+            return None;
+        }
+        self.sub(tid, A, Event::AssistantMessageComplete { text: report_a.into() });
+        let ua = usage(A, 18_400, 260);
+        self.sub(tid, A, Event::TurnComplete { turn_id: String::new(), reason: TurnEndReason::Completed });
+        self.emit(tid, Event::ToolCallEnd { call_id: A.into(), output: report_a.into(), is_error: false, truncated: false, duration_ms: 2_900 });
+        let report_b = "agent loop 的測試在 `agent_loop.rs`（31 個）與 `subagents.rs`。沒有測到的情境：\n\n- 子任務執行中切換模型\n- 壓縮對話時有子任務在跑";
+        if !self.sub_text(tid, B, report_b, false, cancel).await {
+            return None;
+        }
+        self.sub(tid, B, Event::AssistantMessageComplete { text: report_b.into() });
+        let ub = usage(B, 12_100, 180);
+        self.sub(tid, B, Event::TurnComplete { turn_id: String::new(), reason: TurnEndReason::Completed });
+        self.emit(tid, Event::ToolCallEnd { call_id: B.into(), output: report_b.into(), is_error: false, truncated: false, duration_ms: 3_400 });
+
+        let decision = match answer {
+            Ok(d) => Some(d),
+            Err(rx) => rx.await.ok(),
+        };
+        if *cancel.borrow() {
+            return None;
+        }
+        let approved = matches!(decision, Some(ApprovalDecision::Approve | ApprovalDecision::ApproveForSession));
+        let changes = vec![fc("src/lib.rs", FileChangeKind::Modified, 8, 1)];
+        let (c2_out, report_c) = if approved {
+            if !Self::pause(cancel, 300).await {
+                return None;
+            }
+            self.sub(tid, C, Event::FileChanges { call_id: "c2".into(), changes: changes.clone() });
+            ("Success. Updated src/lib.rs", "已在 src/lib.rs 新增 `greet`，回傳 `Hello, {name}!`，並在檔案底部的 `tests` 模組加上一個測試。")
+        } else {
+            ("The user denied this tool call. Do not retry it unchanged; adjust your approach or ask the user.", "沒有修改任何檔案：使用者拒絕了 src/lib.rs 的修改。")
+        };
+        end(C, "c2", c2_out, !approved, 12);
+        if !self.sub_text(tid, C, report_c, false, cancel).await {
+            return None;
+        }
+        self.sub(tid, C, Event::AssistantMessageComplete { text: report_c.into() });
+        let uc = usage(C, 9_600, 210);
+        self.sub(tid, C, Event::TurnComplete { turn_id: String::new(), reason: TurnEndReason::Completed });
+        let mut out_c = report_c.to_string();
+        if approved {
+            self.file_changes(tid, C, changes.clone());
+            out_c.push_str("\n\nFiles changed by the subagent:\n- src/lib.rs (modified, +8 -1)");
+        }
+        self.emit(tid, Event::ToolCallEnd { call_id: C.into(), output: out_c.clone(), is_error: false, truncated: false, duration_ms: 5_200 });
+
+        let summary = if approved {
+            "三個子任務都完成了：\n\n- **設定檔**：由 `prism_config::load()` 讀取，檔案不存在時用預設值。\n- **測試**：缺「子任務執行中切換模型」與「壓縮時有子任務」兩個情境。\n- **greet**：已加入 src/lib.rs，附一個測試。"
+        } else {
+            "兩個探索子任務完成了，greet 因為你拒絕修改而沒有加入：\n\n- **設定檔**：由 `prism_config::load()` 讀取。\n- **測試**：缺「子任務執行中切換模型」與「壓縮時有子任務」兩個情境。"
+        };
+        if !self.stream_text(tid, summary, false, cancel).await {
+            return None;
+        }
+        self.emit(tid, Event::AssistantMessageComplete { text: summary.into() });
+
+        // History like the engine's: the spawn calls with their reports, and each subagent's own steps.
+        let record = |agent: &str, desc: &str, prompt: &str, steps: Vec<(&str, &str, Value, &str, bool)>, report: &str, u: Usage, files: Vec<(&str, Vec<FileChange>)>| SubagentRecord {
+            agent: agent.into(),
+            description: desc.into(),
+            provider: provider.clone(),
+            model: model.clone(),
+            mode: if agent == "explorer" { AgentMode::Plan } else { AgentMode::Build },
+            messages: vec![
+                Message { role: Role::User, parts: vec![Part::Text { text: prompt.into() }] },
+                Message { role: Role::Assistant, parts: steps.iter().map(|(id, name, args, _, _)| Part::ToolCall { id: (*id).into(), name: (*name).into(), arguments: args.clone() }).collect() },
+                Message { role: Role::Tool, parts: steps.iter().map(|(id, _, _, out, err)| Part::ToolResult { call_id: (*id).into(), content: (*out).into(), is_error: *err }).collect() },
+                Message { role: Role::Assistant, parts: vec![Part::Text { text: report.into() }] },
+            ],
+            file_changes: files.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+            total_usage: u,
+            reason: Some(TurnEndReason::Completed),
+        };
+        let subs = [
+            (A, record("explorer", jobs[0].2, jobs[0].3, vec![("a1", "grep", json!({ "pattern": "fn load", "path": "crates/config" }), a1, false)], report_a, ua, vec![])),
+            (B, record("explorer", jobs[1].2, jobs[1].3, vec![("b1", "list_dir", json!({ "path": "crates/engine/tests" }), b1, false)], report_b, ub, vec![])),
+            (C, record("general", jobs[2].2, jobs[2].3, vec![("c1", "read_file", json!({ "path": "src/lib.rs" }), c1, false), ("c2", "apply_patch", json!({ "patch": patch }), c2_out, !approved)], report_c, uc, if approved { vec![("c2", changes)] } else { vec![] })),
+        ];
+        self.record_assistant(tid, vec![Part::Reasoning { text: REASONING_SUB.into(), signature: None }, Part::Text { text: intro.into() }]);
+        let outs = [report_a.to_string(), report_b.to_string(), out_c];
+        self.with_thread(tid, |t| {
+            t.record.messages.push(Message {
+                role: Role::Assistant,
+                parts: jobs.iter().map(|(id, agent, desc, prompt)| Part::ToolCall { id: (*id).into(), name: "spawn_agent".into(), arguments: json!({ "description": desc, "agent": agent, "prompt": prompt }) }).collect(),
+            });
+            t.record.messages.push(Message {
+                role: Role::Tool,
+                parts: jobs.iter().zip(outs.iter()).map(|((id, ..), out)| Part::ToolResult { call_id: (*id).into(), content: out.clone(), is_error: false }).collect(),
+            });
+            for (id, rec) in subs {
+                t.record.subagents.insert(id.into(), rec);
+            }
+        });
+        self.record_assistant(tid, vec![Part::Text { text: summary.into() }]);
+        self.usage(tid, 26_800 + ua.input_tokens + ub.input_tokens + uc.input_tokens, 520);
+        Some(TurnEndReason::Completed)
+    }
+
     /// Persist one round of tool calls (assistant calls + tool results), so a
     /// reopened thread shows them like the real engine's history does.
     fn record_tools(&self, tid: &str, calls: &[(&str, &str, Value, &str)]) {
@@ -1704,6 +1957,20 @@ impl Handler for MockBridge {
                     "problems": [ { "path": "~/.prism/skills/draft/SKILL.md", "message": "description is missing (it tells the model when to use the skill)" } ],
                     "roots": [["project", "~/demo/.agents/skills"], ["project", "~/demo/.prism/skills"], ["user", "~/.prism/skills"], ["user", "~/.agents/skills"]],
                     "user_dir": "~/.prism/skills",
+                }))
+            }
+            "list_agents" => {
+                let ag = |name: &str, desc: &str, read_only: bool, path: Option<&str>| {
+                    json!({ "name": name, "description": desc, "instructions": "", "read_only": read_only, "path": path })
+                };
+                Ok(json!({
+                    "agents": [
+                        ag("general", "General-purpose agent for multi-step tasks that need both investigation and changes: implementing a well-specified part of a feature, fixing a bug in a known area, running and fixing tests. Has every tool of this conversation.", false, None),
+                        ag("explorer", "Fast read-only agent for finding and understanding things: where code is defined or used, how a feature works, what a log or document says. Cannot change files or run commands that change anything.", true, None),
+                        ag("reviewer", "Reviews a change for bugs, security problems and missing tests. Never edits files.", true, Some("~/demo/.prism/agents/reviewer.md")),
+                    ],
+                    "user_dir": "~/.prism/agents",
+                    "project_dir": "~/demo/.prism/agents",
                 }))
             }
             "set_skill_enabled" => {

@@ -628,6 +628,15 @@ impl Handler for Bridge {
                 v["user_dir"] = json!(self.engine.home().join("skills"));
                 Ok(v)
             }
+            "list_agents" => {
+                let cwd = args.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty()).map(std::path::PathBuf::from);
+                let cwd = cwd.or_else(dirs::home_dir).unwrap_or_default();
+                Ok(json!({
+                    "agents": self.engine.agents(&cwd),
+                    "user_dir": self.engine.home().join("agents"),
+                    "project_dir": cwd.join(".prism").join("agents"),
+                }))
+            }
             "mcp_list" => {
                 let status = self.engine.mcp_status();
                 let servers: Vec<Value> = self
