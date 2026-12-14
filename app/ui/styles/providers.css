@@ -256,7 +256,7 @@ a.pv-btn { text-decoration: none; }
 .pv-badge-model { font-size: var(--ag-fs-micro); color: var(--placeholder); max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Model table */
-.pv-models { gap: 0; padding: 14px 18px 12px; }
+.pv-models { gap: 0; padding: 14px 18px 12px; container-type: inline-size; }
 .pv-mhead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-bottom: 8px; }
 .pv-mhead .pv-search.is-sm { width: 150px; }
 .pv-mtable { display: flex; flex-direction: column; }
@@ -279,8 +279,9 @@ a.pv-btn { text-decoration: none; }
 .pv-check.is-sm { width: 15px; height: 15px; border-radius: 3px; }
 .pv-sync-item[aria-pressed="true"] .pv-check.is-sm { background: var(--primary); border-color: var(--primary); color: #fff; }
 .pv-mname { min-width: 0; display: flex; align-items: baseline; gap: 7px; }
-.pv-mname > span:first-child { color: var(--secondary-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pv-mname small { color: var(--placeholder); font-size: var(--ag-fs-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; max-width: 30%; }
+.pv-mname > span:first-child { color: var(--secondary-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 0 auto; max-width: 100%; }
+/* The catalog name gives way before the id does. */
+.pv-mname small { color: var(--placeholder); font-size: var(--ag-fs-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; min-width: 0; }
 .pv-mctx { color: var(--secondary-foreground); font-size: 12px; white-space: nowrap; }
 .pv-mctx[data-low="true"] { color: color-mix(in srgb, var(--warning) 82%, var(--foreground)); }
 .pv-mcaps { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
@@ -499,6 +500,16 @@ a.pv-btn { text-decoration: none; }
   .pv-mcaps { overflow: hidden; }
   .pv-page .pv-seg button { padding: 0 9px; white-space: nowrap; }
   .pv-page .pv-clabel:not(:lang(en)) { flex-basis: 56px; }
+  .pv-mcaps > .pv-unverified, .pv-mcaps > .pv-muted { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+}
+/* The table in a narrow pane (Settings opens as a dialog, so the window's
+   width says little): context gets a short column, capabilities become icons. */
+@container (max-width: 640px) {
+  .pv-mrow { grid-template-columns: 28px minmax(96px, 1fr) 64px minmax(0, 64px); }
+  .pv-mname small { display: none; }
+  .pv-mcaps { gap: 4px 8px; overflow: hidden; }
+  .pv-cap > span { display: none; }
+  .pv-mhead .pv-search.is-sm { width: 110px; }
   .pv-mcaps > .pv-unverified, .pv-mcaps > .pv-muted { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 }
 .pv-mrow.is-head > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
