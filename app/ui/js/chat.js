@@ -76,6 +76,25 @@ export function initChat(els) {
     renderPlanDock();
   });
   on('plan', (id) => id === state.activeId && renderPlanDock());
+  // From the inspector's Background tab: show that subagent (its group unfolded).
+  on('jump-agent', (id) => {
+    const v = activeView();
+    const b = v?.blocks.find((x) => x.id === id);
+    if (!b) return;
+    const seg = segmentsOf(v).find((s) => s.agents && s.blocks.includes(b));
+    if (seg && seg.blocks.length > 1 && seg.blocks[0].groupOpen !== true) {
+      seg.blocks[0].groupOpen = true;
+      seg.blocks[0].rev++;
+    }
+    schedule();
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const el = document.querySelector(`#stream .pr-agent[data-block="${id}"]`);
+      if (!el) return;
+      stopFollowing();
+      el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
+      el.animate([{ background: 'var(--active-wash)' }, { background: 'transparent' }], { duration: 1400, easing: 'ease-out' });
+    }));
+  });
   on('models', () => schedule());
   on('session', (id) => id === state.activeId && schedule());
   on('view', () => {

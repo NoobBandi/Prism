@@ -1,19 +1,15 @@
-// Background processes (dev servers, watchers, long builds) in the UI, after
-// Claude's desktop app and Codex's /ps: a chip under the input box ("2 running,
-// 1 needs a look") opens a list of the conversation's processes — address with
-// Open, last lines, Stop — and a process's output opens in the workbench,
-// following it until it ends. The conversation's `shell` row shows its state.
+// Background processes (dev servers, watchers, long builds) and subagents in
+// the UI, after Claude Code's background tasks pane and Codex's /ps: the
+// inspector's Background tab lists them (the inspector button counts what
+// runs), a process's output opens in the workbench, following it until it
+// ends, and the conversation's `shell` row shows its state.
 
-import { state, emit, on, attachJobs } from './state.js';
+import { state, emit, attachJobs } from './state.js';
 import { transport } from './transport.js';
-import { html, setHtml, $, timeAgo } from './util.js';
+import { html, timeAgo, fmtDuration } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
-
-let chip = null;
-let listEl = null;
-
-const open = () => [...state.jobs.values()];
+import { isSpawn, agentLabel } from './agents.js';
 
 /** The open conversation's processes, oldest first. */
 export function conversationJobs() {
@@ -109,131 +105,97 @@ export function openJob(id) {
   emit('open-job', job);
 }
 
-// ── The chip and its list ───────────────────────────────────────────────────
+// ── The inspector's Background tab ──────────────────────────────────────────
+// Like Claude Code's background tasks pane: the conversation's subagents, then
+// its processes; running ones first. One line each (a status mark, the task or
+// command, the time), an address under a server, Stop on hover. A subagent
+// row jumps to it in the conversation; a process row opens its output.
 
-/** Called by the composer with the element the list mounts in. */
-export function initBackground(el) {
-  chip = el;
-  chip.addEventListener('click', (e) => {
-    const a = e.target.closest('[data-bgact]');
-    if (!a) return;
-    const act = a.dataset.bgact;
-    const id = a.dataset.id;
-    if (act === 'toggle') toggleList();
-    else if (act === 'open') openJob(id);
-    else if (act === 'stop') stopJob(id);
-    else if (act === 'url') {
-      const url = state.jobs.get(id)?.url || a.dataset.url;
-      if (url) emit('open-url', { url });
-    }
-    else if (act === 'close') toggleList(false);
-  });
-  document.addEventListener('pointerdown', (e) => {
-    if (listEl && !e.target.closest?.('.pr-bg-list, [data-bgact="toggle"]')) toggleList(false);
-  });
-  document.addEventListener('keydown', (e) => {
-    if (listEl && e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      toggleList(false);
-    }
-  }, true);
-  on('active', () => toggleList(false));
-  on('background', refreshBackground);
-  on('blocks', (id) => id === state.activeId && listEl && renderList());
-  renderChip();
+/** The open conversation's subagents (spawn_agent rows), running first. */
+function conversationAgents(view) {
+  const live = (b) => b.status === 'running' || b.status === 'awaiting';
+  const all = (view?.blocks || []).filter(isSpawn);
+  return [...all.filter(live), ...all.filter((b) => !live(b)).reverse()];
 }
 
-function toggleList(force) {
-  const want = force ?? !listEl;
-  if (!want) {
-    listEl?.remove();
-    listEl = null;
-    renderChip();
-    return;
-  }
-  if (listEl) return;
-  listEl = document.createElement('div');
-  listEl.className = 'pr-bg-list';
-  listEl.setAttribute('role', 'dialog');
-  listEl.dataset.testid = 'background-list';
-  chip.appendChild(listEl);
-  renderList();
-  renderChip();
-  loadJobs().then(() => renderList());
+/** Work going on in the open conversation (the inspector button's count). */
+export function backgroundCount(view = state.activeId ? state.views.get(state.activeId) : null) {
+  if (!view) return 0;
+  const agents = (view.blocks || []).filter((b) => isSpawn(b) && (b.status === 'running' || b.status === 'awaiting')).length;
+  const jobs = [...(view.jobs?.values() || [])].filter((j) => j.status === 'running').length;
+  return agents + jobs;
 }
 
-function rowHtml(j) {
+const secs = (ms) => (ms > 0 ? fmtDuration(ms) : '');
+
+function agentRowHtml(b) {
+  const a = b.args && typeof b.args === 'object' ? b.args : {};
+  const title = a.description || a.title || String(a.prompt || a.task || '').slice(0, 60) || t('agents.untitled');
+  const type = a.agent || a.subagent_type || 'general';
+  const live = b.status === 'running' || b.status === 'awaiting';
+  const ms = live ? Date.now() - (b.startedAt || Date.now()) : b.duration_ms || 0;
+  const glyph = b.status === 'running' ? html`<span class="pr-spin is-xs"></span>` : b.status === 'awaiting' ? icon('shield-alert', 12) : b.status === 'error' || b.status === 'denied' ? icon('x-circle', 12) : icon('check', 12);
+  return html`<button type="button" class="pr-bgp-row" data-bgact="agent" data-id="${b.id}" data-status="${b.status}" title="${t('bg.jumpAgent')}">
+    <span class="pr-bgp-ico">${glyph}</span>
+    <span class="pr-bgp-name">${title}</span>
+    ${type !== 'general' ? html`<span class="pr-bgp-kind">${agentLabel(type)}</span>` : ''}
+    <span class="pr-bgp-time">${b.status === 'awaiting' ? t('tool.awaiting') : secs(ms)}</span>
+  </button>`;
+}
+
+function jobRowHtml(j) {
   const st = jobState(j);
-  return html`<div class="pr-bg-row" data-status="${j.status}" data-id="${j.id}">
-    ${j.url ? html`<button type="button" class="pr-bg-go" data-bgact="url" data-id="${j.id}" data-url="${j.url}" title="${j.url}">${icon('external', 11)}<span>${t('bg.open')}</span></button>` : ''}
-    <button type="button" class="pr-bg-main" data-bgact="open" data-id="${j.id}" title="${t('bg.openOutput')}">
-      <span class="pr-bg-dot" data-tone="${st.tone}" aria-hidden="true"></span>
-      <span class="pr-bg-copy">
-        <span class="pr-bg-cmd">${jobLabel(j)}</span>
-        <span class="pr-bg-state">${st.text}${j.by_subagent ? html` · ${t('bg.bySubagent')}` : ''}</span>
-        ${j.tail?.length ? html`<span class="pr-bg-tail">${j.tail[j.tail.length - 1]}</span>` : ''}
-      </span>
+  const live = j.status === 'running';
+  const ms = live ? Date.now() - Date.parse(j.started_at || '') : Date.parse(j.ended_at || '') - Date.parse(j.started_at || '');
+  const glyph = live ? html`<span class="pr-bgp-dot"></span>` : st.tone === 'bad' ? icon('x-circle', 12) : st.tone === 'ok' ? icon('check', 12) : icon('stop', 11);
+  return html`<div class="pr-bgp-job" data-status="${j.status}" data-tone="${st.tone}">
+    <button type="button" class="pr-bgp-row" data-bgact="open" data-id="${j.id}" title="${t('bg.openOutput')}">
+      <span class="pr-bgp-ico">${glyph}</span>
+      <span class="pr-bgp-name is-cmd">${String(j.command || '').trim().replace(/\s+/g, ' ')}</span>
+      <span class="pr-bgp-time">${live ? secs(ms) : st.text}</span>
     </button>
-    ${j.status === 'running'
-      ? html`<button type="button" class="pr-bg-stop" data-bgact="stop" data-id="${j.id}" ${j.stopping ? 'disabled' : ''}>${j.stopping ? html`<span class="pr-spin is-xs"></span>` : icon('stop', 11)}<span>${j.stopping ? t('bg.stopping') : t('bg.stop')}</span></button>`
-      : html`<button type="button" class="pr-bg-stop is-ghost" data-bgact="open" data-id="${j.id}">${t('bg.output')}</button>`}
+    ${live
+      ? html`<button type="button" class="pr-bgp-stop" data-bgact="stop" data-id="${j.id}" ${j.stopping ? 'disabled' : ''} title="${t('bg.stop')}">${j.stopping ? html`<span class="pr-spin is-xs"></span>` : icon('stop', 10)}<span>${t('bg.stop')}</span></button>`
+      : ''}
+    ${j.url && live ? html`<button type="button" class="pr-bgp-url" data-bgact="url" data-id="${j.id}" data-url="${j.url}">${j.url.replace(/^https?:\/\//, '')}${icon('external', 10)}</button>` : ''}
+    ${!j.url && j.tail?.length && (live || st.tone === 'bad') ? html`<span class="pr-bgp-tail">${j.tail[j.tail.length - 1]}</span>` : ''}
   </div>`;
 }
 
-function renderList() {
-  if (!listEl) return;
-  const jobs = conversationJobs().slice().sort((a, b) => String(a.started_at).localeCompare(String(b.started_at)));
-  const scroll = listEl.querySelector('.pr-bg-rows')?.scrollTop || 0;
-  setHtml(
-    listEl,
-    html`<div class="pr-bg-head">
-        <span class="pr-bg-title">${t('bg.title')}</span>
-        <button type="button" class="pr-bg-x" data-bgact="close" aria-label="${t('common.close')}">${icon('x', 12)}</button>
-      </div>
-      ${jobs.length
-        ? html`<div class="pr-bg-rows">${jobs.map(rowHtml)}</div>`
-        : html`<div class="pr-bg-empty">${t('bg.empty')}</div>`}
-      <div class="pr-bg-foot">${t('bg.hint')}</div>`,
-  );
-  const rows = listEl.querySelector('.pr-bg-rows');
-  if (rows) rows.scrollTop = scroll;
-}
-
-function renderChip() {
-  if (!chip) return;
-  const v = state.activeId ? state.views.get(state.activeId) : null;
-  const { jobs, running, look } = jobSummary();
-  const show = !!v && (jobs.length > 0 || listEl);
-  chip.hidden = !show;
-  if (!show) {
-    listEl?.remove();
-    listEl = null;
-    return;
+/** The Background tab's content for `view`. */
+export function backgroundTabHtml(view) {
+  const agents = conversationAgents(view);
+  const jobs = [...(view?.jobs?.values() || [])].sort((a, b) => (a.status === 'running') - (b.status === 'running') || String(b.started_at).localeCompare(String(a.started_at))).reverse();
+  if (!agents.length && !jobs.length) {
+    return html`<div class="pr-insp-empty">${icon('terminal', 20)}<span>${t('bg.empty')}</span><small>${t('bg.hint')}</small></div>`;
   }
-  if (listEl) return; // the list holds the chip's content
-  setHtml(
-    chip,
-    html`<button type="button" class="pr-bg-chip" data-bgact="toggle" data-testid="background-chip" aria-expanded="false" data-look="${look > 0}">
-      ${running ? html`<span class="pr-bg-pulse" aria-hidden="true"></span>` : icon(look ? 'x-circle' : 'terminal', 12)}
-      <span class="pr-bg-chip-text">${running ? t('bg.chipRunning', { n: running }) : t('bg.chipCount', { n: jobs.length })}</span>
-      ${look ? html`<span class="pr-bg-chip-look">${t('bg.chipLook', { n: look })}</span>` : ''}
-    </button>`,
-  );
-  chip.querySelector('.pr-bg-chip')?.setAttribute('aria-expanded', 'false');
-  chip.dataset.open = 'false';
+  const head = (label, list, live) => html`<div class="pr-bgp-head"><span>${label}</span><em>${live ? t('bg.nRunning', { n: live }) : list.length}</em></div>`;
+  const liveAgents = agents.filter((b) => b.status === 'running' || b.status === 'awaiting').length;
+  const liveJobs = jobs.filter((j) => j.status === 'running').length;
+  return html`<div class="pr-bgp" data-testid="background-panel">
+    ${agents.length ? html`<section class="pr-bgp-sec">${head(t('bg.agents'), agents, liveAgents)}${agents.map(agentRowHtml)}</section>` : ''}
+    ${jobs.length ? html`<section class="pr-bgp-sec">${head(t('bg.processes'), jobs, liveJobs)}${jobs.map(jobRowHtml)}</section>` : ''}
+  </div>`;
 }
 
-/** Re-render the list's rows (a job changed) without losing the chip. */
+/** Clicks inside the Background tab; true when handled. */
+export function backgroundClick(e) {
+  const a = e.target.closest('[data-bgact]');
+  if (!a) return false;
+  const id = a.dataset.id;
+  const act = a.dataset.bgact;
+  if (act === 'open') openJob(id);
+  else if (act === 'stop') stopJob(id);
+  else if (act === 'url') {
+    const url = state.jobs.get(id)?.url || a.dataset.url;
+    if (url) emit('open-url', { url });
+  } else if (act === 'agent') emit('jump-agent', +id);
+  return true;
+}
+
+/** Kept for callers that refresh after a change (the tab re-renders on `background`). */
 export function refreshBackground() {
-  if (listEl) {
-    // The list is open: its head says how many run, and its rows are fresh.
-    listEl.querySelector('.pr-bg-title')?.replaceChildren(document.createTextNode(`${t('bg.title')} · ${t('bg.chipRunning', { n: jobSummary().running || 0 })}`));
-    chip.dataset.open = 'true';
-    renderList();
-    return;
-  }
-  renderChip();
+  emit('background-ui');
 }
 
 export { needsLook };

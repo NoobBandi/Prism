@@ -11,7 +11,7 @@
 import { state, emit, on } from '../state.js';
 import { transport } from '../transport.js';
 import { html, $, debounce } from '../util.js';
-import { icon } from '../icons.js';
+import { icon, modelLogo, splitModelId, vendorName, shortModelName } from '../icons.js';
 import { t } from '../i18n.js';
 import { confirmDialog } from '../dialogs.js';
 import {
@@ -652,12 +652,36 @@ function errorHtml(pid, p) {
   return errorBoxHtml(err, { provider: pid, keyUrl: preset?.key_url, port: hostPort(p, preset).port }, { tone: ['connection_refused', 'timeout', 'network', 'dns_failed'].includes(err.code) ? 'off' : 'warn' });
 }
 
-function modelRow(pid, p, m, enabled) {
+/** The name cell: the id without its maker when the table groups by maker
+ *  (the full id in the tooltip), and the catalog's name beside it. */
+function nameCell(m, grouped) {
+  const shown = grouped ? splitModelId(m.id).name : m.id;
+  const pretty = m.name && m.name !== m.id ? shortModelName(m.id, m.name) : '';
+  return html`<span class="pv-mname" title="${m.name && m.name !== m.id ? `${m.id}\n${m.name}` : m.id}"><span class="pr-mono">${shown}</span>${pretty && pretty !== shown ? html`<small>${pretty}</small>` : ''}${m.loaded ? html`<i class="pv-loaded" title="${t('pv.loadedTip')}"></i>` : ''}</span>`;
+}
+
+/** Rows under a header per maker when the ids name two or more of them
+ *  (an aggregator's `deepseek/…`, `z-ai/…`): in order of first appearance. */
+function groupedRows(list, rowHtml) {
+  const vendors = new Map();
+  for (const m of list) {
+    const v = splitModelId(m.id).vendor;
+    if (!vendors.has(v)) vendors.set(v, []);
+    vendors.get(v).push(m);
+  }
+  if (vendors.size < 2 || vendors.has('')) return { grouped: false, html: list.map((m) => rowHtml(m, false)) };
+  return {
+    grouped: true,
+    html: [...vendors].map(([v, ms]) => html`<div class="pv-mgroup" data-key="g-${v}">${modelLogo(null, ms[0].id, 13)}<span>${vendorName(v, ms.find((m) => m.name)?.name)}</span><em>${ms.length}</em></div>${ms.map((m) => rowHtml(m, true))}`),
+  };
+}
+
+function modelRow(pid, p, m, enabled, grouped = false) {
   const self = isSelfHosted(p);
   const low = self && ctxLow(m);
   return html`<div class="pv-mrow" data-key="${m.id}" data-on="${enabled}">
     <button type="button" class="pv-check" role="checkbox" aria-checked="${enabled}" data-pv="toggle-model" data-pid="${pid}" data-model="${m.id}" aria-label="${m.id}">${enabled ? icon('check', 11) : ''}</button>
-    <span class="pv-mname"><span class="pr-mono">${m.id}</span>${m.name && m.name !== m.id ? html`<small>${m.name}</small>` : ''}${m.loaded ? html`<i class="pv-loaded" title="${t('pv.loadedTip')}"></i>` : ''}</span>
+    ${nameCell(m, grouped)}
     <span class="pv-mctx pr-mono" data-low="${low}" title="${m.context_source ? t(`pv.ctxsrc.${m.context_source}`) : ''}">${ctxText(m)}</span>
     <span class="pv-mcaps">${capsHtml(m, { labels: true })}</span>
   </div>`;
@@ -702,7 +726,7 @@ function modelsHtml(pid, p) {
     ${rows.length
       ? html`<div class="pv-mtable">
           <div class="pv-mrow is-head"><span></span><span>${t('pv.col.name')}</span><span>${isSelfHosted(p) ? t('pv.col.ctxSelf') : t('pv.col.ctx')}</span><span>${t('pv.col.caps')}</span></div>
-          ${capped.map((m) => (m.missing ? html`<div class="pv-mrow" data-key="${m.id}" data-on="true"><button type="button" class="pv-check" role="checkbox" aria-checked="true" data-pv="toggle-model" data-pid="${pid}" data-model="${m.id}">${icon('check', 11)}</button><span class="pv-mname"><span class="pr-mono">${m.id}</span></span><span class="pv-mctx pr-mono">—</span><span class="pv-mcaps"><span class="pv-muted">${entry?.error ? '' : entry?.loading ? '' : t('pv.notOnServer')}</span></span></div>` : modelRow(pid, p, m, enabled.includes(m.id))))}
+          ${groupedRows(capped, (m, grouped) => (m.missing ? html`<div class="pv-mrow" data-key="${m.id}" data-on="true"><button type="button" class="pv-check" role="checkbox" aria-checked="true" data-pv="toggle-model" data-pid="${pid}" data-model="${m.id}">${icon('check', 11)}</button>${nameCell(m, grouped)}<span class="pv-mctx pr-mono">—</span><span class="pv-mcaps"><span class="pv-muted">${entry?.error ? '' : entry?.loading ? '' : t('pv.notOnServer')}</span></span></div>` : modelRow(pid, p, m, enabled.includes(m.id), grouped))).html}
           ${capped.length < shown.length ? html`<button type="button" class="pv-linkbtn pv-showall" data-pv="show-all">${t('pv.showAll', { n: shown.length })}</button>` : ''}
           ${ql && !shown.length ? html`<div class="pv-muted is-text">${t('picker.empty')}</div>` : ''}
         </div>`

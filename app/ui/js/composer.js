@@ -15,7 +15,7 @@ import { t, onLang } from './i18n.js';
 import { current, setMode, setPolicy } from './session.js';
 import { togglePicker, closePicker, isPickerOpen, modelLabel, loadModels } from './picker.js';
 import { ctxTriggerHtml, toggleVial, closeVial, isVialOpen, refreshVial } from './vial.js';
-import { initBackground, loadJobs } from './background.js';
+import { loadJobs } from './background.js';
 import { folderLabel, folderMenuHtml, projectFor, isScratch } from './projects.js';
 import { sweep } from './motion.js';
 import { levelsFor, nearest, GENERIC_LEVELS, modelInfo } from './reasoning.js';
@@ -69,7 +69,6 @@ export function initComposer(root, { onSend, onStop }) {
             <div class="ag-v2-toolbar-right" id="tb-right"></div>
           </div>
         </div>
-        <div class="pr-bg-bar" id="composer-background" hidden></div>
         <div class="pr-composer-meta" id="composer-meta"></div>
         <input type="file" id="attach-input" multiple hidden tabindex="-1" aria-hidden="true" />
       </div>`,
@@ -84,7 +83,6 @@ export function initComposer(root, { onSend, onStop }) {
   els.box = $('#input-box', root);
   els.note = $('#attach-note', root);
   els.file = $('#attach-input', root);
-  initBackground($('#composer-background', root));
   on('active', () => loadJobs());
   on('turn-complete', () => loadJobs());
 

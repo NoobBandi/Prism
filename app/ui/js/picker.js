@@ -17,7 +17,7 @@
 import { state, emit, on } from './state.js';
 import { transport } from './transport.js';
 import { html, raw, setHtml, morph, $, fmtTokens, modelBrand, lsGet, lsSet } from './util.js';
-import { icon, modelLogo, modelFamily, FAMILY_NAME } from './icons.js';
+import { icon, modelLogo, modelFamily, FAMILY_NAME, shortModelName } from './icons.js';
 import { t } from './i18n.js';
 import { current, setModel, setEffort } from './session.js';
 import { mountEffortSlider, effortLabel, reasoningMode } from './effort.js';
@@ -49,7 +49,8 @@ export function modelLabel(providerId, modelId) {
   const entry = providerId ? state.models.get(providerId) : null;
   if (!entry && providerId) loadModels(providerId);
   const m = entry?.models?.find((x) => x.id === modelId);
-  return m?.name || modelId;
+  // Without the maker ("deepseek/…", "DeepSeek: …"): the logo beside it says that.
+  return shortModelName(modelId, m?.name);
 }
 
 // Key: JSON [provider_id, model_id]. (A NUL separator would be turned into

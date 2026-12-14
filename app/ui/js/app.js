@@ -17,7 +17,7 @@ import { initRipple, rippleInvalidate, rippleBurst } from './ripple.js';
 import { promptDialog, toast } from './dialogs.js';
 import { resetDraftFromConfig, normalizeEffort, rederiveDraft } from './session.js';
 import { closePicker, togglePicker } from './picker.js';
-import { loadJobs, loadAllJobs } from './background.js';
+import { loadJobs, loadAllJobs, backgroundCount } from './background.js';
 import { errorLine, errorDetailText, refreshChangedModels, keyChanged } from './providers/core.js';
 import { loadChatgpt, maybeWelcome } from './providers/chatgpt.js';
 import { openAddPalette } from './providers/palette.js';
@@ -160,6 +160,9 @@ titlebar.addEventListener('click', (e) => {
   }
 });
 
+/** Running processes + subagents of the open conversation (see syncBgCount). */
+let bgRunning = 0;
+
 function renderTitlebar() {
   const v = activeView();
   const title = state.view === 'images' ? currentImageTitle() : state.view === 'garden' ? t('garden.title') : state.view === 'projects' ? projectsTitle() : v ? v.title || state.threads.find((x) => x.id === v.id)?.title || t('sidebar.untitled') : t('sidebar.new');
@@ -182,11 +185,23 @@ function renderTitlebar() {
         ${conn !== 'open' ? html`<span class="pr-pill is-danger">${conn === 'closed' ? t('conn.closed') : t('conn.connecting')}</span>` : ''}
         ${v?.usage ? html`<button type="button" class="ag-v2-icon-btn" data-action="usage">${icon('coins', 12)}<span>${fmtUsd(v.usage.cost_usd)}</span></button>` : ''}
         <button type="button" class="ag-v2-icon-btn pr-tb-wb" data-action="workbench" data-testid="workbench-toggle" data-active="${$('#stage')?.dataset.wb === 'open' || $('#stage')?.dataset.wb === 'max'}" data-tip="${t('wb.toggle')}" data-tip-desc="${t('wb.toggleDesc')}">${icon('panel-split', 12)}<span>${t('wb.title')}</span></button>
-        <button type="button" class="ag-v2-icon-btn" data-action="inspector" data-active="${state.prefs.inspectorOpen}" title="${t('inspector.toggle')}">${icon('panel-right', 12)}<span>${t('inspector.toggle')}</span></button>
+        <button type="button" class="ag-v2-icon-btn" data-action="inspector" data-testid="inspector-toggle" data-active="${state.prefs.inspectorOpen}" title="${bgRunning ? t('bg.badgeTip', { n: bgRunning }) : t('inspector.toggle')}">${icon('panel-right', 12)}<span>${t('inspector.toggle')}</span>${bgRunning ? html`<em class="pr-tb-count" data-testid="background-count">${bgRunning}</em>` : ''}</button>
       </div>`,
   );
 }
 on('active', renderTitlebar);
+// The inspector button counts the conversation's running processes and
+// subagents; it re-renders only when that number changes.
+const syncBgCount = () => {
+  const n = backgroundCount();
+  if (n !== bgRunning) {
+    bgRunning = n;
+    renderTitlebar();
+  }
+};
+on('background', syncBgCount);
+on('blocks', (id) => id === state.activeId && syncBgCount());
+on('active', syncBgCount);
 on('image-active', renderTitlebar);
 on('inspector', renderTitlebar);
 on('workbench', renderTitlebar);

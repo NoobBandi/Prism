@@ -284,6 +284,11 @@ a.pv-btn { text-decoration: none; }
 .pv-mctx { color: var(--secondary-foreground); font-size: 12px; white-space: nowrap; }
 .pv-mctx[data-low="true"] { color: color-mix(in srgb, var(--warning) 82%, var(--foreground)); }
 .pv-mcaps { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
+/* A maker's models under its name (an aggregator's `vendor/model` ids). */
+.pv-mgroup { display: flex; align-items: center; gap: 7px; padding: 14px 0 6px 2px; font: 500 12px/1.2 var(--ag-v2-font-sans); color: var(--secondary-foreground); border-bottom: 1px solid color-mix(in srgb, var(--border-etched) 70%, transparent); }
+.pv-mgroup:first-of-type, .pv-mrow.is-head + .pv-mgroup { padding-top: 8px; }
+.pv-mgroup em { font: normal 11px/1 var(--ag-v2-font-mono); color: var(--placeholder); font-variant-numeric: tabular-nums; }
+.pv-mgroup + .pv-mrow { border-top: 0; }
 .pv-loaded { width: 5px; height: 5px; border-radius: 50%; background: color-mix(in srgb, var(--success) 72%, transparent); display: inline-block; vertical-align: 2px; flex: none; }
 .pv-showall { display: block; margin: 8px auto 2px; }
 
@@ -486,7 +491,8 @@ a.pv-btn { text-decoration: none; }
   .pv-ov-row { display: flex; flex-wrap: wrap; gap: 6px 7px; }
   .pv-ov-id { flex: 1 1 calc(100% - 92px); min-width: 0; }
   /* Model table: keep the name readable; capabilities become icons (label in the tooltip). */
-  .pv-mrow { grid-template-columns: 28px minmax(96px, 1fr) 84px minmax(0, 64px); }
+  .pv-mrow { grid-template-columns: 28px minmax(96px, 1fr) 64px minmax(0, 64px); }
+  .pv-mname small { display: none; }
   .pv-mcaps { gap: 4px 8px; }
   .pv-cap > span { display: none; }
   .pv-mhead .pv-search.is-sm { width: 110px; }

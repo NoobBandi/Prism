@@ -397,6 +397,7 @@ const zhTW = {
   'plan.dur.h': '{h} 小時 {m} 分',
 
   'inspector.plan': '計畫',
+  'inspector.background': '背景',
   'inspector.checkpoints': '檢查點',
   'inspector.usage': '用量',
   'inspector.toggle': '檢視面板',
@@ -1013,6 +1014,7 @@ const en = {
   'plan.dur.h': '{h}h {m}m',
 
   'inspector.plan': 'Plan',
+  'inspector.background': 'Background',
   'inspector.checkpoints': 'Checkpoints',
   'inspector.usage': 'Usage',
   'inspector.toggle': 'Inspector',

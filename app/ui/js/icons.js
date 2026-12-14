@@ -194,6 +194,44 @@ export const FAMILY_NAME = {
   huggingface: 'Hugging Face', arcee: 'Arcee', reka: 'Reka', inflection: 'Inflection', other: 'Other',
 };
 
+/** Names of model makers as they appear before the "/" of an aggregator's ids. */
+const VENDOR_NAME = {
+  openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google', 'meta-llama': 'Meta', meta: 'Meta', deepseek: 'DeepSeek', qwen: 'Qwen',
+  'z-ai': 'Z.ai', zai: 'Z.ai', 'zai-org': 'Z.ai', thudm: 'Z.ai', 'x-ai': 'xAI', xai: 'xAI', mistralai: 'Mistral', mistral: 'Mistral',
+  moonshotai: 'Moonshot AI', minimax: 'MiniMax', amazon: 'Amazon', microsoft: 'Microsoft', nvidia: 'NVIDIA', cohere: 'Cohere',
+  'stepfun-ai': 'StepFun', stepfun: 'StepFun', baidu: 'Baidu', tencent: 'Tencent', bytedance: 'ByteDance', 'bytedance-seed': 'ByteDance',
+  ibm: 'IBM', 'ibm-granite': 'IBM', liquid: 'Liquid', perplexity: 'Perplexity', nousresearch: 'Nous', ai21: 'AI21', inflection: 'Inflection',
+  'arcee-ai': 'Arcee', rekaai: 'Reka', 'shanghai-ai-lab': 'Shanghai AI Lab', internlm: 'InternLM', xiaomi: 'Xiaomi', openrouter: 'OpenRouter',
+  huggingfaceh4: 'Hugging Face', 'allenai': 'Ai2', inception: 'Inception', morph: 'Morph',
+};
+
+/** `deepseek/deepseek-v4.1-flash` → { vendor: 'deepseek', name: 'deepseek-v4.1-flash' }.
+ *  Only the segment before the name is the vendor (routing prefixes such as
+ *  `accounts/fireworks/models/` don't count); no "/" → vendor ''. */
+export function splitModelId(modelId) {
+  const id = String(modelId || '').trim();
+  const slash = id.lastIndexOf('/');
+  if (slash <= 0) return { vendor: '', name: id };
+  return { vendor: id.slice(0, slash).split('/').pop(), name: id.slice(slash + 1) };
+}
+
+/** A vendor key as people write it: from the catalog's "DeepSeek: …" name when
+ *  there is one, else a known name, else the key itself capitalised. */
+export function vendorName(vendor, catalogName) {
+  const pre = /^([^:]{2,24}):\s/.exec(String(catalogName || ''));
+  if (pre) return pre[1];
+  const v = String(vendor || '').toLowerCase();
+  return VENDOR_NAME[v] || v.replace(/(^|[-_])([a-z])/g, (_, s, c) => `${s ? ' ' : ''}${c.toUpperCase()}`);
+}
+
+/** The model's own name without its maker: "DeepSeek: DeepSeek V4.1 Flash" →
+ *  "DeepSeek V4.1 Flash", or `deepseek/deepseek-v4.1-flash` → `deepseek-v4.1-flash`. */
+export function shortModelName(modelId, catalogName) {
+  const n = String(catalogName || '').trim();
+  if (n && n !== modelId) return n.replace(/^[^:/]{2,24}:\s+/, '');
+  return splitModelId(modelId).name || String(modelId || '');
+}
+
 /** Model family key from a model id (e.g. "qwen4-max" → "qwen",
  *  "nvidia/llama-3.1-nemotron-70b-instruct" → "nvidia"), or "other". */
 export function modelFamily(modelId) {

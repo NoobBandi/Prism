@@ -202,9 +202,17 @@ export function initSidebar(el, acts) {
   render();
 }
 
+let movingT = 0;
 function toggleCollapsed() {
   state.prefs.sidebarCollapsed = !state.prefs.sidebarCollapsed;
   lsSet('sidebarCollapsed', state.prefs.sidebarCollapsed);
+  // The content moves as layers while the edge slides (app.css).
+  const stage = document.getElementById('stage');
+  if (stage) {
+    stage.dataset.sideMoving = '';
+    clearTimeout(movingT);
+    movingT = setTimeout(() => delete stage.dataset.sideMoving, 320);
+  }
   render();
   emit('sidebar-collapsed', state.prefs.sidebarCollapsed);
 }
@@ -450,6 +458,8 @@ function renderSessions() {
 function render() {
   const collapsed = !!state.prefs.sidebarCollapsed;
   root.dataset.collapsed = String(collapsed);
+  const stage = document.getElementById('stage');
+  if (stage) stage.dataset.side = collapsed ? 'mini' : 'full';
   root.dataset.searchOpen = String(searchOpen);
   morph(
     root,

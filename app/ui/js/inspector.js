@@ -9,11 +9,13 @@ import { t, getLang, onLang } from './i18n.js';
 import { confirmDialog } from './dialogs.js';
 import { usageSnapshot } from './vial.js';
 import { planHistory, planDone } from './plans.js';
+import { backgroundTabHtml, backgroundClick, backgroundCount } from './background.js';
 
 let root;
 
 const TABS = [
   { id: 'plan', icon: 'list-checks' },
+  { id: 'background', icon: 'terminal' },
   { id: 'checkpoints', icon: 'history' },
   { id: 'usage', icon: 'gauge' },
 ];
@@ -21,6 +23,7 @@ const TABS = [
 export function initInspector(el) {
   root = el;
   root.addEventListener('click', (e) => {
+    if (backgroundClick(e)) return;
     const tab = e.target.closest('[data-tab]');
     if (tab) {
       state.prefs.inspectorTab = tab.dataset.tab;
@@ -71,6 +74,20 @@ export function initInspector(el) {
     on(ev, (id) => (ev === 'active' || id === state.activeId) && render());
   }
   onLang(render);
+  // The Background tab follows processes and subagents (at most every 250 ms),
+  // and its times tick while something runs.
+  let pending = 0;
+  const soon = () => {
+    if (!state.prefs.inspectorOpen || state.prefs.inspectorTab !== 'background' || pending) return;
+    pending = setTimeout(() => {
+      pending = 0;
+      render();
+    }, 250);
+  };
+  on('background', soon);
+  on('background-ui', soon);
+  on('blocks', (id) => id === state.activeId && soon());
+  setInterval(() => backgroundCount() && soon(), 1000);
   setInspectorOpen(state.prefs.inspectorOpen);
 }
 
@@ -248,15 +265,15 @@ export function render() {
   if (!root) return;
   const view = activeView();
   const tab = state.prefs.inspectorTab;
-  const body = tab === 'checkpoints' ? cpTab(view) : tab === 'usage' ? usageTab(view) : planTab(view);
-  const counts = { plan: view?.plan?.length || 0, checkpoints: view?.checkpoints?.length || 0, usage: 0 };
+  const body = tab === 'checkpoints' ? cpTab(view) : tab === 'usage' ? usageTab(view) : tab === 'background' ? backgroundTabHtml(view) : planTab(view);
+  const counts = { plan: view?.plan?.length || 0, background: backgroundCount(view), checkpoints: view?.checkpoints?.length || 0, usage: 0 };
   setHtml(
     root,
     html`
       <div class="pr-insp-head">
         <div class="pr-insp-tabs" role="tablist">
           ${TABS.map(
-            (x) => html`<button type="button" role="tab" data-tab="${x.id}" data-active="${tab === x.id}">${icon(x.icon, 12)}<span>${t(`inspector.${x.id}`)}</span>${counts[x.id] ? html`<em>${counts[x.id]}</em>` : ''}</button>`,
+            (x) => html`<button type="button" role="tab" data-tab="${x.id}" data-testid="insp-tab-${x.id}" data-active="${tab === x.id}" aria-selected="${tab === x.id}" title="${t(`inspector.${x.id}`)}">${icon(x.icon, 12)}<span>${t(`inspector.${x.id}`)}</span>${counts[x.id] ? html`<em>${counts[x.id]}</em>` : ''}</button>`,
           )}
         </div>
         <button type="button" class="ag-v2-collapse-btn" data-action="close-inspector" aria-label="${t('common.close')}">${icon('x-close', 13)}</button>

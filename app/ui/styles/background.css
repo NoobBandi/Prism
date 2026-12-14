@@ -3,70 +3,51 @@
    output in the workbench. Quiet like the rest: a dot for the state, words for
    what it says, colour only when something needs a look. */
 
-/* ── Bar under the input box ─────────────────────────────────────────────── */
-.pr-bg-bar { position: relative; display: flex; justify-content: flex-start; padding: 2px 6px 0; }
-.pr-bg-bar[hidden] { display: none; }
-.pr-bg-chip {
-  all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 7px; max-width: 100%; height: 24px; padding: 0 9px;
-  border-radius: 7px; cursor: pointer; font: 500 12px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground);
-  background: color-mix(in srgb, var(--foreground) 5%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched);
-  transition: background 120ms ease, color 120ms ease;
+/* ── Inspector › Background ──────────────────────────────────────────────── */
+/* Subagents, then processes; one 30px line each (status mark, task or command,
+   time), an address or last line under a process, Stop on hover. */
+.pr-bgp { display: flex; flex-direction: column; gap: 16px; }
+.pr-bgp-sec { display: flex; flex-direction: column; }
+.pr-bgp-head { display: flex; align-items: baseline; justify-content: space-between; padding: 0 6px 4px; font: 500 11.5px/1.4 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.pr-bgp-head em { font: normal 11px/1 var(--ag-v2-font-mono); color: var(--placeholder); font-variant-numeric: tabular-nums; }
+.pr-bgp-job { position: relative; display: flex; flex-direction: column; }
+.pr-bgp-row {
+  all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 6px;
+  border-radius: 7px; cursor: pointer; min-width: 0; transition: background 100ms ease;
 }
-.pr-bg-chip:hover { background: color-mix(in srgb, var(--foreground) 8%, transparent); color: var(--foreground); }
-.pr-bg-chip:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent); outline-offset: 1px; }
-.pr-bg-chip svg { flex: none; color: var(--placeholder); }
-.pr-bg-chip[data-look="true"] svg { color: var(--danger); }
-.pr-bg-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pr-bg-chip-look { flex: none; height: 16px; padding: 0 5px; display: inline-flex; align-items: center; border-radius: 4px; font: 500 10.5px/1 var(--ag-v2-font-sans); color: var(--danger); background: var(--danger-soft); }
-/* Running: a quiet pulsing dot (no colour). */
-.pr-bg-pulse { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--foreground); animation: prBgPulse 1.8s ease-in-out infinite; }
+.pr-bgp-row:hover { background: var(--hover-wash); }
+.pr-bgp-row:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent); outline-offset: -2px; }
+.pr-bgp-ico { flex: none; width: 14px; height: 14px; display: grid; place-items: center; color: var(--placeholder); }
+[data-status="awaiting"] > .pr-bgp-ico, .pr-bgp-row[data-status="awaiting"] .pr-bgp-ico { color: var(--warning); }
+.pr-bgp-row[data-status="error"] .pr-bgp-ico, .pr-bgp-job[data-tone="bad"] .pr-bgp-ico { color: var(--danger); }
 @keyframes prBgPulse { 0%, 100% { opacity: 0.9; } 50% { opacity: 0.25; } }
+.pr-bgp-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--foreground); animation: prBgPulse 1.8s ease-in-out infinite; }
+.pr-bgp-name {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; font: 13px/1.2 var(--ag-v2-font-sans); color: var(--foreground);
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent);
+}
+.pr-bgp-name.is-cmd { font: 12px/1.2 var(--ag-v2-font-mono); }
+.pr-bgp-row[data-status="done"] .pr-bgp-name, .pr-bgp-row[data-status="ok"] .pr-bgp-name, .pr-bgp-job:not([data-status="running"]) .pr-bgp-name { color: var(--muted-foreground); }
+.pr-bgp-kind { flex: none; font-size: 11.5px; color: var(--placeholder); }
+.pr-bgp-time { flex: none; font: 11px/1 var(--ag-v2-font-mono); color: var(--placeholder); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pr-bgp-job[data-tone="bad"] .pr-bgp-time { color: var(--danger); }
+/* Stop: in place of the time while the pointer is on a running process. */
+.pr-bgp-stop {
+  all: unset; position: absolute; top: 4px; right: 4px; height: 22px; padding: 0 8px; display: none; align-items: center; gap: 5px; border-radius: 6px; cursor: pointer;
+  font: 500 11.5px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border-etched);
+}
+.pr-bgp-stop:hover { color: var(--danger); }
+.pr-bgp-stop:focus-visible { display: inline-flex; outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent); }
+.pr-bgp-job:hover .pr-bgp-stop, .pr-bgp-stop[disabled] { display: inline-flex; }
+.pr-bgp-job:hover .pr-bgp-row .pr-bgp-time { visibility: hidden; }
+.pr-bgp-url, .pr-bgp-tail { margin: -4px 0 4px 28px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11.5px/1.5 var(--ag-v2-font-mono); color: var(--placeholder); }
+.pr-bgp-url { all: unset; margin: -4px 0 4px 28px; display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; cursor: pointer; font: 11.5px/1.5 var(--ag-v2-font-mono); color: var(--muted-foreground); }
+.pr-bgp-url:hover { color: var(--foreground); text-decoration: underline; text-underline-offset: 2px; }
+.pr-bgp-job[data-tone="bad"] .pr-bgp-tail { color: color-mix(in srgb, var(--danger) 80%, var(--muted-foreground)); }
 
-/* ── The list ────────────────────────────────────────────────────────────── */
-.pr-bg-list {
-  position: absolute; z-index: 31; left: 6px; bottom: calc(100% + 6px); width: 380px; max-width: calc(100vw - 40px);
-  display: flex; flex-direction: column; padding: 4px; border-radius: 12px; background: var(--popover-bg); background-image: var(--ag-cs-sheen);
-  box-shadow: var(--elevation-2), inset 0 0 0 1px var(--border); backdrop-filter: blur(24px) saturate(140%); -webkit-backdrop-filter: blur(24px) saturate(140%);
-  animation: prPop 140ms var(--ag-ease-out) both; transform-origin: bottom left;
-}
-.pr-bg-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 30px; padding: 0 4px 0 8px; font: 500 12px/1 var(--ag-v2-font-sans); color: var(--muted-foreground); }
-.pr-bg-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pr-bg-x { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--placeholder); cursor: pointer; }
-.pr-bg-x:hover { background: var(--hover-wash); color: var(--foreground); }
-.pr-bg-rows { display: flex; flex-direction: column; gap: 2px; max-height: min(420px, 50vh); overflow-y: auto; scrollbar-width: thin; }
-.pr-bg-row { position: relative; display: flex; align-items: center; gap: 6px; padding: 2px; border-radius: 9px; }
-.pr-bg-row:hover { background: var(--hover-wash); }
-.pr-bg-main {
-  all: unset; box-sizing: border-box; flex: 1 1 auto; min-width: 0; display: flex; align-items: flex-start; gap: 9px; padding: 6px 4px 6px 6px;
-  border-radius: 8px; cursor: pointer; text-align: left;
-}
-.pr-bg-main:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent); outline-offset: -2px; }
-.pr-bg-dot { flex: none; width: 7px; height: 7px; margin-top: 6px; border-radius: 50%; background: var(--placeholder); }
-.pr-bg-dot[data-tone="live"] { background: var(--foreground); animation: prBgPulse 1.8s ease-in-out infinite; }
-.pr-bg-dot[data-tone="ok"] { background: var(--success); }
-.pr-bg-dot[data-tone="bad"] { background: var(--danger); }
-.pr-bg-copy { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.pr-bg-cmd { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 12.5px/1.25 var(--ag-v2-font-mono); color: var(--foreground); }
-.pr-bg-state { font: 11.5px/1.25 var(--ag-v2-font-sans); color: var(--muted-foreground); }
-.pr-bg-tail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px/1.3 var(--ag-v2-font-mono); color: var(--placeholder); }
-.pr-bg-go {
-  position: absolute; top: 6px; right: 8px; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border: 0; border-radius: 5px;
-  font: 500 11px/1 var(--ag-v2-font-sans); color: var(--muted-foreground); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border-etched); cursor: pointer;
-  opacity: 0; transition: opacity 100ms ease, color 100ms ease;
-}
-.pr-bg-row:hover .pr-bg-go, .pr-bg-go:focus-visible { opacity: 1; }
-.pr-bg-go:hover { color: var(--foreground); }
-.pr-bg-stop {
-  all: unset; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; margin-right: 2px;
-  border-radius: 7px; cursor: pointer; font: 500 11.5px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); background: var(--surface-2);
-  box-shadow: inset 0 0 0 1px var(--border-etched);
-}
-.pr-bg-stop:hover { color: var(--danger); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 35%, transparent); }
-.pr-bg-stop[disabled] { opacity: 0.6; cursor: default; }
-.pr-bg-stop.is-ghost { background: transparent; box-shadow: none; color: var(--muted-foreground); }
-.pr-bg-stop.is-ghost:hover { color: var(--foreground); box-shadow: none; background: var(--surface-2); }
-.pr-bg-empty { padding: 10px 10px 12px; font-size: 12.5px; line-height: 1.55; color: var(--muted-foreground); }
-.pr-bg-foot { padding: 7px 8px 4px; border-top: 1px solid var(--border-etched); margin-top: 4px; font: 11px/1.45 var(--ag-v2-font-sans); color: var(--placeholder); }
+/* Titlebar: the inspector button counts what runs in the background. */
+.pr-tb-count { font: normal 500 10px/15px var(--ag-v2-font-mono); min-width: 15px; padding: 0 4px; box-sizing: border-box; text-align: center; border-radius: 99px; background: var(--surface-3); color: var(--secondary-foreground); font-variant-numeric: tabular-nums; }
+.pr-insp-empty small { max-width: 240px; font-size: 11.5px; color: var(--placeholder); }
 
 /* ── The shell row in the conversation ───────────────────────────────────── */
 .pr-tool-badge.is-live { color: var(--secondary-foreground); }
@@ -109,6 +90,6 @@
 .pr-wb-tab-live { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--foreground); animation: prBgPulse 1.8s ease-in-out infinite; }
 
 @media (prefers-reduced-motion: reduce) {
-  .pr-bg-pulse, .pr-bg-dot[data-tone="live"], .pr-tool-job-dot[data-tone="live"], .pr-wb-job-dot[data-tone="live"], .pr-wb-tab-live { animation: none; }
+  .pr-bgp-dot, .pr-tool-job-dot[data-tone="live"], .pr-wb-job-dot[data-tone="live"], .pr-wb-tab-live { animation: none; }
 }
-#stage[data-motion="off"] :is(.pr-bg-pulse, .pr-bg-dot, .pr-tool-job-dot, .pr-wb-job-dot, .pr-wb-tab-live) { animation: none; }
+#stage[data-motion="off"] :is(.pr-bgp-dot, .pr-tool-job-dot, .pr-wb-job-dot, .pr-wb-tab-live) { animation: none; }

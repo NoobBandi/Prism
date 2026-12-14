@@ -56,8 +56,11 @@ export function initRipple(backdropEl, listenEl) {
   const setup = () => {
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    columns = Math.max(16, Math.floor(rect.width / RIPPLE.cellWidth));
-    rows = Math.max(8, Math.floor(rect.height / RIPPLE.cellHeight));
+    const c = Math.max(16, Math.floor(rect.width / RIPPLE.cellWidth));
+    const r = Math.max(8, Math.floor(rect.height / RIPPLE.cellHeight));
+    if (field && c === columns && r === rows) return;
+    columns = c;
+    rows = r;
     canvas.width = Math.round(columns * RIPPLE.cellWidth);
     canvas.height = Math.round(rows * RIPPLE.cellHeight);
     if (glow) glow.resize(rect.width, rect.height, Math.min(window.devicePixelRatio || 1, 1.5));
@@ -136,7 +139,15 @@ export function initRipple(backdropEl, listenEl) {
   window.addEventListener('focus', () => { if (!blurred) return; blurred = false; wake(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
 
-  new ResizeObserver(setup).observe(canvas);
+  // Rebuilding the field (new grid, new GL programs) costs a frame or more: while
+  // a panel slides open or shut the canvas just stretches, and the field is
+  // rebuilt once the size has settled.
+  let resizeT = 0;
+  new ResizeObserver(() => {
+    if (!field) return setup();
+    clearTimeout(resizeT);
+    resizeT = setTimeout(setup, 200);
+  }).observe(canvas);
   setup();
 
   ctrl = {
