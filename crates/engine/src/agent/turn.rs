@@ -57,6 +57,28 @@ If you have finished steps, call update_plan now to mark them completed (and set
 If the plan no longer fits the work, update it. Before your final answer the plan must show what is actually done. \
 Don't mention this reminder to the user.</system-reminder>";
 
+pub(crate) const PLAN_END_REMINDER: &str = "<system-reminder>You ended your turn, but the plan shown to the user still has steps that are not marked completed. \
+If they are done, call update_plan now to mark them completed (remove steps that no longer apply). \
+Do not repeat or summarize your answer afterwards: end your turn with no further text. \
+If some steps really are not done, leave the plan as it is and end your turn with no further text.</system-reminder>";
+
+/// The model updated its plan during the current turn (since the user's
+/// prompt) and the plan still has steps not completed.
+pub(crate) fn plan_left_open(plan: &[prism_protocol::PlanItem], messages: &[Message]) -> bool {
+    if plan.is_empty() || plan.iter().all(|i| i.status == prism_protocol::PlanStatus::Completed) {
+        return false;
+    }
+    for m in messages.iter().rev() {
+        if m.role == Role::User {
+            return false;
+        }
+        if m.parts.iter().any(|p| matches!(p, Part::ToolCall { name, .. } if name == "update_plan")) {
+            return true;
+        }
+    }
+    false
+}
+
 /// The reminder to add after this round's tool results: the plan has steps
 /// left and [`PLAN_REMINDER_EVERY`] tool calls went by since it was last
 /// updated (or since the last reminder).
@@ -386,6 +408,8 @@ impl Thread {
     async fn turn_loop(&mut self) -> TurnEndReason {
         let mut steps = 0u32;
         let mut retried_overflow = false;
+        // The model was asked once this turn to bring its plan up to date.
+        let mut plan_nudged = false;
         loop {
             if self.cancel.is_cancelled() {
                 return TurnEndReason::Interrupted;
@@ -481,6 +505,13 @@ impl Thread {
                 // The provider paused its own tool loop (a long hosted search):
                 // send the paused message back as it is and let it go on.
                 if stop == Some(StopReason::PauseTurn) || !self.pending_user.is_empty() {
+                    continue;
+                }
+                // Finished, but the plan it kept this turn still shows open
+                // steps (often the last one): ask once to update it.
+                if !plan_nudged && plan_left_open(&self.rec.plan, &self.rec.messages) {
+                    plan_nudged = true;
+                    self.rec.messages.push(Message { role: Role::Tool, parts: vec![Part::Text { text: PLAN_END_REMINDER.to_string() }] });
                     continue;
                 }
                 return TurnEndReason::Completed;

@@ -25,7 +25,7 @@ fn args(id: &str, d: &str) -> StreamEvent {
 }
 fn usage(input: u64, output: u64, cached: u64, reasoning: u64) -> StreamEvent {
     StreamEvent::Usage {
-        usage: U { input_tokens: input, output_tokens: output, cached_input_tokens: cached, reasoning_tokens: reasoning },
+        usage: U { input_tokens: input, output_tokens: output, cached_input_tokens: cached, reasoning_tokens: reasoning, ..Default::default() },
     }
 }
 fn done(r: StopReason) -> StreamEvent {
@@ -261,7 +261,7 @@ data: {"type":"message_stop"}
             ToolCallStart { id: "toolu_1".into(), name: "read_file".into() },
             args("toolu_1", "{\"path\":\"a.txt\"}"),
             ToolCallEnd { id: "toolu_1".into() },
-            usage(115, 42, 100, 0),
+            StreamEvent::Usage { usage: U { input_tokens: 115, output_tokens: 42, cached_input_tokens: 100, cache_write_tokens: 5, ..Default::default() } },
             done(StopReason::ToolUse),
         ]
     );

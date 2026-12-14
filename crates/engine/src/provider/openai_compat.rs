@@ -385,6 +385,7 @@ pub(crate) fn parse_usage(u: &Value) -> Usage {
         output_tokens: g(u, "completion_tokens"),
         cached_input_tokens: 0,
         reasoning_tokens: 0,
+        cache_write_tokens: 0,
     };
     if let Some(d) = u.get("prompt_tokens_details") {
         usage.cached_input_tokens = g(d, "cached_tokens");

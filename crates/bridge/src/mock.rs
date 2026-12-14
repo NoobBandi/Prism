@@ -194,6 +194,7 @@ fn flavour(cfg: &Config, provider_id: &str) -> &'static str {
         (Some("lmstudio"), _) => "unreachable",
         (Some(_), _) => "self-hosted",
         _ if p.kind == ProviderKind::Anthropic => "anthropic",
+        _ if p.base_url.contains("openrouter.ai") => "openrouter",
         _ => "cloud",
     }
 }
@@ -332,6 +333,19 @@ fn catalog(flavour: &str, provider_id: &str) -> Vec<ModelInfo> {
                 )
             },
         ],
+        // An aggregator: `vendor/model` ids with long names (the settings
+        // table groups them by vendor).
+        "openrouter" => [
+            ("deepseek/deepseek-v4.1-flash", "DeepSeek: DeepSeek V4.1 Flash"),
+            ("deepseek/deepseek-v4.1-pro", "DeepSeek: DeepSeek V4.1 Pro"),
+            ("z-ai/glm-5.3-flash", "Z.ai: GLM 5.3 Flash"),
+            ("z-ai/glm-5.3", "Z.ai: GLM 5.3"),
+            ("amazon/ergo-1.0-ultra", "Amazon: Ergo 1.0 Ultra"),
+            ("qwen/qwen4-max-thinking-2026-11", "Qwen: Qwen4 Max Thinking (2026-11)"),
+        ]
+        .into_iter()
+        .map(|(id, name)| m(id, name, 262_144, true, 0.3, 1.2))
+        .collect(),
         "self-hosted" => vec![local(
             "local-model",
             "local-model",
@@ -649,6 +663,7 @@ impl MockBridge {
                 output_tokens: output,
                 cached_input_tokens: input / 3,
                 reasoning_tokens: output / 4,
+                cache_write_tokens: 0,
             };
             t.record.total_usage.add(&last);
             t.record.context_tokens = input + output;
@@ -1664,7 +1679,7 @@ impl MockBridge {
             self.sub(tid, id, Event::ToolCallEnd { call_id: call.into(), output: out.into(), is_error: err, truncated: false, duration_ms: ms });
         };
         let usage = |id: &str, input: u64, output: u64| {
-            let u = Usage { input_tokens: input, output_tokens: output, cached_input_tokens: 0, reasoning_tokens: 0 };
+            let u = Usage { input_tokens: input, output_tokens: output, cached_input_tokens: 0, reasoning_tokens: 0, cache_write_tokens: 0 };
             self.sub(tid, id, Event::TokenUsage { last: u, total: u, context_tokens: input + output, context_window: Some(CONTEXT_WINDOW), cost_usd: None });
             u
         };

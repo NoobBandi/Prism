@@ -437,6 +437,7 @@ impl SseParser for GeminiParser {
                 output_tokens: g("candidatesTokenCount") + thoughts,
                 cached_input_tokens: g("cachedContentTokenCount"),
                 reasoning_tokens: thoughts,
+                cache_write_tokens: 0,
             });
         }
         Ok(())

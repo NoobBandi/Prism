@@ -80,15 +80,28 @@ pub fn merge_usage(acc: &mut Option<Usage>, u: &Usage) {
     a.output_tokens = a.output_tokens.max(u.output_tokens);
     a.cached_input_tokens = a.cached_input_tokens.max(u.cached_input_tokens);
     a.reasoning_tokens = a.reasoning_tokens.max(u.reasoning_tokens);
+    a.cache_write_tokens = a.cache_write_tokens.max(u.cache_write_tokens);
 }
 
-/// Cost in USD of `usage` given per-million-token prices, if both prices are known
-/// (a missing output price is treated as unknown).
+/// Cost in USD of `usage` given per-million-token prices, if the input price is
+/// known. `input_tokens` is the whole prompt: the part read from the prompt
+/// cache and the part written to it are priced at their own rates (a cache
+/// read is a small fraction of the input price, which in long agent runs is
+/// most of the input), falling back to the input price where unknown.
 pub fn cost_usd(usage: &Usage, info: Option<&ModelInfo>) -> Option<f64> {
     let info = info?;
     let pin = info.input_price_per_mtok?;
     let pout = info.output_price_per_mtok.unwrap_or(pin);
-    Some(usage.input_tokens as f64 * pin / 1e6 + usage.output_tokens as f64 * pout / 1e6)
+    let read = usage.cached_input_tokens.min(usage.input_tokens);
+    let write = usage.cache_write_tokens.min(usage.input_tokens - read);
+    let plain = usage.input_tokens - read - write;
+    let m = |n: u64, p: f64| n as f64 * p / 1e6;
+    Some(
+        m(plain, pin)
+            + m(read, info.cache_read_price_per_mtok.unwrap_or(pin))
+            + m(write, info.cache_write_price_per_mtok.unwrap_or(pin))
+            + m(usage.output_tokens, pout),
+    )
 }
 
 /// Truncate tool output to at most `limit` bytes, keeping head and tail and
@@ -290,5 +303,24 @@ mod tests {
         let c = cost_usd(&u, Some(&info)).unwrap();
         assert!((c - (100.0 + 40.0) / 1e6).abs() < 1e-12);
         assert!(cost_usd(&u, None).is_none());
+    }
+
+    #[test]
+    fn cache_reads_and_writes_have_their_own_price() {
+        // Opus 5.5 rates; a long agent step: almost all of the prompt from the cache.
+        let info = ModelInfo {
+            input_price_per_mtok: Some(4.0),
+            output_price_per_mtok: Some(20.0),
+            cache_read_price_per_mtok: Some(0.2),
+            cache_write_price_per_mtok: Some(5.0),
+            ..Default::default()
+        };
+        let u = Usage { input_tokens: 1_000_000, cached_input_tokens: 900_000, cache_write_tokens: 50_000, output_tokens: 10_000, ..Default::default() };
+        let c = cost_usd(&u, Some(&info)).unwrap();
+        // 50k plain × 4 + 900k × 0.2 + 50k × 5 + 10k × 20 = 0.2 + 0.18 + 0.25 + 0.2
+        assert!((c - 0.83).abs() < 1e-9, "{c}");
+        // No cache prices known: everything at the input price (as before).
+        let plain = ModelInfo { input_price_per_mtok: Some(4.0), output_price_per_mtok: Some(20.0), ..Default::default() };
+        assert!((cost_usd(&u, Some(&plain)).unwrap() - 4.2).abs() < 1e-9);
     }
 }

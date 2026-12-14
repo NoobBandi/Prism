@@ -476,6 +476,9 @@ impl ModelCatalog {
                         supports_images: m.supports_images.or(c.supports_images),
                         input_price_per_mtok: m.input_price_per_mtok.or(c.input_price_per_mtok),
                         output_price_per_mtok: m.output_price_per_mtok.or(c.output_price_per_mtok),
+                        // Cache prices go with the input price they belong to.
+                        cache_read_price_per_mtok: if m.input_price_per_mtok.is_some() { m.cache_read_price_per_mtok } else { c.cache_read_price_per_mtok },
+                        cache_write_price_per_mtok: if m.input_price_per_mtok.is_some() { m.cache_write_price_per_mtok } else { c.cache_write_price_per_mtok },
                         reasoning: m.reasoning.or(c.reasoning),
                         outputs_image: m.outputs_image.or(c.outputs_image),
                         loaded: m.loaded.or(c.loaded),
@@ -711,6 +714,8 @@ fn parse_model(provider_id: &str, model_id: &str, m: &Value) -> ModelInfo {
         supports_images: images.or_else(|| m.get("attachment").and_then(|x| x.as_bool())),
         input_price_per_mtok: cost.and_then(|c| c.get("input")).and_then(|x| x.as_f64()),
         output_price_per_mtok: cost.and_then(|c| c.get("output")).and_then(|x| x.as_f64()),
+        cache_read_price_per_mtok: cost.and_then(|c| c.get("cache_read")).and_then(|x| x.as_f64()),
+        cache_write_price_per_mtok: cost.and_then(|c| c.get("cache_write")).and_then(|x| x.as_f64()),
         reasoning: parse_reasoning(m),
         outputs_image: m
             .get("modalities")

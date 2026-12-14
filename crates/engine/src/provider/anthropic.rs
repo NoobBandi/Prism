@@ -621,6 +621,50 @@ pub fn is_signature_error(body: &str) -> bool {
 
 /// The request without any earlier reasoning: thinking parts and the thinking
 /// blocks of verbatim copies removed. `None` when there was none to remove.
+/// A 400 refusing an earlier hosted-tool result or a citation of one ("Invalid
+/// `encrypted_content` in `search_result` block"): like thinking, the encrypted
+/// results only stay valid in the conversation as it was when they came, so
+/// an updated system prompt or tool list (a new Prism version) can void them.
+pub fn is_server_block_error(body: &str) -> bool {
+    let b = body.to_ascii_lowercase();
+    b.contains("encrypted_content")
+        || b.contains("encrypted_index")
+        || (b.contains("invalid") && (b.contains("search_result") || b.contains("citation")))
+}
+
+/// The request without earlier hosted-tool blocks (calls and results) and the
+/// citations pointing into them; the replies' text stays. `None` when there
+/// was nothing to remove.
+pub fn without_server_blocks(req: &ModelRequest) -> Option<ModelRequest> {
+    let mut out = req.clone();
+    let mut changed = false;
+    for m in out.messages.iter_mut().filter(|m| m.role == Role::Assistant) {
+        for p in m.parts.iter_mut() {
+            let Part::Native { content: Value::Array(blocks), .. } = p else { continue };
+            let n = blocks.len();
+            blocks.retain(|b| !is_server_block(b));
+            changed |= blocks.len() != n;
+            for b in blocks.iter_mut() {
+                if let Some(o) = b.as_object_mut() {
+                    changed |= o.remove("citations").is_some();
+                }
+            }
+        }
+        // A copy left with nothing to send is rebuilt from the other parts.
+        m.parts.retain(|p| !matches!(p, Part::Native { content: Value::Array(b), .. } if b.iter().all(is_meta_block)));
+    }
+    changed.then_some(out)
+}
+
+/// Which conversation a request belongs to (model + its first message).
+fn conversation_key(req: &ModelRequest) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    req.model.hash(&mut h);
+    serde_json::to_string(&req.messages.first()).unwrap_or_default().hash(&mut h);
+    h.finish()
+}
+
 pub fn without_thinking(req: &ModelRequest) -> Option<ModelRequest> {
     let mut out = req.clone();
     let mut changed = false;
@@ -759,6 +803,9 @@ impl AnthropicParser {
             // `input_tokens` is the total prompt size.
             self.usage.input_tokens = base + cr + cache_create.unwrap_or(0);
             self.usage.cached_input_tokens = cr;
+            if let Some(w) = cache_create {
+                self.usage.cache_write_tokens = w;
+            }
             self.saw_usage = true;
         }
         if let Some(o) = g("output_tokens") {
@@ -1114,6 +1161,9 @@ pub struct AnthropicProvider {
     learned: std::sync::Mutex<HashMap<String, ThinkingStyle>>,
     /// Models that refused the thinking block-binding controls.
     no_binding: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Conversations whose earlier hosted-tool results were refused: sent
+    /// without them from then on ([`conversation_key`]).
+    no_server_replay: std::sync::Mutex<std::collections::HashSet<u64>>,
     /// Models that refused hosted search with dynamic filtering.
     basic_search: std::sync::Mutex<std::collections::HashSet<String>>,
 }
@@ -1130,6 +1180,7 @@ impl AnthropicProvider {
             meta: common::meta_client(),
             learned: std::sync::Mutex::new(HashMap::new()),
             no_binding: std::sync::Mutex::new(Default::default()),
+            no_server_replay: std::sync::Mutex::new(Default::default()),
             basic_search: std::sync::Mutex::new(Default::default()),
         }
     }
@@ -1218,6 +1269,11 @@ impl Provider for AnthropicProvider {
             .ok()
             .and_then(|m| m.get(&request.model).copied());
         let style = learned.unwrap_or_else(|| thinking_style(&request.model));
+        let key = conversation_key(&request);
+        let mut request = match self.no_server_replay.lock().map(|s| s.contains(&key)) {
+            Ok(true) => without_server_blocks(&request).unwrap_or(request),
+            _ => request,
+        };
         let first = match self.send_stream(&request, style).await {
             // Hosted search with dynamic filtering refused (no programmatic tool
             // calling on this model): the plain search, remembered.
@@ -1235,6 +1291,23 @@ impl Provider for AnthropicProvider {
                 Some(fresh) => {
                     tracing::warn!(provider = %self.id, model = %request.model, "container refused; resending without it");
                     self.send_stream(&fresh, style).await
+                }
+                None => Err(ProviderError::Http { status: 400, body }),
+            },
+            other => other,
+        };
+        // Earlier hosted-tool results no longer accepted: without them, for the
+        // rest of this conversation.
+        let first = match first {
+            Err(ProviderError::Http { status: 400, body }) if is_server_block_error(&body) => match without_server_blocks(&request) {
+                Some(stripped) => {
+                    tracing::warn!(provider = %self.id, model = %request.model, "earlier hosted-tool results refused; resending without them");
+                    if let Ok(mut s) = self.no_server_replay.lock() {
+                        s.insert(key);
+                    }
+                    // Later fallbacks start from this one.
+                    request = stripped;
+                    self.send_stream(&request, style).await
                 }
                 None => Err(ProviderError::Http { status: 400, body }),
             },

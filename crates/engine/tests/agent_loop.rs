@@ -937,3 +937,35 @@ async fn a_stale_plan_gets_a_reminder() {
     assert_eq!(h.provider.requests()[2].messages[4], rec.messages[4]);
     assert_history_valid(&rec.messages);
 }
+
+/// The model answers with steps of its plan still open: it is asked once to
+/// update the plan, and the turn then ends.
+#[tokio::test]
+async fn an_open_plan_at_the_end_is_brought_up_to_date() {
+    let mut h = start(
+        vec![
+            Step::Events(calls(&[("p1", "update_plan", "{}")])),
+            Step::Events(text("All done.")),
+            Step::Events(calls(&[("p2", "update_plan", "{}")])),
+            Step::Events(text("")),
+        ],
+        Opts { policy: ApprovalPolicy::FullAuto, ..Default::default() },
+    );
+    h.next().await;
+    h.say("go");
+    let (_, reason) = h.until_turn_complete().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    let rec = h.record();
+    assert_eq!(rec.messages[3].text(), "All done.");
+    assert_eq!(rec.messages[4].role, Role::Tool);
+    assert!(rec.messages[4].text().contains("call update_plan now"));
+    // Asked once only: the plan (still open in this mock) doesn't loop.
+    assert_eq!(h.provider.requests().len(), 4);
+    assert_history_valid(&rec.messages);
+
+    // A turn that didn't touch the plan isn't asked.
+    h.provider.push(Step::Events(text("Sure.")));
+    h.say("thanks");
+    h.until_turn_complete().await;
+    assert_eq!(h.provider.requests().len(), 5);
+}

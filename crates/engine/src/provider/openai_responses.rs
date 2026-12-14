@@ -362,6 +362,7 @@ fn parse_usage(u: &Value) -> Usage {
         output_tokens: g(Some(u), "output_tokens"),
         cached_input_tokens: g(u.get("input_tokens_details"), "cached_tokens"),
         reasoning_tokens: g(u.get("output_tokens_details"), "reasoning_tokens"),
+        cache_write_tokens: 0,
     }
 }
 

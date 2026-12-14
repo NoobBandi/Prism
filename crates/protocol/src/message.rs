@@ -307,6 +307,14 @@ pub struct Usage {
     /// Portion of output that was reasoning (if reported).
     #[serde(default)]
     pub reasoning_tokens: u64,
+    /// Portion of input written to the prompt cache (Anthropic bills it above
+    /// the input price; others don't report it).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cache_write_tokens: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl Usage {
@@ -318,6 +326,7 @@ impl Usage {
         self.output_tokens += other.output_tokens;
         self.cached_input_tokens += other.cached_input_tokens;
         self.reasoning_tokens += other.reasoning_tokens;
+        self.cache_write_tokens += other.cache_write_tokens;
     }
 }
 
@@ -426,6 +435,12 @@ pub struct ModelInfo {
     pub input_price_per_mtok: Option<f64>,
     #[serde(default)]
     pub output_price_per_mtok: Option<f64>,
+    /// USD per 1M input tokens read from the prompt cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_read_price_per_mtok: Option<f64>,
+    /// USD per 1M input tokens written to the prompt cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_price_per_mtok: Option<f64>,
     /// Reasoning controls the model accepts (levels, toggle, budget).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<ReasoningCaps>,

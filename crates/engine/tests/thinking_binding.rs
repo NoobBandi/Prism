@@ -295,3 +295,66 @@ fn compaction_drops_reasoning_it_invalidates() {
     assert!(out.iter().all(|m| !m.parts.iter().any(|p| matches!(p, Part::Reasoning { .. } | Part::Native { .. }))));
     assert_eq!(out.last().unwrap().text(), "Rust is fast.");
 }
+
+/// The error from a long conversation after Prism was updated mid-way.
+const SEARCH_400: &str = r#"{"type":"error","error":{"type":"invalid_request_error","message":"messages.15.content.0: Invalid `encrypted_content` in `search_result` block"},"request_id":"req_y"}"#;
+
+#[test]
+fn refused_search_results_are_told_apart_and_stripped() {
+    assert!(anthropic::is_server_block_error(SEARCH_400));
+    assert!(!anthropic::is_server_block_error(SIGNATURE_400));
+    assert!(!anthropic::is_signature_error(SEARCH_400));
+    let req = ModelRequest { messages: convo("api.anthropic.com"), ..Default::default() };
+    let s = anthropic::without_server_blocks(&req).unwrap();
+    let Some(Part::Native { content, .. }) = s.messages[1].parts.iter().find(|p| matches!(p, Part::Native { .. })) else { panic!() };
+    let blocks = content.as_array().unwrap();
+    let types: Vec<&str> = blocks.iter().map(|b| b["type"].as_str().unwrap()).collect();
+    assert_eq!(types, vec!["thinking", "thinking", "text", "future_block", "tool_use"]);
+    assert!(blocks.iter().all(|b| b.get("citations").is_none()));
+    assert_eq!(blocks[2]["text"], "Rust is fast.");
+    // Nothing of the kind: no retry.
+    assert!(anthropic::without_server_blocks(&s).is_none());
+}
+
+#[tokio::test]
+async fn refused_search_results_are_left_out_for_the_rest_of_the_conversation() {
+    let ok = sse(&[
+        json!({"type": "message_start", "message": {"usage": {"input_tokens": 3, "output_tokens": 0}}}),
+        json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "ok"}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 1}}),
+        json!({"type": "message_stop"}),
+    ]);
+    let srv = fake_http::serve(move |r| if r.body.contains("\"citations\"") { fake_http::Resp::status(400, SEARCH_400) } else { fake_http::Resp::Sse(ok.clone()) }).await;
+    let cfg = ProviderConfig { kind: ProviderKind::Anthropic, base_url: srv.base.clone(), ..Default::default() };
+    let p = AnthropicProvider::new("t", &cfg, Some("k".into()));
+    let req = |first: &str| {
+        let mut m = convo("127.0.0.1");
+        m[0] = Message::user_text(first);
+        ModelRequest { model: "claude-opus-5-5".into(), messages: m, effort: Some(Effort::High), ..Default::default() }
+    };
+    assert_eq!(text_of(&p, req("is rust fast?")).await, "ok");
+    assert_eq!(srv.requests().len(), 2, "refused once, resent without");
+    assert!(!srv.requests()[1].body.contains("\"citations\""));
+    assert!(srv.requests()[1].body.contains("Rust is fast."));
+    // Same conversation: straight away without them.
+    assert_eq!(text_of(&p, req("is rust fast?")).await, "ok");
+    assert_eq!(srv.requests().len(), 3);
+    // Another conversation still sends its own as they are (and is refused here).
+    assert_eq!(text_of(&p, req("something else")).await, "ok");
+    let reqs = srv.requests();
+    assert_eq!(reqs.len(), 5);
+    assert!(reqs[3].body.contains("\"citations\""));
+}
+
+async fn text_of(p: &AnthropicProvider, r: ModelRequest) -> String {
+    let mut s = p.stream(r).await.expect("stream");
+    let mut out = String::new();
+    while let Some(ev) = s.next().await {
+        if let Ok(StreamEvent::TextDelta { text }) = ev {
+            out.push_str(&text);
+        }
+    }
+    out
+}
