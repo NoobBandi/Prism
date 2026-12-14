@@ -104,7 +104,9 @@ async fn output_reads_only_what_is_new() {
 #[tokio::test]
 async fn a_foreground_command_at_its_timeout_moves_to_the_background() {
     let (mut h, bg) = with_bg(vec![
-        Step::Events(calls(&[("s1", "shell", r#"{"command":"echo up; sleep 30","timeout_secs":1}"#)])),
+        // 3 s: a busy CI runner can take over a second to start the shell
+        // and hand over its first line.
+        Step::Events(calls(&[("s1", "shell", r#"{"command":"echo up; sleep 30","timeout_secs":3}"#)])),
         Step::Events(text("moved")),
     ]);
     let t0 = Instant::now();
@@ -114,7 +116,7 @@ async fn a_foreground_command_at_its_timeout_moves_to_the_background() {
     assert_eq!(reason, TurnEndReason::Completed);
     let (out, err) = tool_text(&evs, "s1");
     assert!(!err, "{out}");
-    assert!(out.contains("moved to the background (id: bg1)"), "{out}");
+    assert!(out.contains("within its 3s timeout and was moved to the background (id: bg1)"), "{out}");
     assert!(out.contains("up"), "what it printed before the move:\n{out}");
     assert_eq!(bg.running("t1"), 1);
     bg.stop_all(Duration::from_secs(3)).await;
