@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use prism_engine::store::checkpoint::{CheckpointStore, Limits, TooLarge};
+use prism_engine::store::checkpoint::{self, CheckpointStore, Limits, TooLarge};
 
 fn write(dir: &Path, rel: &str, content: &str) {
     let p = dir.join(rel);
@@ -235,4 +235,50 @@ fn folders_containing_home_are_refused() {
         let err = CheckpointStore::open_at(parent, shadow.path()).err().expect("parent of home refused");
         assert!(format!("{err:#}").contains("refusing"), "{err:#}");
     }
+}
+
+/// Cleanup deletes only the stores of work folders no conversation uses (a
+/// folder that was since deleted still counts by the path the store recorded);
+/// clearing everything leaves no restorable id, and an open store starts over.
+#[test]
+fn cleanup_removes_orphans_only() {
+    let root = tempfile::tempdir().unwrap();
+    let (a, b, gone) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for w in [a.path(), b.path(), gone.path()] {
+        write(w, "f.txt", "x\n");
+    }
+    let sa = CheckpointStore::open_at(a.path(), root.path()).unwrap();
+    let cpa = sa.snapshot("a", 1).unwrap();
+    let cpb = CheckpointStore::open_at(b.path(), root.path()).unwrap().snapshot("b", 1).unwrap();
+    CheckpointStore::open_at(gone.path(), root.path()).unwrap().snapshot("g", 1).unwrap();
+    // A conversation still lists `gone` by its (canonical) path after the folder went away.
+    let gone_path = gone.path().canonicalize().unwrap();
+    drop(gone);
+    std::fs::write(root.path().join("notes.txt"), "not a store").unwrap();
+
+    let keep = vec![a.path().to_path_buf(), gone_path.clone()];
+    let u = checkpoint::usage(root.path(), &keep);
+    assert_eq!((u.stores, u.orphan_stores), (3, 1), "{u:?}");
+    assert!(u.bytes > u.orphan_bytes && u.orphan_bytes > 0);
+
+    let removed = checkpoint::remove_orphans(root.path(), &keep);
+    assert_eq!(removed.stores, 1);
+    assert_eq!(removed.bytes, u.orphan_bytes);
+    // b's store is gone, a's still restores.
+    assert!(checkpoint::existing(b.path(), root.path(), std::slice::from_ref(&cpb.id)).is_empty());
+    let ids = vec![cpa.id.clone(), "deadbeef".into(), "not hex".into()];
+    assert_eq!(checkpoint::existing(a.path(), root.path(), &ids).into_iter().collect::<Vec<_>>(), vec![cpa.id.clone()]);
+    sa.restore(&cpa.id).unwrap();
+    let u = checkpoint::usage(root.path(), &keep);
+    assert_eq!((u.stores, u.orphan_stores), (2, 0));
+    assert!(root.path().join("notes.txt").exists(), "only stores are touched");
+
+    let removed = checkpoint::remove_all(root.path());
+    assert_eq!(removed.stores, 2);
+    assert_eq!(checkpoint::usage(root.path(), &keep).stores, 0);
+    assert!(checkpoint::existing(a.path(), root.path(), std::slice::from_ref(&cpa.id)).is_empty());
+    // The store that was open when it was cleared starts again at the next snapshot.
+    let again = sa.snapshot("after clear", 2).unwrap();
+    assert!(checkpoint::existing(a.path(), root.path(), &[again.id.clone(), cpa.id.clone()]).contains(&again.id));
+    assert_eq!(sa.list().unwrap().len(), 1);
 }

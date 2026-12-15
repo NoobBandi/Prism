@@ -330,11 +330,13 @@ pub struct Opts {
     pub extra_tools: Option<prism_engine::tools::ToolSource>,
     /// Background processes (None: not available, as before).
     pub background: Option<std::sync::Arc<prism_engine::tools::Background>>,
+    /// Notices already in the record (a reopened conversation).
+    pub notices: Vec<ThreadNotice>,
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Self { policy: ApprovalPolicy::AlwaysAsk, mode: AgentMode::Build, window: 100_000, config: Config::default(), messages: vec![], live_config: None, extra_tools: None, background: None }
+        Self { policy: ApprovalPolicy::AlwaysAsk, mode: AgentMode::Build, window: 100_000, config: Config::default(), messages: vec![], live_config: None, extra_tools: None, background: None, notices: vec![] }
     }
 }
 
@@ -367,6 +369,7 @@ pub fn start(steps: Vec<Step>, o: Opts) -> Harness {
     };
     let mut rec = agent::new_record("t1".into(), dir.path(), "mock".into(), "mock-model".into(), Effort::Medium, o.mode, o.policy);
     rec.messages = o.messages;
+    rec.notices = o.notices;
     let handle = agent::spawn_thread(env, rec);
     Harness { provider, writer, checkpoints, handle, dir }
 }

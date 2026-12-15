@@ -500,6 +500,8 @@ pub struct Config {
     pub skills: SkillsConfig,
     #[serde(default, skip_serializing_if = "AgentsConfig::is_default")]
     pub agents: AgentsConfig,
+    #[serde(default, skip_serializing_if = "CheckpointsConfig::is_default")]
+    pub checkpoints: CheckpointsConfig,
     /// MCP servers, keyed by name (`[mcp_servers.<name>]`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mcp_servers: BTreeMap<String, McpServerConfig>,
@@ -528,6 +530,27 @@ impl Default for AgentsConfig {
 }
 
 impl AgentsConfig {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Checkpoints (`[checkpoints]`): a snapshot of the work folder before each
+/// change, in a hidden git under `$PRISM_HOME/checkpoints`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckpointsConfig {
+    /// Take snapshots. Off: no new restore points (old ones still restore).
+    #[serde(default = "yes")]
+    pub enabled: bool,
+}
+
+impl Default for CheckpointsConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
+impl CheckpointsConfig {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -612,6 +635,7 @@ impl Default for Config {
             web: WebConfig::default(),
             skills: SkillsConfig::default(),
             agents: AgentsConfig::default(),
+            checkpoints: CheckpointsConfig::default(),
             mcp_servers: BTreeMap::new(),
         }
     }

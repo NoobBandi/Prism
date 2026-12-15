@@ -128,6 +128,36 @@ async fn forced_compact_op() {
     assert_history_valid(&rec.messages);
 }
 
+/// Saved notices are not part of the summary transcript; those of the
+/// summarized turns go, the others keep pointing after the same turn.
+#[tokio::test]
+async fn compaction_never_sends_notices_and_moves_them() {
+    let err = |at: usize, s: &str| ThreadNotice::error(at, s, None, String::new());
+    let msgs = long_history(3, 100);
+    let len = msgs.len();
+    let mut h = start(
+        vec![Step::Events(text("FORCED SUMMARY")), Step::Events(text("ok"))],
+        Opts {
+            messages: msgs,
+            notices: vec![err(4, "NOTICE-EARLY"), err(len, "NOTICE-LATE")],
+            ..Default::default()
+        },
+    );
+    h.next().await; // SessionConfigured
+    h.send(Op::Compact);
+    h.until(|e| matches!(e, Event::Compacted { .. })).await;
+    h.say("next");
+    h.until(|e| matches!(e, Event::TurnComplete { .. })).await;
+    let sent = serde_json::to_string(&h.provider.requests()).unwrap();
+    assert!(!sent.contains("NOTICE-"), "a notice reached the model");
+    let rec = h.record();
+    let late = rec.notices.iter().find(|n| n.message == "NOTICE-LATE").expect("late notice kept");
+    // Still right after "done 2", i.e. just before the new prompt "next".
+    assert_eq!(rec.messages[late.at - 1].text(), "done 2");
+    assert_eq!(rec.messages[late.at].text(), "next");
+    assert!(rec.notices.iter().all(|n| n.at <= rec.messages.len()));
+}
+
 #[tokio::test]
 async fn context_overflow_compacts_and_retries_once() {
     let mut h = start(

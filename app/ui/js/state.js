@@ -373,8 +373,9 @@ export function addUserBlock(view, text, meta) {
   view.blocks.push(b);
 }
 
-/** Rebuild a view from a persisted ThreadRecord. */
-export function loadRecord(view, rec) {
+/** Rebuild a view from a persisted ThreadRecord. `opts.errorText(info, provider)`
+ *  → `{text, more}` words a saved provider error like the live notice (app.js). */
+export function loadRecord(view, rec, opts = {}) {
   view.title = rec.title;
   view.session = {
     provider: rec.provider,
@@ -397,7 +398,14 @@ export function loadRecord(view, rec) {
   const blocks = [];
   const tools = new Map();
   const changes = rec.file_changes || {};
-  for (const msg of rec.messages || []) {
+  // Saved notices (ThreadRecord.notices), each after the first `at` messages.
+  const notices = [...(rec.notices || [])].sort((a, b) => a.at - b.at);
+  let ni = 0;
+  const noticesUpTo = (at) => {
+    for (; ni < notices.length && notices[ni].at <= at; ni++) blocks.push(...savedNotice(notices[ni], rec, opts));
+  };
+  for (const [mi, msg] of (rec.messages || []).entries()) {
+    noticesUpTo(mi);
     if (msg.role === 'system') continue;
     // A user message keeps its images with its text bubble; a user message that
     // is only images gets a bubble of its own (attachments.js renders chips).
@@ -420,7 +428,7 @@ export function loadRecord(view, rec) {
         const b = block('tool', { call_id: p.id, name: p.name, args: p.arguments, read_only: false, status: 'ok', output: '', open: false, changes: changes[p.id] });
         const sr = p.name === SPAWN_TOOL ? rec.subagents?.[p.id] : null;
         if (sr) {
-          b.sub = subagentView(`${view.id}/${p.id}`, sr);
+          b.sub = subagentView(`${view.id}/${p.id}`, sr, opts);
           b.subReason = sr.reason || null;
         }
         tools.set(p.id, b);
@@ -439,8 +447,20 @@ export function loadRecord(view, rec) {
     }
     if (imageBlock && !userBubbles) blocks.push(imageBlock);
   }
+  noticesUpTo(Infinity);
   view.blocks = blocks;
   view.loaded = true;
+}
+
+/** Blocks for a saved notice: an error shows as it did live — the error
+ *  (details in its dropdown), then 「這一輪因錯誤結束」. Unknown kinds: nothing. */
+function savedNotice(n, rec, opts) {
+  if (n.kind !== 'error') return [];
+  const words = n.error?.code && opts.errorText ? opts.errorText(n.error, rec.provider) : { text: n.message, more: n.error?.detail || '' };
+  return [
+    block('notice', { level: 'error', text: words.text || n.message, more: words.more || '' }),
+    block('notice', { level: 'error', key: 'turn.error', vars: {} }),
+  ];
 }
 
 /** Hand each background process to the `shell` row that started it (and back). */
@@ -461,7 +481,7 @@ export function attachJobs(view) {
 }
 
 /** A subagent's view from its saved record (ThreadRecord.subagents). */
-function subagentView(id, sr) {
+function subagentView(id, sr, opts) {
   const v = newView(id);
   loadRecord(v, {
     title: sr.description,
@@ -471,8 +491,9 @@ function subagentView(id, sr) {
     mode: sr.mode,
     messages: sr.messages || [],
     file_changes: sr.file_changes || {},
+    notices: sr.notices || [],
     total_usage: sr.total_usage,
     context_tokens: 0,
-  });
+  }, opts);
   return v;
 }

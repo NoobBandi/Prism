@@ -77,6 +77,15 @@ conversation is deleted or Prism quits, and a subagent's stop with the
 subagent. Up to eight run at once per conversation, and each keeps its newest
 1 MB of output in memory.
 
+## Checkpoints
+
+Before each change the agent makes, Prism snapshots the work folder into a hidden git repository under `~/.prism/checkpoints`, so you can restore it. **Settings › General › Checkpoints** turns this off, shows how much space the snapshots use, and frees it: **Free unused** deletes the snapshots of folders no remaining conversation uses, **Clear all** deletes every snapshot (restore points in all conversations are gone).
+
+```toml
+[checkpoints]
+enabled = false   # take no snapshots (default true); earlier ones can still be restored
+```
+
 ## Skills
 
 A skill is a folder with a `SKILL.md`. Prism looks for skills in:

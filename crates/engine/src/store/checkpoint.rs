@@ -35,6 +35,13 @@
 //! than [`MAX_FILES`] files or [`MAX_TOTAL_BYTES`] in total fails with
 //! [`TooLarge`] (the agent then runs without checkpoints). A snapshot that
 //! fails removes git's temporary files, so nothing large is left behind.
+//!
+//! ## Space
+//! [`usage`] measures the stores, [`remove_orphans`] deletes those whose work
+//! folder no conversation uses any more and [`remove_all`] deletes them all.
+//! [`existing`] tells which checkpoint ids of a record can still be restored.
+//! A store deleted while a conversation is open is created again at its next
+//! snapshot.
 
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -122,19 +129,27 @@ fn fnv1a64(data: &[u8]) -> u64 {
     h
 }
 
+/// Where the shadow repos live: `$PRISM_HOME/checkpoints`.
+pub fn default_root() -> PathBuf {
+    prism_config::prism_home().join("checkpoints")
+}
+
+/// Directory name of the shadow repo of a (canonical) workspace path.
+fn store_name(workspace: &Path) -> String {
+    format!("{:016x}", fnv1a64(workspace.to_string_lossy().as_bytes()))
+}
+
 impl CheckpointStore {
     /// Open (creating if needed) the shadow repo for `workspace`.
     pub fn open(workspace: &Path) -> anyhow::Result<Self> {
-        Self::open_at(workspace, &prism_config::prism_home().join("checkpoints"))
+        Self::open_at(workspace, &default_root())
     }
 
     /// Delete the shadow repo of `workspace` (under `$PRISM_HOME`), if any.
     /// For a folder that is about to go away; call it while it still exists.
     pub fn forget(workspace: &Path) {
         let Ok(ws) = workspace.canonicalize() else { return };
-        let hash = fnv1a64(ws.to_string_lossy().as_bytes());
-        let dir = prism_config::prism_home().join("checkpoints").join(format!("{hash:016x}"));
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(default_root().join(store_name(&ws)));
     }
 
     /// Like [`open`](Self::open) but with an explicit directory holding the
@@ -149,8 +164,7 @@ impl CheckpointStore {
         if let Some(why) = too_broad(&workspace) {
             bail!("refusing to checkpoint {} ({why})", workspace.display());
         }
-        let hash = fnv1a64(workspace.to_string_lossy().as_bytes());
-        let git_dir = shadow_root.join(format!("{hash:016x}"));
+        let git_dir = shadow_root.join(store_name(&workspace));
         let store = Self { workspace, git_dir, limits: Limits::default() };
         let _g = GIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         store.init()?;
@@ -350,6 +364,8 @@ impl CheckpointStore {
     /// Snapshot the current workspace state. Blocking; call via spawn_blocking.
     pub fn snapshot(&self, label: &str, turn: u32) -> anyhow::Result<CheckpointInfo> {
         let _g = GIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // The store was cleared (Settings › General) while this was open.
+        self.init()?;
         // Leftovers from a snapshot that was cut short (the app quit, say).
         self.remove_temp_files();
         let r = self.snapshot_locked(label, turn);
@@ -489,6 +505,143 @@ impl CheckpointStore {
         }
         Ok(v)
     }
+}
+
+/// Space used by the shadow repos (see [`usage`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Usage {
+    /// All stores together.
+    pub bytes: u64,
+    pub stores: usize,
+    /// Stores of work folders no conversation uses any more.
+    pub orphan_bytes: u64,
+    pub orphan_stores: usize,
+}
+
+/// What a cleanup deleted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Removed {
+    pub stores: usize,
+    pub bytes: u64,
+}
+
+/// The shadow repos under `root` (directories named by a workspace hash).
+fn stores(root: &Path) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(root) else { return Vec::new() };
+    rd.flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter(|e| {
+            let n = e.file_name();
+            let n = n.to_string_lossy();
+            n.len() == 16 && n.chars().all(|c| c.is_ascii_hexdigit())
+        })
+        .map(|e| e.path())
+        .collect()
+}
+
+/// Bytes of the files under `dir` (links not followed).
+fn dir_bytes(dir: &Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    rd.flatten()
+        .map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => dir_bytes(&e.path()),
+            Ok(t) if t.is_file() => e.metadata().map(|m| m.len()).unwrap_or(0),
+            _ => 0,
+        })
+        .sum()
+}
+
+/// Whether the store at `dir` belongs to one of `workspaces` (the work
+/// folders of the remaining conversations): by its name, or by the folder it
+/// recorded when it was created (a folder that no longer exists can't be
+/// resolved to its canonical path).
+fn owned(dir: &Path, names: &HashSet<String>, paths: &HashSet<String>) -> bool {
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if names.contains(&name) {
+        return true;
+    }
+    std::fs::read_to_string(dir.join("prism-workspace")).is_ok_and(|p| paths.contains(p.trim()))
+}
+
+/// Store names and paths the given work folders may have used.
+fn owners(workspaces: &[PathBuf]) -> (HashSet<String>, HashSet<String>) {
+    let (mut names, mut paths) = (HashSet::new(), HashSet::new());
+    for w in workspaces {
+        for p in [Some(w.clone()), w.canonicalize().ok()].into_iter().flatten() {
+            names.insert(store_name(&p));
+            paths.insert(p.to_string_lossy().into_owned());
+        }
+    }
+    (names, paths)
+}
+
+/// Space used under `root`; stores that belong to none of `workspaces` are
+/// counted as orphans. Blocking (walks the stores).
+pub fn usage(root: &Path, workspaces: &[PathBuf]) -> Usage {
+    let (names, paths) = owners(workspaces);
+    let mut u = Usage::default();
+    for dir in stores(root) {
+        let b = dir_bytes(&dir);
+        u.bytes += b;
+        u.stores += 1;
+        if !owned(&dir, &names, &paths) {
+            u.orphan_bytes += b;
+            u.orphan_stores += 1;
+        }
+    }
+    u
+}
+
+/// Delete the stores under `root` that belong to none of `workspaces`. Blocking.
+pub fn remove_orphans(root: &Path, workspaces: &[PathBuf]) -> Removed {
+    let (names, paths) = owners(workspaces);
+    remove_where(root, |dir| !owned(dir, &names, &paths))
+}
+
+/// Delete every store under `root`: no checkpoint can be restored after this. Blocking.
+pub fn remove_all(root: &Path) -> Removed {
+    remove_where(root, |_| true)
+}
+
+fn remove_where(root: &Path, pick: impl Fn(&Path) -> bool) -> Removed {
+    // Not while a snapshot or a restore runs.
+    let _g = GIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut r = Removed::default();
+    for dir in stores(root).into_iter().filter(|d| pick(d)) {
+        let b = dir_bytes(&dir);
+        if std::fs::remove_dir_all(&dir).is_ok() {
+            r.stores += 1;
+            r.bytes += b;
+        }
+    }
+    r
+}
+
+/// Which of `ids` (checkpoints of a conversation in `workspace`) are still in
+/// its store under `root`. Never creates a store. Blocking.
+pub fn existing(workspace: &Path, root: &Path, ids: &[String]) -> HashSet<String> {
+    let ids: Vec<&String> = ids
+        .iter()
+        .filter(|id| (4..=64).contains(&id.len()) && id.chars().all(|c| c.is_ascii_hexdigit()))
+        .collect();
+    let Ok(ws) = workspace.canonicalize() else { return HashSet::new() };
+    let git_dir = root.join(store_name(&ws));
+    if ids.is_empty() || !git_dir.join("HEAD").exists() {
+        return HashSet::new();
+    }
+    let store = CheckpointStore { workspace: ws, git_dir, limits: Limits::default() };
+    let input: String = ids.iter().map(|id| format!("{id}^{{commit}}\n")).collect();
+    let _g = GIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(out) = store.git_with_input(["cat-file", "--batch-check=%(objecttype)"], Some(input.as_bytes())) else {
+        return HashSet::new();
+    };
+    // One answer line per id, in order: `commit`, or `<id>^{commit} missing`.
+    String::from_utf8_lossy(&out)
+        .lines()
+        .zip(ids)
+        .filter(|(line, _)| line.trim() == "commit")
+        .map(|(_, id)| id.to_string())
+        .collect()
 }
 
 /// Why `workspace` is too broad to checkpoint: the filesystem root, a drive

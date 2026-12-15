@@ -133,6 +133,7 @@ pub fn new_record(
         context_tokens: 0,
         file_changes: Default::default(),
         subagents: Default::default(),
+        notices: vec![],
     }
 }
 
@@ -387,6 +388,18 @@ impl Thread {
         self.emit(Event::provider_error(info));
     }
 
+    /// The error that ends a turn: shown now, and kept in the record at this
+    /// point of the history so the conversation still shows it when reopened.
+    pub(crate) fn turn_error(&mut self, message: String, info: ProviderErrorInfo) {
+        self.rec.notices.push(prism_protocol::ThreadNotice::error(
+            self.rec.messages.len(),
+            &message,
+            Some(&info),
+            now_rfc3339(),
+        ));
+        self.emit(Event::Error { message, error: Some(info) });
+    }
+
     /// Model info, cost so far and the provider adapter; announces the session.
     async fn prepare(&mut self) {
         self.model_info = self
@@ -559,9 +572,11 @@ impl Thread {
         self.save();
     }
 
-    /// Drop line counts and subagent records of tool calls that are no longer
-    /// in the history.
+    /// Drop line counts, subagent records and notices that belonged to the
+    /// part of the history that was just cut off.
     fn prune_file_changes(&mut self) {
+        let len = self.rec.messages.len();
+        self.rec.notices.retain(|n| n.at <= len);
         if self.rec.file_changes.is_empty() && self.rec.subagents.is_empty() {
             return;
         }
@@ -604,8 +619,12 @@ impl Thread {
                 return;
             }
         };
-        // Snapshot the current state first so the restore itself can be undone.
-        {
+        if let Some(cfg) = self.services.current_config() {
+            self.config = cfg;
+        }
+        // Snapshot the current state first so the restore itself can be undone
+        // (not when checkpoints are off: no new snapshots then).
+        if self.config.checkpoints.enabled {
             let cp = cp.clone();
             let label = format!(
                 "before restore {}",

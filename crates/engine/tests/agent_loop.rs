@@ -198,6 +198,36 @@ async fn approval_approve_checkpoints_then_runs() {
     assert_eq!(h.record().checkpoints.len(), 1);
 }
 
+/// Checkpoints switched off in Settings: the change runs, no snapshot is
+/// taken (so nothing to restore), and restoring takes no "before restore" one.
+#[tokio::test]
+async fn checkpoints_off_takes_no_snapshot() {
+    let config = prism_engine::config::Config {
+        approval_policy: ApprovalPolicy::FullAuto,
+        checkpoints: prism_engine::config::CheckpointsConfig { enabled: false },
+        ..Default::default()
+    };
+    let mut h = start(
+        vec![
+            Step::Events(calls(&[("c1", "write_file", r#"{"path":"a.txt","content":"x"}"#)])),
+            Step::Events(text("ok")),
+        ],
+        Opts { policy: ApprovalPolicy::FullAuto, config, ..Default::default() },
+    );
+    h.say("write it");
+    let (evs, reason) = h.until_turn_complete().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    assert_eq!(*h.writer.writes.lock().unwrap(), vec!["a.txt".to_string()]);
+    assert!(!evs.iter().any(|e| matches!(e, Event::CheckpointCreated { .. })));
+    assert!(h.checkpoints.labels.lock().unwrap().is_empty());
+    assert!(h.record().checkpoints.is_empty());
+
+    h.send(Op::RestoreCheckpoint { checkpoint_id: "cp9".into() });
+    let evs = h.until(|e| matches!(e, Event::CheckpointRestored { .. })).await;
+    assert!(!evs.iter().any(|e| matches!(e, Event::CheckpointCreated { .. })));
+    assert!(h.checkpoints.labels.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn approval_deny_returns_error_to_model() {
     let mut h = start(
@@ -568,6 +598,75 @@ async fn provider_error_keeps_thread_usable() {
     h.say("y");
     let (_, reason) = h.until_turn_complete().await;
     assert_eq!(reason, TurnEndReason::Completed);
+}
+
+/// The error that ended a turn is saved at its place in the conversation,
+/// survives a reload, is never part of a model request, and goes away with
+/// the turn it belongs to when that turn is rewound.
+#[tokio::test]
+async fn provider_error_is_saved_in_place_and_never_sent() {
+    let mut h = start(
+        vec![Step::HttpError, Step::Events(text("recovered"))],
+        Opts::default(),
+    );
+    h.say("x");
+    let (_, reason) = h.until_turn_complete().await;
+    assert_eq!(reason, TurnEndReason::Error);
+
+    // Saved (read back from disk) right after the prompt it answered.
+    let rec = h.record();
+    assert_eq!(rec.messages.len(), 1);
+    assert_eq!(rec.notices.len(), 1);
+    let n = &rec.notices[0];
+    assert_eq!((n.at, n.kind), (1, NoticeKind::Error));
+    assert!(n.message.contains("bad request"), "{}", n.message);
+    let info = n.error.as_ref().expect("structured error kept");
+    assert_eq!(info.status, Some(400));
+    let json = std::fs::read_to_string(h.dir.path().join("threads/t1.json")).unwrap();
+    assert!(json.contains("\"notices\""));
+
+    // The next request carries the history only.
+    h.say("y");
+    let (_, reason) = h.until_turn_complete().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    let reqs = h.provider.requests();
+    assert_eq!(reqs.len(), 2);
+    let sent = serde_json::to_string(&reqs[1]).unwrap();
+    assert!(!sent.contains("bad request") && !sent.contains("http 400"), "error leaked into the request: {sent}");
+    assert_eq!(reqs[1].messages.iter().map(|m| m.text()).collect::<Vec<_>>(), ["x", "y"]);
+    let rec = h.record();
+    assert_eq!(rec.messages.len(), 3);
+    assert_eq!(rec.notices[0].at, 1, "stays between the failed turn and the next prompt");
+
+    // Rewinding the later prompt keeps it; rewinding the failed one drops it.
+    h.send(Op::RewindToUserMessage { from_end: 0, original: "y".into() });
+    h.send(Op::RewindToUserMessage { from_end: 0, original: "x".into() });
+    h.say("z");
+    h.until_turn_complete().await;
+    let rec = h.record();
+    assert!(rec.notices.is_empty(), "{:?}", rec.notices);
+}
+
+/// A reopened conversation with a saved error: nothing of it is sent.
+#[tokio::test]
+async fn saved_error_is_not_sent_after_reopening() {
+    let info = ProviderErrorInfo::new(ErrorCode::RateLimited).with_status(429).with_detail("SECRET-429-BODY");
+    let mut h = start(
+        vec![Step::Events(text("fine now"))],
+        Opts {
+            messages: vec![Message::user_text("first")],
+            notices: vec![ThreadNotice::error(1, "rate limited (SECRET-429-BODY)", Some(&info), "t".into())],
+            ..Default::default()
+        },
+    );
+    h.say("again");
+    let (_, reason) = h.until_turn_complete().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    let sent = serde_json::to_string(&h.provider.requests()).unwrap();
+    assert!(!sent.contains("SECRET-429-BODY"));
+    let rec = h.record();
+    assert_eq!(rec.notices.len(), 1);
+    assert_eq!(rec.notices[0].at, 1);
 }
 
 #[tokio::test]
