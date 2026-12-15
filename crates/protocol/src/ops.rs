@@ -59,6 +59,12 @@ pub enum Op {
     Interrupt,
     /// Answer an `Event::ApprovalRequest`.
     Approval { request_id: String, decision: ApprovalDecision },
+    /// Answer an `Event::Question`. `answer: None` takes the asker's default.
+    Answer {
+        request_id: String,
+        #[serde(default)]
+        answer: Option<String>,
+    },
     /// Switch model for subsequent requests. `provider` is a provider id from config.
     SetModel { provider: String, model: String },
     SetEffort { effort: Effort },

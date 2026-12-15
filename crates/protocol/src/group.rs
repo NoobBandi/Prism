@@ -1,0 +1,304 @@
+//! Groups: several AI members (different providers, chat or image models)
+//! working together in one conversation. The definition is stored in
+//! `$PRISM_HOME/groups.json` (see `prism_config::groups`); a conversation bound
+//! to a group keeps a snapshot of it plus the group's run state in
+//! [`crate::ThreadRecord::group`].
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::message::{Message, Usage};
+use crate::ops::ApprovalPolicy;
+
+/// What a member is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MemberKind {
+    /// A chat model running Prism's agent loop.
+    #[default]
+    Chat,
+    /// An image model: an assignment is a drawing request.
+    Image,
+}
+
+/// What a member may do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MemberPermission {
+    /// May change files and run commands (subject to approvals).
+    #[default]
+    Writer,
+    /// Read-only: reads files, never changes anything.
+    Reviewer,
+    /// Only answers (reads the files it is given).
+    Advisor,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroupMember {
+    /// Stable id (a slug of the name); used by `assign` and `@mentions`.
+    pub id: String,
+    /// Display name ("Designer").
+    pub name: String,
+    /// Role description added to its system prompt.
+    #[serde(default)]
+    pub persona: String,
+    pub provider: String,
+    pub model: String,
+    #[serde(default)]
+    pub kind: MemberKind,
+    #[serde(default)]
+    pub permission: MemberPermission,
+    /// May hand work on to other members (depth limits still apply).
+    #[serde(default)]
+    pub can_assign: bool,
+    /// Image members: folder (relative to the work folder) for new images.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_dir: Option<String>,
+    /// Image members: size such as `1024*1024`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_size: Option<String>,
+}
+
+impl GroupMember {
+    /// Runs without changing anything (reviewer, advisor).
+    pub fn read_only(&self) -> bool {
+        self.permission != MemberPermission::Writer
+    }
+}
+
+/// Limits of one group run (one message from the person and everything it sets off).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GroupBudgets {
+    pub max_assignments: u32,
+    /// Model requests of the lead and every member together.
+    pub max_steps: u32,
+    pub max_cost_usd: f64,
+    pub max_minutes: u32,
+}
+
+impl Default for GroupBudgets {
+    fn default() -> Self {
+        Self { max_assignments: 40, max_steps: 400, max_cost_usd: 5.0, max_minutes: 60 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Group {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub members: Vec<GroupMember>,
+    /// Id of the member that receives the person's messages.
+    pub lead: String,
+    /// Approval level of the group's conversations (members never get more).
+    #[serde(default)]
+    pub approval_policy: ApprovalPolicy,
+    #[serde(default)]
+    pub budgets: GroupBudgets,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+impl Group {
+    pub fn member(&self, id_or_name: &str) -> Option<&GroupMember> {
+        let k = id_or_name.trim().trim_start_matches('@');
+        self.members
+            .iter()
+            .find(|m| m.id == k)
+            .or_else(|| self.members.iter().find(|m| m.id.eq_ignore_ascii_case(k) || m.name.eq_ignore_ascii_case(k)))
+    }
+    pub fn lead_member(&self) -> Option<&GroupMember> {
+        self.member(&self.lead)
+    }
+}
+
+/// `assign` mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AssignMode {
+    /// Produce something.
+    #[default]
+    Work,
+    /// Only give an opinion; change nothing.
+    Consult,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AssignStatus {
+    #[default]
+    Queued,
+    Running,
+    Completed,
+    /// The member asked its requester a question (see `question`).
+    NeedsInput,
+    Failed,
+    Cancelled,
+    /// Never ran: a guard said no (`error` says why).
+    Refused,
+}
+
+impl AssignStatus {
+    pub fn settled(self) -> bool {
+        !matches!(self, AssignStatus::Queued | AssignStatus::Running)
+    }
+}
+
+/// `ask` categories. The first five always go to the person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskCategory {
+    Secret,
+    Spend,
+    Publish,
+    Destructive,
+    Taste,
+    Other,
+}
+
+impl AskCategory {
+    pub fn for_human(self) -> bool {
+        self != AskCategory::Other
+    }
+}
+
+/// A question asked with the `ask` tool.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroupQuestion {
+    pub question: String,
+    pub category: AskCategory,
+    pub default: String,
+    /// Member id of who asked.
+    pub from: String,
+    /// The answer once given (None while open).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+}
+
+/// One hand-off.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Assignment {
+    /// `a1`, `a2` … (unique in the conversation).
+    pub id: String,
+    /// The `assign` call that created it.
+    pub call_id: String,
+    /// Member id.
+    pub member: String,
+    /// Member id of who asked, or `user` (an @mention).
+    pub requester: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// 2 = assigned by the lead, 3 = by a member working for the lead.
+    pub depth: u8,
+    /// The run it belongs to.
+    pub run: u32,
+    pub brief: String,
+    #[serde(default)]
+    pub done_when: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub mode: AssignMode,
+    #[serde(default)]
+    pub rework: bool,
+    #[serde(default)]
+    pub status: AssignStatus,
+    /// The member's report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    /// Image members: saved image paths (relative to the work folder).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<GroupQuestion>,
+    /// RFC 3339.
+    #[serde(default)]
+    pub started_at: String,
+    #[serde(default)]
+    pub duration_ms: u64,
+}
+
+/// Counters of the current run (reset by each message from the person).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct GroupRun {
+    pub index: u32,
+    /// RFC 3339.
+    pub started_at: String,
+    pub assignments: u32,
+    pub steps: u32,
+    pub cost_usd: f64,
+    pub failures_in_row: u32,
+    /// Why the run stopped (a budget, a loop); None while it may go on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<GroupPause>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroupPause {
+    /// `assignments` | `steps` | `cost` | `time` | `repeated` | `failures`
+    pub reason: String,
+    pub message: String,
+}
+
+/// A member's persistent session in this conversation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct MemberSession {
+    pub provider: String,
+    pub model: String,
+    #[serde(default)]
+    pub messages: Vec<Message>,
+    #[serde(default)]
+    pub total_usage: Usage,
+    #[serde(default)]
+    pub cost_usd: f64,
+}
+
+/// A conversation's group: the definition it runs with and its state.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroupThread {
+    pub group: Group,
+    #[serde(default)]
+    pub sessions: BTreeMap<String, MemberSession>,
+    #[serde(default)]
+    pub assignments: Vec<Assignment>,
+    #[serde(default)]
+    pub run: GroupRun,
+    /// Revision of the shared plan (0 = none yet).
+    #[serde(default)]
+    pub plan_revision: u64,
+}
+
+impl GroupThread {
+    pub fn new(group: Group) -> Self {
+        Self { group, sessions: BTreeMap::new(), assignments: vec![], run: GroupRun::default(), plan_revision: 0 }
+    }
+}
+
+/// What a member is doing now (inspector).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MemberStatus {
+    pub id: String,
+    /// `idle` | `queued` | `working` | `waiting` | `done` | `failed`
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignment: Option<String>,
+}
+
+/// Snapshot sent with `Event::GroupUpdate`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroupStatus {
+    pub group: Group,
+    pub members: Vec<MemberStatus>,
+    pub run: GroupRun,
+    /// Assignments of the current run.
+    pub assignments: Vec<Assignment>,
+    pub plan_revision: u64,
+}

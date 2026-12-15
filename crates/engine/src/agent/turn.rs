@@ -332,6 +332,7 @@ impl Thread {
 
         self.in_turn = false;
         self.approvals.clear();
+        self.answers.clear();
         self.drain_tool_events();
         self.emit(Event::TurnComplete { turn_id, reason });
         self.save();
@@ -341,9 +342,11 @@ impl Thread {
         let agents_md = context::load_agents_md(&self.cwd);
         let date = prompt::conversation_date(&self.rec.created_at);
         let mut system = match &self.subagent {
+            Some(role) if self.group.is_some() => prompt::member_prompt(&self.cwd, self.rec.mode, agents_md.as_deref(), &date, &role.agent, &role.instructions),
             Some(role) => prompt::subagent_prompt(&self.cwd, self.rec.mode, agents_md.as_deref(), &date, &role.agent, &role.instructions),
             None => prompt::system_prompt_on(&self.cwd, self.rec.mode, agents_md.as_deref(), &date),
         };
+        self.push_group_prompt(&mut system);
         if let Some((name, ins)) = prism_config::projects::project_instructions(&self.cwd) {
             prompt::push_project_instructions(&mut system, &name, &ins);
         }
@@ -359,6 +362,7 @@ impl Thread {
         if self.subagents_enabled() {
             tools.push(super::subagent::spawn_spec(&self.agent_defs()));
         }
+        tools.extend(self.group_tool_specs());
         ModelRequest {
             model: self.rec.model.clone(),
             system: Some(system),
@@ -496,7 +500,9 @@ impl Thread {
             let output_estimate = context::estimate_message_tokens(&message);
             self.rec.messages.push(message);
             self.emit(Event::AssistantMessageComplete { text });
+            let cost_before = self.cost.unwrap_or(0.0);
             self.account_usage(usage, req_estimate, output_estimate);
+            self.group_step(cost_before);
 
             if calls.is_empty() {
                 // The provider paused its own tool loop (a long hosted search):
@@ -737,6 +743,26 @@ impl Thread {
         let mut i = 0;
         while i < n && !cancelled {
             let call = calls[i].clone();
+            // Group tools: consecutive `assign` calls run together; `ask` and
+            // `group_plan` are answered by the thread.
+            if self.group.is_some() && call.invalid.is_none() && crate::group::is_group_tool(&call.name) {
+                if call.name == crate::group::ASSIGN_TOOL {
+                    let is_assign = |c: &Call| c.name == crate::group::ASSIGN_TOOL && c.invalid.is_none();
+                    let mut j = i;
+                    while j < n && is_assign(&calls[j]) {
+                        j += 1;
+                    }
+                    cancelled = self.run_assigns(&calls, (i..j).collect(), &mut results, None).await;
+                    i = j;
+                } else {
+                    match self.run_group_tool(&call).await {
+                        Ok(part) => results[i] = Some(part),
+                        Err(Cancelled) => cancelled = true,
+                    }
+                    i += 1;
+                }
+                continue;
+            }
             // Consecutive `spawn_agent` calls run together, at the same time.
             let is_spawn = |c: &Call| c.name == super::subagent::SPAWN_TOOL && c.invalid.is_none();
             if self.subagents_enabled() && is_spawn(&call) {

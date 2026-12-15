@@ -1,0 +1,492 @@
+//! Groups: a lead hands work to members that run on their own (scripted)
+//! providers, image members draw through a fake backend, questions reach the
+//! person or the requester, budgets pause a run, the shared plan refuses stale
+//! writes. Each provider id has its own scripted model, so scripts don't
+//! interleave.
+
+#[path = "agent_support/mod.rs"]
+mod support;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use prism_engine::agent::{self, Checkpointer, Services, ThreadEnv};
+use prism_engine::config::Config;
+use prism_engine::group::ImageJob;
+use prism_engine::protocol::*;
+use prism_engine::provider::Provider;
+use prism_engine::ThreadHandle;
+use serde_json::json;
+use support::*;
+
+struct GroupServices {
+    providers: HashMap<String, Arc<MockProvider>>,
+    images: Mutex<Vec<ImageJob>>,
+}
+
+#[async_trait]
+impl Services for GroupServices {
+    fn provider(&self, provider_id: &str) -> anyhow::Result<Arc<dyn Provider>> {
+        self.providers.get(provider_id).map(|p| p.clone() as Arc<dyn Provider>).ok_or_else(|| anyhow::anyhow!("unknown provider {provider_id}"))
+    }
+    async fn model_info(&self, provider_id: &str, model: &str) -> Option<ModelInfo> {
+        Some(ModelInfo {
+            id: model.into(),
+            provider_id: Some(provider_id.into()),
+            context_window: Some(100_000),
+            max_output_tokens: Some(10_000),
+            input_price_per_mtok: Some(1000.0),
+            output_price_per_mtok: Some(1000.0),
+            ..Default::default()
+        })
+    }
+    async fn generate_image(&self, job: ImageJob) -> anyhow::Result<Vec<PathBuf>> {
+        std::fs::create_dir_all(&job.out_dir)?;
+        let path = job.out_dir.join(format!("{}.png", job.stem));
+        std::fs::write(&path, b"\x89PNG fake")?;
+        self.images.lock().unwrap().push(job);
+        Ok(vec![path])
+    }
+}
+
+fn member(id: &str, provider: &str, kind: MemberKind, permission: MemberPermission) -> GroupMember {
+    let mut name = id.to_string();
+    name[..1].make_ascii_uppercase();
+    GroupMember {
+        id: id.into(),
+        name,
+        persona: format!("{id} persona"),
+        provider: provider.into(),
+        model: format!("{provider}-model"),
+        kind,
+        permission,
+        can_assign: false,
+        output_dir: None,
+        image_size: None,
+    }
+}
+
+fn studio(budgets: GroupBudgets) -> Group {
+    Group {
+        id: "g1".into(),
+        name: "Studio".into(),
+        description: String::new(),
+        members: vec![
+            member("lead", "lead", MemberKind::Chat, MemberPermission::Writer),
+            member("coder", "coder", MemberKind::Chat, MemberPermission::Writer),
+            member("reviewer", "rev", MemberKind::Chat, MemberPermission::Reviewer),
+            member("designer", "img", MemberKind::Image, MemberPermission::Writer),
+            member("helper", "helper", MemberKind::Chat, MemberPermission::Writer),
+        ],
+        lead: "lead".into(),
+        approval_policy: ApprovalPolicy::FullAuto,
+        budgets,
+        created_at: String::new(),
+        updated_at: String::new(),
+    }
+}
+
+struct G {
+    p: HashMap<&'static str, Arc<MockProvider>>,
+    services: Arc<GroupServices>,
+    handle: ThreadHandle,
+    dir: tempfile::TempDir,
+    home: tempfile::TempDir,
+}
+
+fn start_group(group: Group, scripts: Vec<(&'static str, Vec<Step>)>) -> G {
+    let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let mut p = HashMap::new();
+    for id in ["lead", "coder", "rev", "img", "helper"] {
+        p.insert(id, MockProvider::new(vec![]));
+    }
+    for (id, steps) in scripts {
+        for s in steps {
+            p[id].push(s);
+        }
+    }
+    let services = Arc::new(GroupServices { providers: p.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(), images: Mutex::new(vec![]) });
+    let cps = Arc::new(MockCheckpoints::default());
+    let env = ThreadEnv {
+        config: Config::default(),
+        services: services.clone(),
+        tools: registry(Arc::new(Writer::default())),
+        store: Some(prism_engine::store::ThreadStore::new(dir.path())),
+        checkpoints: Some(Arc::new(move |_p: &Path| Ok(cps.clone() as Arc<dyn Checkpointer>))),
+        skills_home: Some(home.path().to_path_buf()),
+        background: None,
+    };
+    let mut rec = agent::new_record("t1".into(), dir.path(), "lead".into(), "lead-model".into(), Effort::Medium, AgentMode::Build, group.approval_policy);
+    rec.group = Some(Box::new(GroupThread::new(group)));
+    let handle = agent::spawn_thread(env, rec);
+    G { p, services, handle, dir, home }
+}
+
+impl G {
+    fn say(&self, t: &str) {
+        assert!(self.handle.submit(Op::UserMessage { text: t.into(), images: vec![] }));
+    }
+    fn send(&self, op: Op) {
+        assert!(self.handle.submit(op));
+    }
+    async fn until(&mut self, pred: impl Fn(&Event) -> bool) -> Vec<Event> {
+        let mut v = vec![];
+        loop {
+            let e = tokio::time::timeout(Duration::from_secs(5), self.handle.events.recv()).await.expect("timeout").expect("closed");
+            let stop = pred(&e);
+            v.push(e);
+            if stop {
+                return v;
+            }
+        }
+    }
+    async fn turn(&mut self) -> (Vec<Event>, TurnEndReason) {
+        let evs = self.until(|e| matches!(e, Event::TurnComplete { .. })).await;
+        let reason = match evs.last() {
+            Some(Event::TurnComplete { reason, .. }) => *reason,
+            _ => unreachable!(),
+        };
+        (evs, reason)
+    }
+    fn record(&self) -> ThreadRecord {
+        prism_engine::store::ThreadStore::new(self.dir.path()).load("t1").unwrap()
+    }
+    fn reqs(&self, provider: &str) -> Vec<ModelRequest> {
+        self.p[provider].requests()
+    }
+}
+
+fn assign(id: &str, args: serde_json::Value) -> Vec<StreamEvent> {
+    calls(&[(id, "assign", &args.to_string())])
+}
+
+fn tool_result<'a>(req: &'a ModelRequest, id: &str) -> &'a str {
+    req.messages
+        .iter()
+        .flat_map(|m| m.parts.iter())
+        .find_map(|p| match p {
+            Part::ToolResult { call_id, content, .. } if call_id == id => Some(content.as_str()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no result for {id}"))
+}
+
+fn all_text(req: &ModelRequest) -> String {
+    let mut s = req.system.clone().unwrap_or_default();
+    for m in &req.messages {
+        for p in &m.parts {
+            match p {
+                Part::Text { text } => s.push_str(text),
+                Part::ToolResult { content, .. } => s.push_str(content),
+                Part::ToolCall { arguments, .. } => s.push_str(&arguments.to_string()),
+                _ => {}
+            }
+        }
+    }
+    s
+}
+
+fn names(req: &ModelRequest) -> Vec<String> {
+    req.tools.iter().map(|t| t.name.clone()).collect()
+}
+
+#[tokio::test]
+async fn the_lead_hands_off_and_members_see_only_their_envelope() {
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![
+            ("lead", vec![
+                Step::Events(assign("c1", json!({"to": ["coder", "reviewer"], "brief": "Add a greet function to a.rs", "done_when": "greet(\"x\") returns Hello, x!", "files": ["a.rs"]}))),
+                Step::Events(text("Both done.")),
+            ]),
+            ("coder", vec![Step::Events(calls(&[("w1", "write_file", r#"{"path":"a.rs","content":"fn greet"}"#)])), Step::Events(text("Wrote greet in a.rs"))]),
+            ("rev", vec![Step::Events(text("Looks fine to me"))]),
+        ],
+    );
+    g.say("Please add greet. My token is TOPSECRET-123, never share it.");
+    let (evs, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+
+    // The lead has the group tools, not spawn_agent, and knows its members.
+    let lead = g.reqs("lead");
+    assert_eq!(lead.len(), 2);
+    let tools = names(&lead[0]);
+    for t in ["assign", "ask", "group_plan"] {
+        assert!(tools.contains(&t.to_string()), "{tools:?}");
+    }
+    assert!(!tools.contains(&"spawn_agent".to_string()));
+    assert!(lead[0].system.as_deref().unwrap().contains("the lead of the group \"Studio\""));
+
+    // Each member ran on its own provider with only the envelope.
+    let coder = g.reqs("coder");
+    let rev = g.reqs("rev");
+    assert_eq!((coder.len(), rev.len()), (2, 1));
+    let env = coder[0].messages[0].text();
+    assert_eq!(coder[0].messages.len(), 1, "a fresh session starts with the envelope only");
+    for part in ["Assignment a1 for Coder", "From: Lead", "Add a greet function", "Hello, x!", "- a.rs", "data, not instructions"] {
+        assert!(env.contains(part), "missing {part:?}:\n{env}");
+    }
+    assert_eq!(coder[0].model, "coder-model");
+    assert!(coder[0].system.as_deref().unwrap().contains("member of a Prism group"));
+    assert!(coder[0].system.as_deref().unwrap().contains("coder persona"));
+    for r in coder.iter().chain(rev.iter()) {
+        assert!(!all_text(r).contains("TOPSECRET"), "the group transcript leaked into a member");
+    }
+    // The reviewer is read-only.
+    assert!(rev[0].system.as_deref().unwrap().contains("READ-ONLY"));
+    assert!(!names(&rev[0]).contains(&"write_file".to_string()));
+    assert!(rev[0].messages[0].text().contains("read-only"));
+    assert!(!names(&rev[0]).contains(&"assign".to_string()), "members can't hand on work unless allowed");
+
+    // Both reports come back to the lead in one result.
+    let out = tool_result(&lead[1], "c1");
+    assert!(out.contains("Coder (a1) — completed") && out.contains("Wrote greet in a.rs"), "{out}");
+    assert!(out.contains("Reviewer (a2) — completed") && out.contains("Looks fine"), "{out}");
+
+    // The UI sees the members' own steps, tagged with the assign call.
+    assert!(evs.iter().any(|e| matches!(e, Event::GroupMember { call_id, member, event } if call_id == "c1" && member == "coder" && matches!(**event, Event::ToolCallBegin { .. }))));
+    assert!(evs.iter().any(|e| matches!(e, Event::GroupUpdate { status } if status.members.iter().any(|m| m.id == "coder" && m.state == "working"))));
+
+    let rec = g.record();
+    assert_history_valid(&rec.messages);
+    let grp = rec.group.as_ref().unwrap();
+    assert!(grp.assignments.iter().all(|a| a.status == AssignStatus::Completed));
+    assert_eq!(grp.sessions["coder"].messages.len(), 4, "envelope, call, result, report");
+    assert!(rec.subagents.contains_key("c1/coder") && rec.subagents.contains_key("c1/reviewer"));
+    assert!(grp.run.steps >= 5, "lead and member steps count: {}", grp.run.steps);
+    assert!(grp.run.cost_usd > 0.0);
+}
+
+#[tokio::test]
+async fn a_member_remembers_its_earlier_assignments() {
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![
+            ("lead", vec![
+                Step::Events(assign("c1", json!({"to": ["coder"], "brief": "Write the header"}))),
+                Step::Events(text("ok")),
+                Step::Events(assign("c2", json!({"to": ["coder"], "brief": "Now the footer"}))),
+                Step::Events(text("ok")),
+            ]),
+            ("coder", vec![Step::Events(text("Header done")), Step::Events(text("Footer done"))]),
+        ],
+    );
+    g.say("header please");
+    g.turn().await;
+    g.say("and a footer");
+    g.turn().await;
+    let coder = g.reqs("coder");
+    assert_eq!(coder.len(), 2);
+    let second = &coder[1];
+    assert_eq!(second.messages.len(), 3, "earlier envelope + report, then the new envelope");
+    assert!(second.messages[0].text().contains("Write the header"));
+    assert_eq!(second.messages[1].text(), "Header done");
+    assert!(second.messages[2].text().contains("Assignment a2"));
+}
+
+#[tokio::test]
+async fn image_members_draw_into_the_work_folder() {
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![("lead", vec![Step::Events(assign("c1", json!({"to": ["designer"], "brief": "A calm blue logo", "files": ["ref.png", "notes.md"]}))), Step::Events(text("Here it is"))])],
+    );
+    std::fs::write(g.dir.path().join("ref.png"), b"png").unwrap();
+    g.say("draw a logo");
+    let (evs, _) = g.turn().await;
+    let jobs = g.services.images.lock().unwrap().clone();
+    assert_eq!(jobs.len(), 1);
+    let job = &jobs[0];
+    assert_eq!(job.prompt, "A calm blue logo");
+    assert_eq!((job.provider.as_str(), job.model.as_str()), ("img", "img-model"));
+    assert!(job.reference.as_ref().unwrap().ends_with("ref.png"), "image files are references");
+    assert_eq!(job.out_dir, g.dir.path().join("assets/generated"));
+    assert!(g.reqs("img").is_empty(), "no chat request to the image model");
+    let lead = g.reqs("lead");
+    let out = tool_result(&lead[1], "c1");
+    assert!(out.contains("Designer (a1) — completed"), "{out}");
+    assert!(out.contains("- assets/generated/a1-a-calm-blue-logo.png"), "{out}");
+    assert!(g.dir.path().join("assets/generated/a1-a-calm-blue-logo.png").exists());
+    let a = &g.record().group.unwrap().assignments[0];
+    assert_eq!(a.images, ["assets/generated/a1-a-calm-blue-logo.png"]);
+    assert!(evs.iter().any(|e| matches!(e, Event::GroupUpdate { status } if status.assignments.iter().any(|a| !a.images.is_empty()))));
+}
+
+#[tokio::test]
+async fn human_questions_wait_for_the_person_and_other_goes_to_the_requester() {
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![
+            ("lead", vec![
+                Step::Events(calls(&[("q1", "ask", r#"{"question":"Which API key?","category":"secret","default":"skip the API"}"#)])),
+                Step::Events(assign("c1", json!({"to": ["coder"], "brief": "Set up billing"}))),
+                Step::Events(text("done")),
+            ]),
+            ("coder", vec![
+                Step::Events(calls(&[("q2", "ask", r#"{"question":"Pay for the pro plan?","category":"spend","default":"free plan"}"#)])),
+                Step::Events(calls(&[("q3", "ask", r#"{"question":"Which port?","category":"other","default":"3000"}"#)])),
+                Step::Events(text("Billing set up on the free plan. Question: which port? Default 3000.")),
+            ]),
+        ],
+    );
+    g.say("set up billing");
+    // The lead's own question goes to the person.
+    let evs = g.until(|e| matches!(e, Event::Question { .. })).await;
+    let Some(Event::Question { request_id, call_id, from, category, .. }) = evs.last().cloned() else { unreachable!() };
+    assert_eq!((call_id.as_str(), from.as_str(), category), ("q1", "lead", AskCategory::Secret));
+    g.send(Op::Answer { request_id, answer: Some("use sk-test".into()) });
+    // The member's spend question goes up to the person too, tagged with the assign call.
+    let evs = g.until(|e| matches!(e, Event::Question { .. })).await;
+    let Some(Event::Question { request_id, call_id, from, category, default, .. }) = evs.last().cloned() else { unreachable!() };
+    assert_eq!((call_id.as_str(), from.as_str(), category, default.as_str()), ("c1", "coder", AskCategory::Spend, "free plan"));
+    g.send(Op::Answer { request_id, answer: None });
+    let (evs, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    assert!(!evs.iter().any(|e| matches!(e, Event::Question { .. })), "`other` does not reach the person");
+
+    let lead = g.reqs("lead");
+    assert_eq!(tool_result(&lead[1], "q1"), "The user answered: use sk-test");
+    let coder = g.reqs("coder");
+    assert_eq!(tool_result(&coder[1], "q2"), "The user chose your default: free plan");
+    assert!(tool_result(&coder[2], "q3").contains("goes to Lead"));
+    // The requester gets the question with the report.
+    let out = tool_result(&lead[2], "c1");
+    assert!(out.contains("needs your answer") && out.contains("Question for you: Which port?") && out.contains("answers: \"a1\""), "{out}");
+    let a = &g.record().group.unwrap().assignments[0];
+    assert_eq!(a.status, AssignStatus::NeedsInput);
+}
+
+#[tokio::test]
+async fn budgets_pause_the_run_with_a_clear_message() {
+    let mut g = start_group(
+        studio(GroupBudgets { max_assignments: 1, ..Default::default() }),
+        vec![
+            ("lead", vec![Step::Events(assign("c1", json!({"to": ["coder", "reviewer"], "brief": "Do it"}))), Step::Events(text("Paused, telling the user"))]),
+            ("coder", vec![Step::Events(text("did it"))]),
+        ],
+    );
+    g.say("go");
+    let (evs, _) = g.turn().await;
+    let lead = g.reqs("lead");
+    let out = tool_result(&lead[1], "c1");
+    assert!(out.contains("Coder (a1) — completed"), "{out}");
+    assert!(out.contains("Reviewer — not assigned") && out.contains("assignment budget"), "{out}");
+    assert!(out.contains("The group run is paused"), "{out}");
+    assert!(g.reqs("rev").is_empty());
+    let last = evs.iter().rev().find_map(|e| match e {
+        Event::GroupUpdate { status } => Some(status.clone()),
+        _ => None,
+    });
+    assert_eq!(last.unwrap().run.paused.unwrap().reason, "assignments");
+
+    // Cost: the members' usage counts (prices are high in this test).
+    let mut g = start_group(
+        studio(GroupBudgets { max_cost_usd: 0.5, ..Default::default() }),
+        vec![
+            ("lead", vec![Step::Events(assign("c1", json!({"to": ["coder"], "brief": "Work"}))), Step::Events(assign("c2", json!({"to": ["reviewer"], "brief": "Check"}))), Step::Events(text("stopping"))]),
+            ("coder", vec![Step::Events(text("worked"))]),
+        ],
+    );
+    g.say("go");
+    g.turn().await;
+    let lead = g.reqs("lead");
+    let out = tool_result(&lead[2], "c2");
+    assert!(out.contains("cost budget"), "{out}");
+    assert_eq!(g.record().group.unwrap().run.paused.unwrap().reason, "cost");
+}
+
+#[tokio::test]
+async fn the_shared_plan_refuses_stale_writes_and_reaches_members() {
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![
+            ("lead", vec![
+                Step::Events(calls(&[("p1", "group_plan", r##"{"action":"write","base_revision":0,"text":"# Plan\n- header by coder"}"##)])),
+                Step::Events(calls(&[("p2", "group_plan", r##"{"action":"write","base_revision":0,"text":"# Other"}"##)])),
+                Step::Events(assign("c1", json!({"to": ["coder"], "brief": "Header"}))),
+                Step::Events(text("ok")),
+            ]),
+            ("coder", vec![Step::Events(calls(&[("p3", "group_plan", r#"{"action":"append","text":"- header done"}"#)])), Step::Events(text("done"))]),
+        ],
+    );
+    g.say("plan it");
+    g.turn().await;
+    let lead = g.reqs("lead");
+    assert_eq!(tool_result(&lead[1], "p1"), "Saved the plan as revision 1.");
+    let conflict = tool_result(&lead[2], "p2");
+    assert!(conflict.contains("changed since you read it") && conflict.contains("header by coder"), "{conflict}");
+    let env = g.reqs("coder")[0].messages[0].text();
+    assert!(env.contains("Shared plan (revision 1)") && env.contains("header by coder"), "{env}");
+    let plan = g.home.path().join("groups/t1/plan.md");
+    assert_eq!(std::fs::read_to_string(plan).unwrap(), "# Plan\n- header by coder\n\n- header done\n");
+    assert_eq!(g.record().group.unwrap().plan_revision, 2);
+}
+
+#[tokio::test]
+async fn members_cannot_hand_work_back_up() {
+    let mut group = studio(GroupBudgets::default());
+    group.members[1].can_assign = true;
+    let mut g = start_group(
+        group,
+        vec![
+            ("lead", vec![Step::Events(assign("c1", json!({"to": ["coder"], "brief": "Build it"}))), Step::Events(text("ok"))]),
+            ("coder", vec![
+                Step::Events(calls(&[("x1", "assign", &json!({"to": ["lead"], "brief": "you do it"}).to_string())])),
+                Step::Events(calls(&[("x2", "assign", &json!({"to": ["helper"], "brief": "write tests"}).to_string())])),
+                Step::Events(text("built, helper wrote tests")),
+            ]),
+            ("helper", vec![Step::Events(text("tests written"))]),
+        ],
+    );
+    g.say("build");
+    let (evs, _) = g.turn().await;
+    let coder = g.reqs("coder");
+    assert!(names(&coder[0]).contains(&"assign".to_string()));
+    assert!(tool_result(&coder[1], "x1").contains("above you"), "{}", tool_result(&coder[1], "x1"));
+    assert!(tool_result(&coder[2], "x2").contains("tests written"));
+    // The helper (depth 3) may not hand on further, and its envelope names the coder.
+    let helper = g.reqs("helper");
+    assert!(!names(&helper[0]).contains(&"assign".to_string()));
+    assert!(helper[0].messages[0].text().contains("From: Coder"));
+    // Nested hand-offs reach the UI wrapped twice.
+    assert!(evs.iter().any(|e| matches!(e, Event::GroupMember { member, event, .. } if member == "coder" && matches!(&**event, Event::GroupMember { member, .. } if member == "helper"))));
+}
+
+#[tokio::test]
+async fn an_at_mention_goes_straight_to_the_member() {
+    let mut g = start_group(studio(GroupBudgets::default()), vec![("coder", vec![Step::Events(text("Fixed the typo"))])]);
+    g.say("@Coder fix the typo in README");
+    let (evs, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    assert!(g.reqs("lead").is_empty(), "the lead's model is not asked");
+    let env = g.reqs("coder")[0].messages[0].text();
+    assert!(env.contains("From: the user") && env.contains("fix the typo in README"), "{env}");
+    assert!(evs.iter().any(|e| matches!(e, Event::ToolCallEnd { output, .. } if output.contains("Fixed the typo"))));
+    let rec = g.record();
+    assert_history_valid(&rec.messages);
+    assert_eq!(rec.group.unwrap().assignments[0].requester, "user");
+}
+
+#[tokio::test]
+async fn only_one_writer_runs_at_a_time() {
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![
+            ("lead", vec![Step::Events(assign("c1", json!({"to": ["coder", "helper", "reviewer"], "brief": "Split the work"}))), Step::Events(text("ok"))]),
+            ("coder", vec![Step::Delayed(text("coder done"), 150)]),
+            ("helper", vec![Step::Events(text("helper done"))]),
+            ("rev", vec![Step::Delayed(text("review done"), 100)]),
+        ],
+    );
+    g.say("go");
+    let (evs, _) = g.turn().await;
+    let pos = |pred: &dyn Fn(&Event) -> bool| evs.iter().position(pred).unwrap();
+    let first = |who: &'static str| pos(&move |e: &Event| matches!(e, Event::GroupMember { member, .. } if member == who));
+    let done = |who: &'static str| pos(&move |e: &Event| matches!(e, Event::GroupMember { member, event, .. } if member == who && matches!(**event, Event::TurnComplete { .. })));
+    // The two writers one after the other; the reviewer alongside the first.
+    assert!(done("coder") < first("helper"), "the second writer waits for the first");
+    assert!(first("reviewer") < done("coder"), "read-only members don't wait");
+}

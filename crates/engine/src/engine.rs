@@ -532,6 +532,37 @@ impl Services for Inner {
         }
         Some(info)
     }
+    async fn generate_image(&self, job: crate::group::ImageJob) -> anyhow::Result<Vec<PathBuf>> {
+        let cfg = self.config();
+        let pc = cfg.provider(&job.provider)?.clone();
+        if crate::images::dashscope_origin(&pc).is_none() {
+            anyhow::bail!(crate::images::UNSUPPORTED_MESSAGE);
+        }
+        let key = self.api_key(&cfg, &job.provider);
+        let reference = job.reference.as_ref().map(|p| p.to_string_lossy().into_owned());
+        let (_session, generation) = crate::images::generate(crate::images::GenerateRequest {
+            session_id: None,
+            provider_id: &job.provider,
+            provider: &pc,
+            api_key: key,
+            model: &job.model,
+            prompt: &job.prompt,
+            size: &job.size,
+            n: 1,
+            reference: reference.as_deref(),
+            trusted_reference: true,
+        })
+        .await?;
+        if let Some(e) = generation.error {
+            anyhow::bail!(e);
+        }
+        // Into the work folder, where the other members can use them.
+        generation
+            .images
+            .iter()
+            .map(|p| crate::images::export_as(p, &job.out_dir, Some(&job.stem)))
+            .collect()
+    }
 }
 
 fn info_err(code: ErrorCode, message: impl Into<String>) -> ProviderErrorInfo {
@@ -871,6 +902,34 @@ impl Engine {
             opts.mode.unwrap_or(cfg.mode),
             opts.approval_policy.unwrap_or(cfg.approval_policy),
         );
+        Ok(agent::spawn_thread(self.thread_env(), record))
+    }
+
+    /// A new group conversation: the lead's model, the group's approval
+    /// level, and the group (a snapshot plus its state) in the record.
+    pub async fn spawn_group_thread(&self, cwd: PathBuf, group: prism_protocol::Group) -> anyhow::Result<ThreadHandle> {
+        let lead = group.lead_member().cloned().ok_or_else(|| anyhow!("the group has no lead"))?;
+        let opts = ThreadOptions {
+            cwd,
+            provider: Some(lead.provider.clone()),
+            model: Some(lead.model.clone()),
+            effort: None,
+            mode: Some(AgentMode::Build),
+            approval_policy: Some(group.approval_policy),
+        };
+        let cfg = self.config();
+        let cwd = if opts.cwd.as_os_str().is_empty() { std::env::current_dir()? } else { opts.cwd.clone() };
+        let cwd = std::fs::canonicalize(&cwd).with_context(|| format!("working directory {}", cwd.display()))?;
+        let mut record = agent::new_record(
+            agent::new_id(),
+            &cwd,
+            lead.provider,
+            lead.model,
+            cfg.effort,
+            AgentMode::Build,
+            opts.approval_policy.unwrap_or(cfg.approval_policy),
+        );
+        record.group = Some(Box::new(prism_protocol::GroupThread::new(group)));
         Ok(agent::spawn_thread(self.thread_env(), record))
     }
 

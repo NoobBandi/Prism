@@ -394,41 +394,133 @@ fn submission(op: Op) -> Submission {
     Submission { id: new_id(), op }
 }
 
-/// Messages from the tasks that run the subagents.
+/// How a child's events reach the front-end.
+#[derive(Debug, Clone)]
+pub(super) enum Wrap {
+    /// A `spawn_agent` subagent: `Event::Subagent`.
+    Subagent { call_id: String },
+    /// A group member working on an assignment: `Event::GroupMember`.
+    Member { call_id: String, member: String },
+}
+
+impl Wrap {
+    pub(super) fn call_id(&self) -> &str {
+        match self {
+            Wrap::Subagent { call_id } | Wrap::Member { call_id, .. } => call_id,
+        }
+    }
+    fn wrap(&self, event: Event) -> Event {
+        match self {
+            Wrap::Subagent { call_id } => Event::Subagent { call_id: call_id.clone(), event: Box::new(event) },
+            Wrap::Member { call_id, member } => Event::GroupMember { call_id: call_id.clone(), member: member.clone(), event: Box::new(event) },
+        }
+    }
+}
+
+/// A child thread to run: a subagent, or a group member's session.
+pub(super) struct ChildSpec {
+    pub rec: ThreadRecord,
+    pub tools: ToolRegistry,
+    pub role: SubagentRole,
+    pub prompt: String,
+    /// Sent once more when the first turn ends without a report.
+    pub follow_up: Option<String>,
+    pub group: Option<crate::agent::group::GroupCtx>,
+}
+
+pub(super) type TaskFuture = Pin<Box<dyn Future<Output = Result<Vec<String>, String>> + Send>>;
+
+pub(super) enum ChildWork {
+    Thread(Box<ChildSpec>),
+    /// Work that is not an agent loop (an image member drawing).
+    Task(TaskFuture),
+}
+
+pub(super) struct ChildJob {
+    pub key: usize,
+    pub wrap: Wrap,
+    /// Shown with its approval requests ("asked by …").
+    pub label: String,
+    pub work: ChildWork,
+}
+
+/// How a child ended.
+#[derive(Default)]
+pub(super) struct ChildOutcome {
+    /// The child's record and cost (None: it panicked, was dropped or never started).
+    pub rec: Option<ThreadRecord>,
+    pub cost: Option<f64>,
+    pub reason: Option<TurnEndReason>,
+    pub error: Option<String>,
+    pub changes: Vec<FileChange>,
+    pub ms: u64,
+    /// A task's result.
+    pub task: Option<Result<Vec<String>, String>>,
+    /// It never started (the run was stopped).
+    pub not_started: bool,
+}
+
+/// What [`Thread::run_children`] asks its caller while it runs.
+pub(super) trait ChildHooks: Send {
+    /// Whether the queued child `key` may start now (one writer at a time).
+    fn can_start(&mut self, _key: usize) -> bool {
+        true
+    }
+    fn started(&mut self, _key: usize) {}
+    /// A child's event. True: stop every child (a budget ran out).
+    fn on_event(&mut self, _key: usize, _ev: &Event) -> bool {
+        false
+    }
+    /// Called about every 250 ms while children run. True: stop every child.
+    fn tick(&mut self) -> bool {
+        false
+    }
+    /// A child ended (before its outcome is handed back).
+    fn finished(&mut self, _key: usize) {}
+}
+
+pub(super) struct NoHooks;
+impl ChildHooks for NoHooks {}
+
+/// Messages from the tasks that run the children.
 #[allow(clippy::large_enum_variant)] // events pass through; boxing each delta buys nothing
 enum Msg {
     Event(usize, Event),
-    /// The subagent's task ended: its record and cost (`None`: it panicked or was dropped).
+    /// The child's task ended: its record and cost (`None`: it panicked or was dropped).
     Done(usize, Option<Box<(ThreadRecord, Option<f64>)>>),
+    TaskDone(usize, Option<Result<Vec<String>, String>>),
 }
 
-/// A subagent that is running.
+/// A child that is running.
 struct Running {
-    ops: mpsc::UnboundedSender<Submission>,
+    /// None for a task (it takes no ops).
+    ops: Option<mpsc::UnboundedSender<Submission>>,
     abort: tokio::task::AbortHandle,
     started: Instant,
-    job: Job,
+    wrap: Wrap,
+    label: String,
     reason: Option<TurnEndReason>,
     error: Option<String>,
     changes: Vec<FileChange>,
-    /// The subagent's own id: owner of the background processes it starts.
+    /// The child's own id: owner of the background processes it starts.
     owner: String,
 }
 
 enum Wake {
     Cancel,
     Deadline,
+    Tick,
     Op(Option<Submission>),
     Msg(Option<Msg>),
 }
 
-/// An approval request of a subagent that waits for the user: (call index, tool, what).
+/// An approval request of a child that waits for the user: (child key, tool, what).
 type Ask = (usize, String, ApprovalKind);
 
 impl Thread {
-    /// Whether this thread offers `spawn_agent` (never inside a subagent).
+    /// Whether this thread offers `spawn_agent` (never inside a subagent, nor in a group).
     pub(super) fn subagents_enabled(&self) -> bool {
-        self.subagent.is_none() && self.config.agents.enabled
+        self.subagent.is_none() && self.group.is_none() && self.config.agents.enabled
     }
 
     pub(super) fn agent_defs(&self) -> Vec<AgentDef> {
@@ -458,7 +550,8 @@ impl Thread {
                 return true;
             }
         }
-        let mut queue: VecDeque<(usize, Job)> = VecDeque::new();
+        let mut children = Vec::new();
+        let mut meta: HashMap<usize, Job> = HashMap::new();
         for (idx, job) in jobs {
             let call = &calls[idx];
             self.emit(Event::ToolCallBegin {
@@ -468,28 +561,78 @@ impl Thread {
                 read_only: job.as_ref().map(|j| j.read_only).unwrap_or(true),
             });
             match job {
-                Ok(job) => queue.push_back((idx, job)),
+                Ok(job) => {
+                    let spec = self.subagent_spec(&job);
+                    children.push(ChildJob { key: idx, wrap: Wrap::Subagent { call_id: call.id.clone() }, label: job.description.clone(), work: ChildWork::Thread(Box::new(spec)) });
+                    meta.insert(idx, job);
+                }
                 Err(e) => results[idx] = Some(self.finish_call(call, Ok(ToolOutput::err(e)), 0)),
             }
         }
-        if queue.is_empty() {
+        if children.is_empty() {
             return false;
         }
+        let (outcomes, cancelled) = self.run_children(children, &mut NoHooks).await;
+        for (idx, out) in outcomes {
+            if let Some(job) = meta.remove(&idx) {
+                results[idx] = Some(self.finish_subagent(&calls[idx], &job, out));
+            }
+        }
+        cancelled
+    }
 
+    fn subagent_spec(&self, job: &Job) -> ChildSpec {
+        let mode = if job.read_only { AgentMode::Plan } else { AgentMode::Build };
+        let mut rec = new_record(new_id(), &self.cwd, self.rec.provider.clone(), job.model.clone(), self.rec.effort, mode, self.rec.approval_policy);
+        rec.title = job.description.clone();
+        ChildSpec {
+            rec,
+            tools: child_tools(&self.tools, &job.def),
+            role: SubagentRole { agent: job.def.name.clone(), instructions: job.def.instructions.clone() },
+            prompt: job.prompt.clone(),
+            follow_up: None,
+            group: None,
+        }
+    }
+
+    /// Run child threads (and tasks) at the same time, up to `[agents]
+    /// max_parallel`; the rest wait (and `hooks.can_start` may hold one back).
+    /// Their events are forwarded wrapped, their approval requests and
+    /// questions go up to the user and the answers come back down. Returns
+    /// each child's outcome by key, and whether the turn was interrupted.
+    pub(super) async fn run_children(&mut self, jobs: Vec<ChildJob>, hooks: &mut dyn ChildHooks) -> (Vec<(usize, ChildOutcome)>, bool) {
         let max_parallel = self.config.agents.max_parallel.clamp(1, MAX_PARALLEL) as usize;
         let (tx, mut rx) = mpsc::unbounded_channel::<Msg>();
+        let mut queue: VecDeque<ChildJob> = jobs.into();
         let mut running: HashMap<usize, Running> = HashMap::new();
+        let mut outcomes: Vec<(usize, ChildOutcome)> = Vec::new();
         let mut asks: HashMap<String, Ask> = HashMap::new();
+        let mut questions: HashMap<String, usize> = HashMap::new();
         let mut policy = self.rec.approval_policy;
         let mut cancelled = false;
+        let mut stopping = false;
         let mut deadline: Option<tokio::time::Instant> = None;
+        let mut tick = tokio::time::interval(Duration::from_millis(250));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            while !cancelled && running.len() < max_parallel {
-                let Some((idx, job)) = queue.pop_front() else { break };
-                let r = self.start_subagent(idx, job, &tx);
-                running.insert(idx, r);
+            if cancelled || stopping {
+                for job in queue.drain(..) {
+                    outcomes.push((job.key, ChildOutcome { not_started: true, ..Default::default() }));
+                }
             }
-            if running.is_empty() {
+            let mut i = 0;
+            while running.len() < max_parallel && i < queue.len() {
+                if !hooks.can_start(queue[i].key) {
+                    i += 1;
+                    continue;
+                }
+                let job = queue.remove(i).expect("index checked");
+                hooks.started(job.key);
+                let key = job.key;
+                let r = self.start_child(job, &tx);
+                running.insert(key, r);
+            }
+            if running.is_empty() && queue.is_empty() {
                 break;
             }
             let cancel = self.cancel.clone();
@@ -501,13 +644,19 @@ impl Thread {
                 _ = tokio::time::sleep_until(until), if deadline.is_some() => Wake::Deadline,
                 op = self.ops.recv(), if !ops_closed => Wake::Op(op),
                 m = rx.recv() => Wake::Msg(m),
+                _ = tick.tick() => Wake::Tick,
             };
+            let mut stop_all = false;
             match wake {
                 Wake::Cancel => {
                     cancelled = true;
                     deadline = Some(tokio::time::Instant::now() + STOP_GRACE);
                     for r in running.values() {
-                        let _ = r.ops.send(submission(Op::Interrupt));
+                        if let Some(ops) = &r.ops {
+                            let _ = ops.send(submission(Op::Interrupt));
+                        } else {
+                            r.abort.abort();
+                        }
                     }
                 }
                 Wake::Deadline => {
@@ -517,119 +666,174 @@ impl Thread {
                         r.abort.abort();
                     }
                 }
+                Wake::Tick => stop_all = hooks.tick(),
                 Wake::Op(op) => {
                     self.handle_turn_op(op).await;
-                    self.pass_on_answers(&mut asks, &running);
+                    self.pass_on_answers(&mut asks, &mut questions, &running);
                     if self.rec.approval_policy != policy {
                         policy = self.rec.approval_policy;
                         for r in running.values() {
-                            let _ = r.ops.send(submission(Op::SetApprovalPolicy { policy }));
+                            if let Some(ops) = &r.ops {
+                                let _ = ops.send(submission(Op::SetApprovalPolicy { policy }));
+                            }
                         }
                     }
                 }
-                Wake::Msg(Some(Msg::Event(idx, ev))) => self.on_subagent_event(&calls[idx], idx, ev, &mut running, &mut asks),
-                Wake::Msg(Some(Msg::Done(idx, out))) => {
-                    if let Some(r) = running.remove(&idx) {
-                        asks.retain(|_, a| a.0 != idx);
+                Wake::Msg(Some(Msg::Event(key, ev))) => {
+                    stop_all = hooks.on_event(key, &ev);
+                    self.on_child_event(key, ev, &mut running, &mut asks, &mut questions);
+                }
+                Wake::Msg(Some(Msg::Done(key, out))) => {
+                    if let Some(r) = running.remove(&key) {
+                        asks.retain(|_, a| a.0 != key);
+                        questions.retain(|_, k| *k != key);
                         // Like Claude Code: what a subagent left running stops with it.
                         if let Some(bg) = &self.background {
                             bg.stop_owner(&r.owner).await;
                         }
-                        results[idx] = Some(self.finish_subagent(&calls[idx], r, out));
+                        hooks.finished(key);
+                        let (rec, cost) = match out.map(|b| *b) {
+                            Some((rec, cost)) => (Some(rec), cost),
+                            None => (None, None),
+                        };
+                        let ms = r.started.elapsed().as_millis() as u64;
+                        outcomes.push((key, ChildOutcome { rec, cost, reason: r.reason, error: r.error, changes: r.changes, ms, task: None, not_started: false }));
+                    }
+                }
+                Wake::Msg(Some(Msg::TaskDone(key, res))) => {
+                    if let Some(r) = running.remove(&key) {
+                        hooks.finished(key);
+                        let ms = r.started.elapsed().as_millis() as u64;
+                        let res = res.unwrap_or_else(|| Err(if cancelled { "Stopped by the user.".into() } else { "The task stopped before it finished.".into() }));
+                        outcomes.push((key, ChildOutcome { ms, task: Some(res), ..Default::default() }));
                     }
                 }
                 Wake::Msg(None) => break,
             }
+            if stop_all && !stopping {
+                stopping = true;
+                deadline.get_or_insert_with(|| tokio::time::Instant::now() + STOP_GRACE);
+                for r in running.values() {
+                    if let Some(ops) = &r.ops {
+                        let _ = ops.send(submission(Op::Interrupt));
+                    } else {
+                        r.abort.abort();
+                    }
+                }
+            }
         }
-        cancelled
+        (outcomes, cancelled)
     }
 
-    fn start_subagent(&mut self, idx: usize, job: Job, tx: &mpsc::UnboundedSender<Msg>) -> Running {
+    fn start_child(&mut self, job: ChildJob, tx: &mpsc::UnboundedSender<Msg>) -> Running {
+        let ChildJob { key, wrap, label, work } = job;
+        let spec = match work {
+            ChildWork::Task(fut) => {
+                let task = tokio::spawn(fut);
+                let abort = task.abort_handle();
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let _ = tx.send(Msg::TaskDone(key, task.await.ok()));
+                });
+                return Running { ops: None, abort, started: Instant::now(), wrap, label, reason: None, error: None, changes: Vec::new(), owner: String::new() };
+            }
+            ChildWork::Thread(spec) => *spec,
+        };
         let (op_tx, op_rx) = mpsc::unbounded_channel::<Submission>();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<Event>();
-        let mode = if job.read_only { AgentMode::Plan } else { AgentMode::Build };
-        let mut rec = new_record(
-            new_id(),
-            &self.cwd,
-            self.rec.provider.clone(),
-            job.model.clone(),
-            self.rec.effort,
-            mode,
-            self.rec.approval_policy,
-        );
-        rec.title = job.description.clone();
         let env = ThreadEnv {
             config: self.config.clone(),
             services: self.services.clone(),
-            tools: child_tools(&self.tools, &job.def),
+            tools: spec.tools,
             store: None,
             checkpoints: None,
             skills_home: self.skills_home.clone(),
             background: self.background.clone(),
         };
-        let owner = rec.id.clone();
-        let mut child = Thread::new(env, rec, op_rx, ev_tx);
+        let owner = spec.rec.id.clone();
+        let mut child = Thread::new(env, spec.rec, op_rx, ev_tx);
         // Its background processes show in this conversation (and stop when it ends).
         child.conversation = self.conversation.clone();
-        child.subagent = Some(SubagentRole { agent: job.def.name.clone(), instructions: job.def.instructions.clone() });
+        child.subagent = Some(spec.role);
+        child.group = spec.group;
         child.session = self.session.clone();
         child.native_search_refused = self.native_search_refused;
-        let prompt = job.prompt.clone();
+        let prompt = spec.prompt;
+        let follow_up = spec.follow_up;
         let task = tokio::spawn(async move {
             child.prepare().await;
             let turn: Pin<Box<dyn Future<Output = ()> + Send + '_>> = Box::pin(child.run_turn(user_message(prompt, vec![])));
             turn.await;
+            // Finished without a word: ask once for the short report.
+            if let Some(f) = follow_up {
+                let finished = child.rec.messages.last().is_some_and(|m| m.role == Role::Assistant);
+                if finished && final_report_since(&child.rec.messages).is_none() && !child.cancel.is_cancelled() {
+                    let turn: Pin<Box<dyn Future<Output = ()> + Send + '_>> = Box::pin(child.run_turn(user_message(f, vec![])));
+                    turn.await;
+                }
+            }
             (child.rec, child.cost)
         });
         let abort = task.abort_handle();
         let tx = tx.clone();
         tokio::spawn(async move {
             while let Some(ev) = ev_rx.recv().await {
-                if tx.send(Msg::Event(idx, ev)).is_err() {
+                if tx.send(Msg::Event(key, ev)).is_err() {
                     break;
                 }
             }
             let out = task.await.ok().map(Box::new);
-            let _ = tx.send(Msg::Done(idx, out));
+            let _ = tx.send(Msg::Done(key, out));
         });
-        Running {
-            ops: op_tx,
-            abort,
-            started: Instant::now(),
-            job,
-            reason: None,
-            error: None,
-            changes: Vec::new(),
-            owner,
-        }
+        Running { ops: Some(op_tx), abort, started: Instant::now(), wrap, label, reason: None, error: None, changes: Vec::new(), owner }
     }
 
-    /// Pass the user's answers to subagents' approval requests on.
-    fn pass_on_answers(&mut self, asks: &mut HashMap<String, Ask>, running: &HashMap<usize, Running>) {
+    /// Pass the user's answers to children's approval requests and questions on.
+    fn pass_on_answers(&mut self, asks: &mut HashMap<String, Ask>, questions: &mut HashMap<String, usize>, running: &HashMap<usize, Running>) {
         let ready: Vec<String> = asks.keys().filter(|id| self.approvals.contains_key(*id)).cloned().collect();
         for id in ready {
-            let (Some(decision), Some((idx, tool, kind))) = (self.approvals.remove(&id), asks.remove(&id)) else { continue };
+            let (Some(decision), Some((key, tool, kind))) = (self.approvals.remove(&id), asks.remove(&id)) else { continue };
             // "Allow for this conversation" holds for the conversation too.
             if decision == ApprovalDecision::ApproveForSession {
                 self.session.record(&tool, &kind);
             }
-            if let Some(r) = running.get(&idx) {
-                let _ = r.ops.send(submission(Op::Approval { request_id: id, decision }));
+            if let Some(ops) = running.get(&key).and_then(|r| r.ops.as_ref()) {
+                let _ = ops.send(submission(Op::Approval { request_id: id, decision }));
+            }
+        }
+        let ready: Vec<String> = questions.keys().filter(|id| self.answers.contains_key(*id)).cloned().collect();
+        for id in ready {
+            let (Some(answer), Some(key)) = (self.answers.remove(&id), questions.remove(&id)) else { continue };
+            if let Some(ops) = running.get(&key).and_then(|r| r.ops.as_ref()) {
+                let _ = ops.send(submission(Op::Answer { request_id: id, answer }));
             }
         }
     }
 
-    fn on_subagent_event(
-        &mut self,
-        call: &Call,
-        idx: usize,
-        ev: Event,
-        running: &mut HashMap<usize, Running>,
-        asks: &mut HashMap<String, Ask>,
-    ) {
-        let Some(r) = running.get_mut(&idx) else { return };
+    fn on_child_event(&mut self, key: usize, ev: Event, running: &mut HashMap<usize, Running>, asks: &mut HashMap<String, Ask>, questions: &mut HashMap<String, usize>) {
+        let Some(r) = running.get_mut(&key) else { return };
         match &ev {
             Event::ShutdownComplete | Event::TitleChanged { .. } => return,
+            // The group's state is the conversation's: it goes up as it is.
+            Event::GroupUpdate { .. } => {
+                self.emit(ev);
+                return;
+            }
+            // A question for the person, from a member (or a member's helper).
+            Event::Question { request_id, from, question, category, default, .. } => {
+                questions.insert(request_id.clone(), key);
+                let up = Event::Question {
+                    request_id: request_id.clone(),
+                    call_id: r.wrap.call_id().to_string(),
+                    from: from.clone(),
+                    question: question.clone(),
+                    category: *category,
+                    default: default.clone(),
+                };
+                self.emit(r.wrap.wrap(ev));
+                self.emit(up);
+                return;
+            }
             Event::FileChanges { changes, .. } => r.changes.extend(changes.iter().cloned()),
             Event::TurnComplete { reason, .. } => r.reason = Some(*reason),
             Event::Error { message, .. } => r.error = Some(message.clone()),
@@ -641,37 +845,38 @@ impl Thread {
             }
             _ => None,
         };
-        self.emit(Event::Subagent { call_id: call.id.clone(), event: Box::new(ev) });
+        self.emit(r.wrap.wrap(ev));
         if let Some((request_id, sub_call, tool, approval)) = ask {
-            asks.insert(request_id.clone(), (idx, tool.clone(), approval.clone()));
+            asks.insert(request_id.clone(), (key, tool.clone(), approval.clone()));
             self.emit(Event::ApprovalRequest {
                 request_id,
-                call_id: call.id.clone(),
+                call_id: r.wrap.call_id().to_string(),
                 tool,
                 approval,
-                subagent: Some(SubagentRef { call_id: sub_call, label: r.job.description.clone() }),
+                subagent: Some(SubagentRef { call_id: sub_call, label: r.label.clone() }),
             });
         }
     }
 
     /// The `spawn_agent` result of a subagent that ended.
-    fn finish_subagent(&mut self, call: &Call, r: Running, out: Option<Box<(ThreadRecord, Option<f64>)>>) -> Part {
-        let ms = r.started.elapsed().as_millis() as u64;
-        let Some((rec, cost)) = out.map(|b| *b) else {
+    fn finish_subagent(&mut self, call: &Call, job: &Job, out: ChildOutcome) -> Part {
+        let ms = out.ms;
+        let Some(rec) = out.rec else {
             return self.finish_call(call, Ok(ToolOutput::err("The subagent stopped before it could finish.")), ms);
         };
-        let reason = r.reason.unwrap_or(TurnEndReason::Error);
+        let cost = out.cost;
+        let reason = out.reason.unwrap_or(TurnEndReason::Error);
         let report = final_report(&rec.messages);
         let last = |prefix: &str| report.as_deref().map(|t| format!("\n\n{prefix}\n\n{t}")).unwrap_or_default();
         let (mut content, is_error) = match reason {
             TurnEndReason::Completed => (report.clone().unwrap_or_else(|| "The subagent finished without writing a report.".into()), false),
             TurnEndReason::MaxSteps => (format!("The subagent reached the step limit before it finished.{}", last("Its last message:")), false),
             TurnEndReason::Interrupted => (format!("The subagent was interrupted by the user.{}", last("Its last message:")), true),
-            TurnEndReason::Error => (format!("The subagent failed: {}", r.error.as_deref().unwrap_or("unknown error")), true),
+            TurnEndReason::Error => (format!("The subagent failed: {}", out.error.as_deref().unwrap_or("unknown error")), true),
         };
-        if !r.changes.is_empty() {
+        if !out.changes.is_empty() {
             content.push_str("\n\nFiles changed by the subagent:\n");
-            content.push_str(&changes_summary(&r.changes));
+            content.push_str(&changes_summary(&out.changes));
         }
         // Its tokens count toward this conversation.
         self.rec.total_usage.add(&rec.total_usage);
@@ -682,8 +887,8 @@ impl Thread {
         self.rec.subagents.insert(
             call.id.clone(),
             SubagentRecord {
-                agent: r.job.def.name.clone(),
-                description: r.job.description.clone(),
+                agent: job.def.name.clone(),
+                description: job.description.clone(),
                 provider: rec.provider,
                 model: rec.model,
                 mode: rec.mode,
@@ -694,8 +899,18 @@ impl Thread {
                 notices: rec.notices,
             },
         );
-        self.finish_call(call, Ok(ToolOutput { content, is_error, changes: r.changes, sandbox_denied: None }), ms)
+        self.finish_call(call, Ok(ToolOutput { content, is_error, changes: out.changes, sandbox_denied: None }), ms)
     }
+}
+
+/// The report of the latest turn: text of an assistant message after the last user prompt.
+pub(super) fn final_report_since(messages: &[prism_protocol::Message]) -> Option<String> {
+    let from = messages.iter().rposition(|m| m.role == Role::User && m.parts.iter().any(|p| matches!(p, Part::Text { .. }))).map(|i| i + 1).unwrap_or(0);
+    final_report(&messages[from..])
+}
+
+pub(super) fn changes_summary_of(changes: &[FileChange]) -> String {
+    changes_summary(changes)
 }
 
 #[cfg(test)]

@@ -24,6 +24,9 @@ use crate::{
     EventSink, Handler,
 };
 
+#[path = "mock_group.rs"]
+mod group;
+
 const CONTEXT_WINDOW: u64 = 262_144;
 
 struct MockThread {
@@ -33,6 +36,8 @@ struct MockThread {
     running: bool,
     cancel: Option<watch::Sender<bool>>,
     approvals: HashMap<String, oneshot::Sender<ApprovalDecision>>,
+    /// Open `ask` questions of a group run (answer: None = the default).
+    questions: HashMap<String, oneshot::Sender<Option<String>>>,
     turn: u32,
     interjections: Vec<String>,
 }
@@ -798,7 +803,10 @@ impl MockBridge {
         let subagents = ["subagent", "子任務", "子代理", "平行", "parallel"].iter().any(|k| lower.contains(k));
         let server = ["server", "dev server", "devserver", "伺服器", "serve"].iter().any(|k| lower.contains(k));
         let sandboxed = ["sandbox", "沙盒"].iter().any(|k| lower.contains(k));
-        let reason = if !files.is_empty() || images > 0 {
+        let grouped = self.with_thread(&tid, |t| t.record.group.is_some()).unwrap_or(false);
+        let reason = if grouped {
+            self.group_script(&tid, &prompt, &mut cancel).await
+        } else if !files.is_empty() || images > 0 {
             self.attachment_script(&tid, &files, images, &mut cancel)
                 .await
         } else if web {
@@ -826,6 +834,7 @@ impl MockBridge {
             t.running = false;
             t.cancel = None;
             t.approvals.clear();
+            t.questions.clear();
             t.record.updated_at = now();
             if t.record.title == "新對話" {
                 let p = prompt.trim();
@@ -2054,6 +2063,7 @@ impl MockBridge {
                     let _ = c.send(true);
                 }
                 t.approvals.clear();
+                t.questions.clear();
             }
             Op::Approval {
                 request_id,
@@ -2061,6 +2071,11 @@ impl MockBridge {
             } => {
                 if let Some(tx) = t.approvals.remove(&request_id) {
                     let _ = tx.send(decision);
+                }
+            }
+            Op::Answer { request_id, answer } => {
+                if let Some(tx) = t.questions.remove(&request_id) {
+                    let _ = tx.send(answer);
                 }
             }
             Op::SetModel { provider, model } => {
@@ -2599,6 +2614,7 @@ impl Handler for MockBridge {
                     file_changes: Default::default(),
                     subagents: Default::default(),
                     notices: vec![],
+                    group: None,
                 };
                 // The mock never persists last_cwd: it would overwrite the real ~/.prism/app-state.json.
                 self.inner.threads.lock().unwrap().insert(
@@ -2609,6 +2625,7 @@ impl Handler for MockBridge {
                         running: false,
                         cancel: None,
                         approvals: HashMap::new(),
+                        questions: HashMap::new(),
                         turn: 0,
                         interjections: vec![],
                     },
@@ -2672,7 +2689,23 @@ impl Handler for MockBridge {
             "file_read" | "file_write" | "file_stat" | "file_list" | "file_preview" => {
                 crate::files::call(cmd, &args).unwrap_or(Ok(Value::Null))
             }
+            "create_group_thread" => {
+                let group = crate::group_for_thread(&args)?;
+                let lead = group.lead_member().cloned().ok_or("the group has no lead")?;
+                let mut args = args;
+                crate::take_scratch(&mut args, false)?;
+                if let Some(o) = args.as_object_mut() {
+                    o.insert("provider".into(), json!(lead.provider));
+                    o.insert("model".into(), json!(lead.model));
+                    o.insert("approval_policy".into(), json!(group.approval_policy));
+                }
+                let out = Box::pin(self.call("create_thread", args)).await?;
+                let id = out["thread_id"].as_str().unwrap_or_default().to_string();
+                self.with_thread(&id, |t| t.record.group = Some(Box::new(prism_protocol::GroupThread::new(group))));
+                Ok(out)
+            }
             other => crate::projects_call(other, &args)
+                .or_else(|| crate::groups_call(other, &args))
                 .unwrap_or_else(|| Err(format!("unknown command '{other}'"))),
         }
     }

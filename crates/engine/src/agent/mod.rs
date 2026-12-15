@@ -33,6 +33,7 @@ use crate::store::ThreadStore;
 use crate::tools::ToolRegistry;
 
 mod compact;
+pub(crate) mod group;
 pub mod prompt;
 pub mod subagent;
 mod turn;
@@ -86,6 +87,11 @@ pub trait Services: Send + Sync {
     fn current_config(&self) -> Option<Config> {
         None
     }
+    /// Draw pictures for an image member of a group and save them in
+    /// `job.out_dir`. Returns the saved files (absolute paths).
+    async fn generate_image(&self, _job: crate::group::ImageJob) -> anyhow::Result<Vec<PathBuf>> {
+        anyhow::bail!("image generation is not available here")
+    }
 }
 
 /// Everything a thread task is constructed with.
@@ -134,6 +140,7 @@ pub fn new_record(
         file_changes: Default::default(),
         subagents: Default::default(),
         notices: vec![],
+        group: None,
     }
 }
 
@@ -215,6 +222,10 @@ pub(crate) struct Thread {
     background: Option<Arc<crate::tools::Background>>,
     /// The conversation shown to the user (a subagent's is its parent's).
     conversation: String,
+    /// Set in a group conversation (the lead) and in its members' sessions.
+    group: Option<group::GroupCtx>,
+    /// Answers to `Event::Question`s (None: take the default), by request id.
+    answers: HashMap<String, Option<String>>,
 
     events: mpsc::UnboundedSender<Event>,
     ops: mpsc::UnboundedReceiver<Submission>,
@@ -267,6 +278,8 @@ impl Thread {
             subagent: None,
             background: env.background,
             conversation: rec.id.clone(),
+            group: None,
+            answers: HashMap::new(),
             rec,
             cwd,
             provider: None,
@@ -289,6 +302,7 @@ impl Thread {
             deferred: VecDeque::new(),
             shutdown: false,
         }
+        .with_group()
     }
 
     pub(crate) fn emit(&self, ev: Event) {
@@ -333,6 +347,7 @@ impl Thread {
 
     /// Persist the record (only once it has messages).
     fn save(&mut self) {
+        self.sync_group();
         if self.rec.messages.is_empty() {
             return;
         }
@@ -420,6 +435,7 @@ impl Thread {
 
     async fn run(mut self) {
         self.prepare().await;
+        self.emit_group_update();
         if !self.rec.plan.is_empty() {
             self.emit(Event::PlanUpdate {
                 items: self.rec.plan.clone(),
@@ -447,10 +463,20 @@ impl Thread {
     async fn handle_idle_op(&mut self, op: Op) {
         match op {
             Op::UserMessage { text, images } => {
+                if self.is_group_root() {
+                    self.start_group_run();
+                    if let Some((member, rest)) = self.group_mention(&text) {
+                        self.run_direct(member, rest, text).await;
+                        return;
+                    }
+                }
                 let msg = user_message(text, images);
                 self.run_turn(msg).await;
             }
             Op::Interrupt => {}
+            Op::Answer { request_id, .. } => {
+                tracing::debug!("ignoring stale answer {request_id}");
+            }
             Op::Approval { request_id, .. } => {
                 tracing::debug!("ignoring stale approval {request_id}");
             }
@@ -497,6 +523,9 @@ impl Thread {
                 decision,
             } => {
                 self.approvals.insert(request_id, decision);
+            }
+            Op::Answer { request_id, answer } => {
+                self.answers.insert(request_id, answer);
             }
             Op::Shutdown => {
                 self.shutdown = true;

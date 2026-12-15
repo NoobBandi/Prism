@@ -311,6 +311,9 @@ pub struct GenerateRequest<'a> {
     pub size: &'a str,
     pub n: u32,
     pub reference: Option<&'a str>,
+    /// The caller checked `reference` itself (a group's image member passes
+    /// a file of the work folder); otherwise it must be a library image.
+    pub trusted_reference: bool,
 }
 
 /// Generate images, save them, and append the generation to its session
@@ -380,7 +383,7 @@ async fn call_and_download(
     let mut content = vec![];
     if let Some(r) = req.reference {
         let p = Path::new(r);
-        if !in_library(p) {
+        if !req.trusted_reference && !in_library(p) {
             bail!("reference image must come from the image library");
         }
         let bytes = std::fs::read(p)?;

@@ -423,6 +423,62 @@ pub fn projects_call(cmd: &str, args: &Value) -> Option<Result<Value, String>> {
     Some(res)
 }
 
+/// `list_groups` / `save_group` / `delete_group` / `group_plan` (shared by
+/// real + mock; groups live in `$PRISM_HOME/groups.json`).
+pub fn groups_call(cmd: &str, args: &Value) -> Option<Result<Value, String>> {
+    use prism_config::groups::{load_groups, normalize, save_groups, validate};
+    let res = match cmd {
+        "list_groups" => serde_json::to_value(load_groups()).map_err(|e| e.to_string()),
+        "save_group" => (|| {
+            let raw = args.get("group").cloned().unwrap_or_else(|| args.clone());
+            let mut g: prism_protocol::Group = serde_json::from_value(raw).map_err(|e| format!("invalid group: {e}"))?;
+            normalize(&mut g);
+            validate(&g)?;
+            let now = chrono::Utc::now().to_rfc3339();
+            if g.id.is_empty() {
+                g.id = uuid::Uuid::new_v4().to_string();
+            }
+            if g.created_at.is_empty() {
+                g.created_at = now.clone();
+            }
+            g.updated_at = now;
+            let mut list = load_groups();
+            match list.iter_mut().find(|x| x.id == g.id) {
+                Some(slot) => *slot = g.clone(),
+                None => list.push(g.clone()),
+            }
+            save_groups(&list).map_err(|e| e.to_string())?;
+            serde_json::to_value(g).map_err(|e| e.to_string())
+        })(),
+        "delete_group" => (|| {
+            let id = args.get("id").and_then(Value::as_str).ok_or("missing 'id'")?;
+            let mut list = load_groups();
+            list.retain(|x| x.id != id);
+            save_groups(&list).map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        })(),
+        // The shared plan of a group conversation: `{revision, text, updated_by}`.
+        "group_plan" => (|| {
+            let id = args.get("thread_id").and_then(Value::as_str).ok_or("missing 'thread_id'")?;
+            if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                return Err("invalid thread id".to_string());
+            }
+            let dir = prism_config::prism_home().join("groups").join(id);
+            let text = std::fs::read_to_string(dir.join("plan.md")).unwrap_or_default();
+            let meta: Value = std::fs::read_to_string(dir.join("plan.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| json!({}));
+            Ok(json!({ "revision": meta.get("revision").cloned().unwrap_or(json!(0)), "updated_by": meta.get("updated_by").cloned().unwrap_or(Value::Null), "text": text }))
+        })(),
+        _ => return None,
+    };
+    Some(res)
+}
+
+/// The group `create_group_thread` starts with (`group_id` from groups.json).
+pub fn group_for_thread(args: &Value) -> Result<prism_protocol::Group, String> {
+    let id = args.get("group_id").and_then(Value::as_str).ok_or("missing 'group_id'")?;
+    prism_config::groups::load_groups().into_iter().find(|g| g.id == id).ok_or_else(|| "that group no longer exists".to_string())
+}
+
 pub fn default_cwd() -> String {
     load_last_cwd()
         .or_else(|| dirs::home_dir().map(|p| p.to_string_lossy().into_owned()))
@@ -1005,6 +1061,7 @@ impl Handler for Bridge {
                             .get("reference")
                             .and_then(Value::as_str)
                             .filter(|s| !s.is_empty()),
+                        trusted_reference: false,
                     })
                     .await
                     .map_err(err)?;
@@ -1061,7 +1118,17 @@ impl Handler for Bridge {
                     .await
                     .map_err(|e| e.to_string())?
             }
+            "create_group_thread" => {
+                let mut args = args;
+                let group = group_for_thread(&args)?;
+                take_scratch(&mut args, false)?;
+                let cwd = args.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(default_cwd);
+                let handle = self.engine.spawn_group_thread(PathBuf::from(&cwd), group).await.map_err(err)?;
+                let id = self.attach(handle);
+                Ok(json!({ "thread_id": id, "cwd": cwd }))
+            }
             other => projects_call(other, &args)
+                .or_else(|| groups_call(other, &args))
                 .unwrap_or_else(|| Err(format!("unknown command '{other}'"))),
         }
     }

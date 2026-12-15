@@ -211,6 +211,30 @@ pub enum Event {
         call_id: String,
         event: Box<Event>,
     },
+    /// Something a group member did while working on an assignment: `event`
+    /// is one of the member's own events. `call_id` is the `assign` call of
+    /// this thread; `member` the member id.
+    GroupMember {
+        call_id: String,
+        member: String,
+        event: Box<Event>,
+    },
+    /// The group's state changed (members, assignments, budget use, plan).
+    GroupUpdate {
+        status: crate::group::GroupStatus,
+    },
+    /// A question from the `ask` tool that waits for the person. Answer with
+    /// `Op::Answer`. `call_id`: the lead's `ask` call, or the `assign` call of
+    /// the member that asked.
+    Question {
+        request_id: String,
+        call_id: String,
+        /// Member id of who asks.
+        from: String,
+        question: String,
+        category: crate::group::AskCategory,
+        default: String,
+    },
     /// A background process of this conversation started, printed its
     /// address, ended or was stopped. Its output is read on demand.
     Background { job: BackgroundJob },

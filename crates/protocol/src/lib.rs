@@ -13,6 +13,7 @@
 
 pub mod errors;
 pub mod events;
+pub mod group;
 pub mod mcp;
 pub mod message;
 pub mod ops;
@@ -20,6 +21,7 @@ pub mod thread;
 
 pub use errors::*;
 pub use events::*;
+pub use group::*;
 pub use mcp::*;
 pub use message::*;
 pub use ops::*;

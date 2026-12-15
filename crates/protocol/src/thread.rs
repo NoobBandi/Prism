@@ -54,6 +54,10 @@ pub struct ThreadRecord {
     /// part of a model request or a compaction summary.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notices: Vec<ThreadNotice>,
+    /// Set when the conversation belongs to a group: the group it runs with,
+    /// its members' sessions, the assignments and the current run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<Box<crate::group::GroupThread>>,
 }
 
 /// A notice kept with the conversation so it is still there after reopening it.
