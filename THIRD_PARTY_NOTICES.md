@@ -172,3 +172,20 @@ SOFTWARE.
   `dist/fonts/`; `katex.min.css` is `dist/katex.min.css` with the `.woff` / `.ttf` font
   fallbacks removed from its `@font-face` rules (2026-12-10). Renders math in chat messages
   (`app/ui/js/math.js`). The KaTeX fonts are under the same MIT license.
+
+## 4. OpenAI Codex (Apache-2.0, GPL-3.0 compatible)
+
+- **Repository**: <https://github.com/openai/codex> (taken at commit `c618b1008b55`, 2026-12-15)
+- **Copyright**: Copyright 2025 OpenAI
+- **License**: Apache License 2.0 — full text and Codex's `NOTICE` kept in
+  `licenses/openai-codex/`.
+- **Copied unmodified** (a header comment naming the source added): the macOS Seatbelt
+  policies `codex-rs/sandboxing/src/seatbelt_base_policy.sbpl`,
+  `seatbelt_network_policy.sbpl` and `seatbelt_preferences_policy.sbpl`, as
+  `crates/engine/src/sandbox/*.sbpl`. The base policy itself credits Chromium's sandbox
+  policies.
+- **Adapted**: `crates/engine/src/sandbox/seatbelt.rs` builds its profile the way Codex's
+  `seatbelt.rs` does (paths as `-D` parameters, read-only carve-outs, the TLS trust rule, the
+  XPC and `fcntl` denies, root-removal protection); rewritten for Prism, no code copied
+  verbatim apart from those rule strings. The denial heuristic in
+  `crates/engine/src/sandbox/mod.rs` follows Codex's `denial.rs`.

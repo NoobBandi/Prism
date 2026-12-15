@@ -3,7 +3,7 @@ use prism_engine::policy::{command_prefix, denied_reason, evaluate, is_allow_lis
 use prism_protocol::{ApprovalKind, ApprovalPolicy};
 
 fn cmd(c: &str) -> ApprovalKind {
-    ApprovalKind::Command { command: c.into(), cwd: "/ws".into() }
+    ApprovalKind::Command { command: c.into(), cwd: "/ws".into(), sandbox_denied: None }
 }
 fn file(p: &str) -> ApprovalKind {
     ApprovalKind::FileChange { path: p.into(), diff: String::new() }
@@ -171,4 +171,20 @@ fn custom_rules() {
     assert!(matches!(evaluate("shell", &cmd("git  push   --force"), ApprovalPolicy::FullAuto, &s, &rules), Decision::Reject(_)));
     assert!(matches!(evaluate("shell", &cmd("ls && curl x"), ApprovalPolicy::FullAuto, &s, &rules), Decision::Reject(_)));
     assert_eq!(evaluate("shell", &cmd("curlie x"), ApprovalPolicy::FullAuto, &s, &rules), Decision::Allow);
+}
+
+#[test]
+fn leaving_the_sandbox_for_the_chat_is_remembered_apart() {
+    let mut s = SessionApprovals::default();
+    // An ordinary "allow for this chat" doesn't let commands skip the sandbox.
+    s.record("shell", &cmd("npm install left-pad"));
+    assert!(!s.allows_unsandboxed("npm install react"));
+    // Allowing a blocked command to run without the sandbox does, for its prefix.
+    s.record("shell", &ApprovalKind::Command { command: "cargo install ripgrep".into(), cwd: "/ws".into(), sandbox_denied: Some("Operation not permitted".into()) });
+    assert!(s.allows_unsandboxed("cargo install fd-find"));
+    assert!(!s.allows_unsandboxed("cargo build"));
+    // Never for compound commands.
+    assert!(!s.allows_unsandboxed("cargo install x && rm -rf ~/y"));
+    // And it counts as approved to run.
+    assert!(s.allows_command(&prism_engine::policy::analyze("cargo install fd-find")));
 }

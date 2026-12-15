@@ -14,6 +14,11 @@
 //!
 //! Workspace limits are enforced by the tools themselves
 //! (`tools::util::resolve_in_workspace` → `ToolError::OutsideWorkspace`).
+//!
+//! The OS sandbox ([`crate::sandbox`]) doesn't change this table: it is a
+//! second fence around commands that were allowed. When it stops one, running
+//! the command again without it is always asked, at every level ("allow for
+//! this chat" then lets commands with that prefix skip the sandbox).
 
 use std::collections::HashSet;
 
@@ -42,14 +47,19 @@ pub struct SessionApprovals {
     pub tools: HashSet<String>,
     /// Shell command prefixes approved for the session (first word(s) of command).
     pub command_prefixes: HashSet<String>,
+    /// Prefixes the user let run without the sandbox for the session.
+    pub unsandboxed_prefixes: HashSet<String>,
 }
 
 impl SessionApprovals {
     /// Remember an "approve for session" answer for this call.
     pub fn record(&mut self, tool: &str, kind: &ApprovalKind) {
         match kind {
-            ApprovalKind::Command { command, .. } => {
+            ApprovalKind::Command { command, sandbox_denied, .. } => {
                 if let Some(p) = command_prefix(command) {
+                    if sandbox_denied.is_some() {
+                        self.unsandboxed_prefixes.insert(p.clone());
+                    }
                     self.command_prefixes.insert(p);
                 }
             }
@@ -67,6 +77,16 @@ impl SessionApprovals {
         self.command_prefixes
             .iter()
             .any(|p| starts_with_words(words, p))
+    }
+
+    /// Whether a simple command may skip the sandbox: the user let one with
+    /// the same prefix run without it for the session.
+    pub fn allows_unsandboxed(&self, command: &str) -> bool {
+        let analysis = analyze(command);
+        let Some(words) = analysis.simple() else {
+            return false;
+        };
+        self.unsandboxed_prefixes.iter().any(|p| starts_with_words(words, p))
     }
 }
 

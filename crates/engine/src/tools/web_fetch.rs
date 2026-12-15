@@ -2221,6 +2221,7 @@ mod tests {
                 cancel: cancel.clone(),
                 events: tx,
                 background: None,
+                sandbox: None,
             },
             cancel,
         )

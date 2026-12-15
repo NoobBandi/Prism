@@ -787,6 +787,7 @@ impl MockBridge {
         let rejected = ["400", "bad request"].iter().any(|k| lower.contains(k));
         let subagents = ["subagent", "子任務", "子代理", "平行", "parallel"].iter().any(|k| lower.contains(k));
         let server = ["server", "dev server", "devserver", "伺服器", "serve"].iter().any(|k| lower.contains(k));
+        let sandboxed = ["sandbox", "沙盒"].iter().any(|k| lower.contains(k));
         let reason = if !files.is_empty() || images > 0 {
             self.attachment_script(&tid, &files, images, &mut cancel)
                 .await
@@ -796,6 +797,8 @@ impl MockBridge {
             self.answer_script(&tid, ANSWER_MATH, &mut cancel).await
         } else if rejected {
             self.rejected_script(&tid, &mut cancel).await
+        } else if sandboxed {
+            self.sandbox_script(&tid, &mut cancel).await
         } else if server {
             self.server_script(&tid, &mut cancel).await
         } else if subagents {
@@ -1279,6 +1282,7 @@ impl MockBridge {
                 ApprovalKind::Command {
                     command: "cargo test --quiet".into(),
                     cwd: "~/demo".into(),
+                    sandbox_denied: None,
                 },
             )
             .await;
@@ -1511,6 +1515,83 @@ impl MockBridge {
         })??;
         self.emit(tid, Event::Background { job: job.clone() });
         Some(job)
+    }
+
+    /// A command the sandbox stops: the engine asks (at every approval
+    /// level) whether to run it again without the sandbox.
+    async fn sandbox_script(
+        &self,
+        tid: &str,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> Option<TurnEndReason> {
+        if !Self::pause(cancel, 300).await {
+            return None;
+        }
+        let intro = "我先把 TypeScript 裝到全域，之後專案裡都能用 `tsc`。";
+        if !self.stream_text(tid, intro, false, cancel).await {
+            return None;
+        }
+        self.emit(tid, Event::AssistantMessageComplete { text: intro.into() });
+        let command = "npm install -g typescript";
+        self.emit(tid, Event::ToolCallBegin {
+            call_id: "call_sbx".into(),
+            name: "shell".into(),
+            arguments: json!({ "command": command }),
+            read_only: false,
+        });
+        if !Self::pause(cancel, 900).await {
+            return None;
+        }
+        let blocked = "npm error code EPERM\nnpm error syscall mkdir\nnpm error path /opt/homebrew/lib/node_modules/typescript\nnpm error Error: EPERM: operation not permitted, mkdir '/opt/homebrew/lib/node_modules/typescript'";
+        let cwd = self.with_thread(tid, |t| t.record.cwd.clone()).unwrap_or_default();
+        // Not through `ask`: leaving the sandbox is asked even in full auto.
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let (tx, rx) = oneshot::channel();
+        self.with_thread(tid, |t| t.approvals.insert(request_id.clone(), tx))?;
+        self.emit(tid, Event::ApprovalRequest {
+            request_id,
+            call_id: "call_sbx".into(),
+            tool: "shell".into(),
+            approval: ApprovalKind::Command {
+                command: command.into(),
+                cwd,
+                sandbox_denied: Some(blocked.lines().filter(|l| l.contains("EPERM")).collect::<Vec<_>>().join("\n")),
+            },
+            subagent: None,
+        });
+        let decision = rx.await.ok();
+        if *cancel.borrow() {
+            return None;
+        }
+        let allowed = matches!(decision, Some(ApprovalDecision::Approve | ApprovalDecision::ApproveForSession));
+        if allowed && !Self::pause(cancel, 1400).await {
+            return None;
+        }
+        let output = if allowed {
+            "[The sandbox blocked the first run; the user let the command run again without the sandbox.]\n\nadded 1 package in 2s\n[exit code: 0; 2.1s]".to_string()
+        } else {
+            format!("{blocked}\n[exit code: 1; 0.8s]\n[Prism's sandbox blocked this command: commands can write only in the work folder, temp folders and build-tool caches. The user chose not to run it without the sandbox.]")
+        };
+        self.emit(tid, Event::ToolCallEnd {
+            call_id: "call_sbx".into(),
+            output: output.clone(),
+            is_error: !allowed,
+            truncated: false,
+            duration_ms: if allowed { 2_100 } else { 800 },
+        });
+        self.record_tools(tid, &[("call_sbx", "shell", json!({ "command": command }), output.as_str())]);
+        let fin = if allowed {
+            "裝好了，`tsc` 現在可以在任何專案使用。"
+        } else {
+            "沙盒擋下了全域安裝。我改成裝在專案裡：`npm install --save-dev typescript`，再用 `npx tsc` 執行。"
+        };
+        if !self.stream_text(tid, fin, false, cancel).await {
+            return None;
+        }
+        self.emit(tid, Event::AssistantMessageComplete { text: fin.into() });
+        self.record_assistant(tid, vec![Part::Text { text: fin.into() }]);
+        self.usage(tid, 9_400, 160);
+        Some(TurnEndReason::Completed)
     }
 
     async fn server_script(
@@ -2524,6 +2605,11 @@ impl Handler for MockBridge {
             }
             "default_cwd" => Ok(Value::String(crate::default_cwd())),
             "app_paths" => Ok(crate::app_paths()),
+            // PRISM_MOCK_SANDBOX=unavailable shows Settings as on Linux / Windows.
+            "sandbox_status" => Ok(match std::env::var("PRISM_MOCK_SANDBOX").as_deref() {
+                Ok("unavailable") => json!({ "available": false, "backend": null, "platform": "linux" }),
+                _ => crate::sandbox_status(),
+            }),
             // Real extraction (no engine needed), so attachments work in the mock too.
             "extract_document" | "read_attachment" => crate::documents::call(cmd, &args)
                 .await

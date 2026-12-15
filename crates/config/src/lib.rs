@@ -500,6 +500,8 @@ pub struct Config {
     pub skills: SkillsConfig,
     #[serde(default, skip_serializing_if = "AgentsConfig::is_default")]
     pub agents: AgentsConfig,
+    #[serde(default, skip_serializing_if = "SandboxConfig::is_default")]
+    pub sandbox: SandboxConfig,
     /// MCP servers, keyed by name (`[mcp_servers.<name>]`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mcp_servers: BTreeMap<String, McpServerConfig>,
@@ -528,6 +530,45 @@ impl Default for AgentsConfig {
 }
 
 impl AgentsConfig {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// How agent commands are confined (`[sandbox]`; see prism_engine::sandbox).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxMode {
+    /// Commands run like any program the user starts.
+    Off,
+    /// Commands can read everything but write only in the conversation's
+    /// folder, temp folders and the caches build tools use.
+    #[default]
+    WorkspaceWrite,
+}
+
+/// The sandbox for `shell` commands and background processes. Used where
+/// the system has one (macOS for now); elsewhere commands run as before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SandboxConfig {
+    #[serde(default)]
+    pub mode: SandboxMode,
+    /// Let sandboxed commands use the network. Off: only this computer
+    /// (localhost) can be reached.
+    #[serde(default = "yes")]
+    pub network: bool,
+    /// More folders sandboxed commands may write in (absolute or `~/…`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub writable_roots: Vec<String>,
+}
+
+impl Default for SandboxConfig {
+    fn default() -> Self {
+        Self { mode: SandboxMode::default(), network: true, writable_roots: Vec::new() }
+    }
+}
+
+impl SandboxConfig {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -612,6 +653,7 @@ impl Default for Config {
             web: WebConfig::default(),
             skills: SkillsConfig::default(),
             agents: AgentsConfig::default(),
+            sandbox: SandboxConfig::default(),
             mcp_servers: BTreeMap::new(),
         }
     }
@@ -1382,6 +1424,22 @@ mod tests {
         c.save_to(&path).unwrap();
         let c2 = Config::load_from(&path).unwrap();
         assert_eq!(c, c2);
+    }
+
+    #[test]
+    fn sandbox_section() {
+        // Left out while default (workspace write, network on).
+        let c = Config::default();
+        assert!(!toml::to_string(&c).unwrap().contains("[sandbox]"));
+        let c: Config = toml::from_str("[sandbox]\nmode = \"off\"\n").unwrap();
+        assert_eq!(c.sandbox.mode, SandboxMode::Off);
+        assert!(c.sandbox.network, "network defaults to on");
+        let c: Config = toml::from_str("[sandbox]\nnetwork = false\nwritable_roots = [\"~/.rustup\"]\n").unwrap();
+        assert_eq!(c.sandbox.mode, SandboxMode::WorkspaceWrite);
+        assert!(!c.sandbox.network);
+        assert_eq!(c.sandbox.writable_roots, vec!["~/.rustup".to_string()]);
+        let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back.sandbox, c.sandbox);
     }
 
     #[test]

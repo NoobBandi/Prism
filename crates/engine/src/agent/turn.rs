@@ -692,6 +692,7 @@ impl Thread {
                 owner: self.rec.id.clone(),
                 call_id: None,
             }),
+            sandbox: None,
         }
     }
 
@@ -935,12 +936,79 @@ impl Thread {
                 .await?;
         }
 
+        // Commands run in the OS sandbox when there is one, unless the user
+        // let this kind of command skip it for the session.
+        let sandbox = match &kind {
+            ApprovalKind::Command { command, .. } if !self.session.allows_unsandboxed(command) => {
+                crate::sandbox::policy_for(&self.cwd, &self.config.sandbox).map(Arc::new)
+            }
+            _ => None,
+        };
+        ctx.sandbox = sandbox.clone();
+
         let start = Instant::now();
+        let args = call.args.clone();
+        let t = tool.clone();
+        let c = ctx.clone();
+        let mut out = self
+            .drive(async move { t.run(args, &c).await })
+            .await?;
+        let denied = match (&sandbox, &out) {
+            (Some(policy), Ok(o)) => o.sandbox_denied.clone().map(|d| (policy.clone(), d)),
+            _ => None,
+        };
+        if let Some((policy, denied)) = denied {
+            out = self.offer_unsandboxed(call, tool, ctx, &kind, &policy, denied, out).await?;
+        }
+        Ok(self.finish_call(call, out, start.elapsed().as_millis() as u64))
+    }
+
+    /// The sandbox stopped a command: ask (at every approval level) whether
+    /// to run it again without the sandbox; run it if allowed, otherwise
+    /// return the blocked result with a note for the model.
+    #[allow(clippy::too_many_arguments)]
+    async fn offer_unsandboxed(
+        &mut self,
+        call: &Call,
+        tool: DynTool,
+        mut ctx: ToolContext,
+        kind: &ApprovalKind,
+        policy: &crate::sandbox::SandboxPolicy,
+        denied: String,
+        blocked: Result<ToolOutput, ToolError>,
+    ) -> Result<Result<ToolOutput, ToolError>, Cancelled> {
+        let ApprovalKind::Command { command, cwd, .. } = kind else {
+            return Ok(blocked);
+        };
+        let ask = ApprovalKind::Command { command: command.clone(), cwd: cwd.clone(), sandbox_denied: Some(denied) };
+        let request_id = new_id();
+        self.emit(Event::ApprovalRequest {
+            request_id: request_id.clone(),
+            call_id: call.id.clone(),
+            tool: call.name.clone(),
+            approval: ask.clone(),
+            subagent: None,
+        });
+        match self.wait_approval(&request_id).await? {
+            ApprovalDecision::Approve => {}
+            ApprovalDecision::ApproveForSession => self.session.record(&call.name, &ask),
+            ApprovalDecision::Deny => {
+                return Ok(blocked.map(|mut o| {
+                    o.content = format!("{}\n{}", o.content.trim_end(), crate::sandbox::blocked_note(policy));
+                    o.sandbox_denied = None;
+                    o
+                }));
+            }
+        }
+        ctx.sandbox = None;
         let args = call.args.clone();
         let out = self
             .drive(async move { tool.run(args, &ctx).await })
             .await?;
-        Ok(self.finish_call(call, out, start.elapsed().as_millis() as u64))
+        Ok(out.map(|mut o| {
+            o.content = format!("{}{}", crate::sandbox::RERUN_NOTE, o.content);
+            o
+        }))
     }
 
     /// Snapshot the workspace before a mutation. Failures only warn.

@@ -10,6 +10,10 @@
 //! the call returns after its first lines with an id for `shell_output` and
 //! `shell_stop` (see [`super::background`]). A foreground command that reaches
 //! its timeout is moved to the background too, unless it is a `sleep`.
+//!
+//! With [`ToolContext::sandbox`] set the command (foreground or background)
+//! runs inside the OS sandbox ([`crate::sandbox`]); when it fails the way a
+//! sandbox denial does, the result says so in `sandbox_denied`.
 
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -25,6 +29,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use super::background::{Output, BackgroundScope, RING_BYTES};
 use super::util::{canonical_root, display_rel, parse_args, resolve_in_workspace};
 use super::{Tool, ToolContext, ToolError, ToolOutput};
+use crate::sandbox::SandboxPolicy;
 
 /// Maximum captured output (bytes); the rest is drained and dropped.
 pub const MAX_CAPTURE_BYTES: usize = 1024 * 1024;
@@ -57,12 +62,11 @@ async fn pump<R: AsyncRead + Unpin>(mut r: R, cap: Arc<Mutex<Output>>) {
     }
 }
 
-fn shell_command(command: &str) -> tokio::process::Command {
+/// The shell and its arguments for `command`.
+fn shell_argv(command: &str) -> Vec<std::ffi::OsString> {
     #[cfg(windows)]
     {
-        let mut c = tokio::process::Command::new("cmd");
-        c.arg("/C").arg(command);
-        c
+        vec!["cmd".into(), "/C".into(), command.into()]
     }
     #[cfg(not(windows))]
     {
@@ -70,22 +74,32 @@ fn shell_command(command: &str) -> tokio::process::Command {
             let name = std::path::Path::new(s).file_name().and_then(|n| n.to_str()).unwrap_or("");
             (name == "zsh" || name == "bash") && std::path::Path::new(s).exists()
         });
-        let mut c = match user_shell {
-            Some(sh) => {
-                let mut c = tokio::process::Command::new(sh);
-                c.arg("-lc");
-                c
-            }
-            None => {
-                let mut c = tokio::process::Command::new("/bin/sh");
-                c.arg("-c");
-                c
-            }
-        };
-        c.arg(command);
-        c.process_group(0);
-        c
+        match user_shell {
+            Some(sh) => vec![sh.into(), "-lc".into(), command.into()],
+            None => vec!["/bin/sh".into(), "-c".into(), command.into()],
+        }
     }
+}
+
+/// The process for `command`, inside `sandbox` when one is given (and this
+/// system has a sandbox).
+fn shell_command(command: &str, sandbox: Option<&SandboxPolicy>) -> tokio::process::Command {
+    let mut argv = shell_argv(command);
+    let backend = sandbox.and_then(|p| crate::sandbox::backend().map(|b| (b, p)));
+    if let Some((b, policy)) = backend {
+        argv = b.wrap(policy, argv);
+    }
+    let mut c = tokio::process::Command::new(&argv[0]);
+    c.args(&argv[1..]);
+    if let Some((b, policy)) = backend {
+        c.env("PRISM_SANDBOX", b.name());
+        if !policy.network {
+            c.env("PRISM_SANDBOX_NETWORK_DISABLED", "1");
+        }
+    }
+    #[cfg(unix)]
+    c.process_group(0);
+    c
 }
 
 #[cfg(unix)]
@@ -154,7 +168,7 @@ impl Tool for Shell {
     async fn describe(&self, args: &serde_json::Value, ctx: &ToolContext) -> Result<ApprovalKind, ToolError> {
         let a: Args = parse_args(args)?;
         let dir = Self::resolve_workdir(ctx, a.workdir.as_deref())?;
-        Ok(ApprovalKind::Command { command: a.command, cwd: dir.to_string_lossy().into_owned() })
+        Ok(ApprovalKind::Command { command: a.command, cwd: dir.to_string_lossy().into_owned(), sandbox_denied: None })
     }
     async fn run(&self, args: serde_json::Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
         let a: Args = parse_args(&args)?;
@@ -179,7 +193,8 @@ impl Tool for Shell {
             }
         }
 
-        let mut cmd = shell_command(&a.command);
+        let sandbox = ctx.sandbox.as_deref().filter(|_| crate::sandbox::backend().is_some());
+        let mut cmd = shell_command(&a.command, sandbox);
         cmd.current_dir(&dir)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -205,7 +220,7 @@ impl Tool for Shell {
 
         if a.background {
             let scope = ctx.background.as_ref().expect("checked above");
-            return Ok(start_background(scope, &a.command, &dir, &where_, child, cap).await);
+            return Ok(start_background(scope, &a.command, &dir, &where_, child, cap, sandbox).await);
         }
 
         let started = std::time::Instant::now();
@@ -263,12 +278,11 @@ impl Tool for Shell {
                 if out.is_empty() {
                     out.push_str("(no output)\n");
                 }
+                let denied = sandbox.and_then(|p| crate::sandbox::denial(&out, code, p.network));
                 out.push_str(&footer);
-                if code == Some(0) {
-                    Ok(ToolOutput::ok(out))
-                } else {
-                    Ok(ToolOutput::err(out))
-                }
+                let mut result = if code == Some(0) { ToolOutput::ok(out) } else { ToolOutput::err(out) };
+                result.sandbox_denied = denied;
+                Ok(result)
             }
             Outcome::TimedOut => {
                 out.push_str(&format!("[timed out after {timeout_secs}s; process killed]"));
@@ -308,6 +322,7 @@ async fn start_background(
     where_: &str,
     child: tokio::process::Child,
     cap: Arc<Mutex<Output>>,
+    sandbox: Option<&SandboxPolicy>,
 ) -> ToolOutput {
     const QUIET: Duration = Duration::from_millis(300);
     let id = scope.jobs.adopt(scope, command, &dir.to_string_lossy(), child, cap.clone(), 0);
@@ -356,7 +371,9 @@ async fn start_background(
                 job.id,
                 in_dir(where_)
             );
-            if job.exit_code == Some(0) { ToolOutput::ok(out) } else { ToolOutput::err(out) }
+            let mut result = if job.exit_code == Some(0) { ToolOutput::ok(out) } else { ToolOutput::err(out) };
+            result.sandbox_denied = sandbox.and_then(|p| crate::sandbox::denial(&text, job.exit_code, p.network));
+            result
         }
     }
 }

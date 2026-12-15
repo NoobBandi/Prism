@@ -33,6 +33,8 @@ pub struct ToolContext {
     /// Background processes (`shell` with `background: true`, `shell_output`,
     /// `shell_stop`); `None` where they aren't available (tests).
     pub background: Option<background::BackgroundScope>,
+    /// The sandbox `shell` runs commands in; `None`: without one.
+    pub sandbox: Option<Arc<crate::sandbox::SandboxPolicy>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -41,6 +43,10 @@ pub struct ToolOutput {
     pub is_error: bool,
     /// Files this call wrote (shown as `+N −M` in the UI; not sent to the model).
     pub changes: Vec<prism_protocol::FileChange>,
+    /// Set by `shell` when the sandbox seems to have stopped the command: the
+    /// output lines that show it. The agent loop then offers to run it again
+    /// without the sandbox.
+    pub sandbox_denied: Option<String>,
 }
 
 impl ToolOutput {
@@ -49,6 +55,7 @@ impl ToolOutput {
             content: content.into(),
             is_error: false,
             changes: Vec::new(),
+            sandbox_denied: None,
         }
     }
     pub fn err(content: impl Into<String>) -> Self {
@@ -56,6 +63,7 @@ impl ToolOutput {
             content: content.into(),
             is_error: true,
             changes: Vec::new(),
+            sandbox_denied: None,
         }
     }
     pub fn with_changes(mut self, changes: Vec<prism_protocol::FileChange>) -> Self {

@@ -100,6 +100,12 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
     own events (`session_configured`, `text_delta`, `tool_call_begin`,
     `file_changes`, `token_usage`, `turn_complete` …). The `spawn_agent` call's
     own `tool_call_end` carries the subagent's report.
+  - `approval_request` with `approval.kind == "command"` may carry
+    `"sandbox_denied":"touch: /Users/me/x: Operation not permitted"`: the
+    sandbox stopped the command (those are the output lines that show it), and
+    approving runs it again **without** the sandbox. Asked at every approval
+    level, full auto included; "allow for this chat" lets later commands with
+    the same prefix skip the sandbox. Same `call_id` as the command's own call.
   - `approval_request` may carry `"subagent":{"call_id":"w1","label":"…"}`: a
     subagent asks; `call_id` of the request is then the `spawn_agent` call and
     `subagent.call_id` the subagent's own call. Answer with `Op::Approval` to
@@ -132,6 +138,8 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
   "language": "zh-TW",
   "translator": {"provider": "qwen", "model": "qwen3.8-flash", "target_language": "zh-TW"},
   "shell": {"allow": […], "deny": […], "timeout_secs": 120},
+  "sandbox": {"mode": "workspace_write", "network": true, "writable_roots": []},
+                                     // absent while default; mode: workspace_write | off
   "providers": {
     "ollama-2": {
       "preset": "ollama",            // absent for custom endpoints
@@ -465,6 +473,7 @@ from the preset — currently Qwen — or set in config); hosts are not sniffed.
 | `background_list` | `{thread_id?}` | `BackgroundJob[]` (a conversation's, or all) |
 | `background_output` | `{id, from?}` | `{text, next, skipped, job}` — output after byte `from` (the newest 64 KB; `skipped` bytes were dropped) |
 | `background_stop` | `{id}` | `BackgroundJob` after it stopped (null: unknown id) |
+| `sandbox_status` | – | `{ available, backend, platform }` — whether agent commands can be sandboxed here (`backend: "seatbelt"` on macOS; `available: false` on Linux and Windows for now). The mock answers `available: false` with `PRISM_MOCK_SANDBOX=unavailable` |
 | `list_agents` | `{cwd?}` | `{ agents: [{name, description, instructions, read_only, tools?, model?, path?}], user_dir, project_dir }` — subagent types (built-ins have no `path`) |
 
 Tauri-only extras: `pick_folder` → `string|null` (native dialog).

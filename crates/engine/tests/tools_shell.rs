@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 fn ctx(dir: &Path) -> ToolContext {
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-    ToolContext { cwd: dir.to_path_buf(), shell_rules: Default::default(), cancel: CancellationToken::new(), events: tx, background: None }
+    ToolContext { cwd: dir.to_path_buf(), shell_rules: Default::default(), cancel: CancellationToken::new(), events: tx, background: None, sandbox: None }
 }
 
 #[tokio::test]
@@ -43,7 +43,8 @@ async fn describe_is_command() {
     let d = tempfile::tempdir().unwrap();
     let t = ToolRegistry::builtin().get("shell").unwrap();
     match t.describe(&json!({"command": "cargo test"}), &ctx(d.path())).await.unwrap() {
-        ApprovalKind::Command { command, cwd } => {
+        ApprovalKind::Command { command, cwd, sandbox_denied } => {
+            assert_eq!(sandbox_denied, None);
             assert_eq!(command, "cargo test");
             assert_eq!(Path::new(&cwd), d.path().canonicalize().unwrap());
         }
