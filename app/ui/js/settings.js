@@ -645,7 +645,7 @@ function sandboxCardHtml(c) {
     ? ''
     : sandboxStatus.available
       ? html`${row(t('sandbox.enable'), t('sandbox.enableDesc'), switchBtn('toggle-sandbox', on))}
-          ${on ? row(t('sandbox.network'), t('sandbox.networkDesc'), switchBtn('toggle-sandbox-network', sb.network)) : ''}`
+          ${revealRow(on, t('sandbox.network'), t('sandbox.networkDesc'), switchBtn('toggle-sandbox-network', sb.network))}`
       : row(t('sandbox.enable'), t('sandbox.unavailableDesc'), html`<span class="pr-mtag">${t('sandbox.unavailable')}</span>`);
   return html`
     <section class="pr-set-card" data-card="sandbox">
@@ -724,6 +724,12 @@ function row(label, desc, control) {
   return html`<div class="pr-set-row"><div class="pr-set-copy"><div class="pr-set-label">${label}</div>${desc ? html`<div class="pr-set-desc">${desc}</div>` : ''}</div><div class="pr-set-ctrl">${control}</div></div>`;
 }
 
+/** A row that depends on another setting: always in the page, folding open or
+ *  shut with it (instead of popping in) and out of the tab order while shut. */
+function revealRow(open, label, desc, control) {
+  return html`<div class="pr-set-reveal" data-open="${!!open}" ${open ? '' : 'inert'}><div class="pr-set-reveal-in">${row(label, desc, control)}</div></div>`;
+}
+
 function generalHtml() {
   const c = cfg();
   const providers = Object.keys(c.providers || {});
@@ -767,8 +773,8 @@ function generalHtml() {
       <div class="pr-set-card-title">${icon('languages', 14)}<span>${t('gen.language')} · ${t('gen.translator')}</span></div>
       ${row(t('gen.language'), '', select('language', getLang(), LANGUAGES.map((l) => ({ value: l.id, label: l.label }))))}
       ${row(t('gen.translator'), t('gen.translatorDesc'), select('translator_provider', tr.provider || '', provOpts))}
-      ${tr.provider ? row(t('gen.model'), '', select('translator_model', tr.model, modelOptions(tr.provider, tr.model))) : ''}
-      ${tr.provider ? row(t('gen.translatorTarget'), '', select('translator_target', tr.target_language || 'zh-TW', [{ value: 'zh-TW', label: '繁體中文' }, { value: 'en', label: 'English' }, { value: 'ja', label: '日本語' }, { value: 'zh-CN', label: '简体中文' }])) : ''}
+      ${revealRow(tr.provider, t('gen.model'), '', select('translator_model', tr.model, modelOptions(tr.provider, tr.model)))}
+      ${revealRow(tr.provider, t('gen.translatorTarget'), '', select('translator_target', tr.target_language || 'zh-TW', [{ value: 'zh-TW', label: '繁體中文' }, { value: 'en', label: 'English' }, { value: 'ja', label: '日本語' }, { value: 'zh-CN', label: '简体中文' }]))}
     </section>`;
 }
 
@@ -793,7 +799,7 @@ function appearanceHtml() {
       <div class="pr-set-card-title">${icon('sparkle', 14)}<span>${t('app.motion')}</span><span class="pr-set-card-sub">${t('app.motionDesc')}</span></div>
       <div class="pr-seg is-wide">${MOTION_TIERS.map((m) => html`<button type="button" data-action="motion" data-value="${m}" data-active="${p.motion === m}">${t(`motion.${m}`)}</button>`)}</div>
       ${row(t('app.mascot'), t('app.mascotDesc'), toggle('toggle-mascot', p.mascot))}
-      ${p.mascot ? row(t('garden.presence'), t('garden.presenceDesc'), html`<div class="pr-seg is-wide">${['garden', 'composer', 'roam'].map((m) => html`<button type="button" data-action="presence" data-value="${m}" data-active="${p.petPresence === m}">${t(`garden.presence.${m}`)}</button>`)}</div>`) : ''}
+      ${revealRow(p.mascot, t('garden.presence'), t('garden.presenceDesc'), html`<div class="pr-seg is-wide">${['garden', 'composer', 'roam'].map((m) => html`<button type="button" data-action="presence" data-value="${m}" data-active="${p.petPresence === m}">${t(`garden.presence.${m}`)}</button>`)}</div>`)}
       ${row(t('app.ripple'), '', toggle('toggle-ripple', p.ripple))}
       ${row(t('power.saver'), t('power.saverDesc'), toggle('toggle-power', p.powerSaver))}
       ${row(t('app.serif'), '', toggle('toggle-serif', p.serif))}
@@ -884,18 +890,15 @@ export function render() {
     return;
   }
   const body = tab === 'appearance' ? appearanceHtml() : tab === 'about' ? aboutHtml() : tab === 'skills' ? skillsPageHtml() : tab === 'mcp' ? mcpPageHtml() : generalHtml();
-  const scrollEl = $('.pr-set-main', root);
-  const scroll = scrollEl ? scrollEl.scrollTop : 0;
-  setHtml(
-    root,
-    html`
+  const tpl = html`
       <div class="pr-settings" data-testid="settings-view" data-tab="${tab}">
         <div class="pr-set-main ag-v2-scroll">
           <div class="pr-set-inner">${body}</div>
         </div>
-      </div>`,
-  );
-  const ns = $('.pr-set-main', root);
-  if (ns) ns.scrollTop = scroll;
+      </div>`;
+  // Same section: morph, so switches slide, dependent rows fold (revealRow)
+  // and scroll and focus stay put. A new section is built fresh.
+  if ($(`.pr-settings[data-tab="${tab}"]`, root)) morph(root, tpl);
+  else setHtml(root, tpl);
   markHits();
 }
