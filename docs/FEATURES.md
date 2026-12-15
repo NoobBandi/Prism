@@ -16,7 +16,8 @@ The full feature list. For what changed in each version, see the [release notes]
 
 ### Tools
 
-- Built in: `read_file`, `list_dir`, `grep`, `write_file`, `apply_patch`, `shell`, `update_plan`, `web_fetch`.
+- Built in: `read_file`, `list_dir`, `grep`, `repo_map`, `write_file`, `apply_patch`, `shell`, `update_plan`, `web_fetch`.
+- **Repo map** (`repo_map`): an outline of the project's files and their most-used definitions, ranked with PageRank over which files use which names (the approach of Aider's repo map) and fitted to a token budget, so the model finds its way around a large project without reading every file. It can focus on files, folders or symbol names, or map one folder. Symbols for Rust, Go, Python and JavaScript/TypeScript (no parser libraries: a small lexer and line rules); other files by name. Respects `.gitignore`, skips dependencies, build output, binary and minified files, caps the scan at 20,000 files and 10 seconds, and rereads only changed files. A short map also goes into the first message of each new conversation, made once so the prompt cache stays valid; switch it off in **Settings › General › Repo map**.
 - **Background processes**: `shell` with `background: true` leaves a command running — a dev server, a watcher, a long build — and returns at once with its id (and its address once it prints one). A foreground command that reaches its timeout moves to the background instead of being killed (not a `sleep`). The agent reads what it printed since its last look with `shell_output` and stops it with `shell_stop`, both without asking. They outlive the turn (interrupting the agent leaves them running), stop when you stop them, the conversation is deleted or Prism quits, and one a subagent started stops with it. Output is kept in memory (the newest 1 MB per process); at most eight run at once per conversation.
 - Provider-hosted web search for OpenAI (Responses API) and Anthropic models, with the sources shown in the conversation. On Claude Opus and Sonnet 4.6 and later (and Haiku 5.5, Fable, Mythos) Anthropic's search filters the results with code before they reach the context (dynamic filtering, `web_search_20260318`), up to 20 searches a turn; older models use the plain search, up to 10. A long search that the API pauses (`pause_turn`) goes on by itself. It can be turned off in **Settings › General › Web**.
 - **MCP servers** (Settings › MCP): local commands or remote URLs. Paste an `mcpServers` block from Claude Desktop, Cursor or VS Code to import it. Each tool can be switched off on its own, and Prism asks before an MCP tool runs unless the server marks it read-only.
@@ -93,4 +94,5 @@ A panel beside the conversation:
 ```bash
 cargo run -p prism-cli                          # interactive REPL
 cargo run -p prism-cli -- exec "fix the failing tests"
+cargo run -p prism-cli -- map --focus crates/engine   # print the repo map
 ```

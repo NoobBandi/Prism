@@ -57,14 +57,14 @@ fn approve_next(evs: &[Event]) -> String {
 #[test]
 fn plan_mode_offers_web_fetch_but_nothing_that_writes() {
     let plan = names_of(ToolRegistry::builtin().specs(AgentMode::Plan));
-    for t in ["read_file", "list_dir", "grep", "update_plan", "web_fetch"] {
+    for t in ["read_file", "list_dir", "grep", "repo_map", "update_plan", "web_fetch"] {
         assert!(plan.contains(&t.to_string()), "{t} missing from {plan:?}");
     }
     for t in ["write_file", "apply_patch", "shell"] {
         assert!(!plan.contains(&t.to_string()), "{t} offered in plan mode");
     }
-    // The 8 file / shell / web tools, plus the 2 for background processes.
-    assert_eq!(ToolRegistry::builtin().specs(AgentMode::Build).len(), 10);
+    // The 9 file / shell / web tools, plus the 2 for background processes.
+    assert_eq!(ToolRegistry::builtin().specs(AgentMode::Build).len(), 11);
 }
 
 fn names_of(specs: Vec<ToolSpec>) -> Vec<String> {

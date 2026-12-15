@@ -15,6 +15,7 @@ const TOOL_ICON = {
   list_dir: 'folder',
   grep: 'search',
   glob: 'search',
+  repo_map: 'compass',
   shell: 'terminal',
   update_plan: 'list-checks',
   web_search: 'globe',
@@ -29,6 +30,7 @@ const TOOL_VERB = {
   list_dir: 'LIST',
   grep: 'GREP',
   glob: 'GLOB',
+  repo_map: 'MAP',
   shell: 'RUN',
   update_plan: 'PLAN',
   web_search: 'SEARCH',
@@ -91,6 +93,10 @@ export function argsSummary(name, args) {
       return str(a.path || '.');
     case 'grep':
       return `${str(a.pattern || a.query)}${a.path ? `  in ${str(a.path)}` : ''}`;
+    case 'repo_map': {
+      const focus = Array.isArray(a.focus) ? a.focus.join(', ') : str(a.focus);
+      return [str(a.path), focus].filter(Boolean).join('  ·  ') || '.';
+    }
     case 'shell':
       return `$ ${Array.isArray(a.command) ? a.command.join(' ') : str(a.command || a.cmd)}`;
     case 'apply_patch': {

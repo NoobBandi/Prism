@@ -177,6 +177,9 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
 }
 ```
 
+Sections at their defaults (`web`, `skills`, `agents`, `repo_map`) are left
+out of `get_config`; the UI treats a missing `repo_map.auto` as `true`.
+
 Plaintext `api_key` is never sent to the UI. `save_config` accepts the v0.2
 shape and the v0.1 shape (`default_provider`/`default_model`, `models`); when
 both are echoed, the one that differs from the stored config wins.
@@ -385,7 +388,7 @@ show as `supports_tools` + `verified: true` in `ModelInfo`.
 | `resume_thread` | `{ thread_id }` | `{ thread_id }` |
 | `submit` | `{ thread_id, op }` (`op` = `prism_protocol::Op` JSON) | `null`. `set_model` always rebuilds the provider connection |
 | `list_threads` | – | `ThreadSummary[]` |
-| `get_thread` | `{ thread_id }` | `ThreadRecord`. `checkpoints` lists only those that can still be restored (their store was not cleared) |
+| `get_thread` | `{ thread_id }` | `ThreadRecord`. `checkpoints` lists only those that can still be restored (their store was not cleared). `repo_map`, when present, is the map sent with the first user message; it is not part of `messages` and isn't shown |
 | `delete_thread` | `{ thread_id }` | `null` |
 | `translate` | `{ text, target_language }` | `string` (translator provider, else the default model) |
 | `default_cwd` | – | `string` (last used folder or home) |

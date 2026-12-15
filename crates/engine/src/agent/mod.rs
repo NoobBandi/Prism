@@ -134,6 +134,7 @@ pub fn new_record(
         file_changes: Default::default(),
         subagents: Default::default(),
         notices: vec![],
+        repo_map: None,
     }
 }
 

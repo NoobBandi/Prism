@@ -23,13 +23,14 @@ impl ToolRegistry {
     pub fn new() -> Self {
         Self::default()
     }
-    /// Registry with all built-in tools (read_file, list_dir, grep, write_file,
-    /// apply_patch, shell, update_plan, web_fetch).
+    /// Registry with all built-in tools (read_file, list_dir, grep, repo_map,
+    /// write_file, apply_patch, shell, update_plan, web_fetch).
     pub fn builtin() -> Self {
         let mut r = Self::new();
         r.register(Arc::new(super::ReadFile));
         r.register(Arc::new(super::ListDir));
         r.register(Arc::new(super::Grep));
+        r.register(Arc::new(super::RepoMap));
         r.register(Arc::new(super::WriteFile));
         r.register(Arc::new(super::ApplyPatch));
         r.register(Arc::new(super::Shell));

@@ -1410,7 +1410,15 @@ impl MockBridge {
                 text: "我先把相關的程式碼看一遍。".into(),
             },
         );
-        let tools: [(&str, &str, Value, &str, bool, u64); 6] = [
+        let tools: [(&str, &str, Value, &str, bool, u64); 7] = [
+            (
+                "lc_map",
+                "repo_map",
+                json!({"focus": ["crates/engine/src/agent/turn.rs"]}),
+                "Repo map of the workspace: 24 of 265 files shown, most used first; under each file `line: first line of a definition`.\n\ncrates/engine/src/agent/turn.rs:\n  308: impl Thread\n    310: pub(crate) async fn run_turn(&mut self, msg: Message)\n    340: fn build_request(&self) -> ModelRequest\ncrates/engine/src/context/mod.rs:\n  18: pub fn estimate_text_tokens(text: &str) -> u64\n…",
+                false,
+                300,
+            ),
             (
                 "lc_read1",
                 "read_file",
@@ -2599,6 +2607,7 @@ impl Handler for MockBridge {
                     file_changes: Default::default(),
                     subagents: Default::default(),
                     notices: vec![],
+                    repo_map: None,
                 };
                 // The mock never persists last_cwd: it would overwrite the real ~/.prism/app-state.json.
                 self.inner.threads.lock().unwrap().insert(

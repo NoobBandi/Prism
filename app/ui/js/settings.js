@@ -474,6 +474,14 @@ async function onClick(e, reloadConfig) {
       saveConfig(next, reloadConfig, { quiet: true });
       break;
     }
+    case 'toggle-repo-map': {
+      const next = structuredClone(cfg());
+      next.repo_map = { ...(next.repo_map || {}), auto: !repoMapOn(next) };
+      state.config = next;
+      render();
+      saveConfig(next, reloadConfig, { quiet: true });
+      break;
+    }
     case 'toggle-web-search': {
       const next = structuredClone(cfg());
       next.web = { ...(next.web || {}), native_search: !webSearchOn(next) };
@@ -522,6 +530,8 @@ async function onClick(e, reloadConfig) {
 // ── Templates ───────────────────────────────────────────────────────────────
 
 const webSearchOn = (c) => c?.web?.native_search !== false;
+/** `[repo_map] auto` (the bridge leaves the section out while it is default). */
+const repoMapOn = (c) => c?.repo_map?.auto !== false;
 /** `[agents]` with its defaults (the bridge leaves the section out while it is default).
  *  How many run at once (`max_parallel`) stays in config.toml: the model decides how many
  *  to start, and the default limit only keeps servers and rate limits from being swamped. */
@@ -749,6 +759,10 @@ function generalHtml() {
       ${row(t('gen.webSearch'), t('gen.webSearchDesc'), switchBtn('toggle-web-search', webSearchOn(c)))}
     </section>
     ${agentsCardHtml(c)}
+    <section class="pr-set-card" data-card="repomap">
+      <div class="pr-set-card-title">${icon('compass', 14)}<span>${t('repomap.title')}</span></div>
+      ${row(t('repomap.auto'), t('repomap.autoDesc'), switchBtn('toggle-repo-map', repoMapOn(c)))}
+    </section>
     <section class="pr-set-card">
       <div class="pr-set-card-title">${icon('languages', 14)}<span>${t('gen.language')} · ${t('gen.translator')}</span></div>
       ${row(t('gen.language'), '', select('language', getLang(), LANGUAGES.map((l) => ({ value: l.id, label: l.label }))))}
