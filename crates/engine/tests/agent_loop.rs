@@ -81,8 +81,8 @@ async fn read_only_tools_run_in_parallel_and_results_keep_order() {
     let mut h = start(
         vec![
             Step::Events(calls(&[
-                ("c1", "echo", r#"{"text":"one","delay_ms":300}"#),
-                ("c2", "echo", r#"{"text":"two","delay_ms":300}"#),
+                ("c1", "echo", r#"{"text":"one","delay_ms":1000}"#),
+                ("c2", "echo", r#"{"text":"two","delay_ms":1000}"#),
             ])),
             Step::Events(text("finished")),
         ],
@@ -93,7 +93,8 @@ async fn read_only_tools_run_in_parallel_and_results_keep_order() {
     let (evs, reason) = h.until_turn_complete().await;
     assert_eq!(reason, TurnEndReason::Completed);
     assert!(
-        t0.elapsed() < Duration::from_millis(550),
+        // In turn they'd take 2 s; the margin absorbs a slow CI runner.
+        t0.elapsed() < Duration::from_millis(1800),
         "parallel run took {:?}",
         t0.elapsed()
     );
