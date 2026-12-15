@@ -71,6 +71,17 @@ const tilde = (p) => String(p || '').replace(/^\/(Users|home)\/[^/]+/, '~');
 
 function bodyHtml(req) {
   const a = req.approval || {};
+  if (a.kind === 'command' && a.sandbox_denied) {
+    // The sandbox stopped it: what it said, then the command to run outside.
+    return html`
+      <div class="pr-approve-denied">
+        <div class="pr-approve-denied-head">${icon('shield-alert', 13)}<span>${t('sandbox.blocked')}</span></div>
+        <pre class="pr-approve-denied-out">${a.sandbox_denied}</pre>
+      </div>
+      <pre class="pr-approve-cmd">${a.command}</pre>
+      <div class="pr-approve-where">${icon('folder', 12)}<span class="pr-mono" title="${a.cwd}">${tilde(a.cwd)}</span></div>
+      <p class="pr-approve-note">${t('sandbox.rerunHint')}</p>`;
+  }
   if (a.kind === 'command') {
     return html`
       <pre class="pr-approve-cmd">${a.command}</pre>
@@ -131,7 +142,8 @@ export function syncApproval() {
   }
   const base = String(a.path || '').split(/[\\/]/).pop();
   // One plain question, like Claude Desktop and Codex ask it.
-  const title = kind === 'command' ? t('approval.qCommand')
+  const title = kind === 'command' && a.sandbox_denied ? t('sandbox.qRerun')
+    : kind === 'command' ? t('approval.qCommand')
     : kind === 'file_change' ? t('approval.qFile', { f: base || a.path })
     : kind === 'mcp_tool' ? t('approval.qMcp', { tool: a.tool, server: a.server })
     : web ? t('approval.qWeb', { host: host || t('approval.thisSite') })

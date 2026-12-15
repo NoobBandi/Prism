@@ -5,6 +5,7 @@
 //! - `agent`    — `Thread` task: agent loop, cancellation, interjection, step limit, modes.
 //! - `tools`    — `Tool` trait, registry/dispatch, built-in tools.
 //! - `policy`   — approvals (3 levels), workspace limits, shell allow/deny rules.
+//! - `sandbox`  — OS sandbox for agent commands (macOS Seatbelt for now).
 //! - `context`  — token accounting, auto-compaction, AGENTS.md loading.
 //! - `store`    — thread persistence, checkpoints (hidden git).
 //!
@@ -23,6 +24,7 @@ pub mod mcp;
 pub mod policy;
 pub mod provider;
 pub mod repo;
+pub mod sandbox;
 pub mod skills;
 pub mod store;
 pub mod tools;

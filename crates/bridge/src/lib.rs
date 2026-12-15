@@ -357,6 +357,19 @@ pub fn app_paths() -> Value {
     v
 }
 
+/// `sandbox_status`: whether agent commands can be sandboxed on this system
+/// (`{ available, backend, platform }`). Shared by the real bridge and the mock.
+pub fn sandbox_status() -> Value {
+    #[cfg(feature = "engine")]
+    {
+        prism_engine::sandbox::status()
+    }
+    #[cfg(not(feature = "engine"))]
+    {
+        json!({ "available": false, "backend": null, "platform": std::env::consts::OS })
+    }
+}
+
 /// `list_projects` / `save_project` / `delete_project` (shared by real + mock).
 pub fn projects_call(cmd: &str, args: &Value) -> Option<Result<Value, String>> {
     use prism_config::projects::{load_projects, save_projects, Project};
@@ -927,6 +940,7 @@ impl Handler for Bridge {
             }
             "default_cwd" => Ok(Value::String(default_cwd())),
             "app_paths" => Ok(app_paths()),
+            "sandbox_status" => Ok(sandbox_status()),
             // ── Background processes ─────────────────────────────────────────
             "background_list" => {
                 let conv = args.get("thread_id").and_then(Value::as_str).filter(|s| !s.is_empty());

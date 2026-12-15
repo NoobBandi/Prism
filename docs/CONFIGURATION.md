@@ -86,6 +86,55 @@ Before each change the agent makes, Prism snapshots the work folder into a hidde
 enabled = false   # take no snapshots (default true); earlier ones can still be restored
 ```
 
+## Sandbox
+
+On macOS the agent's shell commands and background processes run inside the
+system sandbox (Seatbelt, `/usr/bin/sandbox-exec`; the rules follow OpenAI
+Codex's). Settings › General › Sandbox has the same two switches:
+
+```toml
+[sandbox]
+mode = "workspace_write"   # or "off"
+network = true             # false: commands can reach only localhost
+writable_roots = ["~/.rustup"]   # more folders commands may write in (absolute or ~/…)
+```
+
+The section is left out while it holds these defaults (without
+`writable_roots`). With `workspace_write` a command can read any file and
+write only in:
+
+- the conversation's folder (a scratch conversation's folder too);
+- its git repository — also when the folder is a subfolder or a worktree —
+  except `hooks/`, `config` and `config.worktree`, which would run code outside
+  the sandbox later; the folder and `.git` can't be removed or renamed;
+- `/tmp`, `/var/tmp` and the per-user temp and cache folders (`$TMPDIR`);
+- build-tool caches: `~/.cargo/registry`, `~/.cargo/git` and cargo's lock
+  files (`$CARGO_HOME`), `~/.npm`, `~/.cache`, `~/Library/Caches` (pip, Go,
+  Yarn …), `~/Library/pnpm`, `~/go/pkg/mod`, `~/.m2/repository`,
+  `~/.gradle/caches` and `wrapper`, `~/.yarn/berry`, `~/.bun/install/cache`,
+  `~/.pnpm-store`;
+- `writable_roots`.
+
+`$PRISM_HOME` (`~/.prism`: settings, keys, conversations, checkpoints) stays
+read-only even under a writable folder. Installing tools (`~/.cargo/bin`,
+`~/.rustup`, Homebrew, `npm -g`) is stopped.
+
+Other system services are closed too (Codex's deny-by-default base policy), so
+a command can't, say, ask another app to run something for it. Commands see
+`PRISM_SANDBOX=seatbelt` (and `PRISM_SANDBOX_NETWORK_DISABLED=1` with the
+network off).
+
+When a command fails the way a sandbox denial does ("Operation not permitted",
+and with the network off failed lookups), Prism asks whether to run it again
+outside the sandbox — at every approval level, full auto included. "Allow for
+this chat" lets later commands with the same prefix (`npm install`,
+`cargo install` …) skip the sandbox for the rest of the conversation. If you
+decline, the model is told what the sandbox allows. The sandbox doesn't change
+which commands need approval in the first place.
+
+On Linux and Windows there is no sandbox yet: commands run as before and the
+setting is ignored. MCP servers are never sandboxed (you configure them).
+
 ## Skills
 
 A skill is a folder with a `SKILL.md`. Prism looks for skills in:

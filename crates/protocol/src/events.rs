@@ -22,7 +22,14 @@ pub enum TurnEndReason {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ApprovalKind {
     /// Shell command.
-    Command { command: String, cwd: String },
+    Command {
+        command: String,
+        cwd: String,
+        /// Set when the sandbox blocked this command: the lines of its output
+        /// that show it. Approving runs the command again without the sandbox.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sandbox_denied: Option<String>,
+    },
     /// File creation / modification. `diff` is a unified diff (may be empty for binary).
     FileChange { path: String, diff: String },
     /// MCP tool call. `arguments` is the pretty-printed JSON arguments (clipped).

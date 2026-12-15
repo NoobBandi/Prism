@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 fn ctx(dir: &Path) -> (ToolContext, tokio::sync::mpsc::UnboundedReceiver<Event>) {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     (
-        ToolContext { cwd: dir.to_path_buf(), shell_rules: Default::default(), cancel: CancellationToken::new(), events: tx, background: None },
+        ToolContext { cwd: dir.to_path_buf(), shell_rules: Default::default(), cancel: CancellationToken::new(), events: tx, background: None, sandbox: None },
         rx,
     )
 }

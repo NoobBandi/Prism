@@ -241,7 +241,13 @@ impl Renderer {
             "{YELLOW}{BOLD}Approval needed{RESET} {YELLOW}for {tool}{RESET}"
         ));
         match kind {
-            ApprovalKind::Command { command, cwd } => {
+            ApprovalKind::Command { command, cwd, sandbox_denied } => {
+                if let Some(denied) = sandbox_denied {
+                    self.line(&format!("  {YELLOW}The sandbox blocked this command. Run it again without the sandbox?{RESET}"));
+                    for l in denied.lines() {
+                        self.line(&format!("  {DIM}{l}{RESET}"));
+                    }
+                }
                 self.line(&format!("  {DIM}in {cwd}{RESET}"));
                 for l in command.lines() {
                     self.line(&format!("  {BOLD}$ {l}{RESET}"));

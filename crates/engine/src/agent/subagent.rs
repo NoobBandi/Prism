@@ -694,7 +694,7 @@ impl Thread {
                 notices: rec.notices,
             },
         );
-        self.finish_call(call, Ok(ToolOutput { content, is_error, changes: r.changes }), ms)
+        self.finish_call(call, Ok(ToolOutput { content, is_error, changes: r.changes, sandbox_denied: None }), ms)
     }
 }
 

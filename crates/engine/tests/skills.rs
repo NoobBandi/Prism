@@ -12,7 +12,7 @@ fn skill(dir: &Path, folder: &str, front: &str, body: &str) {
 
 fn ctx(cwd: &Path) -> ToolContext {
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-    ToolContext { cwd: cwd.to_path_buf(), shell_rules: Default::default(), cancel: Default::default(), events: tx, background: None }
+    ToolContext { cwd: cwd.to_path_buf(), shell_rules: Default::default(), cancel: Default::default(), events: tx, background: None, sandbox: None }
 }
 
 fn user(text: &str) -> Message {
