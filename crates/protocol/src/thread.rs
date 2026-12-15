@@ -19,6 +19,9 @@ pub struct ThreadSummary {
     /// RFC3339
     pub updated_at: String,
     pub message_count: usize,
+    /// The group's name, for a group conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

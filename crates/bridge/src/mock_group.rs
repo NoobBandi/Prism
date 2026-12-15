@@ -68,6 +68,7 @@ fn mention(group: &Group, text: &str) -> Option<(String, String)> {
     (m.id != group.lead).then(|| (m.id.clone(), rest[n..].trim_start_matches([',', ':', '，', '：']).trim().to_string()))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn assignment(id: &str, call: &str, member: &str, requester: &str, run: u32, brief: &str, done_when: &str, files: &[&str], mode: AssignMode) -> Assignment {
     Assignment {
         id: id.into(),
@@ -183,6 +184,7 @@ impl MockBridge {
         self.mem(tid, call, &m.id, Event::TurnStarted { turn_id: uuid::Uuid::new_v4().to_string() });
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn mem_tool(&self, tid: &str, call: &str, member: &str, id: &str, name: &str, args: Value, ro: bool) {
         self.mem(tid, call, member, Event::ToolCallBegin { call_id: id.into(), name: name.into(), arguments: args, read_only: ro });
     }
@@ -542,8 +544,7 @@ impl MockBridge {
             g.assignments.push(a2);
             g.run.assignments += 1;
         });
-        let out;
-        if m.kind == MemberKind::Image {
+        let out = if m.kind == MemberKind::Image {
             if !Self::pause(cancel, 1400).await {
                 return None;
             }
@@ -553,7 +554,7 @@ impl MockBridge {
                 a.result = Some("Drew 1 image(s).".into());
                 a.images = vec![p.clone()];
             });
-            out = format!("## {} ({id}) — completed\nDrew 1 image(s).\nSaved images:\n- {p}", m.name);
+            format!("## {} ({id}) — completed\nDrew 1 image(s).\nSaved images:\n- {p}", m.name)
         } else {
             self.mem_start(tid, &call, &m, cwd, m.read_only());
             if !self.mem_text(tid, &call, &m.id, "直接處理使用者的要求。", true, cancel).await {
@@ -573,8 +574,8 @@ impl MockBridge {
             let rec = SubagentRecord { agent: m.id.clone(), description: brief.chars().take(80).collect(), provider: m.provider.clone(), model: m.model.clone(), mode: AgentMode::Build, messages: msgs, file_changes: Default::default(), total_usage: u, reason: Some(TurnEndReason::Completed), notices: vec![] };
             let key = format!("{call}/{}", m.id);
             self.with_thread(tid, |t| t.record.subagents.insert(key, rec));
-            out = format!("## {} ({id}) — completed\n{report}", m.name);
-        }
+            format!("## {} ({id}) — completed\n{report}", m.name)
+        };
         self.emit(tid, Event::ToolCallEnd { call_id: call.clone(), output: out.clone(), is_error: false, truncated: false, duration_ms: 1_400 });
         self.record_parts(tid, Role::Assistant, vec![Part::ToolCall { id: call.clone(), name: "assign".into(), arguments: args }]);
         self.record_parts(tid, Role::Tool, vec![Part::ToolResult { call_id: call, content: out, is_error: false }]);

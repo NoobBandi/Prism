@@ -24,6 +24,19 @@ struct RecordHead {
     updated_at: String,
     #[serde(default)]
     messages: Vec<serde::de::IgnoredAny>,
+    #[serde(default)]
+    group: Option<GroupHead>,
+}
+
+/// Just the group's name of a group conversation.
+#[derive(Deserialize)]
+struct GroupHead {
+    group: GroupName,
+}
+
+#[derive(Deserialize)]
+struct GroupName {
+    name: String,
 }
 
 fn validate_id(id: &str) -> anyhow::Result<()> {
@@ -114,6 +127,7 @@ impl ThreadStore {
                 created_at: h.created_at,
                 updated_at: h.updated_at,
                 message_count: h.messages.len(),
+                group: h.group.map(|g| g.group.name),
             });
         }
         // RFC3339 timestamps produced by chrono in UTC sort lexicographically;
