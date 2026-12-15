@@ -438,6 +438,24 @@ async function onClick(e, reloadConfig) {
       saveConfig(next, reloadConfig, { quiet: true });
       break;
     }
+    case 'toggle-sandbox': {
+      const next = structuredClone(cfg());
+      const sb = sandboxCfg(next);
+      next.sandbox = { ...sb, mode: sb.mode === 'off' ? 'workspace_write' : 'off' };
+      state.config = next;
+      render();
+      saveConfig(next, reloadConfig, { quiet: true });
+      break;
+    }
+    case 'toggle-sandbox-network': {
+      const next = structuredClone(cfg());
+      const sb = sandboxCfg(next);
+      next.sandbox = { ...sb, network: !sb.network };
+      state.config = next;
+      render();
+      saveConfig(next, reloadConfig, { quiet: true });
+      break;
+    }
     case 'toggle-web-search': {
       const next = structuredClone(cfg());
       next.web = { ...(next.web || {}), native_search: !webSearchOn(next) };
@@ -490,6 +508,41 @@ const webSearchOn = (c) => c?.web?.native_search !== false;
  *  How many run at once (`max_parallel`) stays in config.toml: the model decides how many
  *  to start, and the default limit only keeps servers and rate limits from being swamped. */
 const agentsCfg = (c) => ({ ...(c?.agents || {}), enabled: c?.agents?.enabled !== false });
+
+/** `[sandbox]` with its defaults (the bridge leaves the section out while it is default). */
+const sandboxCfg = (c) => ({ ...(c?.sandbox || {}), mode: c?.sandbox?.mode || 'workspace_write', network: c?.sandbox?.network !== false });
+
+// Whether this system has a sandbox (sandbox_status), asked once when the card is first shown.
+let sandboxStatus = null;
+let sandboxStatusLoading = false;
+
+async function loadSandboxStatus() {
+  if (sandboxStatusLoading) return;
+  sandboxStatusLoading = true;
+  try {
+    sandboxStatus = await transport.call('sandbox_status');
+  } catch {
+    sandboxStatus = { available: false };
+  }
+  render();
+}
+
+function sandboxCardHtml(c) {
+  if (!sandboxStatus) loadSandboxStatus();
+  const sb = sandboxCfg(c);
+  const on = sb.mode !== 'off';
+  const body = !sandboxStatus
+    ? ''
+    : sandboxStatus.available
+      ? html`${row(t('sandbox.enable'), t('sandbox.enableDesc'), switchBtn('toggle-sandbox', on))}
+          ${on ? row(t('sandbox.network'), t('sandbox.networkDesc'), switchBtn('toggle-sandbox-network', sb.network)) : ''}`
+      : row(t('sandbox.enable'), t('sandbox.unavailableDesc'), html`<span class="pr-mtag">${t('sandbox.unavailable')}</span>`);
+  return html`
+    <section class="pr-set-card" data-card="sandbox">
+      <div class="pr-set-card-title">${icon('shield', 14)}<span>${t('sandbox.title')}</span><span class="pr-set-card-sub">${t('sandbox.sub')}</span></div>
+      ${body}
+    </section>`;
+}
 
 // Subagent types for Settings › General (list_agents), loaded when the card is shown.
 let agentList = null;
@@ -589,6 +642,7 @@ function generalHtml() {
         )}
       </div>
     </section>
+    ${sandboxCardHtml(c)}
     <section class="pr-set-card">
       <div class="pr-set-card-title">${icon('globe', 14)}<span>${t('gen.web')}</span></div>
       ${row(t('gen.webSearch'), t('gen.webSearchDesc'), switchBtn('toggle-web-search', webSearchOn(c)))}

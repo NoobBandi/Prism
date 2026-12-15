@@ -1242,8 +1242,9 @@ import * as v028 from './i18n/v028.js';
 import * as v029 from './i18n/v029.js';
 import * as agents from './i18n/agents.js';
 import * as bg from './i18n/background.js';
+import * as sandbox from './i18n/sandbox.js';
 
-for (const extra of [provider, chat, power, v02x, v028, v029, agents, bg]) {
+for (const extra of [provider, chat, power, v02x, v028, v029, agents, bg, sandbox]) {
   Object.assign(zhTW, extra.zhTW);
   Object.assign(en, extra.en);
 }
