@@ -66,6 +66,9 @@ export function initSidebar(el, acts) {
       case 'new-garden':
         actions.newGarden();
         break;
+      case 'groups-page':
+        emit('open-groups', { mode: 'list' });
+        break;
       case 'open-image':
         if (e.target.closest('[data-action="delete-image"]')) return;
         actions.openImage(a.dataset.id);
@@ -222,6 +225,7 @@ function toggleCollapsed() {
 const NAV = [
   { id: 'images', action: 'new-image', icon: 'image', label: 'ig.nav', testid: 'new-image-button' },
   { id: 'projects', action: 'proj-page', icon: 'folder', label: 'proj.nav', testid: 'projects-button' },
+  { id: 'groups', action: 'groups-page', icon: 'agents', label: 'grp.nav', testid: 'groups-button' },
   { id: 'garden', action: 'new-garden', icon: 'sprout', label: 'garden.nav', testid: 'garden-button' },
 ];
 
@@ -347,6 +351,7 @@ function rowHtml(th) {
   const running = !!state.views.get(th.id)?.running;
   return html`<button type="button" data-testid="conversation-row-sidebar" data-glide-row data-action="open" data-id="${th.id}" data-active="${active}" data-running="${running}" title="${th.cwd}">
     ${active ? html`<span class="ag-v2-glide-bg" aria-hidden="true"></span>` : ''}
+    ${th.group ? html`<span class="pr-row-group" title="${th.group}" aria-label="${th.group}">${icon('agents', 12)}</span>` : ''}
     <span class="ag-v2-row-title">${th.title || t('sidebar.untitled')}</span>
     ${running ? html`<span class="ag-v2-row-spinner-wrap"><span data-testid="status-loading-spinner"><span data-agent-state-dot></span><span data-agent-state-dot></span><span data-agent-state-dot></span></span></span>` : ''}
     <span class="ag-v2-row-more pr-row-copy" data-action="copy-id" data-testid="conversation-copy-id" data-id="${th.id}" title="${t('sidebar.copyId')}" role="button">${icon('copy', 12)}</span>

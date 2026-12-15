@@ -110,6 +110,29 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
     subagent asks; `call_id` of the request is then the `spawn_agent` call and
     `subagent.call_id` the subagent's own call. Answer with `Op::Approval` to
     the same thread as usual.
+  - Group conversations (see **Groups** below) add three events:
+    - `{"type":"group_member","call_id":"c3","member":"designer","event":Event}`:
+      something member `designer` did for the `assign` call `c3` (same inner
+      events as `subagent`). One `assign` call can hand work to up to four
+      members, so rows are keyed by `(call_id, member)`.
+    - `{"type":"group_update","status":GroupStatus}`: after every change of
+      the run. `GroupStatus`: `{group: Group, members: [{id, state:
+      "idle"|"queued"|"working"|"waiting"|"done"|"failed", assignment?}],
+      run: {index, started_at, assignments, steps, cost_usd, failures_in_row,
+      paused?: {reason: "assignments"|"steps"|"cost"|"time"|"repeated"|"failures",
+      message}}, assignments: Assignment[] (this run), plan_revision}`.
+      `Assignment`: `{id: "a1", call_id, member, requester ("user" for an
+      @mention), parent?, depth, run, brief, done_when, files, mode:
+      "work"|"consult", rework, status: "queued"|"running"|"completed"|
+      "needs_input"|"failed"|"cancelled"|"refused", result?, images: [paths
+      relative to the work folder], error?, question?: {question, category,
+      default, from, answer?}, started_at, duration_ms}`. `paused.message` is
+      written for the lead model (English); show the reason in the UI's words.
+    - `{"type":"question","request_id":"q1","call_id":"c3","from":"coder",
+      "question":"…","category":"secret"|"spend"|"publish"|"destructive"|"taste"|"other",
+      "default":"…"}`: a member (or the lead) asks the person and waits. Answer
+      with `Op::Answer {request_id, answer}` — `answer: null` takes the asker's
+      default. Questions are dropped when the turn ends or is interrupted.
   - Thread records (`get_thread`) have `subagents`: `{ <spawn call id>:
     {agent, description, provider, model, mode, messages, file_changes?,
     total_usage, reason?, notices?} }` with each subagent's whole history.
@@ -455,6 +478,31 @@ only); when support is unknown it also offers "send anyway".
 | `save_project` | `{ project }` (or the project itself; empty `id` = create) | `Project`. Errors: missing name/folder, folder does not exist, folder used by another project |
 | `delete_project` | `{ id }` | `null` |
 
+### Groups
+
+A group is stored in `$PRISM_HOME/groups.json`; a conversation bound to one
+keeps a snapshot of it (refreshed from the file at each message of the person)
+in `ThreadRecord.group` (`{group, sessions: {member id: {provider, model,
+messages, total_usage, cost_usd}}, assignments, run, plan_revision}`).
+`ThreadSummary.group` is the group's name for such conversations. Each
+member's steps for one hand-off are in `ThreadRecord.subagents` under
+`"<assign call id>/<member id>"`. The lead's tools are `assign`, `ask` and
+`group_plan`; they appear as ordinary tool calls in `messages`.
+
+`Group`: `{id, name, description, members: [{id, name, persona, provider,
+model, kind: "chat"|"image", permission: "writer"|"reviewer"|"advisor",
+can_assign, output_dir?, image_size?}], lead (member id, a chat member),
+approval_policy, budgets: {max_assignments, max_steps, max_cost_usd,
+max_minutes}, created_at, updated_at}`.
+
+| cmd | args | result |
+| --- | --- | --- |
+| `list_groups` | – | `Group[]` |
+| `save_group` | `{ group }` (or the group itself; empty `id` = create) | `Group`, normalized: member ids are made from names when empty (unique, never `user`), `lead` may be given as a member's name, budgets are clamped. Errors: no name, no members or more than 12, a member without name or model, two members with the same name, a lead that is not a chat member |
+| `delete_group` | `{ id }` | `null` (conversations already started keep their snapshot) |
+| `create_group_thread` | `{ group_id, cwd?, scratch? }` | `{ thread_id, cwd }`: a conversation on the lead's provider/model and the group's approval policy. Send the first message with `submit` as usual; a message starting with `@Member` goes to that member directly |
+| `group_plan` | `{ thread_id }` | `{ revision, updated_by, text }`: the shared plan (`$PRISM_HOME/groups/<thread id>/plan.md`), revision 0 and empty text before the lead writes one |
+
 ### Images
 
 Image generation is a provider **capability** (`image_generation = "dashscope"`
@@ -515,6 +563,14 @@ kept in the record like the engine does). `checkpoint_usage` starts at 343 MB
 in 6 stores, 205 MB of it in 4 orphans; `clear_checkpoints` subtracts from
 that (`all` also empties every mock record's `checkpoints`), and the scripted
 checkpoints follow `[checkpoints] enabled`.
+Groups are real in the mock (`groups.json` under `$PRISM_HOME`). A message in
+a group conversation runs a scripted group run: the lead writes the shared plan,
+hands work to the first writer and the image member at once (the image member
+copies a sample picture into `assets/generated/` of the work folder), the
+writer asks the person a `taste` question (answer it or take the default), then
+the first reviewer looks read-only and the lead sums up. A prompt with
+`budget` or `預算` pauses the run before the reviewer (assignment budget).
+`@Member …` goes to that member directly.
 `read_attachment` and `extract_document` are real in the mock too: they read
 the file you give them (no engine needed).
 

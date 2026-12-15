@@ -10,6 +10,7 @@ import { confirmDialog } from './dialogs.js';
 import { usageSnapshot } from './vial.js';
 import { planHistory, planDone } from './plans.js';
 import { backgroundTabHtml, backgroundClick, backgroundCount } from './background.js';
+import { groupTabHtml, fillGroupTab } from './groups.js';
 
 let root;
 
@@ -66,7 +67,7 @@ export function initInspector(el) {
       if (v) transport.call('submit', { thread_id: v.id, op: { type: 'compact' } }).catch(() => {});
     }
   });
-  for (const ev of ['active', 'plan', 'checkpoints', 'usage', 'session', 'running']) {
+  for (const ev of ['active', 'plan', 'checkpoints', 'usage', 'session', 'running', 'group']) {
     on(ev, (id) => (ev === 'active' || id === state.activeId) && render());
   }
   onLang(render);
@@ -260,15 +261,18 @@ function usageTab(view) {
 export function render() {
   if (!root) return;
   const view = activeView();
-  const tab = state.prefs.inspectorTab;
-  const body = tab === 'checkpoints' ? cpTab(view) : tab === 'usage' ? usageTab(view) : tab === 'background' ? backgroundTabHtml(view) : planTab(view);
-  const counts = { plan: view?.plan?.length || 0, background: backgroundCount(view), checkpoints: view?.checkpoints?.length || 0, usage: 0 };
+  // A group conversation has a Group tab first (members, budgets, shared plan).
+  const tabs = view?.group ? [{ id: 'group', icon: 'agents' }, ...TABS] : TABS;
+  let tab = state.prefs.inspectorTab;
+  if (tab === 'group' && !view?.group) tab = 'plan';
+  const body = tab === 'group' ? groupTabHtml(view) : tab === 'checkpoints' ? cpTab(view) : tab === 'usage' ? usageTab(view) : tab === 'background' ? backgroundTabHtml(view) : planTab(view);
+  const counts = { plan: view?.plan?.length || 0, background: backgroundCount(view), checkpoints: view?.checkpoints?.length || 0, usage: 0, group: view?.questions?.length || 0 };
   setHtml(
     root,
     html`
       <div class="pr-insp-head">
         <div class="pr-insp-tabs" role="tablist">
-          ${TABS.map(
+          ${tabs.map(
             (x) => html`<button type="button" role="tab" data-tab="${x.id}" data-testid="insp-tab-${x.id}" data-active="${tab === x.id}" aria-selected="${tab === x.id}" title="${t(`inspector.${x.id}`)}">${icon(x.icon, 12)}<span>${t(`inspector.${x.id}`)}</span>${counts[x.id] ? html`<em>${counts[x.id]}</em>` : ''}</button>`,
           )}
         </div>
@@ -276,4 +280,5 @@ export function render() {
       </div>
       <div class="pr-insp-body ag-v2-scroll">${body}</div>`,
   );
+  if (tab === 'group') fillGroupTab(root, view);
 }

@@ -33,6 +33,8 @@ import { initWorkbench, toggleWorkbench } from './workbench.js';
 import { initImages, openImageSession, newImageSession, loadImageSessions, currentImageTitle } from './images.js';
 import { initGarden, refreshGarden } from './garden.js';
 import { initProjectsView, showProjects, projectsTitle } from './projects-view.js';
+import { initGroupsView, showGroups, groupsTitle, loadGroups } from './groups-view.js';
+import { groupStatusOf } from './state.js';
 import { openSearch } from './search.js';
 
 const stage = document.getElementById('stage');
@@ -92,6 +94,7 @@ initSidebar($('#sidebar'), { newChat, openThread, deleteThread, openSettings, ne
 initImages($('#view-images'));
 initGarden($('#view-garden'));
 initProjectsView($('#view-projects'), { openThread, startChat: startChatIn });
+initGroupsView($('#view-groups'), { startGroup });
 initSettings($('#settings-layer'), { reloadConfig });
 initInspector($('#inspector'));
 initApproval(stage);
@@ -113,6 +116,8 @@ on('set-no-folder', () => {
 on('suggest', (text) => setComposerText(text));
 on('new-chat', () => newChat());
 on('open-projects', (next) => openProjectsView(next));
+on('open-groups', (next) => openGroupsView(next));
+on('groups-title', () => renderTitlebar());
 on('open-settings', (tab) => openSettings(tab));
 on('projects-title', () => renderTitlebar());
 on('close-settings', () => closeSettingsModal());
@@ -161,13 +166,15 @@ function setView(v) {
 // ── Titlebar ────────────────────────────────────────────────────────────────
 const titlebar = $('#titlebar');
 titlebar.addEventListener('click', (e) => {
-  const a = e.target.closest('[data-action]');
-  if (!a) return;
-  if (a.dataset.action === 'sidebar-toggle') emit('sidebar-toggle');
-  if (a.dataset.action === 'tb-search') openSearch({ openThread, openImage });
-  if (a.dataset.action === 'inspector') setInspectorOpen(!state.prefs.inspectorOpen);
-  if (a.dataset.action === 'workbench') toggleWorkbench();
-  if (a.dataset.action === 'usage') {
+  // Read the action once: a handler re-renders the titlebar, and the morph may
+  // reuse this very button for another one (a chip appearing before it).
+  const act = e.target.closest('[data-action]')?.dataset.action;
+  if (!act) return;
+  if (act === 'sidebar-toggle') emit('sidebar-toggle');
+  else if (act === 'tb-search') openSearch({ openThread, openImage });
+  else if (act === 'inspector') setInspectorOpen(!state.prefs.inspectorOpen);
+  else if (act === 'workbench') toggleWorkbench();
+  else if (act === 'usage') {
     state.prefs.inspectorTab = 'usage';
     setInspectorOpen(true);
   }
@@ -178,7 +185,7 @@ let bgRunning = 0;
 
 function renderTitlebar() {
   const v = activeView();
-  const title = state.view === 'images' ? currentImageTitle() : state.view === 'garden' ? t('garden.title') : state.view === 'projects' ? projectsTitle() : v ? v.title || state.threads.find((x) => x.id === v.id)?.title || t('sidebar.untitled') : t('sidebar.new');
+  const title = state.view === 'images' ? currentImageTitle() : state.view === 'garden' ? t('garden.title') : state.view === 'projects' ? projectsTitle() : state.view === 'groups' ? groupsTitle() : v ? v.title || state.threads.find((x) => x.id === v.id)?.title || t('sidebar.untitled') : t('sidebar.new');
   const conn = transport.status;
   morph(
     titlebar,
@@ -287,6 +294,7 @@ transport.on((payload) => {
   if (hint.plan) emit('plan', id);
   if (hint.usage) emit('usage', id);
   if (hint.checkpoints) emit('checkpoints', id);
+  if (hint.group) emit('group', id);
   if (hint.running) {
     emit('running', id);
     if (isActive) {
@@ -310,7 +318,7 @@ transport.on((payload) => {
     if (b && (/write|patch|edit/.test(b.name) || b.changes?.length)) emit('files-changed', { cwd: view.session?.cwd || '', paths: (b.changes || []).map((c) => c.path) });
   }
   // A subagent wrote files: refresh the workbench like for the main agent.
-  if (ev.type === 'subagent' && ev.event?.type === 'file_changes' && isActive) {
+  if ((ev.type === 'subagent' || ev.type === 'group_member') && ev.event?.type === 'file_changes' && isActive) {
     emit('files-changed', { cwd: view.session?.cwd || '', paths: (ev.event.changes || []).map((c) => c.path) });
   }
   if (ev.type === 'session_configured' && !ev.context_window) fillContextWindow(view);
@@ -348,7 +356,7 @@ async function boot() {
       emit('session');
       setView(state.activeId ? 'chat' : 'home');
     }
-    await Promise.all([loadThreads(), loadProjects(), loadImageSessions(), loadChatgpt(), loadAllJobs()]);
+    await Promise.all([loadThreads(), loadProjects(), loadImageSessions(), loadChatgpt(), loadAllJobs(), loadGroups()]);
     booted = true;
     maybeWelcome();
     renderTitlebar();
@@ -392,6 +400,36 @@ function openProjectsView(next = { mode: 'list' }) {
   emit('active');
   setView('projects');
   showProjects(next);
+}
+
+function openGroupsView(next = { mode: 'list' }) {
+  state.activeId = null;
+  emit('active');
+  setView('groups');
+  showGroups(next);
+}
+
+/** A new conversation handed to a group (its lead answers), starting with `text`. */
+async function startGroup(group, text) {
+  try {
+    const noFolder = state.noFolder;
+    const res = await transport.call('create_group_thread', { group_id: group.id, ...(noFolder ? { scratch: true } : { cwd: state.cwd }) });
+    const id = res.thread_id;
+    const view = getView(id);
+    view.loaded = true;
+    view.title = text.slice(0, 48);
+    view.group = groupStatusOf({ group, assignments: [], run: { index: 0 }, plan_revision: 0 });
+    const lead = group.members.find((m) => m.id === group.lead) || group.members[0];
+    state.activeId = id;
+    stage.dataset.running = 'false';
+    setView('chat');
+    emit('active');
+    state.threads.unshift({ id, title: view.title, cwd: res.cwd || (noFolder ? '' : state.cwd), provider: lead?.provider, model: lead?.model, group: group.name, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), message_count: 0 });
+    emit('threads');
+    await send(text);
+  } catch (e) {
+    toast({ level: 'error', text: t('err.generic', { e: e.message }) });
+  }
 }
 
 /** New chat in a project's folder; sends `text` right away when given. */
@@ -571,7 +609,7 @@ document.addEventListener('keydown', (e) => {
 
 // ⌘A selects inside the focused field, or the content you are reading (the
 // conversation, the image thread, …) — never the whole app chrome.
-const SELECT_SCOPES = '#stream, #view-images, #view-settings, #view-projects, #inspector';
+const SELECT_SCOPES = '#stream, #view-images, #view-settings, #view-projects, #view-groups, #inspector';
 function selectAllScoped(e) {
   const el = document.activeElement;
   if (el?.matches?.('input, textarea, [contenteditable="true"], [contenteditable=""]')) return;

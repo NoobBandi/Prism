@@ -19,6 +19,7 @@ import { parseMessage, withPrompt, fileChipHtml, imageChipHtml, openLightbox } f
 import { homeSlotHtml } from './providers/onboard.js';
 import { isFocused } from './power.js';
 import { isSpawn, agentsHtml, agentsKey, fillReports, runningLabel } from './agents.js';
+import { isAssign, handoffHtml, handoffKey, fillHandoff, questionsHtml, questionsKey, bindQuestions, handoffRunning } from './groups.js';
 import { openJob, stopJob } from './background.js';
 
 let scrollEl;
@@ -34,6 +35,8 @@ export function initChat(els) {
   planDock = els.planDock;
 
   streamEl.addEventListener('click', onStreamClick);
+  bindQuestions(streamEl);
+  on('group', (id) => id === state.activeId && schedule());
   initScrollPin();
   streamEl.addEventListener('keydown', (e) => {
     const ta = e.target.closest?.('.pr-edit-input');
@@ -196,7 +199,7 @@ export function schedule() {
 // following the end, so the row under the pointer doesn't slide away as the
 // content grows or shrinks — except the live end of a running turn, which the
 // user is watching.
-const TOGGLES = new Set(['toggle-trace', 'toggle-changes', 'toggle-agents', 'toggle-agent', 'toggle-thinking', 'toggle-tool']);
+const TOGGLES = new Set(['toggle-trace', 'toggle-changes', 'toggle-agents', 'toggle-agent', 'toggle-thinking', 'toggle-tool', 'toggle-handoff']);
 function holdPosition(el, view) {
   if (!follow) return;
   const seg = el.closest('#stream > *');
@@ -249,6 +252,14 @@ function onStreamClick(e) {
   const found = blockEl ? findBlock(v, +blockEl.dataset.block) : { b: null, parent: null };
   const b = found.b;
   switch (act.dataset.action) {
+    case 'toggle-handoff':
+      // A group hand-off row: open state per member on the assign block.
+      if (b) {
+        b.ghOpen = { ...(b.ghOpen || {}), [act.dataset.member]: !b.ghOpen?.[act.dataset.member] };
+        b.rev++;
+        schedule();
+      }
+      break;
     case 'toggle-agents':
       // A group of subagents: `groupOpen` on its first block (unset = automatic).
       if (b) {
@@ -731,6 +742,8 @@ function runStatusHtml(view) {
   const last = view.blocks[view.blocks.length - 1];
   let label = t('think.streaming');
   if (isSpawn(last) && runningLabel(view)) label = runningLabel(view);
+  else if (view.questions?.length) label = t('grp.waitingYou');
+  else if (isAssign(last) && handoffRunning(view)) label = t('grp.working', { n: handoffRunning(view) });
   else if (last?.kind === 'tool' && last.status === 'running') label = `${t('tool.running')} · ${last.name}`;
   else if (last?.kind === 'tool' && last.status === 'awaiting') label = t('tool.awaiting');
   else if (last?.kind === 'text' && !last.done) label = '…';
@@ -771,7 +784,11 @@ function segmentsOf(view) {
       needHead = false;
     }
     const last = segs[segs.length - 1];
-    if (isSpawn(b)) {
+    if (isAssign(b)) {
+      // A group's hand-offs: one row per member, consecutive calls together.
+      if (last && last.handoff) last.blocks.push(b);
+      else segs.push({ key: `o${b.id}`, handoff: true, blocks: [b] });
+    } else if (isSpawn(b)) {
       // Subagents get cards of their own; ones started together share a group.
       if (last && last.agents) last.blocks.push(b);
       else segs.push({ key: `a${b.id}`, agents: true, blocks: [b] });
@@ -783,6 +800,8 @@ function segmentsOf(view) {
     }
   }
   closeTurn(!view.running);
+  // Questions for the person wait at the end, where the run stopped for them.
+  if (view.questions?.length) segs.push({ key: 'q', questions: true });
   return segs;
 }
 
@@ -800,13 +819,19 @@ function footHtml(seg) {
   </div>`;
 }
 
+/** In a group conversation the lead answers: its name instead of "Prism". */
+function leadName(view) {
+  const g = view.group?.group;
+  return g ? g.members.find((m) => m.id === g.lead)?.name || '' : '';
+}
+
 function headHtml(view) {
   const s = view.session || {};
   const brand = modelBrand(s.provider, s.model);
   const name = modelLabel(s.provider, s.model);
   return html`<div class="pr-turn-head">
     <span class="pr-turn-glyph" data-brand="${brand}">${modelGlyph(brand, 15)}</span>
-    <span class="pr-turn-name">Prism</span>
+    <span class="pr-turn-name">${leadName(view) || 'Prism'}</span>
     ${s.model ? html`<span class="pr-turn-model" title="${s.provider ? `${s.provider} / ${s.model}` : s.model}">${modelLogo(s.provider, s.model, 12)}${name}</span>` : ''}
   </div>`;
 }
@@ -998,7 +1023,7 @@ function render() {
       node = ensureBlock(els, seg.block, view);
     } else if (seg.head) {
       const s = view.session || {};
-      const k = `${s.provider}|${s.model}|${modelLabel(s.provider, s.model)}`;
+      const k = `${s.provider}|${s.model}|${modelLabel(s.provider, s.model)}|${leadName(view)}`;
       node = segs.get(seg.key);
       if (!node || node.dataset.k !== k) {
         const next = toNode(headHtml(view));
@@ -1019,6 +1044,23 @@ function render() {
         else enter(next);
         node = next;
         segs.set(seg.key, node);
+      }
+    } else if (seg.handoff || seg.questions) {
+      node = segs.get(seg.key);
+      if (!node) {
+        node = document.createElement('section');
+        node.className = seg.handoff ? 'pr-agents pr-handoffs' : 'pr-asks';
+        enter(node);
+        segs.set(seg.key, node);
+      }
+      const k = `${seg.handoff ? handoffKey(seg, view) : questionsKey(view)}|${getLang()}`;
+      if (node.dataset.k !== k) {
+        morph(node, seg.handoff ? handoffHtml(seg, view) : questionsHtml(view));
+        node.dataset.k = k;
+      }
+      if (seg.handoff) {
+        fillHandoff(node, seg, view);
+        for (const b of seg.blocks) seenBlocks.add(b.id);
       }
     } else if (seg.agents) {
       node = segs.get(seg.key);

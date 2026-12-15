@@ -19,6 +19,8 @@ const TOOL_ICON = {
   update_plan: 'list-checks',
   web_search: 'globe',
   web_fetch: 'link',
+  group_plan: 'list-checks',
+  ask: 'message',
 };
 
 const TOOL_VERB = {
@@ -33,6 +35,8 @@ const TOOL_VERB = {
   update_plan: 'PLAN',
   web_search: 'SEARCH',
   web_fetch: 'FETCH',
+  group_plan: 'PLAN',
+  ask: 'ASK',
 };
 
 export function toolIcon(name) {
@@ -104,6 +108,10 @@ export function argsSummary(name, args) {
       return str(a.query);
     case 'web_fetch':
       return str(a.url).replace(/^https?:\/\//i, '');
+    case 'group_plan':
+      return `${str(a.action || 'read')}${a.base_revision != null ? ` · r${a.base_revision}` : ''}`;
+    case 'ask':
+      return str(a.question);
     case 'update_plan': {
       const n = Array.isArray(a.plan) ? a.plan.length : Array.isArray(a.items) ? a.items.length : 0;
       return n ? `${n} steps` : '';

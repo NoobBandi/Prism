@@ -37,7 +37,9 @@ export const state = {
   activeId: null,
   /** thread_id -> ThreadView */
   views: new Map(),
-  view: 'home', // 'home' | 'chat' | 'images' | 'garden' | 'projects'
+  view: 'home', // 'home' | 'chat' | 'images' | 'garden' | 'projects' | 'groups'
+  /** Groups from `list_groups` (groups.json). */
+  groups: [],
   /** The Settings dialog is open (over the view). */
   settingsOpen: false,
   cwd: '',
@@ -83,6 +85,12 @@ export function newView(id) {
     /** output-token throughput estimate */
     rate: null,
     streamChars: 0,
+    /** Group conversation: the latest GroupStatus (members, run, budgets…). */
+    group: null,
+    /** Every hand-off of the conversation by id (all runs; GroupStatus has the current one). */
+    assignments: new Map(),
+    /** Open `ask` questions for the person (Event::Question). */
+    questions: [],
   };
 }
 
@@ -139,7 +147,10 @@ function findTool(view, callId) {
 /** Name of the tool that starts a subagent (its block carries the subagent's view in `sub`). */
 export const SPAWN_TOOL = 'spawn_agent';
 
-/** A block by id, also inside subagents' views; `parent` is the spawn block that holds it. */
+/** Name of the tool the lead of a group hands work over with (its block holds members' views in `members`). */
+export const ASSIGN_TOOL = 'assign';
+
+/** A block by id, also inside subagents' and group members' views; `parent` is the block that holds it. */
 export function findBlock(view, id) {
   for (const b of view.blocks) {
     if (b.id === id) return { b, parent: null };
@@ -147,8 +158,21 @@ export function findBlock(view, id) {
       const inner = b.sub.blocks.find((x) => x.id === id);
       if (inner) return { b: inner, parent: b };
     }
+    for (const m of Object.values(b.members || {})) {
+      const inner = m.blocks.find((x) => x.id === id);
+      if (inner) return { b: inner, parent: b };
+    }
   }
   return { b: null, parent: null };
+}
+
+/** Keep the hand-offs of a GroupStatus (or a saved GroupThread) on the view. */
+function takeAssignments(view, list) {
+  for (const a of list || []) {
+    view.assignments.set(a.id, a);
+    const b = findTool(view, a.call_id);
+    if (b) touch(b);
+  }
 }
 
 /** Apply one engine event to a view. Returns a hint object for renderers. */
@@ -262,6 +286,29 @@ export function applyEvent(view, ev) {
       touch(b);
       break;
     }
+    case 'group_member': {
+      // A group member's own event: it builds that member's view on the assign block.
+      const b = findTool(view, ev.call_id);
+      if (!b || !ev.event) {
+        hint.blocks = false;
+        break;
+      }
+      b.members ||= {};
+      const m = (b.members[ev.member] ||= newView(`${view.id}/${ev.call_id}/${ev.member}`));
+      m.startedAt ||= Date.now();
+      applyEvent(m, ev.event);
+      touch(b);
+      break;
+    }
+    case 'group_update':
+      view.group = ev.status;
+      takeAssignments(view, ev.status?.assignments);
+      hint.group = true;
+      break;
+    case 'question':
+      if (!view.questions.some((q) => q.request_id === ev.request_id)) view.questions.push(ev);
+      hint.group = true;
+      break;
     case 'background':
       if (ev.job) view.jobs.set(ev.job.id, ev.job);
       break;
@@ -315,6 +362,10 @@ export function applyEvent(view, ev) {
     case 'turn_complete': {
       closeStreaming(view);
       view.running = false;
+      if (view.questions.length) {
+        view.questions = [];
+        hint.group = true;
+      }
       for (const b of view.blocks) {
         if (b.kind === 'tool' && (b.status === 'running' || b.status === 'awaiting')) {
           b.status = ev.reason === 'interrupted' ? 'denied' : 'error';
@@ -324,6 +375,11 @@ export function applyEvent(view, ev) {
         if (b.sub?.running) {
           applyEvent(b.sub, { type: 'turn_complete', reason: ev.reason === 'interrupted' ? 'interrupted' : 'error' });
           b.subReason ||= ev.reason === 'interrupted' ? 'interrupted' : 'error';
+          touch(b);
+        }
+        for (const m of Object.values(b.members || {})) {
+          if (!m.running) continue;
+          applyEvent(m, { type: 'turn_complete', reason: ev.reason === 'interrupted' ? 'interrupted' : 'error' });
           touch(b);
         }
       }
@@ -388,6 +444,10 @@ export function loadRecord(view, rec, opts = {}) {
   };
   view.plan = rec.plan || [];
   view.checkpoints = rec.checkpoints || [];
+  if (rec.group) {
+    view.group = groupStatusOf(rec.group);
+    view.assignments = new Map((rec.group.assignments || []).map((a) => [a.id, a]));
+  }
   view.usage = {
     last: null,
     total: rec.total_usage,
@@ -430,6 +490,14 @@ export function loadRecord(view, rec, opts = {}) {
         if (sr) {
           b.sub = subagentView(`${view.id}/${p.id}`, sr, opts);
           b.subReason = sr.reason || null;
+        }
+        if (p.name === ASSIGN_TOOL && rec.subagents) {
+          // Members' steps are saved per hand-off as "<call id>/<member id>".
+          for (const [key, rec2] of Object.entries(rec.subagents)) {
+            if (!key.startsWith(`${p.id}/`)) continue;
+            b.members ||= {};
+            b.members[key.slice(p.id.length + 1)] = subagentView(`${view.id}/${key}`, rec2, opts);
+          }
         }
         tools.set(p.id, b);
         blocks.push(b);
@@ -496,4 +564,17 @@ function subagentView(id, sr, opts) {
     context_tokens: 0,
   }, opts);
   return v;
+}
+
+/** A GroupStatus from a saved GroupThread (members' states from the last run's hand-offs). */
+export function groupStatusOf(g) {
+  const run = g.run || { index: 0 };
+  const current = (g.assignments || []).filter((a) => a.run === run.index);
+  const members = (g.group?.members || []).map((m) => {
+    const mine = current.filter((a) => a.member === m.id);
+    const last = mine[mine.length - 1];
+    const state = !last ? 'idle' : last.status === 'completed' ? 'done' : last.status === 'failed' ? 'failed' : 'idle';
+    return { id: m.id, state, assignment: last?.id || null };
+  });
+  return { group: g.group, members, run, assignments: current, plan_revision: g.plan_revision || 0 };
 }

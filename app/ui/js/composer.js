@@ -23,6 +23,7 @@ import { effortLabel } from './effort.js';
 import { createEditor } from './editor.js';
 import { togglePlusMenu, closePlusMenu } from './plus-menu.js';
 import { transport } from './transport.js';
+import { mentionables } from './groups.js';
 import { pending, readFile, readPath, compose, parseMessage, clipIcon, imageIcon, MAX_FILES } from './attachments.js';
 
 const POLICIES = ['always_ask', 'dangerous_only', 'full_auto'];
@@ -101,6 +102,7 @@ export function initComposer(root, { onSend, onStop }) {
     onSubmit: () => send(),
     commands: slashCommands,
     skills: skillList,
+    mentions: mentionables,
     onFiles: (list) => addFiles(list),
     imageWarn: () => visionOf() !== true,
   });
@@ -590,7 +592,7 @@ function render() {
   renderMeta();
   syncVision();
   const running = !!activeView()?.running;
-  els.input.placeholder = running ? t('composer.placeholderRunning') : t('composer.placeholder');
+  els.input.placeholder = running ? t('composer.placeholderRunning') : activeView()?.group ? t('grp.placeholder') : t('composer.placeholder');
   els.root.dataset.running = String(running);
 }
 
