@@ -8,6 +8,7 @@
 //! - `sandbox`  — OS sandbox for agent commands (macOS Seatbelt for now).
 //! - `context`  — token accounting, auto-compaction, AGENTS.md loading.
 //! - `store`    — thread persistence, checkpoints (hidden git).
+//! - `repomap`  — ranked outline of a project's files and definitions.
 //!
 //! Front-ends use only [`Engine`] and [`ThreadHandle`] plus `prism_protocol` types.
 
@@ -26,6 +27,7 @@ pub mod policy;
 pub mod provider;
 pub mod repo;
 pub mod sandbox;
+pub mod repomap;
 pub mod skills;
 pub mod store;
 pub mod tools;

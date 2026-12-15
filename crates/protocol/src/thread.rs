@@ -61,6 +61,11 @@ pub struct ThreadRecord {
     /// its members' sessions, the assignments and the current run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<Box<crate::group::GroupThread>>,
+    /// The repo map made when the conversation started. Sent with the first
+    /// user message of every request (not stored in `messages`, not shown),
+    /// and never changed afterwards so the prompt cache stays valid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_map: Option<String>,
 }
 
 /// A notice kept with the conversation so it is still there after reopening it.

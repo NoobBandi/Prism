@@ -322,6 +322,15 @@ impl Thread {
                 title: self.rec.title.clone(),
             });
         }
+        if self.wants_auto_map() {
+            let cwd = self.cwd.clone();
+            let tokens = self.config.repo_map.auto_tokens as usize;
+            let cancel = self.cancel.clone();
+            self.rec.repo_map = tokio::task::spawn_blocking(move || crate::repomap::auto_map(&cwd, tokens, Some(&cancel)))
+                .await
+                .ok()
+                .flatten();
+        }
         // Interjections queued while idle-compacting etc. go first.
         let pending: Vec<Message> = std::mem::take(&mut self.pending_user);
         self.rec.messages.extend(pending);
@@ -336,6 +345,18 @@ impl Thread {
         self.drain_tool_events();
         self.emit(Event::TurnComplete { turn_id, reason });
         self.save();
+    }
+
+    /// Make the automatic repo map now: a main conversation's first turn,
+    /// with the setting on and the `repo_map` tool offered (registries made
+    /// for tests leave it out).
+    fn wants_auto_map(&self) -> bool {
+        self.rec.repo_map.is_none()
+            && self.subagent.is_none()
+            && self.config.repo_map.auto
+            && self.tools.get("repo_map").is_some()
+            && self.pending_user.is_empty()
+            && !self.rec.messages.iter().any(|m| m.role == Role::User)
     }
 
     fn build_request(&self) -> ModelRequest {
@@ -357,6 +378,13 @@ impl Thread {
                 system.push_str(&sec);
             }
             crate::skills::inline_invoked(&set, &mut messages);
+        }
+        // The map made at the start goes before the first user message's text:
+        // the same bytes on every request, so cached prefixes stay valid.
+        if let Some(map) = self.rec.repo_map.as_deref().filter(|m| !m.is_empty()) {
+            if let Some(first) = messages.iter_mut().find(|m| m.role == Role::User) {
+                first.parts.insert(0, Part::Text { text: map.to_string() });
+            }
         }
         let mut tools = self.tools.specs(self.rec.mode);
         if self.subagents_enabled() {

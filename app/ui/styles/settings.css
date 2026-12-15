@@ -162,3 +162,14 @@ html[data-shell="tauri"] .pr-set-drag { display: block; }
   .pr-set-layer { padding-left: 16px; padding-right: 16px; }
   .pr-set-dbody { grid-template-columns: 188px minmax(0, 1fr); }
 }
+
+/* Rows that depend on another setting fold open and shut with it (revealRow). */
+.pr-set-reveal {
+  display: grid; grid-template-rows: 1fr; opacity: 1;
+  transition: grid-template-rows 260ms var(--pr-ease-out), opacity 200ms var(--pr-ease-out);
+}
+.pr-set-reveal[data-open="false"] { grid-template-rows: 0fr; opacity: 0; }
+.pr-set-reveal-in { min-height: 0; overflow: hidden; }
+.pr-set-card-title + .pr-set-reveal .pr-set-row { border-top: 0; }
+@media (prefers-reduced-motion: reduce) { .pr-set-reveal { transition: none; } }
+#stage[data-motion="off"] .pr-set-reveal { transition: none; }

@@ -141,6 +141,7 @@ pub fn new_record(
         subagents: Default::default(),
         notices: vec![],
         group: None,
+        repo_map: None,
     }
 }
 

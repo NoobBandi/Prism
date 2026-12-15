@@ -68,6 +68,21 @@ enum Command {
     Models { provider: String },
     /// List saved threads.
     Threads,
+    /// Print the repo map of the working directory (what the `repo_map` tool returns).
+    Map {
+        /// Paths or symbol names to rank toward (repeatable).
+        #[arg(long)]
+        focus: Vec<String>,
+        /// Only map this folder.
+        #[arg(long)]
+        path: Option<String>,
+        /// Token budget.
+        #[arg(long)]
+        tokens: Option<usize>,
+        /// Build it twice and print the cold and warm times to stderr.
+        #[arg(long)]
+        timing: bool,
+    },
     /// Configuration helpers.
     Config {
         #[command(subcommand)]
@@ -172,6 +187,9 @@ async fn run(cli: Cli) -> Result<i32> {
         Some(Command::Config {
             cmd: ConfigCmd::SetKey { provider },
         }) => return set_key(provider),
+        Some(Command::Map { focus, path, tokens, timing }) => {
+            return repo_map(&cli, focus, path.as_deref(), *tokens, *timing).await
+        }
         _ => {}
     }
     let config =
@@ -191,11 +209,47 @@ async fn run(cli: Cli) -> Result<i32> {
             let mut s = Session::new(handle, &cli, true);
             s.repl(&engine).await
         }
-        Some(Command::Config { .. }) => unreachable!(),
+        Some(Command::Config { .. }) | Some(Command::Map { .. }) => unreachable!(),
     };
     // A server the agent started must not outlive the terminal it was started from.
     engine.background().stop_all(std::time::Duration::from_secs(3)).await;
     code
+}
+
+async fn repo_map(cli: &Cli, focus: &[String], path: Option<&str>, tokens: Option<usize>, timing: bool) -> Result<i32> {
+    use prism_engine::tools::{ToolContext, ToolRegistry};
+    let cwd = match &cli.cwd {
+        Some(p) => p.clone(),
+        None => std::env::current_dir()?,
+    };
+    let (events, _rx) = mpsc::unbounded_channel();
+    let ctx = ToolContext {
+        cwd,
+        shell_rules: Default::default(),
+        cancel: Default::default(),
+        events,
+        background: None,
+        sandbox: None,
+    };
+    let mut args = serde_json::json!({ "focus": focus });
+    if let Some(p) = path {
+        args["path"] = p.into();
+    }
+    if let Some(t) = tokens {
+        args["max_tokens"] = t.into();
+    }
+    let tool = ToolRegistry::builtin().get("repo_map").context("repo_map tool")?;
+    let mut out = None;
+    for run in 0..if timing { 2 } else { 1 } {
+        let started = Instant::now();
+        out = Some(tool.run(args.clone(), &ctx).await?);
+        if timing {
+            eprintln!("{}: {} ms", if run == 0 { "cold" } else { "warm" }, started.elapsed().as_millis());
+        }
+    }
+    let out = out.context("no output")?;
+    print!("{}", out.content);
+    Ok(if out.is_error { 1 } else { 0 })
 }
 
 fn set_key(provider: &str) -> Result<i32> {
