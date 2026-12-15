@@ -47,6 +47,7 @@
 }
 
 /* the canvas fades in once the island is built */
-.gd-canvas { animation: gdSceneIn 700ms ease-out both; }
+.gd-canvas { opacity: 0; }
+.gd-canvas.is-ready { opacity: 1; animation: gdSceneIn 700ms ease-out both; }
 @keyframes gdSceneIn { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .gd-canvas { animation: none; } }

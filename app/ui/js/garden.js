@@ -9,6 +9,7 @@ import { state, on } from './state.js';
 import { html, setHtml, $ } from './util.js';
 import { t, onLang } from './i18n.js';
 import { mountGardenScene } from './garden/scene3d.js';
+import { loadWorld } from './garden/world-data.js';
 import { createPetCare } from './garden/pets.js';
 import { mountHud, gdIcon } from './garden/hud.js';
 import { autoWeather } from './garden/weather.js';
@@ -53,12 +54,13 @@ export function initGarden(el) {
   updateClock();
 }
 
-// The 3D scene (≈0.2s to build the island) is created the first time the
-// view opens, so app start-up never pays for it.
-function ensureScene() {
+// The 3D scene is created the first time the view opens, so app start-up
+// never pays for it; the island itself is built in a worker (loadWorld).
+function ensureScene(world) {
   if (scene) return;
   const wrap = $('.gd-wrap', root);
   scene = mountGardenScene($('#gd-scene', root), {
+    world,
     getNow: () => Date.now(),
     reducedMotion: isReduced(),
     theme: theme(),
@@ -116,8 +118,8 @@ function setCareTimer(on) {
 }
 
 // Leaving the garden pauses the scene at once; after ten minutes away the 3D
-// scene is released altogether (GPU memory, WebGL context), and rebuilt in
-// ≈0.2 s the next time the garden opens.
+// scene is released altogether (GPU memory, WebGL context), and built
+// again (island in a worker) the next time the garden opens.
 const RELEASE_AFTER_MS = 10 * 60_000;
 let releaseTimer = 0;
 function releaseScene() {
@@ -138,11 +140,11 @@ function onView(v) {
   releaseTimer = 0;
   if (!active && scene) releaseTimer = setTimeout(releaseScene, RELEASE_AFTER_MS);
   if (active && !scene) {
-    // First open: let the view switch paint, then build the island (≈0.2 s of
-    // work) so the click itself never feels stuck.
+    // First open: the island is built in a worker while the view switch
+    // plays; the scene fades in when it arrives.
     setCareTimer(true);
     updateClock();
-    requestAnimationFrame(() => setTimeout(() => { if (state.view === 'garden' && !scene) { ensureScene(); onView('garden'); } }, 220));
+    loadWorld().then((world) => { if (state.view === 'garden' && !scene) { ensureScene(world); onView('garden'); } });
     return;
   }
   scene?.setActive(active);

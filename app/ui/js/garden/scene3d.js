@@ -33,6 +33,7 @@ export function mountGardenScene(container, opts = {}) {
   const reduced = () => reducedOpt || mq.matches;
   let destroyed = false;
   let active = true;
+  let ready = false; // shaders compiled (see compileAsync below)
   let blurred = typeof document.hasFocus === 'function' ? !document.hasFocus() : false;
 
   container.classList.add('gd-host');
@@ -62,7 +63,8 @@ export function mountGardenScene(container, opts = {}) {
   const camera = new THREE.PerspectiveCamera(30, 1, 0.5, 1200);
 
   // ── world ─────────────────────────────────────────────────────────────────
-  const W = buildWorld();
+  // Built in a worker when the Garden opens (garden.js → loadWorld()).
+  const W = opts.world || buildWorld();
   const worldMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
   const island = new THREE.Mesh(W.worldGeo, worldMat);
   island.castShadow = true;
@@ -734,6 +736,7 @@ export function mountGardenScene(container, opts = {}) {
     else raf = requestAnimationFrame(frame);
   }
   function wake() {
+    if (!ready) return;
     if (!raf && !slowTimer) schedule();
   }
   function sleep() {
@@ -756,6 +759,11 @@ export function mountGardenScene(container, opts = {}) {
   ro.observe(container);
   updateEnvironment(true);
   resize();
+  // Compile the shaders before the first frame (in parallel where the GPU
+  // driver allows), so that frame doesn't stall the window; the canvas fades
+  // in once it is drawn.
+  const begin = () => { if (ready || destroyed) return; ready = true; wake(); requestAnimationFrame(() => canvas.classList.add('is-ready')); };
+  Promise.resolve().then(() => renderer.compileAsync(scene, camera)).then(begin, begin);
 
   return {
     resize,
