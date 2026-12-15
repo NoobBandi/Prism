@@ -218,6 +218,13 @@ transport.onStatus((s) => {
 // ── Engine events ───────────────────────────────────────────────────────────
 const refreshThreads = debounce(loadThreads, 300);
 
+/** A provider error as the chat notice words it: one line + the details
+ *  dropdown. Live `error` events and errors saved in a thread record alike. */
+function errorText(info, provider) {
+  const ctx = { provider: info.provider || provider };
+  return { text: errorLine(info, ctx), more: errorDetailText(info, ctx) };
+}
+
 // Config events (thread_id null): re-read the config, fetch again the model
 // lists whose settings changed and re-derive the draft model when it became
 // invalid.
@@ -251,9 +258,8 @@ transport.on((payload) => {
   let ev = payload.event;
   // Provider failures carry a plain-language code: show that, not the raw text.
   if (ev.type === 'error' && ev.error?.code) {
-    const view0 = getView(id);
-    const ctx = { provider: ev.error.provider || view0.session?.provider };
-    ev = { ...ev, message: errorLine(ev.error, ctx), detail: errorDetailText(ev.error, ctx) };
+    const words = errorText(ev.error, getView(id).session?.provider);
+    ev = { ...ev, message: words.text, detail: words.more };
     // The error line already says the provider was deleted; just offer another model.
     if (ev.error.code === 'provider_deleted' && id === state.activeId) {
       setTimeout(() => $('[data-action="open-picker"]')?.click(), 0);
@@ -422,7 +428,7 @@ async function openThread(id) {
     try {
       const rec = await transport.call('get_thread', { thread_id: id });
       // Live events may already have arrived for a running thread; keep them.
-      if (!view.blocks.length) loadRecord(view, rec);
+      if (!view.blocks.length) loadRecord(view, rec, { errorText });
       else view.loaded = true;
       emit('active');
       emit('session', id);

@@ -11,7 +11,7 @@ The full feature list. For what changed in each version, see the [release notes]
 - Self-hosted servers (Ollama, LM Studio, llama.cpp, vLLM, LocalAI, KoboldCpp, mlx-lm): you pick the server and where it runs (this computer, another computer, or Ollama Cloud) and type the host. Prism fills in the port and API path, reads the real context window and loaded models, and prices them at zero. There is no auto-discovery, because your server may well be on another machine.
 - **Sign in with ChatGPT**: use the usage included in a ChatGPT Go, Plus, Pro or Business plan instead of an API key. Plan models are listed under **Subscriptions**, apart from the API providers.
 - Addresses are normalised (missing scheme or port, a pasted `/v1/chat/completions`), and the exact URL that will be called is shown.
-- Errors come back as plain sentences (connection refused, wrong key, rate limited…) instead of raw HTTP text.
+- Errors come back as plain sentences (connection refused, wrong key, rate limited…) instead of raw HTTP text. The error stays in the conversation, with its code, HTTP status and the server's message under **Details**, also after reopening it or restarting Prism; it is never sent to a model.
 - Settings changes (step limit, shell rules, output limit) reach conversations that are already open, at their next model request.
 
 ### Tools
@@ -28,7 +28,7 @@ The full feature list. For what changed in each version, see the [release notes]
 - Three approval levels: **Always ask**, **Ask for risky actions only**, **Full auto**.
 - Writes are limited to the workspace.
 - Shell commands go through an allow-list and a deny-list. Writes to sensitive paths (`.git/`, `.env*`, `.ssh/`, keys) always ask.
-- **Checkpoints**: before each change, the engine snapshots the workspace in a hidden shadow git repository, and you can restore any checkpoint from the timeline. Changes made through shell commands are included, and so are a subagent's edits (one snapshot before subagents that may write). Tools that can't change files, such as `web_fetch`, take no snapshot. Very large folders (a whole drive, your home folder, over 50,000 files or 1 GB) run without checkpoints, and files over 20 MB are left out.
+- **Checkpoints**: before each change, the engine snapshots the workspace in a hidden shadow git repository, and you can restore any checkpoint from the timeline. Changes made through shell commands are included, and so are a subagent's edits (one snapshot before subagents that may write). Tools that can't change files, such as `web_fetch`, take no snapshot. Very large folders (a whole drive, your home folder, over 50,000 files or 1 GB) run without checkpoints, and files over 20 MB are left out. **Settings › General › Checkpoints** turns them off and shows the space they use, with **Free unused** (snapshots of folders no conversation uses any more) and **Clear all** (asks first; restore buttons go away with them).
 
 ### Agent loop
 

@@ -691,6 +691,7 @@ impl Thread {
                 file_changes: rec.file_changes,
                 total_usage: rec.total_usage,
                 reason: Some(reason),
+                notices: rec.notices,
             },
         );
         self.finish_call(call, Ok(ToolOutput { content, is_error, changes: r.changes }), ms)

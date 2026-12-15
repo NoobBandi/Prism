@@ -250,3 +250,37 @@ async fn real_engine_model_info_uses_overrides_and_default_window() {
     // Nothing panics on a fresh engine.
     assert!(eng.list_threads().unwrap().is_empty());
 }
+
+/// The UI's copy of a record offers only checkpoints that can still be
+/// restored: after the stores are cleared, none. Freeing unused space keeps
+/// the stores of folders that saved conversations use.
+#[test]
+fn records_drop_checkpoints_whose_store_was_cleared() {
+    use prism_engine::store::checkpoint::CheckpointStore;
+    let home = tempfile::tempdir().unwrap();
+    let (ws, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::write(ws.path().join("f.txt"), "x").unwrap();
+    std::fs::write(other.path().join("g.txt"), "y").unwrap();
+    let root = home.path().join("checkpoints");
+    let real = CheckpointStore::open_at(ws.path(), &root).unwrap().snapshot("before write_file f.txt", 1).unwrap();
+    CheckpointStore::open_at(other.path(), &root).unwrap().snapshot("orphan", 1).unwrap();
+
+    let mut rec = prism_engine::agent::new_record("t1".into(), ws.path(), "mock".into(), "mock-model".into(), Effort::Medium, AgentMode::Build, ApprovalPolicy::AlwaysAsk);
+    rec.messages.push(Message::user_text("hi"));
+    let fake = CheckpointInfo { id: "0123456789abcdef".into(), label: "lost".into(), created_at: String::new(), turn: 1 };
+    rec.checkpoints = vec![real.clone(), fake];
+    prism_engine::store::ThreadStore::new(home.path()).save(&rec).unwrap();
+
+    let eng = engine(MockProvider::new(vec![]), home.path());
+    assert_eq!(eng.get_thread_checked("t1").unwrap().checkpoints, vec![real.clone()]);
+    assert_eq!(eng.get_thread("t1").unwrap().checkpoints.len(), 2, "the file itself is not rewritten");
+
+    let u = eng.checkpoint_usage();
+    assert_eq!((u.stores, u.orphan_stores), (2, 1));
+    assert_eq!(eng.clear_checkpoints(false).stores, 1);
+    assert_eq!(eng.get_thread_checked("t1").unwrap().checkpoints, vec![real]);
+
+    assert_eq!(eng.clear_checkpoints(true).stores, 1);
+    assert!(eng.get_thread_checked("t1").unwrap().checkpoints.is_empty());
+    assert_eq!(eng.checkpoint_usage().stores, 0);
+}

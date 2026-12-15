@@ -144,6 +144,10 @@ html[data-shell="tauri"] .pr-set-drag { display: block; }
 .pr-ab-data .pr-btn-ghost { flex: none; }
 #stage[data-motion="off"] .pr-ab-status i { animation: none; }
 
+/* General › Checkpoints: space used, and the two ways to free it. */
+.pr-cp-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+[data-testid="cp-usage"] .pr-spin { vertical-align: -1px; margin-right: 4px; }
+
 /* Providers keep their two columns, a little narrower here. */
 .pr-set-layer { --pv-list-w: 236px; }
 .pr-set-layer .pv-list-head h2 { font-size: 17px; }

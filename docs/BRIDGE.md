@@ -106,7 +106,16 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
     the same thread as usual.
   - Thread records (`get_thread`) have `subagents`: `{ <spawn call id>:
     {agent, description, provider, model, mode, messages, file_changes?,
-    total_usage, reason?} }` with each subagent's whole history.
+    total_usage, reason?, notices?} }` with each subagent's whole history.
+  - Thread records have `notices` (left out when empty): `[{at, kind,
+    message, error?, created_at}]`, things shown in the conversation that are
+    not part of the model's history. `at`: shown after the first `at`
+    `messages`. `kind: "error"` is the `error` event that ended a turn
+    (`message` and `error` as in the event, `error.detail` and `message`
+    capped at 4 KB); render it like the live event, followed by the
+    "turn ended with an error" line. Other kinds may come later: skip what you
+    don't know. Notices are never sent to a model; compaction drops those of
+    the summarized turns and rewinding drops those after the cut.
 - **Config events** (`thread_id: null`; older UI code ignores them):
 
   ```json
@@ -368,7 +377,7 @@ show as `supports_tools` + `verified: true` in `ModelInfo`.
 | `resume_thread` | `{ thread_id }` | `{ thread_id }` |
 | `submit` | `{ thread_id, op }` (`op` = `prism_protocol::Op` JSON) | `null`. `set_model` always rebuilds the provider connection |
 | `list_threads` | – | `ThreadSummary[]` |
-| `get_thread` | `{ thread_id }` | `ThreadRecord` |
+| `get_thread` | `{ thread_id }` | `ThreadRecord`. `checkpoints` lists only those that can still be restored (their store was not cleared) |
 | `delete_thread` | `{ thread_id }` | `null` |
 | `translate` | `{ text, target_language }` | `string` (translator provider, else the default model) |
 | `default_cwd` | – | `string` (last used folder or home) |
@@ -465,6 +474,8 @@ from the preset — currently Qwen — or set in config); hosts are not sniffed.
 | `background_list` | `{thread_id?}` | `BackgroundJob[]` (a conversation's, or all) |
 | `background_output` | `{id, from?}` | `{text, next, skipped, job}` — output after byte `from` (the newest 64 KB; `skipped` bytes were dropped) |
 | `background_stop` | `{id}` | `BackgroundJob` after it stopped (null: unknown id) |
+| `checkpoint_usage` | – | `{ bytes, stores, orphan_bytes, orphan_stores }` — space under `$PRISM_HOME/checkpoints`; orphans are stores of work folders no saved conversation uses. Measured on a blocking thread |
+| `clear_checkpoints` | `{ all? }` | `{ removed: {stores, bytes}, usage }` — deletes the orphan stores, or every store with `all: true` (no restore point is left; drop `checkpoints` from loaded views) |
 | `list_agents` | `{cwd?}` | `{ agents: [{name, description, instructions, read_only, tools?, model?, path?}], user_dir, project_dir }` — subagent types (built-ins have no `path`) |
 
 Tauri-only extras: `pick_folder` → `string|null` (native dialog).
@@ -490,6 +501,11 @@ A prompt with `subagent`, `parallel`, `子任務` or `平行` runs three subagen
 at once (two explorers and a worker whose edit asks for approval). A prompt with
 `server`, `dev server`, `伺服器` or `serve` leaves an `npm run dev` running in
 the background, reads its log and shows the list and the output tab.
+A prompt with `400` or `bad request` fails with a provider 400 (the error is
+kept in the record like the engine does). `checkpoint_usage` starts at 343 MB
+in 6 stores, 205 MB of it in 4 orphans; `clear_checkpoints` subtracts from
+that (`all` also empties every mock record's `checkpoints`), and the scripted
+checkpoints follow `[checkpoints] enabled`.
 `read_attachment` and `extract_document` are real in the mock too: they read
 the file you give them (no engine needed).
 

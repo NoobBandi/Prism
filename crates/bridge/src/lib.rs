@@ -875,8 +875,30 @@ impl Handler for Bridge {
                 Ok(serde_json::to_value(self.engine.list_threads().map_err(err)?).map_err(err)?)
             }
             "get_thread" => {
-                let id = str_arg(&args, "thread_id")?;
-                Ok(serde_json::to_value(self.engine.get_thread(id).map_err(err)?).map_err(err)?)
+                let id = str_arg(&args, "thread_id")?.to_string();
+                // Off the async workers: checking its checkpoints runs git.
+                let engine = self.engine.clone();
+                let rec = tokio::task::spawn_blocking(move || engine.get_thread_checked(&id))
+                    .await
+                    .map_err(err)?
+                    .map_err(err)?;
+                Ok(serde_json::to_value(rec).map_err(err)?)
+            }
+            "checkpoint_usage" => {
+                let engine = self.engine.clone();
+                let usage = tokio::task::spawn_blocking(move || engine.checkpoint_usage()).await.map_err(err)?;
+                Ok(serde_json::to_value(usage).map_err(err)?)
+            }
+            "clear_checkpoints" => {
+                let all = args.get("all").and_then(Value::as_bool).unwrap_or(false);
+                let engine = self.engine.clone();
+                let (removed, usage) = tokio::task::spawn_blocking(move || {
+                    let removed = engine.clear_checkpoints(all);
+                    (removed, engine.checkpoint_usage())
+                })
+                .await
+                .map_err(err)?;
+                Ok(json!({ "removed": removed, "usage": usage }))
             }
             "delete_thread" => {
                 let id = str_arg(&args, "thread_id")?;

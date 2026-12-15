@@ -48,7 +48,16 @@ struct Inner {
     chatgpt: Mutex<(bool, bool)>,
     generation: std::sync::atomic::AtomicU64,
     threads: Mutex<HashMap<String, MockThread>>,
+    /// Space the fake checkpoint stores use: (bytes, stores, orphan bytes, orphan stores).
+    checkpoints: Mutex<(u64, u64, u64, u64)>,
     sink: EventSink,
+}
+
+/// Starting checkpoint usage: 343 MB in 6 stores, 4 of them (205 MB) orphans.
+const MOCK_CHECKPOINTS: (u64, u64, u64, u64) = (359_661_568, 6, 214_958_080, 4);
+
+fn checkpoint_usage_json(u: (u64, u64, u64, u64)) -> Value {
+    json!({ "bytes": u.0, "stores": u.1, "orphan_bytes": u.2, "orphan_stores": u.3 })
 }
 
 fn fc(path: &str, kind: FileChangeKind, added: u32, removed: u32) -> FileChange {
@@ -581,6 +590,7 @@ impl MockBridge {
                 chatgpt: Mutex::new((false, false)),
                 generation: std::sync::atomic::AtomicU64::new(1),
                 threads: Mutex::new(HashMap::new()),
+                checkpoints: Mutex::new(MOCK_CHECKPOINTS),
                 sink,
             }),
         }
@@ -876,7 +886,13 @@ impl MockBridge {
             .with_status(400)
             .with_detail(format!("http 400: {body}"))
             .with_provider("anthropic");
-        self.emit(tid, Event::provider_error(info));
+        // Kept in the record at this point, like the engine does.
+        let ev = Event::provider_error(info.clone());
+        self.with_thread(tid, |t| {
+            let at = t.record.messages.len();
+            t.record.notices.push(prism_protocol::ThreadNotice::error(at, &info.to_string(), Some(&info), now()));
+        });
+        self.emit(tid, ev);
         Some(TurnEndReason::Error)
     }
 
@@ -1199,8 +1215,7 @@ impl MockBridge {
             created_at: now(),
             turn,
         };
-        self.with_thread(tid, |t| t.record.checkpoints.push(cp.clone()));
-        self.emit(tid, Event::CheckpointCreated { checkpoint: cp });
+        self.checkpoint(tid, cp);
         if !Self::pause(cancel, 250).await {
             return None;
         }
@@ -1649,8 +1664,7 @@ impl MockBridge {
             created_at: now(),
             turn,
         };
-        self.with_thread(tid, |t| t.record.checkpoints.push(cp.clone()));
-        self.emit(tid, Event::CheckpointCreated { checkpoint: cp });
+        self.checkpoint(tid, cp);
         for (id, agent, desc, prompt) in jobs {
             self.emit(tid, Event::ToolCallBegin {
                 call_id: id.into(),
@@ -1791,6 +1805,7 @@ impl MockBridge {
             file_changes: files.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
             total_usage: u,
             reason: Some(TurnEndReason::Completed),
+            notices: vec![],
         };
         let subs = [
             (A, record("explorer", jobs[0].2, jobs[0].3, vec![("a1", "grep", json!({ "pattern": "fn load", "path": "crates/config" }), a1, false)], report_a, ua, vec![])),
@@ -1844,6 +1859,18 @@ impl MockBridge {
                     .collect(),
             });
         });
+    }
+
+    /// A checkpoint, like the engine: none while they are off in Settings.
+    fn checkpoint(&self, tid: &str, cp: CheckpointInfo) {
+        if !self.inner.config.lock().unwrap().checkpoints.enabled {
+            return;
+        }
+        self.with_thread(tid, |t| t.record.checkpoints.push(cp.clone()));
+        self.emit(tid, Event::CheckpointCreated { checkpoint: cp });
+        let mut u = self.inner.checkpoints.lock().unwrap();
+        u.0 += 1_310_720;
+        u.1 = u.1.max(1);
     }
 
     fn record_assistant(&self, tid: &str, parts: Vec<Part>) {
@@ -1900,6 +1927,7 @@ impl MockBridge {
                     .map(|k| prompts[k])
                     .ok_or("message not found")?;
                 t.record.messages.truncate(idx);
+                t.record.notices.retain(|n| n.at <= idx);
             }
             Op::EditUserMessage { from_end, text, .. } => {
                 if t.running {
@@ -1927,6 +1955,7 @@ impl MockBridge {
                     .collect();
                 let n = images.len();
                 t.record.messages.truncate(idx);
+                t.record.notices.retain(|n| n.at <= idx);
                 let mut parts = vec![Part::Text { text: text.clone() }];
                 parts.extend(images);
                 t.record.messages.push(Message {
@@ -2144,6 +2173,30 @@ impl Handler for MockBridge {
                     }
                 }
                 Ok(Value::Null)
+            }
+            "checkpoint_usage" => {
+                // Like walking the stores on disk: takes a moment.
+                tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+                Ok(checkpoint_usage_json(*self.inner.checkpoints.lock().unwrap()))
+            }
+            "clear_checkpoints" => {
+                let all = args.get("all").and_then(Value::as_bool).unwrap_or(false);
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                let mut u = self.inner.checkpoints.lock().unwrap();
+                let removed = if all {
+                    // No restore point is left: the records say so too.
+                    for t in self.inner.threads.lock().unwrap().values_mut() {
+                        t.record.checkpoints.clear();
+                    }
+                    let r = json!({ "stores": u.1, "bytes": u.0 });
+                    *u = (0, 0, 0, 0);
+                    r
+                } else {
+                    let r = json!({ "stores": u.3, "bytes": u.2 });
+                    *u = (u.0 - u.2, u.1 - u.3, 0, 0);
+                    r
+                };
+                Ok(json!({ "removed": removed, "usage": checkpoint_usage_json(*u) }))
             }
             "list_agents" => {
                 let ag = |name: &str, desc: &str, read_only: bool, path: Option<&str>| {
@@ -2464,6 +2517,7 @@ impl Handler for MockBridge {
                     context_tokens: 0,
                     file_changes: Default::default(),
                     subagents: Default::default(),
+                    notices: vec![],
                 };
                 // The mock never persists last_cwd: it would overwrite the real ~/.prism/app-state.json.
                 self.inner.threads.lock().unwrap().insert(

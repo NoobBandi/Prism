@@ -32,8 +32,16 @@ impl Thread {
                 }
                 Some(boundary) => match self.summarize(&msgs[..boundary], window).await? {
                     Ok(summary) if !summary.trim().is_empty() => {
+                        let old_len = msgs.len();
                         msgs = cc::apply_summary(&msgs, boundary, &summary);
                         changed = true;
+                        // Notices of the summarized turns go with them; the
+                        // rest move with the turns they follow.
+                        let head = msgs.len() - (old_len - boundary);
+                        self.rec.notices.retain(|n| n.at >= boundary);
+                        for n in &mut self.rec.notices {
+                            n.at = n.at - boundary + head;
+                        }
                     }
                     Ok(_) => self.warn("compaction summary was empty; kept history"),
                     Err(e) => self.warn(format!("compaction summary failed: {e}")),

@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::errors::ProviderErrorInfo;
 use crate::events::{CheckpointInfo, FileChange, PlanItem, TurnEndReason};
 use crate::message::{Effort, Message, Usage};
 use crate::ops::{AgentMode, ApprovalPolicy};
@@ -48,6 +49,73 @@ pub struct ThreadRecord {
     /// Subagents this conversation started, by the `spawn_agent` call id.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub subagents: std::collections::BTreeMap<String, SubagentRecord>,
+    /// Notices shown in the conversation (a provider error that ended a turn),
+    /// each at its place among `messages`. They are for the UI only: never
+    /// part of a model request or a compaction summary.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<ThreadNotice>,
+}
+
+/// A notice kept with the conversation so it is still there after reopening it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadNotice {
+    /// Shown after the first `at` messages of the history.
+    pub at: usize,
+    pub kind: NoticeKind,
+    /// The event's text (`Event::Error.message` for `error`).
+    #[serde(default)]
+    pub message: String,
+    /// `error`: the structured provider error, its raw `detail` capped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<ProviderErrorInfo>,
+    /// RFC3339.
+    #[serde(default)]
+    pub created_at: String,
+}
+
+/// What a [`ThreadNotice`] is. Only errors are stored so far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoticeKind {
+    /// A failure that ended the turn (an `Event::Error`).
+    Error,
+    /// A kind written by a newer Prism: kept in the file, not shown.
+    #[serde(other)]
+    Other,
+}
+
+impl ThreadNotice {
+    /// Longest stored `message` / `error.detail` (bytes): a whole HTML error
+    /// page must not bloat the thread file.
+    pub const MAX_TEXT: usize = 4096;
+    /// Most model ids kept from a `model_not_found` error.
+    pub const MAX_MODELS: usize = 20;
+
+    /// An error notice after the first `at` messages, its long texts capped.
+    pub fn error(at: usize, message: &str, error: Option<&ProviderErrorInfo>, created_at: String) -> Self {
+        let error = error.map(|e| {
+            let mut e = e.clone();
+            e.message = cap(&e.message, Self::MAX_TEXT);
+            e.detail = e.detail.as_deref().map(|d| cap(d, Self::MAX_TEXT));
+            if let Some(m) = e.models.as_mut() {
+                m.truncate(Self::MAX_MODELS);
+            }
+            e
+        });
+        Self { at, kind: NoticeKind::Error, message: cap(message, Self::MAX_TEXT), error, created_at }
+    }
+}
+
+/// `s` cut to at most `max` bytes (on a char boundary), marked when cut.
+fn cap(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_string();
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}… [truncated]", &s[..end])
 }
 
 /// What a subagent did: its whole history, kept so the UI can show its steps
@@ -71,6 +139,9 @@ pub struct SubagentRecord {
     /// How it ended (None: it never finished, e.g. the app quit).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<TurnEndReason>,
+    /// The error that ended it, at its place (see [`ThreadRecord::notices`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<ThreadNotice>,
 }
 
 #[cfg(test)]
@@ -97,5 +168,29 @@ mod tests {
         assert_eq!(rec.messages.len(), 2);
         assert!(rec.plan.is_empty() && rec.checkpoints.is_empty());
         assert!(matches!(&rec.messages[0].parts[0], crate::Part::Image { mime, .. } if mime == "image/png"));
+        assert!(rec.notices.is_empty());
+    }
+
+    /// Stored errors keep their place, cap their long texts, survive a
+    /// round trip, and a notice kind from a newer Prism doesn't break loading.
+    #[test]
+    fn notices_round_trip_capped_and_forward_compatible() {
+        let info = crate::ProviderErrorInfo::new(crate::ErrorCode::BadRequest)
+            .with_status(400)
+            .with_detail("x".repeat(50_000));
+        let n = ThreadNotice::error(3, "bad request", Some(&info), "2026-12-15T00:00:00Z".into());
+        let d = n.error.as_ref().unwrap().detail.as_deref().unwrap();
+        assert!(d.len() < ThreadNotice::MAX_TEXT + 32, "detail capped: {}", d.len());
+        let json = serde_json::to_string(&n).unwrap();
+        assert!(json.len() < 5_000);
+        let back: ThreadNotice = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, n);
+        // Multi-byte text is cut on a char boundary.
+        let long = "錯".repeat(3000);
+        assert!(ThreadNotice::error(0, &long, None, String::new()).message.ends_with("[truncated]"));
+
+        let newer = r#"{"at": 1, "kind": "compacted", "message": "x"}"#;
+        let n: ThreadNotice = serde_json::from_str(newer).expect("unknown kind loads");
+        assert_eq!(n.kind, NoticeKind::Other);
     }
 }

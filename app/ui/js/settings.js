@@ -1,7 +1,7 @@
 // Settings, in a dialog over the app (after Claude's): a section list with a
 // search box on the left, the section on the right. Sections: general
-// (default model, approvals, effort, mode, web, subagents, language,
-// translator), providers (two-column page in providers/page.js), MCP, skills,
+// (default model, approvals, checkpoints, effort, mode, web, subagents,
+// language, translator), providers (two-column page in providers/page.js), MCP, skills,
 // appearance (themes, motion, mascot) and about (attribution).
 
 import { state, emit, on } from './state.js';
@@ -21,6 +21,7 @@ import {
 import { initSkillsPage, loadSkills, skillsPageHtml, onSkillsClick } from './skills-page.js';
 import { initMcpPage, loadMcp, mcpPageHtml, onMcpClick } from './mcp-page.js';
 import { updateState, checkForUpdate, installUpdate } from './updater.js';
+import { confirmDialog } from './dialogs.js';
 
 const POLICIES = ['always_ask', 'dangerous_only', 'full_auto'];
 
@@ -177,6 +178,9 @@ export function openSettingsModal(id) {
   // Custom subagent types depend on the open conversation's folder: read them again.
   agentList = null;
   agentListErr = '';
+  // Checkpoint space changes as conversations run: measure it again.
+  cpUsage = null;
+  cpErr = '';
   query = '';
   clearTimeout(closeTimer);
   delete layer.dataset.closing;
@@ -438,6 +442,20 @@ async function onClick(e, reloadConfig) {
       saveConfig(next, reloadConfig, { quiet: true });
       break;
     }
+    case 'toggle-checkpoints': {
+      const next = structuredClone(cfg());
+      next.checkpoints = { ...(next.checkpoints || {}), enabled: !checkpointsOn(next) };
+      state.config = next;
+      render();
+      saveConfig(next, reloadConfig, { quiet: true });
+      break;
+    }
+    case 'cp-clean':
+      clearCheckpoints(false);
+      break;
+    case 'cp-clear-all':
+      clearCheckpoints(true);
+      break;
     case 'toggle-web-search': {
       const next = structuredClone(cfg());
       next.web = { ...(next.web || {}), native_search: !webSearchOn(next) };
@@ -490,6 +508,88 @@ const webSearchOn = (c) => c?.web?.native_search !== false;
  *  How many run at once (`max_parallel`) stays in config.toml: the model decides how many
  *  to start, and the default limit only keeps servers and rate limits from being swamped. */
 const agentsCfg = (c) => ({ ...(c?.agents || {}), enabled: c?.agents?.enabled !== false });
+
+const checkpointsOn = (c) => c?.checkpoints?.enabled !== false;
+
+// Space the checkpoint stores use (checkpoint_usage), measured by the bridge
+// off the UI thread when the card is shown; the card says 「計算中…」 meanwhile.
+let cpUsage = null;
+let cpErr = '';
+let cpLoading = false;
+let cpBusy = false;
+
+const fmtSize = (n) => {
+  if (n < 1024 * 1024) return `${Math.max(0, Math.round(n / 1024))} KB`;
+  if (n < 1024 ** 3) return `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+  return `${(n / 1024 ** 3).toFixed(1)} GB`;
+};
+
+async function loadCheckpointUsage() {
+  if (cpLoading) return;
+  cpLoading = true;
+  try {
+    cpUsage = await transport.call('checkpoint_usage', {});
+    cpErr = '';
+  } catch (e) {
+    cpErr = String(e?.message || e);
+  }
+  cpLoading = false;
+  render();
+}
+
+/** Free the stores of conversations that are gone, or (`all`, after asking) every store. */
+async function clearCheckpoints(all) {
+  if (cpBusy || !cpUsage) return;
+  if (all) {
+    const ok = await confirmDialog({ title: t('cps.clearTitle'), body: t('cps.clearBody', { size: fmtSize(cpUsage.bytes) }), confirm: t('cps.clearAll'), danger: true });
+    if (!ok) return;
+  }
+  cpBusy = true;
+  render();
+  try {
+    const res = await transport.call('clear_checkpoints', { all });
+    cpUsage = res.usage;
+    // No restore point is left: open conversations stop offering them.
+    if (all) {
+      for (const [id, v] of state.views) {
+        if (!v.checkpoints?.length && !v.blocks?.some((b) => b.kind === 'checkpoint')) continue;
+        v.checkpoints = [];
+        v.blocks = v.blocks.filter((b) => b.kind !== 'checkpoint');
+        emit('checkpoints', id);
+        emit('blocks', id);
+      }
+    }
+    emit('toast', { level: 'success', text: t('cps.cleaned', { size: fmtSize(res.removed?.bytes || 0) }) });
+  } catch (e) {
+    emit('toast', { level: 'error', text: t('cps.cleanFail', { e: e?.message || e }) });
+  }
+  cpBusy = false;
+  render();
+}
+
+function checkpointsCardHtml(c) {
+  if (!cpUsage && !cpErr) loadCheckpointUsage();
+  const u = cpUsage;
+  let desc;
+  if (cpErr) desc = t('cps.loadFail', { e: cpErr });
+  else if (!u) desc = html`<span class="pr-spin is-xs"></span> ${t('cps.calculating')}`;
+  else if (!u.stores) desc = t('cps.none');
+  else {
+    const parts = [t(u.stores === 1 ? 'cps.usage.one' : 'cps.usage', { size: fmtSize(u.bytes), n: u.stores })];
+    if (u.orphan_bytes) parts.push(t('cps.usageOrphans', { size: fmtSize(u.orphan_bytes) }));
+    desc = parts.join(getLang() === 'en' ? ' ' : '');
+  }
+  const idle = !!u && !cpBusy;
+  return html`
+    <section class="pr-set-card" data-card="checkpoints">
+      <div class="pr-set-card-title">${icon('history', 14)}<span>${t('cps.title')}</span></div>
+      ${row(t('cps.enable'), t('cps.enableDesc'), switchBtn('toggle-checkpoints', checkpointsOn(c)))}
+      ${row(t('cps.space'), html`<span data-testid="cp-usage">${desc}</span>`, html`<span class="pr-cp-actions">
+        <button type="button" class="pr-btn" data-action="cp-clean" data-tip="${t('cps.cleanTip')}" ${idle && u.orphan_stores ? '' : 'disabled'}>${t('cps.clean')}</button>
+        <button type="button" class="pr-btn is-danger-ghost" data-action="cp-clear-all" ${idle && u.stores ? '' : 'disabled'}>${t('cps.clearAll')}</button>
+      </span>`)}
+    </section>`;
+}
 
 // Subagent types for Settings › General (list_agents), loaded when the card is shown.
 let agentList = null;
@@ -589,6 +689,7 @@ function generalHtml() {
         )}
       </div>
     </section>
+    ${checkpointsCardHtml(c)}
     <section class="pr-set-card">
       <div class="pr-set-card-title">${icon('globe', 14)}<span>${t('gen.web')}</span></div>
       ${row(t('gen.webSearch'), t('gen.webSearchDesc'), switchBtn('toggle-web-search', webSearchOn(c)))}

@@ -438,7 +438,7 @@ impl Thread {
             let provider = match self.ensure_provider().await {
                 Ok(p) => p,
                 Err(e) => {
-                    self.emit_provider_error(e);
+                    self.turn_error(e.to_string(), e);
                     return TurnEndReason::Error;
                 }
             };
@@ -478,10 +478,7 @@ impl Thread {
                         &self.rec.provider,
                         self.services.provider_config(&self.rec.provider).as_ref(),
                     );
-                    self.emit(Event::Error {
-                        message: error.to_string(),
-                        error: Some(info),
-                    });
+                    self.turn_error(error.to_string(), info);
                     return TurnEndReason::Error;
                 }
             };
@@ -944,7 +941,11 @@ impl Thread {
     }
 
     /// Snapshot the workspace before a mutation. Failures only warn.
+    /// Nothing when checkpoints are off in Settings (`[checkpoints] enabled`).
     pub(crate) async fn checkpoint(&mut self, label: &str) -> Result<(), Cancelled> {
+        if !self.config.checkpoints.enabled {
+            return Ok(());
+        }
         let Some(cp) = self.open_checkpointer().await else {
             return Ok(());
         };

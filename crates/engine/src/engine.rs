@@ -40,7 +40,7 @@ use crate::provider::catalog::{self, ModelCatalog};
 use crate::provider::common::LIST_TIMEOUT;
 use crate::provider::local;
 use crate::provider::{build_provider, contextualize, Provider, ProviderError};
-use crate::store::ThreadStore;
+use crate::store::{checkpoint, ThreadStore};
 use crate::tools::ToolRegistry;
 
 /// Context assumed for a self-hosted model the server says nothing about.
@@ -221,6 +221,8 @@ struct Inner {
     services_override: Option<Arc<dyn Services>>,
     tools_override: Option<ToolRegistry>,
     checkpoints: Option<CheckpointOpener>,
+    /// Where the checkpoint stores live (the real opener's `$PRISM_HOME/checkpoints`).
+    checkpoint_root: PathBuf,
     /// MCP server connections (started by [`Engine::start_mcp`]).
     mcp: crate::mcp::McpManager,
     /// Background processes of every conversation.
@@ -595,6 +597,12 @@ impl Engine {
         keys: Arc<dyn KeyStore>,
     ) -> Self {
         config.migrate();
+        // Injected openers (tests) never point at the real stores.
+        let checkpoint_root = if services_override.is_some() {
+            home.join("checkpoints")
+        } else {
+            crate::store::checkpoint::default_root()
+        };
         let generations: HashMap<String, u64> =
             config.providers.keys().map(|k| (k.clone(), 1)).collect();
         let engine = Self {
@@ -613,6 +621,7 @@ impl Engine {
                 services_override,
                 tools_override,
                 checkpoints,
+                checkpoint_root,
                 mcp: crate::mcp::McpManager::new(),
                 background: crate::tools::Background::new(),
             }),
@@ -877,6 +886,48 @@ impl Engine {
 
     pub fn get_thread(&self, thread_id: &str) -> anyhow::Result<ThreadRecord> {
         self.inner.store.load(thread_id)
+    }
+
+    /// The record as the UI shows it: checkpoints that can no longer be
+    /// restored (their store was cleared or removed) are left out. Blocking
+    /// (asks git when the record has checkpoints).
+    pub fn get_thread_checked(&self, thread_id: &str) -> anyhow::Result<ThreadRecord> {
+        let mut rec = self.inner.store.load(thread_id)?;
+        if !rec.checkpoints.is_empty() {
+            let ids: Vec<String> = rec.checkpoints.iter().map(|c| c.id.clone()).collect();
+            let live = checkpoint::existing(Path::new(&rec.cwd), &self.inner.checkpoint_root, &ids);
+            rec.checkpoints.retain(|c| live.contains(&c.id));
+        }
+        Ok(rec)
+    }
+
+    /// Work folders of the saved conversations.
+    fn conversation_folders(&self) -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = self
+            .list_threads()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|t| PathBuf::from(t.cwd))
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    /// Space the checkpoint stores use. Blocking (walks them).
+    pub fn checkpoint_usage(&self) -> checkpoint::Usage {
+        checkpoint::usage(&self.inner.checkpoint_root, &self.conversation_folders())
+    }
+
+    /// Delete the checkpoint stores no conversation uses any more, or every
+    /// store with `all` (no restore point is left). Blocking.
+    pub fn clear_checkpoints(&self, all: bool) -> checkpoint::Removed {
+        let root = &self.inner.checkpoint_root;
+        if all {
+            checkpoint::remove_all(root)
+        } else {
+            checkpoint::remove_orphans(root, &self.conversation_folders())
+        }
     }
 
     pub fn delete_thread(&self, thread_id: &str) -> anyhow::Result<()> {
