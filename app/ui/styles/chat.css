@@ -167,6 +167,13 @@
 
 /* ── Running status line ─────────────────────────────────────────────────── */
 .pr-run-status { padding-left: 2px; font-size: 12.5px; }
+/* Top of a long conversation: earlier segments load as it scrolls up (chat.js). */
+.pr-earlier {
+  all: unset; align-self: center; padding: 6px 12px; border-radius: 999px; cursor: pointer;
+  font: 12px/1.2 var(--ag-v2-font-sans); color: var(--muted-foreground);
+}
+.pr-earlier:hover { color: var(--foreground); background: var(--hover-wash, color-mix(in srgb, var(--foreground) 6%, transparent)); }
+.pr-earlier:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 55%, transparent); outline-offset: 2px; }
 
 /* ── Light themes: same neutral block, a touch darker than the page ──────── */
 .ag-v2-stage[data-theme="light"] .ag-v2-turn-user [data-testid="user-message-bubble"] {

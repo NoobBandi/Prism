@@ -76,6 +76,23 @@ export function initChat(els) {
     renderPlanDock();
   });
   on('plan', (id) => id === state.activeId && renderPlanDock());
+  // From the inspector's plan: show the step's block, opening its run if folded.
+  on('reveal-block', (id) => {
+    const v = activeView();
+    const b = v?.blocks.find((x) => x.id === id);
+    if (!b) return;
+    const seg = segmentsOf(v).find((s) => s.group && s.blocks.includes(b));
+    if (seg && seg.blocks[0].traceOpen !== true) seg.blocks[0].traceOpen = true;
+    showBlock(v, id);
+    schedule();
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const el = document.querySelector(`#stream [data-block="${id}"]`);
+      if (!el) return;
+      stopFollowing();
+      el.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'center' });
+      el.animate([{ outline: '2px solid color-mix(in srgb, var(--primary) 55%, transparent)', outlineOffset: '4px' }, { outline: '2px solid transparent', outlineOffset: '4px' }], { duration: 1400, easing: 'ease-out' });
+    }));
+  });
   // From the inspector's Background tab: show that subagent (its group unfolded).
   on('jump-agent', (id) => {
     const v = activeView();
@@ -86,6 +103,7 @@ export function initChat(els) {
       seg.blocks[0].groupOpen = true;
       seg.blocks[0].rev++;
     }
+    showBlock(v, id);
     schedule();
     requestAnimationFrame(() => requestAnimationFrame(() => {
       const el = document.querySelector(`#stream .pr-agent[data-block="${id}"]`);
@@ -97,9 +115,18 @@ export function initChat(els) {
   });
   on('models', () => schedule());
   on('session', (id) => id === state.activeId && schedule());
-  on('view', () => {
-    rendered = { viewId: null, els: new Map(), segs: new Map() };
-    schedule();
+  // Back to the chat from another place: draw it now, before the first frame,
+  // keeping the page and the scroll position as they were (the hidden view
+  // lost its scroll offset), so it doesn't flash at the top and jump.
+  on('view', (place) => {
+    if (place !== 'chat' && place !== 'home') return;
+    const same = rendered.viewId === (activeView()?.id ?? '__home');
+    const top = lastTop;
+    render();
+    if (same && !follow) {
+      scrollEl.scrollTop = top;
+      lastTop = scrollEl.scrollTop;
+    }
   });
   on('cwd', () => {
     if (!state.activeId) {
@@ -165,11 +192,26 @@ export function schedule() {
   });
 }
 
+// Unfolding or folding something keeps it where it is: the view stops
+// following the end, so the row under the pointer doesn't slide away as the
+// content grows or shrinks — except the live end of a running turn, which the
+// user is watching.
+const TOGGLES = new Set(['toggle-trace', 'toggle-changes', 'toggle-agents', 'toggle-agent', 'toggle-thinking', 'toggle-tool']);
+function holdPosition(el, view) {
+  if (!follow) return;
+  const seg = el.closest('#stream > *');
+  const kids = [...streamEl.children].filter((k) => !k.classList.contains('pr-run-status'));
+  if (view?.running && seg && kids.indexOf(seg) >= kids.length - 2) return;
+  setFollow(false);
+}
+
 function onStreamClick(e) {
   const v = activeView();
   const target = e.target;
   const act = target.closest('[data-action]');
+  if (act && TOGGLES.has(act.dataset.action)) holdPosition(act, v);
   if (act?.dataset.action === 'pick-folder') return emit('pick-folder');
+  if (act?.dataset.action === 'load-earlier') return loadEarlier();
   if (act?.dataset.action === 'toggle-trace' && v) {
     const g = act.closest('[data-group]');
     const first = g && v.blocks.find((x) => `g${x.id}` === g.dataset.group);
@@ -856,6 +898,73 @@ function placeAfter(parent, prev, node) {
   }
 }
 
+// A long conversation opens with only its latest part on the page; earlier
+// segments are added in batches as the view scrolls up (the scroll position
+// is kept by hand: WebKit has no scroll anchoring). Opening and every resize
+// then cost the same however long the conversation is.
+const WINDOW = 40;
+let earlierEl = null;
+let earlierIO = null;
+
+/** Index where a window ending at the conversation's end may start: a user message at or before `i`. */
+function windowStart(segments, i) {
+  if (i <= 0) return 0;
+  for (let k = i; k > 0; k--) if (segments[k].block?.kind === 'user') return k;
+  return 0;
+}
+
+/** Index of the first segment on the page (recomputed when the view changes). */
+function windowFrom(segments) {
+  const at = rendered.startKey == null ? -1 : segments.findIndex((s) => s.key === rendered.startKey);
+  const from = at >= 0 ? at : windowStart(segments, segments.length - WINDOW);
+  rendered.startKey = segments[from]?.key ?? null;
+  return from;
+}
+
+/** Make sure the segment holding block `id` is on the page. */
+function showBlock(view, id) {
+  const segments = segmentsOf(view);
+  const at = segments.findIndex((s) => s.block?.id === id || s.blocks?.some((b) => b.id === id));
+  if (at >= 0 && at < windowFrom(segments)) rendered.startKey = segments[windowStart(segments, at)].key;
+}
+
+function loadEarlier() {
+  const view = activeView();
+  if (!view || !rendered.segs) return;
+  const segments = segmentsOf(view);
+  const at = windowFrom(segments);
+  if (at <= 0) return;
+  rendered.startKey = segments[windowStart(segments, at - WINDOW)].key;
+  const before = scrollEl.scrollHeight;
+  const top = scrollEl.scrollTop;
+  rendered.ready = false; // no enter animation for history
+  render();
+  scrollEl.scrollTop = top + (scrollEl.scrollHeight - before);
+  lastTop = scrollEl.scrollTop;
+  // Still near the top (short segments): keep going next frame.
+  requestAnimationFrame(() => {
+    if (earlierEl?.isConnected && earlierEl.getBoundingClientRect().bottom > scrollEl.getBoundingClientRect().top - 800) loadEarlier();
+  });
+}
+
+function syncEarlier(on) {
+  if (!on) {
+    earlierEl?.remove();
+    return null;
+  }
+  if (!earlierEl) {
+    earlierEl = document.createElement('button');
+    earlierEl.type = 'button';
+    earlierEl.className = 'pr-earlier';
+    earlierEl.dataset.action = 'load-earlier';
+    earlierIO = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && requestAnimationFrame(loadEarlier), { root: scrollEl, rootMargin: '800px 0px 0px 0px' });
+    earlierIO.observe(earlierEl);
+  }
+  earlierEl.textContent = t('chat.earlier');
+  if (streamEl.firstChild !== earlierEl) streamEl.prepend(earlierEl);
+  return earlierEl;
+}
+
 function render() {
   const view = activeView();
   const isHome = !view;
@@ -875,10 +984,12 @@ function render() {
     streamEl.classList.add('pr-stream-swap');
   }
   const { els, segs } = rendered;
-  const segments = segmentsOf(view);
+  const all = segmentsOf(view);
+  const from = windowFrom(all);
+  const segments = from > 0 ? all.slice(from) : all;
   const seenBlocks = new Set();
   const seenSegs = new Set();
-  let prev = null;
+  let prev = syncEarlier(from > 0);
   segments.forEach((seg, i) => {
     seenSegs.add(seg.key);
     let node;
@@ -942,13 +1053,23 @@ function render() {
         morph(head, headTpl);
       }
       const list = node.querySelector('.pr-act-list');
+      const shown = st.open || st.lite || st.live;
       node.querySelector('.pr-trace-body').toggleAttribute('inert', !st.open && !st.lite);
-      let p = null;
-      for (const b of seg.blocks) {
-        seenBlocks.add(b.id);
-        const child = ensureBlock(els, b, view);
-        placeAfter(list, p, child);
-        p = child;
+      // A folded run's rows are built when it first opens: in a long
+      // conversation they are most of the page, and every resize (sidebar,
+      // inspector, workbench) would lay them out again. Rows already built
+      // stay, so folding animates and reopening is instant.
+      if (shown || list.firstChild) {
+        let p = null;
+        for (const b of seg.blocks) {
+          seenBlocks.add(b.id);
+          if (!shown && !els.has(b.id)) continue;
+          const child = ensureBlock(els, b, view);
+          placeAfter(list, p, child);
+          p = child;
+        }
+      } else {
+        for (const b of seg.blocks) seenBlocks.add(b.id);
       }
     }
     placeAfter(streamEl, prev, node);

@@ -142,6 +142,9 @@ function agentHtml(b, lone) {
   const model = s?.model ? modelLabel(s.provider, s.model) : '';
   const readOnly = s ? s.mode === 'plan' : b.read_only;
   const type = a.agent && a.agent !== 'general' ? agentLabel(a.agent) : '';
+  // The detail (task, steps, report) is built when the card first opens; it
+  // then stays, so folding animates. Folded, a card is just its head row.
+  if (b.open) b.detailBuilt = true;
   return html`
     <div class="pr-agent" data-key="${b.id}" data-block="${b.id}" data-status="${b.status}" data-open="${!!b.open}">
       <button type="button" class="pr-agent-head" data-action="toggle-agent" aria-expanded="${!!b.open}" title="${detailTitle(b)}">
@@ -155,7 +158,7 @@ function agentHtml(b, lone) {
       </button>
       <div class="pr-agent-body" ${b.open ? '' : raw('inert')}>
         <div class="pr-agent-clip">
-          <div class="pr-agent-detail">
+          ${b.detailBuilt ? html`<div class="pr-agent-detail">
             <div class="pr-agent-sec">
               <div class="pr-tool-sec-label">${t('agents.task')}${readOnly ? html` · <span>${t('agents.readOnly')}</span>` : ''}${model ? html` · <span class="pr-mono">${model}</span>` : ''}</div>
               <div class="pr-agent-prompt">${a.prompt}</div>
@@ -172,7 +175,7 @@ function agentHtml(b, lone) {
               : b.status === 'error' && b.output
                 ? html`<div class="pr-agent-sec"><pre class="pr-tool-pre is-error">${b.output}</pre></div>`
                 : ''}
-          </div>
+          </div>` : ''}
         </div>
       </div>
     </div>`;

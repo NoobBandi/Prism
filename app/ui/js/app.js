@@ -129,10 +129,23 @@ on('image-empty', (empty) => {
 });
 on('image-busy', (busy) => (stage.dataset.igBusy = String(busy)));
 
+const placeOf = (v) => (v === 'home' || v === 'chat' ? 'chat' : v);
+
 function setView(v) {
   // Going somewhere (⌘N, a search result …) closes Settings, which sits over the view.
   closeSettingsModal();
+  const from = state.view;
   state.view = v;
+  if (from && placeOf(from) !== placeOf(v)) {
+    const el = document.getElementById(`view-${placeOf(v)}`);
+    if (el) {
+      el.classList.remove('pr-view-in');
+      void el.offsetWidth;
+      el.classList.add('pr-view-in');
+      const done = (e) => { if (e.target !== el) return; el.classList.remove('pr-view-in'); el.removeEventListener('animationend', done); };
+      el.addEventListener('animationend', done);
+    }
+  }
   stage.dataset.view = v;
   const lit = v === 'home' || (v === 'images' && imagesEmpty);
   $('#ripple-backdrop').dataset.dormant = String(!lit || !state.prefs.ripple);
