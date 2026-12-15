@@ -77,6 +77,30 @@ conversation is deleted or Prism quits, and a subagent's stop with the
 subagent. Up to eight run at once per conversation, and each keeps its newest
 1 MB of output in memory.
 
+## Repo map
+
+The `repo_map` tool gives the model an outline of the project: its source
+files and their most-used definitions (types, functions, classes, methods),
+ranked like Aider's repo map and cut to a token budget. It is always
+available, including in plan mode and to read-only subagents; nothing to
+configure. Symbols are read for Rust, Go, Python and JavaScript/TypeScript;
+other files appear by name. Files ignored by `.gitignore` (or `.ignore`),
+hidden folders, dependencies and build output (`node_modules`, `vendor`,
+`target`, `dist`, `build`, …), binary, lock and minified files are left out.
+A scan reads at most 20,000 files and stops after 10 seconds; what it learned
+is kept in memory per folder and only changed files are read again.
+
+By default a short map also goes into the first message of each new
+conversation. It is made once when the conversation starts and never changes
+afterwards, so it doesn't break prompt caching; it is skipped for folders with
+fewer than three source files with definitions, your home folder and subagents.
+
+```toml
+[repo_map]
+auto = true          # map in the first message of new conversations (also in Settings)
+auto_tokens = 1024   # its size (256–4096)
+```
+
 ## Skills
 
 A skill is a folder with a `SKILL.md`. Prism looks for skills in:

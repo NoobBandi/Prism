@@ -330,16 +330,25 @@ pub struct Opts {
     pub extra_tools: Option<prism_engine::tools::ToolSource>,
     /// Background processes (None: not available, as before).
     pub background: Option<std::sync::Arc<prism_engine::tools::Background>>,
+    /// Offer the real `repo_map` tool (which also turns on the automatic map).
+    pub repo_map: bool,
+    /// Files written into the working folder before the thread starts.
+    pub files: Vec<(&'static str, &'static str)>,
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Self { policy: ApprovalPolicy::AlwaysAsk, mode: AgentMode::Build, window: 100_000, config: Config::default(), messages: vec![], live_config: None, extra_tools: None, background: None }
+        Self { policy: ApprovalPolicy::AlwaysAsk, mode: AgentMode::Build, window: 100_000, config: Config::default(), messages: vec![], live_config: None, extra_tools: None, background: None, repo_map: false, files: vec![] }
     }
 }
 
 pub fn start(steps: Vec<Step>, o: Opts) -> Harness {
     let dir = tempfile::tempdir().unwrap();
+    for (rel, text) in &o.files {
+        let p = dir.path().join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
     let provider = MockProvider::new(steps);
     let writer = Arc::new(Writer::default());
     let checkpoints = Arc::new(MockCheckpoints::default());
@@ -354,6 +363,9 @@ pub fn start(steps: Vec<Step>, o: Opts) -> Harness {
                 r.register(Arc::new(prism_engine::tools::Shell));
                 r.register(Arc::new(prism_engine::tools::ShellOutput));
                 r.register(Arc::new(prism_engine::tools::ShellStop));
+            }
+            if o.repo_map {
+                r.register(Arc::new(prism_engine::tools::RepoMap));
             }
             if let Some(src) = o.extra_tools {
                 r.set_dynamic(src);

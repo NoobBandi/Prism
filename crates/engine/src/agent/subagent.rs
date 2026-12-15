@@ -85,7 +85,7 @@ pub(crate) struct SubagentRole {
 }
 
 const EXPLORER_INSTRUCTIONS: &str = "You explore and explain; you never change anything. \
-Search broadly first (grep, list_dir), then read the parts that matter. \
+Get oriented first (repo_map for an outline of the project or of what relates to a file or symbol; grep, list_dir), then read the parts that matter. \
 For documentation or anything else on the web, read the pages themselves with web_fetch rather than relying on search snippets. \
 Report concrete facts with file paths and line numbers (or URLs), and say what you could not find.";
 

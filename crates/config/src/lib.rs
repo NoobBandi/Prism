@@ -500,6 +500,8 @@ pub struct Config {
     pub skills: SkillsConfig,
     #[serde(default, skip_serializing_if = "AgentsConfig::is_default")]
     pub agents: AgentsConfig,
+    #[serde(default, skip_serializing_if = "RepoMapConfig::is_default")]
+    pub repo_map: RepoMapConfig,
     /// MCP servers, keyed by name (`[mcp_servers.<name>]`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mcp_servers: BTreeMap<String, McpServerConfig>,
@@ -528,6 +530,35 @@ impl Default for AgentsConfig {
 }
 
 impl AgentsConfig {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// The repo map (`[repo_map]`, see prism_engine::repomap). The `repo_map`
+/// tool is always offered; these settings are about the automatic map.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoMapConfig {
+    /// Put a short map of the project into the first message of each new
+    /// conversation (made once, so the prompt cache isn't disturbed).
+    #[serde(default = "yes")]
+    pub auto: bool,
+    /// Size of that map in tokens (256–4096).
+    #[serde(default = "default_auto_tokens")]
+    pub auto_tokens: u32,
+}
+
+fn default_auto_tokens() -> u32 {
+    1024
+}
+
+impl Default for RepoMapConfig {
+    fn default() -> Self {
+        Self { auto: true, auto_tokens: default_auto_tokens() }
+    }
+}
+
+impl RepoMapConfig {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -612,6 +643,7 @@ impl Default for Config {
             web: WebConfig::default(),
             skills: SkillsConfig::default(),
             agents: AgentsConfig::default(),
+            repo_map: RepoMapConfig::default(),
             mcp_servers: BTreeMap::new(),
         }
     }
@@ -1290,6 +1322,16 @@ pub fn mask_secret(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repo_map_section() {
+        // Left out while default; read back when set.
+        let text = toml::to_string(&Config::default()).unwrap();
+        assert!(!text.contains("repo_map"), "{text}");
+        let c: Config = toml::from_str("[repo_map]\nauto = false\n").unwrap();
+        assert_eq!(c.repo_map, RepoMapConfig { auto: false, auto_tokens: 1024 });
+        assert!(toml::to_string(&c).unwrap().contains("[repo_map]"));
+    }
 
     /// In-memory keychain items that count reads.
     #[derive(Default)]

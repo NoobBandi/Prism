@@ -7,6 +7,7 @@
 //! - `policy`   — approvals (3 levels), workspace limits, shell allow/deny rules.
 //! - `context`  — token accounting, auto-compaction, AGENTS.md loading.
 //! - `store`    — thread persistence, checkpoints (hidden git).
+//! - `repomap`  — ranked outline of a project's files and definitions.
 //!
 //! Front-ends use only [`Engine`] and [`ThreadHandle`] plus `prism_protocol` types.
 
@@ -23,6 +24,7 @@ pub mod mcp;
 pub mod policy;
 pub mod provider;
 pub mod repo;
+pub mod repomap;
 pub mod skills;
 pub mod store;
 pub mod tools;

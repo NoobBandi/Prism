@@ -48,6 +48,11 @@ pub struct ThreadRecord {
     /// Subagents this conversation started, by the `spawn_agent` call id.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub subagents: std::collections::BTreeMap<String, SubagentRecord>,
+    /// The repo map made when the conversation started. Sent with the first
+    /// user message of every request (not stored in `messages`, not shown),
+    /// and never changed afterwards so the prompt cache stays valid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_map: Option<String>,
 }
 
 /// What a subagent did: its whole history, kept so the UI can show its steps

@@ -133,6 +133,7 @@ pub fn new_record(
         context_tokens: 0,
         file_changes: Default::default(),
         subagents: Default::default(),
+        repo_map: None,
     }
 }
 
