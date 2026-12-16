@@ -41,7 +41,15 @@ pub struct GroupMember {
     pub id: String,
     /// Display name ("Designer").
     pub name: String,
-    /// Role description added to its system prompt.
+    /// Position in the person's own words ("Front-end engineer").
+    #[serde(default)]
+    pub title: String,
+    /// Avatar colour: one of the palette names (`blue`, `rose` …); empty picks
+    /// one from the id.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub color: String,
+    /// What it should know about its work and how it should do it, in the
+    /// person's words; added to its system prompt.
     #[serde(default)]
     pub persona: String,
     pub provider: String,
@@ -69,6 +77,8 @@ impl GroupMember {
 }
 
 /// Limits of one group run (one message from the person and everything it sets off).
+/// The person sets only the cost; the others are wide safety caps, so a run
+/// takes as many hand-offs, steps and minutes as its work needs.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GroupBudgets {
@@ -79,9 +89,15 @@ pub struct GroupBudgets {
     pub max_minutes: u32,
 }
 
+impl GroupBudgets {
+    pub const AUTO_ASSIGNMENTS: u32 = 500;
+    pub const AUTO_STEPS: u32 = 5000;
+    pub const AUTO_MINUTES: u32 = 24 * 60;
+}
+
 impl Default for GroupBudgets {
     fn default() -> Self {
-        Self { max_assignments: 40, max_steps: 400, max_cost_usd: 5.0, max_minutes: 60 }
+        Self { max_assignments: Self::AUTO_ASSIGNMENTS, max_steps: Self::AUTO_STEPS, max_cost_usd: 5.0, max_minutes: Self::AUTO_MINUTES }
     }
 }
 
@@ -99,6 +115,10 @@ pub struct Group {
     pub approval_policy: ApprovalPolicy,
     #[serde(default)]
     pub budgets: GroupBudgets,
+    /// Work folder of its conversations: a path, "" for a scratch folder, or
+    /// none for the folder the app has open when the conversation starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     #[serde(default)]
     pub created_at: String,
     #[serde(default)]

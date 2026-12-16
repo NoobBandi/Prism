@@ -19,6 +19,7 @@ import { parseMessage, withPrompt, fileChipHtml, imageChipHtml, openLightbox } f
 import { homeSlotHtml } from './providers/onboard.js';
 import { isFocused } from './power.js';
 import { isSpawn, agentsHtml, agentsKey, fillReports, runningLabel } from './agents.js';
+import { faceHtml } from './faces.js';
 import { isAssign, handoffHtml, handoffKey, fillHandoff, questionsHtml, questionsKey, bindQuestions, handoffRunning } from './groups.js';
 import { openJob, stopJob } from './background.js';
 
@@ -829,9 +830,12 @@ function headHtml(view) {
   const s = view.session || {};
   const brand = modelBrand(s.provider, s.model);
   const name = modelLabel(s.provider, s.model);
+  // A group's lead answers with its face, name and position.
+  const g = view.group?.group;
+  const lead = g ? g.members.find((m) => m.id === g.lead) : null;
   return html`<div class="pr-turn-head">
-    <span class="pr-turn-glyph" data-brand="${brand}">${modelGlyph(brand, 15)}</span>
-    <span class="pr-turn-name">${leadName(view) || 'Prism'}</span>
+    ${lead ? faceHtml(lead, { size: 22 }) : html`<span class="pr-turn-glyph" data-brand="${brand}">${modelGlyph(brand, 15)}</span>`}
+    <span class="pr-turn-name">${leadName(view) || 'Prism'}</span>${lead?.title ? html`<span class="pr-turn-title">${lead.title}</span>` : ''}
     ${s.model ? html`<span class="pr-turn-model" title="${s.provider ? `${s.provider} / ${s.model}` : s.model}">${modelLogo(s.provider, s.model, 12)}${name}</span>` : ''}
   </div>`;
 }

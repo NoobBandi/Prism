@@ -28,7 +28,7 @@ struct RecordHead {
     group: Option<GroupHead>,
 }
 
-/// Just the group's name of a group conversation.
+/// The group of a group conversation: its id and name.
 #[derive(Deserialize)]
 struct GroupHead {
     group: GroupName,
@@ -36,6 +36,8 @@ struct GroupHead {
 
 #[derive(Deserialize)]
 struct GroupName {
+    #[serde(default)]
+    id: String,
     name: String,
 }
 
@@ -127,6 +129,7 @@ impl ThreadStore {
                 created_at: h.created_at,
                 updated_at: h.updated_at,
                 message_count: h.messages.len(),
+                group_id: h.group.as_ref().map(|g| g.group.id.clone()).filter(|id| !id.is_empty()),
                 group: h.group.map(|g| g.group.name),
             });
         }

@@ -7,6 +7,9 @@ pub use prism_protocol::{Group, GroupBudgets, GroupMember, MemberKind, MemberPer
 
 use crate::prism_home;
 
+/// Member avatar colours the UI knows.
+const COLORS: [&str; 8] = ["blue", "teal", "green", "amber", "orange", "rose", "violet", "slate"];
+
 /// Most members in one group.
 pub const MAX_MEMBERS: usize = 12;
 
@@ -59,12 +62,19 @@ pub fn slug(name: &str) -> String {
 /// pick the first chat member as lead when the lead is missing.
 pub fn normalize(g: &mut Group) {
     g.name = g.name.trim().to_string();
+    if let Some(f) = g.folder.as_mut() {
+        *f = f.trim().to_string();
+    }
     let mut seen: Vec<String> = Vec::new();
     for m in g.members.iter_mut() {
         m.name = m.name.trim().to_string();
         m.provider = m.provider.trim().to_string();
         m.model = m.model.trim().to_string();
         m.persona = m.persona.trim().to_string();
+        m.title = m.title.trim().chars().take(60).collect();
+        if !COLORS.contains(&m.color.as_str()) {
+            m.color.clear();
+        }
         let base = if m.id.trim().is_empty() { slug(&m.name) } else { slug(&m.id) };
         let mut id = base.clone();
         let mut n = 2;
@@ -85,10 +95,11 @@ pub fn normalize(g: &mut Group) {
     } else if let Some(m) = g.member(&g.lead) {
         g.lead = m.id.clone();
     }
+    // Only the cost is the person's to set; the rest are the automatic caps.
     let b = &mut g.budgets;
-    b.max_assignments = b.max_assignments.clamp(1, 500);
-    b.max_steps = b.max_steps.clamp(1, 5000);
-    b.max_minutes = b.max_minutes.clamp(1, 24 * 60);
+    b.max_assignments = GroupBudgets::AUTO_ASSIGNMENTS;
+    b.max_steps = GroupBudgets::AUTO_STEPS;
+    b.max_minutes = GroupBudgets::AUTO_MINUTES;
     if !(b.max_cost_usd.is_finite() && b.max_cost_usd > 0.0) {
         b.max_cost_usd = GroupBudgets::default().max_cost_usd;
     }
@@ -130,7 +141,7 @@ mod tests {
     fn member(name: &str, kind: MemberKind) -> GroupMember {
         GroupMember {
             id: String::new(),
-            name: name.into(),
+            name: name.into(), title: String::new(), color: String::new(),
             persona: String::new(),
             provider: "p".into(),
             model: "m".into(),
@@ -151,6 +162,7 @@ mod tests {
             lead: String::new(),
             approval_policy: Default::default(),
             budgets: GroupBudgets { max_cost_usd: f64::NAN, ..Default::default() },
+            folder: None,
             created_at: String::new(),
             updated_at: String::new(),
         }

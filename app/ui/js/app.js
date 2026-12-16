@@ -33,7 +33,7 @@ import { initWorkbench, toggleWorkbench } from './workbench.js';
 import { initImages, openImageSession, newImageSession, loadImageSessions, currentImageTitle } from './images.js';
 import { initGarden, refreshGarden } from './garden.js';
 import { initProjectsView, showProjects, projectsTitle } from './projects-view.js';
-import { initGroupsView, showGroups, groupsTitle, loadGroups } from './groups-view.js';
+import { initGroupsView, showGroups, groupsTitle, loadGroups, groupFolder } from './groups-view.js';
 import { groupStatusOf } from './state.js';
 import { openSearch } from './search.js';
 
@@ -94,7 +94,7 @@ initSidebar($('#sidebar'), { newChat, openThread, deleteThread, openSettings, ne
 initImages($('#view-images'));
 initGarden($('#view-garden'));
 initProjectsView($('#view-projects'), { openThread, startChat: startChatIn });
-initGroupsView($('#view-groups'), { startGroup });
+initGroupsView($('#view-groups'), { startGroup, openThread });
 initSettings($('#settings-layer'), { reloadConfig });
 initInspector($('#inspector'));
 initApproval(stage);
@@ -412,8 +412,10 @@ function openGroupsView(next = { mode: 'list' }) {
 /** A new conversation handed to a group (its lead answers), starting with `text`. */
 async function startGroup(group, text) {
   try {
-    const noFolder = state.noFolder;
-    const res = await transport.call('create_group_thread', { group_id: group.id, ...(noFolder ? { scratch: true } : { cwd: state.cwd }) });
+    // The group's own folder, else the folder the app has open ('' = scratch).
+    const folder = groupFolder(group).path;
+    const noFolder = !folder;
+    const res = await transport.call('create_group_thread', { group_id: group.id, ...(noFolder ? { scratch: true } : { cwd: folder }) });
     const id = res.thread_id;
     const view = getView(id);
     view.loaded = true;
@@ -424,7 +426,7 @@ async function startGroup(group, text) {
     stage.dataset.running = 'false';
     setView('chat');
     emit('active');
-    state.threads.unshift({ id, title: view.title, cwd: res.cwd || (noFolder ? '' : state.cwd), provider: lead?.provider, model: lead?.model, group: group.name, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), message_count: 0 });
+    state.threads.unshift({ id, title: view.title, cwd: res.cwd || (noFolder ? '' : folder), provider: lead?.provider, model: lead?.model, group: group.name, group_id: group.id, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), message_count: 0 });
     emit('threads');
     await send(text);
   } catch (e) {

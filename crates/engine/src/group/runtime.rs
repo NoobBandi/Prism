@@ -355,7 +355,7 @@ mod tests {
     use prism_protocol::{Group, GroupBudgets, GroupMember, MemberPermission};
 
     fn m(id: &str, kind: MemberKind, permission: MemberPermission) -> GroupMember {
-        GroupMember { id: id.into(), name: id.to_uppercase(), persona: String::new(), provider: "p".into(), model: "m".into(), kind, permission, can_assign: true, output_dir: None, image_size: None }
+        GroupMember { id: id.into(), name: id.to_uppercase(), title: String::new(), color: String::new(), persona: String::new(), provider: "p".into(), model: "m".into(), kind, permission, can_assign: true, output_dir: None, image_size: None }
     }
 
     fn thread(budgets: GroupBudgets) -> GroupThread {
@@ -374,6 +374,7 @@ mod tests {
             lead: "lead".into(),
             approval_policy: Default::default(),
             budgets,
+            folder: None,
             created_at: String::new(),
             updated_at: String::new(),
         });

@@ -10,6 +10,7 @@
 import { state, emit, on } from './state.js';
 import { html, morph, $, lsGet, lsSet } from './util.js';
 import { icon } from './icons.js';
+import { faceHtml } from './faces.js';
 import { t, onLang } from './i18n.js';
 import { confirmDialog } from './dialogs.js';
 import { projectFor, chatsOf, removeProject } from './projects.js';
@@ -194,6 +195,7 @@ export function initSidebar(el, acts) {
   on('image-sessions', renderSessions);
   on('image-active', renderSessions);
   on('projects', render);
+  on('groups', render);
   on('active', render);
   on('running', renderSessions);
   on('cwd', render);
@@ -345,13 +347,20 @@ function hydrateThumbs() {
   });
 }
 
+/** A group conversation: its lead's face (the group icon when the group is gone). */
+function groupMark(th) {
+  const g = (state.groups || []).find((x) => (th.group_id ? x.id === th.group_id : x.name === th.group));
+  const lead = g && (g.members.find((m) => m.id === g.lead) || g.members[0]);
+  return html`<span class="pr-row-group" title="${th.group}" aria-label="${th.group}">${lead ? faceHtml(lead, { size: 16, title: th.group }) : icon('agents', 12)}</span>`;
+}
+
 function rowHtml(th) {
   if (th.kind === 'image') return imageRowHtml(th);
   const active = th.id === state.activeId && state.view === 'chat';
   const running = !!state.views.get(th.id)?.running;
   return html`<button type="button" data-testid="conversation-row-sidebar" data-glide-row data-action="open" data-id="${th.id}" data-active="${active}" data-running="${running}" title="${th.cwd}">
     ${active ? html`<span class="ag-v2-glide-bg" aria-hidden="true"></span>` : ''}
-    ${th.group ? html`<span class="pr-row-group" title="${th.group}" aria-label="${th.group}">${icon('agents', 12)}</span>` : ''}
+    ${th.group ? groupMark(th) : ''}
     <span class="ag-v2-row-title">${th.title || t('sidebar.untitled')}</span>
     ${running ? html`<span class="ag-v2-row-spinner-wrap"><span data-testid="status-loading-spinner"><span data-agent-state-dot></span><span data-agent-state-dot></span><span data-agent-state-dot></span></span></span>` : ''}
     <span class="ag-v2-row-more pr-row-copy" data-action="copy-id" data-testid="conversation-copy-id" data-id="${th.id}" title="${t('sidebar.copyId')}" role="button">${icon('copy', 12)}</span>

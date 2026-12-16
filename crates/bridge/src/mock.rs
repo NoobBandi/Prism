@@ -2148,6 +2148,7 @@ fn summary(r: &ThreadRecord) -> ThreadSummary {
         updated_at: r.updated_at.clone(),
         message_count: r.messages.len(),
         group: r.group.as_ref().map(|g| g.group.name.clone()),
+        group_id: r.group.as_ref().map(|g| g.group.id.clone()),
     }
 }
 

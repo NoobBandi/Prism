@@ -11,6 +11,7 @@ import { t } from './i18n.js';
 import { renderMarkdown } from './markdown.js';
 import { toolCardHtml, toolVerb, argsSummary } from './tools.js';
 import { modelLabel } from './picker.js';
+import { faceHtml } from './faces.js';
 import { transport } from './transport.js';
 import { state, emit, activeView, ASSIGN_TOOL } from './state.js';
 
@@ -149,7 +150,9 @@ function rowHtml(b, r, view) {
   const st = stateOf(r, b);
   const open = !!b.ghOpen?.[r.key];
   const a = r.a;
-  const from = nameOf(view, a?.requester || view.group?.group?.lead);
+  const fromId = a?.requester || view.group?.group?.lead;
+  const from = nameOf(view, fromId);
+  const fromM = fromId === 'user' ? null : memberOf(view, fromId);
   const to = r.m?.name || r.key;
   const now = open ? null : nowLine(r, st);
   const secs = secsOf(r, st);
@@ -163,7 +166,7 @@ function rowHtml(b, r, view) {
     <div class="pr-agent pr-gh" data-key="${b.id}-${r.key}" data-block="${b.id}" data-member="${r.key}" data-state="${st}" data-open="${open}" data-testid="handoff-row">
       <button type="button" class="pr-agent-head" data-action="toggle-handoff" data-member="${r.key}" aria-expanded="${open}" title="${model}">
         <span class="pr-agent-slot"><span class="pr-agent-glyph">${glyph(st)}</span>${icon('chevron-down', 12, 'pr-agent-chev')}</span>
-        <span class="pr-gh-who"><span class="pr-gh-from">${from}</span><span class="pr-gh-arrow" aria-hidden="true">→</span><span class="pr-gh-to">${to}</span></span>
+        <span class="pr-gh-who">${fromM ? faceHtml(fromM, { size: 18 }) : ''}<span class="pr-gh-from">${from}</span><span class="pr-gh-arrow" aria-hidden="true">→</span>${r.m ? faceHtml(r.m, { size: 18, state: st === 'working' ? 'working' : '' }) : ''}<span class="pr-gh-to">${to}</span></span>
         <span class="pr-gh-state">· ${t(`grp.st.${st}`)}</span>
         ${tag ? html`<span class="pr-agent-type">${tag}</span>` : ''}
         ${now
@@ -382,7 +385,7 @@ export function groupTabHtml(view) {
         ${g.members.map((m) => {
           const s = states.get(m.id)?.state || 'idle';
           return html`<li class="pr-gt-member" data-state="${s}" data-testid="group-member">
-            <span class="pr-gt-dot" aria-hidden="true"></span>
+            ${faceHtml(m, { size: 26, lead: m.id === g.lead, state: s === 'working' ? 'working' : '' })}
             <span class="pr-gt-mname">${m.name}${m.id === g.lead ? html`<em>${t('grp.lead')}</em>` : ''}</span>
             <span class="pr-gt-mmodel pr-mono" title="${m.provider} · ${m.model}">${m.kind === 'image' ? t('grp.kind.image') : t(`grp.perm.${m.permission}`)} · ${modelLabel(m.provider, m.model)}</span>
             <span class="pr-gt-mstate">${t(`grp.ms.${s}`)}</span>

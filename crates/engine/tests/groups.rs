@@ -58,6 +58,7 @@ fn member(id: &str, provider: &str, kind: MemberKind, permission: MemberPermissi
     GroupMember {
         id: id.into(),
         name,
+        title: String::new(), color: String::new(),
         persona: format!("{id} persona"),
         provider: provider.into(),
         model: format!("{provider}-model"),
@@ -84,6 +85,7 @@ fn studio(budgets: GroupBudgets) -> Group {
         lead: "lead".into(),
         approval_policy: ApprovalPolicy::FullAuto,
         budgets,
+        folder: None,
         created_at: String::new(),
         updated_at: String::new(),
     }
