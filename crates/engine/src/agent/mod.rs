@@ -466,10 +466,8 @@ impl Thread {
             Op::UserMessage { text, images } => {
                 if self.is_group_root() {
                     self.start_group_run();
-                    if let Some((member, rest)) = self.group_mention(&text) {
-                        self.run_direct(member, rest, text).await;
-                        return;
-                    }
+                    self.run_room(text, images).await;
+                    return;
                 }
                 let msg = user_message(text, images);
                 self.run_turn(msg).await;

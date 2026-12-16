@@ -1,41 +1,87 @@
-// @ in a group's room: typing "@" offers the group's members (the lead
-// answers anyway), picking one writes "@Name ", and every @Name of a member
-// gets a soft background — in the box (a mirror drawn behind the textarea)
-// and in the sent message — so you can see who you are calling.
-// A message that starts with @Name goes straight to that member.
+// @ in a group's room. A message is for the whole group; @ says who should
+// answer: any member (the lead too), or everyone (@所有人 / @everyone).
+// Typing "@" offers them, picking one writes "@Name ", and every @Name gets a
+// soft background — in the box (a mirror drawn behind the textarea) and in
+// the messages — so you can see who is being called. The engine reads the
+// same mentions (crates/engine/src/group/mod.rs `addressed`).
 
 import { html, raw, setHtml, $ } from './util.js';
 import { t } from './i18n.js';
+import { icon } from './icons.js';
 import { faceHtml } from './faces.js';
 import { modelLabel } from './picker.js';
 
-const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Words after @ that call the whole group (the engine's `EVERYONE`). */
+const EVERYONE = ['所有人', '全部人', '大家', '全體', 'everyone', 'all'];
+const ALL_ID = '@all';
+const isWord = (c) => !!c && /[A-Za-z0-9_]/.test(c);
 
-/** Members you can call with @ (everyone but the lead). */
+/** Who you can call with @: the lead first, then the others. */
 export function callable(g) {
-  return (g?.members || []).filter((m) => m.id !== g.lead && m.name);
+  const ms = (g?.members || []).filter((m) => m.name);
+  return [...ms.filter((m) => m.id === g.lead), ...ms.filter((m) => m.id !== g.lead)];
 }
 
-/** /@(Name|Other)/ for the group, longest names first; null without members. */
-function mentionRe(g) {
-  const names = callable(g).map((m) => m.name).sort((a, b) => b.length - a.length);
-  if (!names.length) return null;
-  return new RegExp(`@(${names.map(esc).join('|')})(?=$|[\\s,.:;!?，。：；！？、)）])`, 'gi');
+/**
+ * Every @mention in `text`: [{ from, to, id }] (id ALL_ID for everyone).
+ * The longest name wins; a name ending in a letter or digit must not run on
+ * into one; an @ right after a letter (an e-mail) is no mention.
+ */
+export function mentionSpans(text, g) {
+  const keys = [];
+  for (const m of g?.members || []) for (const k of [m.name, m.id]) if (k) keys.push({ k: k.toLowerCase(), id: m.id });
+  for (const k of EVERYONE) keys.push({ k, id: ALL_ID });
+  keys.sort((a, b) => b.k.length - a.k.length);
+  const lower = text.toLowerCase();
+  const out = [];
+  for (let i = lower.indexOf('@'); i >= 0; i = lower.indexOf('@', i + 1)) {
+    if (isWord(text[i - 1])) continue;
+    const hit = keys.find(({ k }) => lower.startsWith(k, i + 1) && !(isWord(k[k.length - 1]) && isWord(text[i + 1 + k.length])));
+    if (hit) out.push({ from: i, to: i + 1 + hit.k.length, id: hit.id });
+  }
+  return out;
 }
 
-/** Text with each @Member wrapped: html`` parts for the sent bubble. */
+/** Text with each @mention wrapped: html`` parts for a sent bubble. */
 export function mentionsHtml(text, g) {
-  const re = mentionRe(g);
-  if (!re) return text;
   const out = [];
   let at = 0;
-  for (const m of text.matchAll(re)) {
-    if (m.index > at) out.push(text.slice(at, m.index));
-    out.push(html`<span class="gp-at-chip">${m[0]}</span>`);
-    at = m.index + m[0].length;
+  for (const s of mentionSpans(text, g)) {
+    if (s.from > at) out.push(text.slice(at, s.from));
+    out.push(html`<span class="gp-at-chip" data-all="${s.id === ALL_ID}">${text.slice(s.from, s.to)}</span>`);
+    at = s.to;
   }
+  if (!out.length) return text;
   out.push(text.slice(at));
   return html`${out}`;
+}
+
+/** Marks the @mentions inside rendered Markdown (a member's reply). */
+export function markMentions(root, g) {
+  if (!root || !(g?.members || []).length) return;
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => (n.nodeValue.includes('@') && !n.parentElement.closest('code, pre, a, .gp-at-chip') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
+  });
+  const nodes = [];
+  while (walk.nextNode()) nodes.push(walk.currentNode);
+  for (const n of nodes) {
+    const text = n.nodeValue;
+    const spans = mentionSpans(text, g);
+    if (!spans.length) continue;
+    const frag = document.createDocumentFragment();
+    let at = 0;
+    for (const s of spans) {
+      if (s.from > at) frag.append(text.slice(at, s.from));
+      const chip = document.createElement('span');
+      chip.className = 'gp-at-chip';
+      chip.dataset.all = String(s.id === ALL_ID);
+      chip.textContent = text.slice(s.from, s.to);
+      frag.append(chip);
+      at = s.to;
+    }
+    frag.append(text.slice(at));
+    n.replaceWith(frag);
+  }
 }
 
 /** Redraws the highlight layer behind the room's textarea. */
@@ -43,18 +89,15 @@ export function syncMirror(ta, g) {
   const mirror = ta?.parentElement?.querySelector('.gp-mirror');
   if (!mirror) return;
   const text = ta.value;
-  const re = mentionRe(g);
+  const enc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   let out = '';
   let at = 0;
-  const enc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  if (re) {
-    for (const m of text.matchAll(re)) {
-      out += enc(text.slice(at, m.index)) + `<mark class="gp-at">${enc(m[0])}</mark>`;
-      at = m.index + m[0].length;
-    }
+  for (const s of mentionSpans(text, g)) {
+    out += `${enc(text.slice(at, s.from))}<mark class="gp-at">${enc(text.slice(s.from, s.to))}</mark>`;
+    at = s.to;
   }
   // A trailing newline needs a character after it to take up its line.
-  out += `${enc(text.slice(at))}​`;
+  out += `${enc(text.slice(at))}\u200b`;
   mirror.innerHTML = out;
   mirror.scrollTop = ta.scrollTop;
 }
@@ -81,7 +124,10 @@ export const menuOpen = () => !!menu;
 /** Opens, filters or closes the menu after the text or caret moved. */
 export function updateMenu(ta, g) {
   const at = ta && g ? queryAt(ta) : null;
-  const items = at ? callable(g).filter((m) => m.name.toLowerCase().includes(at.q) || (m.title || '').toLowerCase().includes(at.q)) : [];
+  const all = { id: ALL_ID, name: t('grp.at.all'), title: t('grp.at.allSub'), all: true };
+  const pool = callable(g).length > 1 ? [all, ...callable(g)] : callable(g);
+  const fits = (m) => [m.name, m.title || '', ...(m.all ? EVERYONE : [])].some((k) => k.toLowerCase().includes(at.q));
+  const items = at ? pool.filter(fits) : [];
   if (!at || !items.length) return closeMenu();
   const form = ta.closest('form');
   let el = menu?.el;
@@ -106,11 +152,11 @@ export function updateMenu(ta, g) {
 }
 
 function draw() {
-  const { el, items, idx } = menu;
-  setHtml(el, html`<div class="gp-atmenu-head">${t('grp.mention')}</div>${items.map((m, i) => html`<button type="button" class="gp-atmenu-item" role="option" aria-selected="${i === idx}" data-at="${m.id}" tabindex="-1">
-    ${faceHtml(m, { size: 22 })}
-    <span class="gp-atmenu-text"><b>${m.name}</b><small>${m.title || (m.kind === 'image' ? t('grp.kind.image') : t(`grp.perm.${m.permission}`))}</small></span>
-    <span class="gp-atmenu-model pr-mono">${modelLabel(m.provider, m.model)}</span>
+  const { el, items, idx, g } = menu;
+  setHtml(el, html`<div class="gp-atmenu-head">${t('grp.mention')}</div>${items.map((m, i) => html`<button type="button" class="gp-atmenu-item" role="option" aria-selected="${i === idx}" data-at="${m.id}" data-all="${!!m.all}" tabindex="-1">
+    ${m.all ? html`<span class="gp-atmenu-all" aria-hidden="true">${icon('agents', 13)}</span>` : faceHtml(m, { size: 22, lead: m.id === g.lead })}
+    <span class="gp-atmenu-text"><b>${m.name}${m.id === g.lead ? html`<em>${t('grp.lead')}</em>` : ''}</b><small>${m.title || (m.kind === 'image' ? t('grp.kind.image') : m.permission ? t(`grp.perm.${m.permission}`) : '')}</small></span>
+    ${m.all ? '' : html`<span class="gp-atmenu-model pr-mono">${modelLabel(m.provider, m.model)}</span>`}
     ${i === idx ? raw('<kbd>↵</kbd>') : ''}
   </button>`)}`);
 }
@@ -119,7 +165,7 @@ function draw() {
 function pick(id) {
   if (!menu) return;
   const { ta, g, from } = menu;
-  const m = g.members.find((x) => x.id === id);
+  const m = id === ALL_ID ? { name: t('grp.at.all') } : g.members.find((x) => x.id === id);
   closeMenu();
   if (!m) return;
   const end = ta.selectionStart;

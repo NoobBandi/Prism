@@ -35,6 +35,20 @@ pub enum MemberPermission {
     Advisor,
 }
 
+/// Who answers a message in the group's room that names nobody (`@Name` and
+/// `@everyone` always win).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplyMode {
+    /// A quick routing call picks who should answer (the lead when unsure).
+    #[default]
+    Auto,
+    /// The lead answers and hands work out.
+    Lead,
+    /// Every chat member answers, one after another.
+    Everyone,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GroupMember {
     /// Stable id (a slug of the name); used by `assign` and `@mentions`.
@@ -115,6 +129,9 @@ pub struct Group {
     pub approval_policy: ApprovalPolicy,
     #[serde(default)]
     pub budgets: GroupBudgets,
+    /// Who answers a message that names nobody.
+    #[serde(default)]
+    pub reply: ReplyMode,
     /// Work folder of its conversations: a path, "" for a scratch folder, or
     /// none for the folder the app has open when the conversation starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -227,6 +244,9 @@ pub struct Assignment {
     pub mode: AssignMode,
     #[serde(default)]
     pub rework: bool,
+    /// A turn in the room (the member answers the conversation), not a hand-off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub room: bool,
     #[serde(default)]
     pub status: AssignStatus,
     /// The member's report.

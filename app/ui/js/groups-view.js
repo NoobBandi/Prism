@@ -222,7 +222,7 @@ function startingMembers(from) {
 
 function blank() {
   return {
-    id: '', name: '', description: '', members: [], lead: '', approval_policy: 'dangerous_only',
+    id: '', name: '', description: '', members: [], lead: '', approval_policy: 'dangerous_only', reply: 'auto',
     budgets: { max_assignments: 500, max_steps: 5000, max_cost_usd: 5, max_minutes: 1440 }, created_at: '', updated_at: '',
   };
 }
@@ -464,10 +464,17 @@ function rowHtml(g, on) {
 function lastSaid(g, id) {
   const v = state.views.get(id);
   if (!v?.loaded) return null;
+  const plain = (s) => s.replace(/^\s*(?:[-*•]|\d+\.)\s+/gm, '').replace(/[#*`>_]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  const said = (s) => s?.trim() && !/^\s*[(（]?\s*pass\s*[)）]?[.。]?\s*$/i.test(s);
   for (let i = v.blocks.length - 1; i >= 0; i--) {
     const b = v.blocks[i];
     if (b.kind === 'user') return { name: t('grp.you'), text: b.text.slice(0, 80) };
-    if (b.kind === 'text' && b.text?.trim()) return { name: leadOf(g)?.name || '', text: b.text.replace(/^\s*(?:[-*•]|\d+\.)\s+/gm, '').replace(/[#*`>_]/g, '').replace(/\s+/g, ' ').slice(0, 80) };
+    if (b.kind === 'text' && said(b.text)) return { name: leadOf(g)?.name || '', text: plain(b.text) };
+    // A member's reply in the room.
+    if (b.kind === 'tool' && b.call_id) {
+      const a = [...(v.assignments?.values?.() || [])].reverse().find((x) => x.call_id === b.call_id && x.room && said(x.result));
+      if (a) return { name: g.members.find((m) => m.id === a.member)?.name || a.member, text: plain(a.result) };
+    }
   }
   return null;
 }
@@ -593,15 +600,14 @@ function dayLabel(iso) {
 
 function composerHtml(g, view) {
   const running = !!view?.running;
-  const lead = leadOf(g);
-  const ph = view ? t('grp.room.replyPh', { name: lead?.name || g.name }) : t('grp.startPh', { name: g.name });
+  const ph = t(view ? 'grp.room.replyPh' : 'grp.startPh', { name: g.name });
   return html`<form class="gp-composer" data-gp-start data-id="${g.id}" data-running="${running}">
     <div class="gp-inwrap">
       <div class="gp-mirror" data-morph="skip" aria-hidden="true"></div>
       <textarea class="pp-start-input pr-selectable" rows="1" placeholder="${ph}" spellcheck="false" data-testid="group-start-input">${drafts[g.id] || ''}</textarea>
     </div>
     <div class="gp-composer-foot">
-      <span class="pp-start-hint">${folderChipHtml(g)}<span class="pp-dot">·</span><span>${running ? t('grp.room.interjectHint') : view ? t('grp.room.replyHint') : t('grp.startHint')}</span>${callable(g).length ? html`<span class="pp-dot">·</span><span>${t('grp.room.atHint')}</span>` : ''}</span>
+      <span class="pp-start-hint">${folderChipHtml(g)}<span class="pp-dot">·</span><span>${running ? t('grp.room.interjectHint') : t(`grp.reply.hint.${g.reply || 'auto'}`)}</span>${callable(g).length > 1 ? html`<span class="pp-dot">·</span><span>${t('grp.room.atHint')}</span>` : ''}</span>
       ${running
         ? html`<button type="button" class="gp-send is-stop" data-gp="stop" data-testid="group-stop" title="${t('composer.stop')}" aria-label="${t('composer.stop')}"><span class="gp-stop-sq" aria-hidden="true"></span></button>`
         : html`<button type="submit" class="gp-send" data-testid="group-start" title="${t('composer.send')}" aria-label="${t('composer.send')}">${icon('arrow-up', 15)}</button>`}
@@ -642,6 +648,7 @@ function panelHtml(g, work) {
       <div class="gp-p-head"><span>${t('grp.howItWorks')}</span></div>
       <div class="gp-p-fact">${icon('folder', 13)}<span>${t('grp.folderRow')}</span><b title="${path || ''}">${!path || isScratch(path) ? t('grp.scratch') : folderLabel(path)}</b></div>
       <div class="gp-p-fact">${icon('coins', 13)}<span>${t('grp.costRow')}</span><b>$${b.max_cost_usd}</b></div>
+      <div class="gp-p-fact">${icon('message', 13)}<span>${t('grp.reply.label')}</span><b>${t(`grp.reply.${g.reply || 'auto'}`)}</b></div>
       <div class="gp-p-fact">${icon('shield', 13)}<span>${t('grp.approvals')}</span><b>${t(`policy.${g.approval_policy}`)}</b></div>
       <p class="gp-p-note">${t('grp.autoLimits')}</p>
     </div>
@@ -701,7 +708,11 @@ function createHtml() {
     </form>`;
 }
 
-/** Group settings: name, description, approvals and limits (members are on the group's page). */
+/** Who answers a message that names nobody (the engine's `ReplyMode`). */
+const REPLY_MODES = ['auto', 'lead', 'everyone'];
+const REPLY_ICON = { auto: 'sparkle', lead: 'star', everyone: 'agents' };
+
+/** Group settings: name, description, who answers, approvals and limits (members are on the group's page). */
 function settingsHtml() {
   const g = form.group;
   const b = g.budgets;
@@ -719,6 +730,15 @@ function settingsHtml() {
         <span class="pp-label">${t('grp.f.desc')} <em>${t('proj.optional')}</em></span>
         <input class="pp-input" name="description" type="text" value="${g.description}" maxlength="140" placeholder="${t('grp.descPh')}" spellcheck="false" autocomplete="off" />
       </label>
+      <div class="pp-field" role="radiogroup" aria-label="${t('grp.reply.label')}">
+        <span class="pp-label">${t('grp.reply.label')}</span>
+        <div class="gp-froms is-3">${REPLY_MODES.map((v) => html`<label class="gp-from" data-on="${(g.reply || 'auto') === v}" data-testid="group-reply-${v}">
+          <input type="radio" name="reply" value="${v}" ${(g.reply || 'auto') === v ? 'checked' : ''} />
+          <span class="gp-from-ico">${icon(REPLY_ICON[v], 14)}</span>
+          <span class="gp-from-text"><b>${t(`grp.reply.${v}`)}</b><small>${t(`grp.reply.${v}Desc`)}</small></span>
+        </label>`)}</div>
+        <span class="pp-hint">${t('grp.reply.atAlways')}</span>
+      </div>
       <div class="pp-field">
         <span class="pp-label">${t('grp.approvals')}</span>
         <select class="pp-input gp-select" name="approval_policy">${POLICIES.map((p) => html`<option value="${p}" ${g.approval_policy === p ? 'selected' : ''}>${t(`policy.${p}`)}</option>`)}</select>
@@ -749,6 +769,7 @@ function capture() {
   g.description = val('description') ?? g.description;
   if (g.id) {
     g.approval_policy = val('approval_policy') ?? g.approval_policy;
+    g.reply = root.querySelector('input[name="reply"]:checked')?.value || g.reply || 'auto';
     g.budgets.max_cost_usd = parseFloat(val('max_cost_usd')) || g.budgets.max_cost_usd;
   } else {
     form.from = root.querySelector('input[name="from"]:checked')?.value || form.from;
@@ -756,7 +777,7 @@ function capture() {
 }
 
 function onChange(e) {
-  if (!form || !e.target.matches('input[name="from"]')) return;
+  if (!form || !e.target.matches('input[name="from"], input[name="reply"]')) return;
   capture();
   render();
 }

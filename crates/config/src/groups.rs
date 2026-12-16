@@ -162,6 +162,7 @@ mod tests {
             lead: String::new(),
             approval_policy: Default::default(),
             budgets: GroupBudgets { max_cost_usd: f64::NAN, ..Default::default() },
+            reply: Default::default(),
             folder: None,
             created_at: String::new(),
             updated_at: String::new(),

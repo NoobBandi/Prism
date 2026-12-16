@@ -85,6 +85,8 @@ fn studio(budgets: GroupBudgets) -> Group {
         lead: "lead".into(),
         approval_policy: ApprovalPolicy::FullAuto,
         budgets,
+        // The scripted lead would answer the routing call: tests that want it set it.
+        reply: ReplyMode::Lead,
         folder: None,
         created_at: String::new(),
         updated_at: String::new(),
@@ -465,11 +467,92 @@ async fn an_at_mention_goes_straight_to_the_member() {
     assert_eq!(reason, TurnEndReason::Completed);
     assert!(g.reqs("lead").is_empty(), "the lead's model is not asked");
     let env = g.reqs("coder")[0].messages[0].text();
-    assert!(env.contains("From: the user") && env.contains("fix the typo in README"), "{env}");
+    assert!(env.contains("The person: @Coder fix the typo in README") && env.contains("The person addressed you"), "{env}");
     assert!(evs.iter().any(|e| matches!(e, Event::ToolCallEnd { output, .. } if output.contains("Fixed the typo"))));
     let rec = g.record();
     assert_history_valid(&rec.messages);
-    assert_eq!(rec.group.unwrap().assignments[0].requester, "user");
+    let a = &rec.group.unwrap().assignments[0];
+    assert!(a.requester == "user" && a.room);
+}
+
+#[tokio::test]
+async fn everyone_answers_in_turn_and_hears_the_room() {
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![
+            ("lead", vec![Step::Events(text("Lead: go with blue"))]),
+            ("coder", vec![Step::Events(text("Blue works for the code"))]),
+            ("rev", vec![Step::Events(text("(pass)"))]),
+            ("helper", vec![Step::Events(text("Agree"))]),
+        ],
+    );
+    g.say("@所有人 which colour?");
+    let (_, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    assert_eq!(g.reqs("lead").len(), 1, "the lead answers once, first");
+    // Each member hears what was said before it.
+    let coder = g.reqs("coder")[0].messages[0].text();
+    assert!(coder.contains("The person: @所有人 which colour?") && coder.contains("Lead: go with blue") && coder.contains("wrote to everyone"), "{coder}");
+    let helper = g.reqs("helper")[0].messages[0].text();
+    assert!(helper.contains("Blue works for the code") && !helper.contains("Reviewer:"), "a pass is no line: {helper}");
+    assert!(g.reqs("img").is_empty() && g.services.images.lock().unwrap().is_empty(), "image members only draw when asked");
+    let rec = g.record();
+    assert_history_valid(&rec.messages);
+    let room: Vec<String> = rec.group.unwrap().assignments.iter().filter(|a| a.room).map(|a| a.member.clone()).collect();
+    assert_eq!(room, ["coder", "reviewer", "helper"]);
+}
+
+#[tokio::test]
+async fn auto_picks_who_answers() {
+    let mut group = studio(GroupBudgets::default());
+    group.reply = ReplyMode::Auto;
+    let mut g = start_group(group, vec![("lead", vec![Step::Events(text("{\"to\": [\"reviewer\"]}"))]), ("rev", vec![Step::Events(text("Looks fine to me"))])]);
+    g.say("is the header accessible?");
+    let (_, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    let lead = g.reqs("lead");
+    assert_eq!(lead.len(), 1, "one routing call, no lead turn");
+    assert!(lead[0].tools.is_empty() && lead[0].messages[0].text().contains("is the header accessible?"));
+    assert!(g.reqs("rev")[0].messages[0].text().contains("You were picked"));
+    let rec = g.record();
+    assert_history_valid(&rec.messages);
+    assert!(rec.group.unwrap().assignments.iter().any(|a| a.member == "reviewer" && a.room));
+}
+
+#[tokio::test]
+async fn auto_falls_back_to_the_lead() {
+    let mut group = studio(GroupBudgets::default());
+    group.reply = ReplyMode::Auto;
+    let mut g = start_group(group, vec![("lead", vec![Step::Events(text("not json")), Step::Events(text("I'll handle it"))])]);
+    g.say("plan the launch");
+    let (_, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    let lead = g.reqs("lead");
+    assert_eq!(lead.len(), 2, "routing, then the lead's own turn");
+    assert!(!lead[1].tools.is_empty());
+    assert!(g.reqs("coder").is_empty());
+}
+
+#[tokio::test]
+async fn a_reply_that_mentions_a_teammate_brings_them_in() {
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![
+            ("coder", vec![Step::Events(text("Done. @Lead please check, and @Reviewer too"))]),
+            ("lead", vec![Step::Events(text("Checked, all good"))]),
+            ("rev", vec![Step::Events(text("No issues"))]),
+        ],
+    );
+    g.say("@Coder fix the typo");
+    let (_, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    let lead = g.reqs("lead");
+    assert_eq!(lead.len(), 1);
+    let last = lead[0].messages.last().unwrap();
+    assert!(last.parts.iter().any(|p| matches!(p, Part::ToolResult { content, .. } if content.contains("replied in the room") && content.contains("Coder mentioned you"))), "{last:?}");
+    let rev = g.reqs("rev")[0].messages[0].text();
+    assert!(rev.contains("Coder mentioned you") && rev.contains("Lead: Checked, all good"), "{rev}");
+    assert_history_valid(&g.record().messages);
 }
 
 #[tokio::test]

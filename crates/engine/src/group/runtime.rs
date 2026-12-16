@@ -35,6 +35,9 @@ pub struct AssignRequest {
     pub rework: bool,
     /// Id of an assignment whose question this answers.
     pub answers: Option<String>,
+    /// A turn in the room (the member answers the conversation): never a
+    /// duplicate of an earlier one, and never "already done".
+    pub room: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -177,7 +180,7 @@ pub fn admit(g: &mut GroupThread, req: &AssignRequest, now: DateTime<Utc>) -> Ad
     let same: Vec<&Assignment> = g
         .assignments
         .iter()
-        .filter(|a| a.run == run && a.member == member.id && a.status != AssignStatus::Refused && normalize_brief(&a.brief) == norm)
+        .filter(|a| !req.room && !a.room && a.run == run && a.member == member.id && a.status != AssignStatus::Refused && normalize_brief(&a.brief) == norm)
         .collect();
     // The same brief while it is still being worked on: wait for that one.
     if let Some(a) = same.iter().find(|a| !a.status.settled()) {
@@ -202,9 +205,9 @@ pub fn admit(g: &mut GroupThread, req: &AssignRequest, now: DateTime<Utc>) -> Ad
             Some(a) if a.member == member.id && a.status == AssignStatus::NeedsInput => {}
             _ => return refuse("bad_answer", format!("'{q}' is not an assignment of {} waiting for an answer.", member.name)),
         }
-    } else if !req.rework && req.mode == AssignMode::Work {
+    } else if !req.rework && !req.room && req.mode == AssignMode::Work {
         let done = g.assignments.iter().rev().find(|a| {
-            a.run == run && a.member == member.id && a.requester == req.requester && a.status == AssignStatus::Completed && a.mode == AssignMode::Work
+            !a.room && a.run == run && a.member == member.id && a.requester == req.requester && a.status == AssignStatus::Completed && a.mode == AssignMode::Work
         });
         if let Some(a) = done {
             return refuse(
@@ -249,6 +252,7 @@ pub fn admit(g: &mut GroupThread, req: &AssignRequest, now: DateTime<Utc>) -> Ad
         files: req.files.clone(),
         mode,
         rework: req.rework,
+        room: req.room,
         status: AssignStatus::Queued,
         result: None,
         images: vec![],
@@ -374,6 +378,7 @@ mod tests {
             lead: "lead".into(),
             approval_policy: Default::default(),
             budgets,
+            reply: Default::default(),
             folder: None,
             created_at: String::new(),
             updated_at: String::new(),
@@ -457,6 +462,20 @@ mod tests {
         assert!(matches!(admit(&mut g, &fix, now()), Admit::Run(_)));
         // Another requester may still give it work.
         assert!(matches!(admit(&mut g, &req(USER, None, "coder", "add a footer"), now()), Admit::Run(_)));
+    }
+
+    #[test]
+    fn room_turns_are_never_duplicates() {
+        let mut g = thread(GroupBudgets::default());
+        let room = |brief: &str| AssignRequest { room: true, ..req(USER, None, "coder", brief) };
+        let a1 = run_id(admit(&mut g, &room("what do you think?"), now()));
+        done(&mut g, &a1);
+        // The same words again are a new turn in the conversation, not old work.
+        let a2 = run_id(admit(&mut g, &room("what do you think?"), now()));
+        assert_ne!(a1, a2);
+        assert!(find(&g, &a2).unwrap().room);
+        done(&mut g, &a2);
+        assert!(matches!(admit(&mut g, &room("and now?"), now()), Admit::Run(_)));
     }
 
     #[test]

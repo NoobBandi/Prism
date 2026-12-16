@@ -2,15 +2,18 @@
 //! writer and an image member at the same time (the writer asks the person a
 //! `taste` question), then to a reviewer, and sums up. Events, the record
 //! (hand-offs, members' steps, group state) and the plan file look like the
-//! engine's, so the UI can be built and tested without models. `@Member …`
-//! goes to that member directly; a prompt with "budget"/"預算" shows a paused run.
+//! engine's, so the UI can be built and tested without models. The room: a
+//! message that @mentions members goes to them (`@everyone` / `@所有人`: the
+//! lead, then every chat member, each replying in the room); reply mode
+//! `auto` sends a message that names a member (without @) to that member;
+//! a prompt with "budget"/"預算" shows a paused run.
 
 use std::collections::BTreeMap;
 
 use prism_protocol::{
     AgentMode, AskCategory, AssignMode, AssignStatus, Assignment, Event, FileChangeKind, Group, GroupMember, GroupPause,
-    GroupQuestion, GroupRun, GroupStatus, GroupThread, MemberKind, MemberSession, MemberStatus, Message, Part, Role,
-    SubagentRecord, TurnEndReason, Usage,
+    GroupQuestion, GroupRun, GroupStatus, GroupThread, MemberKind, MemberSession, MemberStatus, Message, Part, ReplyMode,
+    Role, SubagentRecord, TurnEndReason, Usage,
 };
 use serde_json::{json, Value};
 use tokio::sync::{oneshot, watch};
@@ -49,23 +52,46 @@ pub(super) fn status(g: &GroupThread) -> GroupStatus {
     GroupStatus { group: g.group.clone(), members, run: g.run.clone(), assignments: current, plan_revision: g.plan_revision }
 }
 
-/// `@Designer …` → (member id, rest), not for the lead.
-fn mention(group: &Group, text: &str) -> Option<(String, String)> {
-    let rest = text.trim_start().strip_prefix('@')?;
-    let lower = rest.to_lowercase();
-    let mut best: Option<(&GroupMember, usize)> = None;
-    for m in &group.members {
-        for key in [m.id.to_lowercase(), m.name.to_lowercase()] {
-            if !key.is_empty() && lower.starts_with(&key) {
-                let after = lower[key.len()..].chars().next();
-                if after.map_or(true, |c| c.is_whitespace() || matches!(c, ',' | ':' | '，' | '：')) && best.map_or(true, |(_, n)| n < key.len()) {
-                    best = Some((m, key.len()));
-                }
+const EVERYONE: [&str; 6] = ["everyone", "all", "所有人", "大家", "全體", "全部人"];
+
+enum Who {
+    Everyone,
+    Members(Vec<String>),
+}
+
+/// The @mentions of `text` (the engine's `group::addressed`, simplified).
+fn addressed(group: &Group, text: &str) -> Option<Who> {
+    let lower = text.to_lowercase();
+    let mut found: Vec<(usize, String)> = vec![];
+    for (i, _) in lower.match_indices('@') {
+        let rest = &lower[i + 1..];
+        if EVERYONE.iter().any(|k| rest.starts_with(k)) {
+            return Some(Who::Everyone);
+        }
+        let best = group
+            .members
+            .iter()
+            .flat_map(|m| [(m, m.id.to_lowercase()), (m, m.name.to_lowercase())])
+            .filter(|(_, k)| !k.is_empty() && rest.starts_with(k.as_str()))
+            .max_by_key(|(_, k)| k.len());
+        if let Some((m, _)) = best {
+            if !found.iter().any(|(_, id)| id == &m.id) {
+                found.push((i, m.id.clone()));
             }
         }
     }
-    let (m, n) = best?;
-    (m.id != group.lead).then(|| (m.id.clone(), rest[n..].trim_start_matches([',', ':', '，', '：']).trim().to_string()))
+    (!found.is_empty()).then(|| Who::Members(found.into_iter().map(|(_, id)| id).collect()))
+}
+
+/// `text` without its @mentions.
+fn strip_mentions(group: &Group, text: &str) -> String {
+    let mut out = text.to_string();
+    let mut keys: Vec<String> = group.members.iter().flat_map(|m| [m.name.clone(), m.id.clone()]).chain(EVERYONE.iter().map(|s| s.to_string())).collect();
+    keys.sort_by_key(|k| std::cmp::Reverse(k.len()));
+    for k in keys {
+        out = out.replace(&format!("@{k}"), "");
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ").trim_start_matches([',', ':', '，', '：']).trim().to_string()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -83,6 +109,7 @@ fn assignment(id: &str, call: &str, member: &str, requester: &str, run: u32, bri
         files: files.iter().map(|f| f.to_string()).collect(),
         mode,
         rework: false,
+        room: false,
         status: AssignStatus::Running,
         result: None,
         images: vec![],
@@ -247,10 +274,37 @@ impl MockBridge {
         });
         let run = gt.run.index + 1;
         let group = gt.group.clone();
-        if let Some((member, rest)) = mention(&group, prompt) {
-            return self.direct_script(tid, &group, &member, &rest, run, &cwd, cancel).await;
-        }
         let lead = group.lead_member()?.clone();
+        let rest = strip_mentions(&group, prompt);
+        let rest = if rest.is_empty() { prompt.to_string() } else { rest };
+        let who = addressed(&group, prompt).or_else(|| match group.reply {
+            ReplyMode::Lead => None,
+            ReplyMode::Everyone => Some(Who::Everyone),
+            // The mock's router: a member named in the message (without @).
+            ReplyMode::Auto => group.members.iter().find(|m| m.id != lead.id && m.kind == MemberKind::Chat && prompt.contains(&m.name)).map(|m| Who::Members(vec![m.id.clone()])),
+        });
+        match who {
+            Some(Who::Everyone) => {
+                let say = format!("收到，我先說我的看法：「{rest}」這件事我會統籌，細節請大家補充。");
+                if !Self::pause(cancel, 300).await || !self.stream_text(tid, &say, false, cancel).await {
+                    return None;
+                }
+                self.emit(tid, Event::AssistantMessageComplete { text: say.clone() });
+                self.usage(tid, 8_400, 90);
+                self.record_parts(tid, Role::Assistant, vec![Part::Text { text: say }]);
+                for m in group.members.iter().filter(|m| m.id != lead.id && m.kind == MemberKind::Chat) {
+                    self.direct_script(tid, &group, &m.id, &rest, run, &cwd, true, cancel).await?;
+                }
+                return Some(TurnEndReason::Completed);
+            }
+            Some(Who::Members(ids)) if !ids.contains(&lead.id) => {
+                for id in ids {
+                    self.direct_script(tid, &group, &id, &rest, run, &cwd, true, cancel).await?;
+                }
+                return Some(TurnEndReason::Completed);
+            }
+            _ => {}
+        }
         let chat = |pred: &dyn Fn(&GroupMember) -> bool| group.members.iter().find(|m| m.id != lead.id && m.kind == MemberKind::Chat && pred(m)).cloned();
         let writer = chat(&|m| !m.read_only());
         let reviewer = chat(&|m| m.read_only());
@@ -530,15 +584,17 @@ impl MockBridge {
         Some(TurnEndReason::Completed)
     }
 
-    /// `@Member …`: that member works on it directly (no lead).
+    /// A member's turn in the room (an @mention, `@everyone`, the router):
+    /// it answers the conversation itself (no lead).
     #[allow(clippy::too_many_arguments)]
-    async fn direct_script(&self, tid: &str, group: &Group, member: &str, brief: &str, run: u32, cwd: &str, cancel: &mut watch::Receiver<bool>) -> Option<TurnEndReason> {
+    async fn direct_script(&self, tid: &str, group: &Group, member: &str, brief: &str, run: u32, cwd: &str, room: bool, cancel: &mut watch::Receiver<bool>) -> Option<TurnEndReason> {
         let m = group.member(member)?.clone();
-        let call = format!("direct_{}", &uuid::Uuid::new_v4().to_string()[..8]);
-        let args = json!({ "to": [m.id], "brief": brief });
+        let call = format!("room_{}", &uuid::Uuid::new_v4().to_string()[..8]);
+        let args = json!({ "to": [m.id], "brief": brief, "room": room });
         self.emit(tid, Event::ToolCallBegin { call_id: call.clone(), name: "assign".into(), arguments: args.clone(), read_only: m.read_only() && m.kind == MemberKind::Chat });
         let id = format!("a{}", self.group_of(tid).map(|g| g.assignments.len() + 1).unwrap_or(1));
-        let a = assignment(&id, &call, &m.id, "user", run, brief, "", &[], AssignMode::Work);
+        let mut a = assignment(&id, &call, &m.id, "user", run, brief, "", &[], AssignMode::Work);
+        a.room = room;
         let a2 = a.clone();
         self.group_update(tid, move |g| {
             g.assignments.push(a2);
@@ -557,10 +613,10 @@ impl MockBridge {
             format!("## {} ({id}) — completed\nDrew 1 image(s).\nSaved images:\n- {p}", m.name)
         } else {
             self.mem_start(tid, &call, &m, cwd, m.read_only());
-            if !self.mem_text(tid, &call, &m.id, "直接處理使用者的要求。", true, cancel).await {
+            if !self.mem_text(tid, &call, &m.id, "看一下大家剛剛說的，再回覆。", true, cancel).await {
                 return None;
             }
-            let report = format!("好的，我看過了：{brief}\n\n這件事不需要改檔，以上是我的建議。");
+            let report = format!("我是{}。關於「{brief}」，我的建議是先從最小的改動開始，做完我再回報。", m.name);
             if !self.mem_text(tid, &call, &m.id, &report, false, cancel).await {
                 return None;
             }
@@ -574,7 +630,7 @@ impl MockBridge {
             let rec = SubagentRecord { agent: m.id.clone(), description: brief.chars().take(80).collect(), provider: m.provider.clone(), model: m.model.clone(), mode: AgentMode::Build, messages: msgs, file_changes: Default::default(), total_usage: u, reason: Some(TurnEndReason::Completed), notices: vec![] };
             let key = format!("{call}/{}", m.id);
             self.with_thread(tid, |t| t.record.subagents.insert(key, rec));
-            format!("## {} ({id}) — completed\n{report}", m.name)
+            format!("## {} replied in the room\n{report}", m.name)
         };
         self.emit(tid, Event::ToolCallEnd { call_id: call.clone(), output: out.clone(), is_error: false, truncated: false, duration_ms: 1_400 });
         self.record_parts(tid, Role::Assistant, vec![Part::ToolCall { id: call.clone(), name: "assign".into(), arguments: args }]);

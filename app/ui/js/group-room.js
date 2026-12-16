@@ -1,6 +1,8 @@
 // A group conversation as a chat in the group's room: what you said (right),
-// the lead's answers and the members' reports (left, each with its face), and
-// the lead's hand-offs as quiet lines between them. The work itself (reading
+// what the lead and the members say (left, each with its face) — their
+// replies in the room and the reports of work handed to them — and the
+// hand-offs as quiet lines between them. A reply that answers a teammate
+// says so ("→ Lead"); a "(pass)" is no message. The work itself (reading
 // files, commands, edits, thinking) is not shown: while the group works, one
 // line under the last message says who is at it and roughly what they are
 // doing, like a chat app's typing line. The full trace stays one click away
@@ -12,7 +14,7 @@ import { t, getLang } from './i18n.js';
 import { renderMarkdown } from './markdown.js';
 import { faceHtml, facesHtml } from './faces.js';
 import { rowsOf, stateOf, lastText, isAssign, memberOf, questionsHtml, fillThumbs, whyNot } from './groups.js';
-import { mentionsHtml } from './group-mention.js';
+import { mentionsHtml, markMentions } from './group-mention.js';
 
 const clip = (s, n) => {
   const one = String(s || '').replace(/\s+/g, ' ').trim();
@@ -20,6 +22,15 @@ const clip = (s, n) => {
 };
 
 const LIVE = new Set(['queued', 'working', 'waiting']);
+
+/** The text a member is writing right now (its newest step is text). */
+function liveText(sub) {
+  const x = sub?.blocks?.[sub.blocks.length - 1];
+  return x?.kind === 'text' && x.text?.trim() ? x : null;
+}
+
+/** "(pass)" or nothing: a member with nothing to add. */
+const isPass = (s) => /^\s*[(（]?\s*(pass)?\s*[)）]?[.。]?\s*$/i.test(s || '');
 
 /** A member's report, or why there is none. */
 function reportOf(r, st, view) {
@@ -42,16 +53,26 @@ function itemsOf(view, g) {
   const out = [];
   for (const b of view.blocks) {
     if (b.kind === 'user') out.push({ key: `u${b.id}`, me: true, b });
-    else if (b.kind === 'text' && b.text?.trim()) out.push({ key: `t${b.id}`, say: lead, text: b.text, streaming: !b.done, mdKey: `t${b.id}` });
+    else if (b.kind === 'text' && b.text?.trim() && !(b.done && isPass(b.text))) out.push({ key: `t${b.id}`, say: lead, text: b.text, streaming: !b.done, mdKey: `t${b.id}` });
     else if (isAssign(b)) {
       const rows = rowsOf(b, view);
-      for (const r of rows) out.push({ key: `h${b.id}-${r.key}`, hand: true, b, r, st: stateOf(r, b), from: r.a?.requester === 'user' ? { id: 'user', name: t('grp.you') } : memberOf(view, r.a?.requester) || lead });
+      const fromOf = (r) => (r.a?.requester === 'user' ? { id: 'user', name: t('grp.you') } : memberOf(view, r.a?.requester) || lead);
+      // Turns in the room are messages, not hand-offs: no line for them.
+      for (const r of rows) if (!r.a?.room) out.push({ key: `h${b.id}-${r.key}`, hand: true, b, r, st: stateOf(r, b), from: fromOf(r) });
       for (const r of rows) {
         const st = stateOf(r, b);
+        const say = r.m || { id: r.key, name: r.key };
+        const to = r.a?.room && r.a.requester !== 'user' ? fromOf(r) : null;
+        // A room reply shows while it is being written.
+        if (r.a?.room && st === 'working') {
+          const live = liveText(r.sub);
+          if (live?.text?.trim() && !isPass(live.text)) out.push({ key: `r${b.id}-${r.key}`, say, to, text: live.text, streaming: true, mdKey: `r${b.id}-${r.key}`, a: r.a });
+          continue;
+        }
         const rep = reportOf(r, st, view);
         if (!rep) continue;
         if (rep.note) out.push({ key: `n${b.id}-${r.key}`, note: rep.note, level: 'warning' });
-        else out.push({ key: `r${b.id}-${r.key}`, say: r.m || { id: r.key, name: r.key }, text: rep.text, images: rep.images, mdKey: `r${b.id}-${r.key}`, a: r.a });
+        else if (rep.images?.length || !isPass(rep.text)) out.push({ key: `r${b.id}-${r.key}`, say, to, text: rep.text, images: rep.images, mdKey: `r${b.id}-${r.key}`, a: r.a });
       }
     } else if (b.kind === 'notice' && (b.level === 'error' || b.level === 'warning')) {
       out.push({ key: `n${b.id}`, note: b.key ? t(b.key, b.vars) : b.text, level: b.level });
@@ -83,7 +104,7 @@ function sayHtml(it, first, g) {
   return html`<div class="gp-msg is-member" data-key="${it.key}" data-first="${first}" data-testid="group-say" data-who="${m.id || ''}">
     ${first ? faceHtml(m, { size: 30, lead: m.id === g.lead }) : html`<span class="gp-msg-gap" aria-hidden="true"></span>`}
     <div class="gp-msg-body">
-      ${first ? html`<div class="gp-msg-who"><b>${m.name || ''}</b>${m.title ? html`<span>${m.title}</span>` : ''}</div>` : ''}
+      ${first ? html`<div class="gp-msg-who"><b>${m.name || ''}</b>${m.title ? html`<span>${m.title}</span>` : ''}${it.to ? html`<span class="gp-msg-to">${t('grp.room.answers', { name: it.to.name })}</span>` : ''}</div>` : ''}
       <div class="gp-bubble-wrap">
         ${it.text ? html`<article class="gp-bubble pr-md pr-selectable" data-md="${it.mdKey}" data-morph="skip"></article>` : ''}
         ${it.images?.length
@@ -131,8 +152,23 @@ function typingHtml(view, g) {
   // A streaming answer is its own sign of life.
   if (last?.kind === 'text' && !last.done && last.text?.trim()) return '';
   const busy = [];
-  for (const b of view.blocks) if (isAssign(b)) for (const r of rowsOf(b, view)) if (stateOf(r, b) === 'working' && r.m) busy.push(r.m);
+  let talking = true;
+  let writing = false;
+  for (const b of view.blocks) {
+    if (!isAssign(b)) continue;
+    for (const r of rowsOf(b, view)) {
+      if (stateOf(r, b) !== 'working' || !r.m) continue;
+      // A room reply being written is its own sign of life.
+      if (r.a?.room && liveText(r.sub) && !isPass(liveText(r.sub).text)) {
+        writing = true;
+        continue;
+      }
+      busy.push(r.m);
+      if (!r.a?.room) talking = false;
+    }
+  }
   const awaiting = view.approvals?.length || view.blocks.some((b) => b.kind === 'tool' && b.status === 'awaiting');
+  if (writing && !busy.length && !awaiting) return '';
   let faces;
   let words;
   if (awaiting) {
@@ -141,7 +177,7 @@ function typingHtml(view, g) {
   } else if (busy.length) {
     faces = facesHtml(busy, { max: 3, size: 22 });
     const names = busy.map((m) => m.name).join(t('grp.listSep'));
-    words = t('grp.room.membersWork', { names });
+    words = t(talking ? 'grp.room.membersReply' : 'grp.room.membersWork', { names });
   } else {
     faces = faceHtml(lead, { size: 22 });
     words = t('grp.room.leadDoing', { name: lead?.name || '', what: doing(last) });
@@ -163,7 +199,7 @@ export function roomConvHtml(view, g) {
   const parts = items.map((it) => {
     let out;
     if (it.me) out = meHtml(it, g);
-    else if (it.say) out = sayHtml(it, prev?.say?.id !== it.say.id || !!prev?.hand || !!prev?.note, g);
+    else if (it.say) out = sayHtml(it, prev?.say?.id !== it.say.id || !!prev?.hand || !!prev?.note || prev?.to?.id !== it.to?.id, g);
     else if (it.hand) out = handHtml(it);
     else out = html`<div class="gp-note" data-key="${it.key}" data-level="${it.level}">${icon(it.level === 'error' ? 'x-circle' : 'info', 12)}<span>${it.note}</span></div>`;
     prev = it;
@@ -193,6 +229,7 @@ export function fillRoom(node, view, g) {
     const key = `${s.streaming ? 1 : 0}${s.text}`;
     if (el._src !== key) {
       renderMarkdown(el, s.text, { streaming: s.streaming });
+      markMentions(el, g);
       el._src = key;
     }
   }

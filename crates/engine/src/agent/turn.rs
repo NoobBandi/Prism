@@ -308,6 +308,14 @@ fn checkpoint_label(tool: &str, kind: &ApprovalKind) -> String {
 impl Thread {
     /// Run one full turn for a new user message.
     pub(crate) async fn run_turn(&mut self, msg: Message) {
+        let turn_id = self.begin_turn(msg).await;
+        let reason = self.turn_loop().await;
+        self.end_turn(turn_id, reason);
+    }
+
+    /// Start a turn with the person's message: events, title, the automatic
+    /// repo map, queued interjections and the message into the history.
+    pub(crate) async fn begin_turn(&mut self, msg: Message) -> String {
         self.turn_index += 1;
         self.cancel = CancellationToken::new();
         self.in_turn = true;
@@ -336,9 +344,10 @@ impl Thread {
         self.rec.messages.extend(pending);
         self.rec.messages.push(msg);
         self.save();
+        turn_id
+    }
 
-        let reason = self.turn_loop().await;
-
+    pub(crate) fn end_turn(&mut self, turn_id: String, reason: TurnEndReason) {
         self.in_turn = false;
         self.approvals.clear();
         self.answers.clear();
@@ -437,7 +446,7 @@ impl Thread {
         self.current_context_estimate() as f64 > threshold * window
     }
 
-    async fn turn_loop(&mut self) -> TurnEndReason {
+    pub(super) async fn turn_loop(&mut self) -> TurnEndReason {
         let mut steps = 0u32;
         let mut retried_overflow = false;
         // The model was asked once this turn to bring its plan up to date.
@@ -780,7 +789,7 @@ impl Thread {
                     while j < n && is_assign(&calls[j]) {
                         j += 1;
                     }
-                    cancelled = self.run_assigns(&calls, (i..j).collect(), &mut results, None).await;
+                    cancelled = self.run_assigns(&calls, (i..j).collect(), &mut results, None, None).await;
                     i = j;
                 } else {
                     match self.run_group_tool(&call).await {

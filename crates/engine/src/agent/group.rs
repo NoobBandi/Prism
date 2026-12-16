@@ -6,23 +6,23 @@
 //! state lives in one [`GroupShared`] that the lead and every member session
 //! of the conversation share; the lead's record keeps it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 use prism_protocol::{
-    AgentMode, AskCategory, AssignStatus, Event, FileChange, GroupQuestion, GroupThread, MemberKind, MemberPermission,
-    MemberSession, Message, Part, Role, SubagentRecord, ToolSpec, TurnEndReason,
+    AgentMode, AskCategory, AssignStatus, Event, FileChange, Group, GroupQuestion, GroupThread, MemberKind, MemberPermission,
+    MemberSession, Message, ModelRequest, Part, ReplyMode, Role, SubagentRecord, ToolSpec, TurnEndReason,
 };
 use serde_json::{json, Value};
 
 use super::subagent::{ChildHooks, ChildJob, ChildOutcome, ChildSpec, ChildWork, SubagentRole, Wrap};
 use super::turn::Call;
-use super::{new_id, new_record, user_message, Cancelled, Thread};
+use super::{collect_text, new_id, new_record, user_message, Cancelled, Thread};
 use crate::group::plan::{PlanError, PlanStore};
 use crate::group::runtime::{self, Admit, AssignRequest, Outcome, USER};
-use crate::group::{self as grp, ImageJob};
+use crate::group::{self as grp, ImageJob, RoomCue};
 use crate::tools::{Tool, ToolOutput};
 
 /// The group state of one conversation, shared by the lead and its members' sessions.
@@ -52,6 +52,22 @@ impl GroupCtx {
     fn lock(&self) -> std::sync::MutexGuard<'_, GroupShared> {
         self.shared.lock().unwrap_or_else(|e| e.into_inner())
     }
+}
+
+/// Links of a reply @mentioning a teammate who then answers (OpenMausBot: 3).
+const MAX_HOPS: u8 = 3;
+/// Turns in the room for one message from the person, all links included.
+const MAX_ROOM_TURNS: usize = 12;
+/// The routing call (reply mode auto) gives up after this; the lead answers.
+const ROUTE_TIMEOUT_SECS: u64 = 15;
+
+/// Someone's turn in the room.
+struct Turn {
+    who: String,
+    cue: RoomCue,
+    /// Who it answers: [`USER`] or the member that mentioned it.
+    from: String,
+    hop: u8,
 }
 
 const SUMMARY_PROMPT: &str = "You ended without a report. Write it now in one to three lines: what you did, which files changed and what is left.";
@@ -114,13 +130,6 @@ impl Thread {
             sh.writer = None;
         }
         self.emit_group_update();
-    }
-
-    /// `@Designer …` at the start of a message: (member id, the rest).
-    pub(super) fn group_mention(&self, text: &str) -> Option<(String, String)> {
-        let ctx = self.group.as_ref()?;
-        let sh = ctx.lock();
-        grp::mention(&sh.g.group, text).map(|(m, rest)| (m, rest.to_string()))
     }
 
     /// One model request of the lead: counts toward the run's budgets.
@@ -267,41 +276,258 @@ impl Thread {
         ctx.lock().g.group.member(id).map(|m| m.name.clone()).unwrap_or_else(|| id.to_string())
     }
 
-    /// The person addressed a member (`@Designer …`): a direct assignment,
-    /// shown as a hand-off, without the lead's model.
-    pub(super) async fn run_direct(&mut self, member: String, brief: String, text: String) {
-        self.turn_index += 1;
-        self.cancel = tokio_util::sync::CancellationToken::new();
-        self.in_turn = true;
-        let turn_id = new_id();
-        self.emit(Event::TurnStarted { turn_id: turn_id.clone() });
-        if self.rec.title.is_empty() {
-            self.rec.title = crate::context::title_from_message(&text);
-            self.emit(Event::TitleChanged { title: self.rec.title.clone() });
+    /// A message from the person in the group's room. Who answers: the
+    /// members it @mentions (the lead too), everyone for `@everyone`, else the
+    /// group's reply mode (auto: a quick routing call). They answer one after
+    /// another, each hearing the ones before; a reply that @mentions a
+    /// teammate brings them in next (at most [`MAX_HOPS`] links). The whole
+    /// round is one turn.
+    pub(super) async fn run_room(&mut self, text: String, images: Vec<prism_protocol::ImageInput>) {
+        let Some(ctx) = self.group.clone() else { return };
+        let group = ctx.lock().g.group.clone();
+        let lead = group.lead.clone();
+        let picked = grp::addressed(&group, &text);
+        let msg = user_message(text.clone(), images);
+        let turn_id = self.begin_turn(msg).await;
+        let picked = match picked {
+            Some(a) => Some((a, false)),
+            None => match group.reply {
+                ReplyMode::Lead => None,
+                ReplyMode::Everyone => Some((grp::Addressed::Everyone, false)),
+                ReplyMode::Auto => self.route(&group, &text).await.map(|a| (a, true)),
+            },
+        };
+        let mut queue: VecDeque<Turn> = VecDeque::new();
+        match picked {
+            None => queue.push_back(Turn { who: lead.clone(), cue: RoomCue::Named, from: USER.into(), hop: 0 }),
+            Some((grp::Addressed::Everyone, _)) => {
+                for id in grp::everyone(&group) {
+                    queue.push_back(Turn { who: id, cue: RoomCue::Everyone, from: USER.into(), hop: 0 });
+                }
+            }
+            Some((grp::Addressed::Members(ids), auto)) => {
+                for id in ids {
+                    queue.push_back(Turn { who: id, cue: if auto { RoomCue::Picked } else { RoomCue::Named }, from: USER.into(), hop: 0 });
+                }
+            }
         }
-        self.rec.messages.push(user_message(text, vec![]));
-        let call = Call { id: format!("direct_{}", &new_id()[..8]), name: grp::ASSIGN_TOOL.into(), args: json!({ "to": [member], "brief": brief }), invalid: None };
-        self.rec.messages.push(Message { role: Role::Assistant, parts: vec![Part::ToolCall { id: call.id.clone(), name: call.name.clone(), arguments: call.args.clone() }] });
+
+        let mut reason = TurnEndReason::Completed;
+        let mut spoke: HashMap<String, u32> = HashMap::new();
+        let mut first = true;
+        let mut total = 0;
+        while let Some(turn) = queue.pop_front() {
+            if self.cancel.is_cancelled() {
+                reason = TurnEndReason::Interrupted;
+                break;
+            }
+            if ctx.lock().g.run.paused.is_some() || total >= MAX_ROOM_TURNS {
+                break;
+            }
+            total += 1;
+            *spoke.entry(turn.who.clone()).or_default() += 1;
+            let (reply, handed_out) = if turn.who == lead {
+                if !first {
+                    let why = match &turn.cue {
+                        RoomCue::Teammate(who) => format!("{who} mentioned you"),
+                        RoomCue::Everyone => "the person wrote to everyone".into(),
+                        _ => "the person addressed you too".into(),
+                    };
+                    self.nudge(&format!("[Room] Your turn: {why}. Answer in the room."));
+                }
+                let before = self.rec.messages.len();
+                let r = self.turn_loop().await;
+                let new = &self.rec.messages[before.min(self.rec.messages.len())..];
+                let reply = new.iter().rev().filter(|m| m.role == Role::Assistant).map(|m| m.text()).find(|t| !t.trim().is_empty()).unwrap_or_default();
+                let assigned = new.iter().any(|m| m.parts.iter().any(|p| matches!(p, Part::ToolCall { name, .. } if name == grp::ASSIGN_TOOL)));
+                if r != TurnEndReason::Completed {
+                    reason = r;
+                    break;
+                }
+                (reply, assigned)
+            } else {
+                match self.room_turn(&turn).await {
+                    Some(reply) => (reply, false),
+                    None => {
+                        reason = TurnEndReason::Interrupted;
+                        break;
+                    }
+                }
+            };
+            first = false;
+            if turn.hop >= MAX_HOPS || handed_out || grp::is_pass(&reply) {
+                continue;
+            }
+            // Teammates this reply brings in (not image members: they get work through assign).
+            if let Some(grp::Addressed::Members(ids)) = grp::addressed(&group, &reply) {
+                let speaker = group.member(&turn.who).map(|m| m.name.clone()).unwrap_or_else(|| turn.who.clone());
+                for id in ids {
+                    let chat = group.member(&id).is_some_and(|m| m.kind == MemberKind::Chat);
+                    if id == turn.who || !chat || queue.iter().any(|t| t.who == id) || spoke.get(&id).copied().unwrap_or(0) >= 2 {
+                        continue;
+                    }
+                    if id == lead {
+                        self.nudge(&format!("[Room] {speaker} mentioned you."));
+                    }
+                    queue.push_back(Turn { who: id, cue: RoomCue::Teammate(speaker.clone()), from: turn.who.clone(), hop: turn.hop + 1 });
+                }
+            }
+        }
+        // Lines the person typed while members spoke: the lead takes them.
+        if reason == TurnEndReason::Completed && !self.pending_user.is_empty() && !self.cancel.is_cancelled() {
+            reason = self.turn_loop().await;
+        }
+        self.end_turn(turn_id, reason);
+    }
+
+    /// Who answers a message that names nobody (reply mode auto). None: the lead.
+    async fn route(&mut self, group: &Group, text: &str) -> Option<grp::Addressed> {
+        if group.members.iter().filter(|m| m.kind == MemberKind::Chat).count() < 2 {
+            return None;
+        }
+        let lines = self.room_lines();
+        // The message itself is the last line.
+        let recent = grp::room_window(&lines[..lines.len().saturating_sub(1)], 12, 4000);
+        let req = ModelRequest {
+            model: self.rec.model.clone(),
+            system: Some("You route messages in a group chat. Answer with JSON only.".into()),
+            messages: vec![Message::user_text(grp::router_prompt(group, &recent, text))],
+            tools: vec![],
+            effort: None,
+            max_output_tokens: Some(1024),
+            temperature: None,
+            reasoning: None,
+            compat: None,
+            web_search: false,
+        };
+        let provider = self.ensure_provider().await.ok()?;
+        let cost_before = self.cost.unwrap_or(0.0);
+        let fut = tokio::time::timeout(std::time::Duration::from_secs(ROUTE_TIMEOUT_SECS), collect_text(provider, req));
+        let (answer, usage) = match self.drive(fut).await {
+            Ok(Ok(Ok(r))) => r,
+            Ok(Ok(Err(e))) => {
+                tracing::warn!("room routing failed: {e}");
+                return None;
+            }
+            _ => return None,
+        };
+        if let Some(u) = usage {
+            self.rec.total_usage.add(&u);
+            if let Some(c) = crate::context::cost_usd(&u, self.model_info.as_ref()) {
+                self.cost = Some(self.cost.unwrap_or(0.0) + c);
+            }
+        }
+        self.group_step(cost_before);
+        let picked = grp::parse_route(group, &answer);
+        // The lead alone is the default anyway.
+        match picked {
+            Some(grp::Addressed::Members(ids)) if ids == [group.lead.clone()] => None,
+            p => p,
+        }
+    }
+
+    /// Add a line for the lead to the newest tool result (who it should answer).
+    fn nudge(&mut self, line: &str) {
+        if let Some(Part::ToolResult { content, .. }) = self.rec.messages.last_mut().filter(|m| m.role == Role::Tool).and_then(|m| m.parts.last_mut()) {
+            content.push_str(&format!("\n\n{line}"));
+        }
+    }
+
+    /// A member's turn in the room, recorded like an `assign` call of the
+    /// lead (so the lead hears the reply). The reply text; None if stopped.
+    async fn room_turn(&mut self, turn: &Turn) -> Option<String> {
+        let trigger = match &turn.cue {
+            RoomCue::Teammate(_) => self.room_lines().last().map(|(_, t)| t.clone()).unwrap_or_default(),
+            _ => self.rec.messages.iter().rev().find(|m| m.role == Role::User).map(|m| m.text()).unwrap_or_default(),
+        };
+        let brief: String = {
+            let ctx = self.group.as_ref()?;
+            let g = ctx.lock().g.group.clone();
+            let b = grp::strip_mentions(&g, &trigger);
+            if b.trim().is_empty() { trigger.clone() } else { b }
+        };
+        let call = Call {
+            id: format!("room_{}", &new_id()[..8]),
+            name: grp::ASSIGN_TOOL.into(),
+            args: json!({ "to": [turn.who], "brief": brief.chars().take(2000).collect::<String>(), "room": true }),
+            invalid: None,
+        };
+        let part = Part::ToolCall { id: call.id.clone(), name: call.name.clone(), arguments: call.args.clone() };
+        match self.rec.messages.last_mut() {
+            Some(m) if m.role == Role::Assistant => m.parts.push(part),
+            _ => self.rec.messages.push(Message { role: Role::Assistant, parts: vec![part] }),
+        }
         self.save();
         let calls = vec![call];
         let mut results = vec![None];
-        let cancelled = self.run_assigns(&calls, vec![0], &mut results, Some(USER.to_string())).await;
+        let cancelled = self.run_assigns(&calls, vec![0], &mut results, Some(turn.from.clone()), Some(turn.cue.clone())).await;
         let part = results.pop().flatten().unwrap_or_else(|| Part::ToolResult { call_id: calls[0].id.clone(), content: super::turn::CANCELLED_RESULT.into(), is_error: true });
         self.rec.messages.push(Message { role: Role::Tool, parts: vec![part] });
-        self.in_turn = false;
-        self.approvals.clear();
-        self.answers.clear();
-        self.drain_tool_events();
-        let reason = if cancelled { TurnEndReason::Interrupted } else { TurnEndReason::Completed };
-        self.emit(Event::TurnComplete { turn_id, reason });
         self.save();
+        if cancelled {
+            return None;
+        }
+        let ctx = self.group.as_ref()?;
+        let sh = ctx.lock();
+        let a = sh.g.assignments.iter().rev().find(|a| a.call_id == calls[0].id)?;
+        Some(a.result.clone().unwrap_or_default())
+    }
+
+    /// The room's conversation so far, oldest first: the person's messages,
+    /// the lead's answers, members' room replies, hand-offs and reports.
+    pub(super) fn room_lines(&self) -> Vec<grp::RoomLine> {
+        let Some(ctx) = &self.group else { return vec![] };
+        let sh = ctx.lock();
+        let g = &sh.g;
+        let name = |id: &str| g.group.member(id).map(|m| m.name.clone()).unwrap_or_else(|| id.to_string());
+        let lead = name(&g.group.lead);
+        let mut out = vec![];
+        for m in &self.rec.messages {
+            match m.role {
+                Role::User => {
+                    let t = m.text();
+                    if !t.trim().is_empty() {
+                        out.push(("The person".to_string(), t));
+                    }
+                }
+                Role::Assistant => {
+                    for p in &m.parts {
+                        match p {
+                            Part::Text { text } if !grp::is_pass(text) => out.push((lead.clone(), text.clone())),
+                            Part::ToolCall { id, name: tool, .. } if tool == grp::ASSIGN_TOOL => {
+                                for a in g.assignments.iter().filter(|a| &a.call_id == id) {
+                                    let who = name(&a.member);
+                                    let result = a.result.clone().unwrap_or_default();
+                                    if a.room {
+                                        if !a.images.is_empty() {
+                                            out.push((who, format!("(drew {} picture(s): {})", a.images.len(), a.images.join(", "))));
+                                        } else if !grp::is_pass(&result) {
+                                            out.push((who, result));
+                                        }
+                                    } else {
+                                        let from = if a.requester == USER { "The person".to_string() } else { name(&a.requester) };
+                                        out.push((format!("{from} → {who} (hand-off)"), a.brief.clone()));
+                                        if !result.trim().is_empty() {
+                                            out.push((format!("{who} (report)"), result));
+                                        }
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
     }
 
     /// Run the `assign` calls `batch` (indices into `calls`): check every
     /// target with the guards, run the admitted ones together (one writer at
     /// a time) and give each call its members' reports. `requester`: who
     /// asks (default: this thread's member). Returns true if interrupted.
-    pub(super) async fn run_assigns(&mut self, calls: &[Call], batch: Vec<usize>, results: &mut [Option<Part>], requester: Option<String>) -> bool {
+    pub(super) async fn run_assigns(&mut self, calls: &[Call], batch: Vec<usize>, results: &mut [Option<Part>], requester: Option<String>, room: Option<RoomCue>) -> bool {
         let ctx = self.group.clone().expect("assign outside a group");
         let requester = requester.unwrap_or_else(|| ctx.me.clone());
         let parent = if requester == USER { None } else { ctx.assignment.clone() };
@@ -336,6 +562,7 @@ impl Thread {
                     mode: args.mode,
                     rework: args.rework,
                     answers: args.answers.clone(),
+                    room: room.is_some(),
                 };
                 let member = sh.g.group.member(to).map(|m| m.id.clone()).unwrap_or_else(|| to.clone());
                 entries.push(match runtime::admit(&mut sh.g, &req, now) {
@@ -376,7 +603,7 @@ impl Thread {
         for (idx, entries) in &per_call {
             for e in entries {
                 let Entry::Run { member, id } = e else { continue };
-                let (job, before, writer) = self.member_job(&ctx, key, &calls[*idx].id, member, id, &requester);
+                let (job, before, writer) = self.member_job(&ctx, key, &calls[*idx].id, member, id, &requester, room.as_ref());
                 keys.insert(key, (*idx, id.clone(), before));
                 if writer {
                     writer_keys.insert(key, id.clone());
@@ -430,7 +657,7 @@ impl Thread {
                         if matches!(a.status, AssignStatus::Completed | AssignStatus::NeedsInput) {
                             ok += 1;
                         }
-                        let mut p = format!("## {name} ({id}) — {state}");
+                        let mut p = if a.room && a.status == AssignStatus::Completed { format!("## {name} replied in the room") } else { format!("## {name} ({id}) — {state}") };
                         if dup {
                             p.push_str(&format!("\nThis assignment was already given to {name} in this run: not redone. Its result:"));
                         }
@@ -478,8 +705,10 @@ impl Thread {
 
     /// The child for assignment `id` of `member`: a session (chat) or a drawing task (image).
     /// Returns the job, the session's length before it, and whether it writes.
-    fn member_job(&self, ctx: &GroupCtx, key: usize, call_id: &str, member: &str, id: &str, requester: &str) -> (ChildJob, usize, bool) {
+    #[allow(clippy::too_many_arguments)]
+    fn member_job(&self, ctx: &GroupCtx, key: usize, call_id: &str, member: &str, id: &str, requester: &str, room: Option<&RoomCue>) -> (ChildJob, usize, bool) {
         let requester_name = self.member_name(requester);
+        let lines = if room.is_some() { self.room_lines() } else { vec![] };
         let (plan_rev, plan_text) = self.plan_store().map(|p| p.read()).unwrap_or((0, String::new()));
         let mut sh = ctx.lock();
         let def = sh.g.group.member(member).cloned().expect("admitted members exist");
@@ -517,7 +746,15 @@ impl Thread {
         let mut rec = new_record(new_id(), &self.cwd, def.provider.clone(), def.model.clone(), self.rec.effort, mode, self.rec.approval_policy);
         rec.messages = session.messages.clone();
         rec.title = a.brief.chars().take(60).collect();
-        let envelope = grp::envelope(&sh.g.group, &a, &requester_name, read_only, plan_rev, &plan_text);
+        let envelope = match room {
+            Some(cue) => {
+                // The lines since this member last spoke (its session holds the rest).
+                let since = lines.iter().rposition(|(who, _)| who == &def.name).map(|i| i + 1).filter(|_| before > 0).unwrap_or(0);
+                let recent = grp::room_window(&lines[since..], 30, 8000);
+                grp::room_envelope(&sh.g.group, &def, &recent, cue, read_only, plan_rev, &plan_text)
+            }
+            None => grp::envelope(&sh.g.group, &a, &requester_name, read_only, plan_rev, &plan_text),
+        };
         let instructions = grp::member_instructions(&sh.g.group, &def);
         drop(sh);
         let tools = if def.permission == MemberPermission::Advisor {
