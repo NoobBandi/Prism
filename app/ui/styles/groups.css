@@ -347,12 +347,6 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-bubble.pr-md > :last-child { margin-bottom: 0; }
 .gp-bubble.pr-md { max-width: 100%; box-sizing: border-box; }
 .gp-bubble.is-pics { padding: 8px; }
-.gp-bubble-wrap[data-long="true"][data-open="false"] .gp-bubble.pr-md { max-height: 300px; overflow: hidden;
-  -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent); mask-image: linear-gradient(to bottom, #000 72%, transparent); }
-.gp-fold { all: unset; box-sizing: border-box; height: 24px; padding: 0 8px; border-radius: 7px; cursor: pointer; font-size: 12px; color: var(--muted-foreground);
-  transition: background-color 140ms var(--pr-ease-out, ease), color 140ms var(--pr-ease-out, ease); }
-.gp-fold:hover { background: var(--hover-wash); color: var(--foreground); }
-.gp-fold:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
 
 .gp-hand { align-self: center; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; box-sizing: border-box; height: 28px; padding: 0 12px 0 6px;
   border-radius: 999px; font-size: 12px; color: var(--muted-foreground); box-shadow: inset 0 0 0 1px var(--border-etched); animation: ppIn 220ms var(--pr-ease-out) both; }
@@ -385,6 +379,26 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-typing-full:hover { background: var(--hover-wash); color: var(--foreground); }
 .gp-typing-full:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
 .gp-asks { display: flex; flex-direction: column; gap: 10px; padding-left: 40px; }
+
+/* @ in the room: members you call get a soft background, in the box and in
+   your sent message; the menu rises above the box. */
+.gp-at-chip { padding: 0 3px; margin: 0 1px; border-radius: 5px; color: var(--foreground); background: color-mix(in srgb, var(--primary) 28%, transparent); }
+.gp-inwrap { position: relative; }
+.gp-inwrap .pp-start-input { position: relative; z-index: 1; background: transparent; }
+.gp-mirror { position: absolute; inset: 0; overflow: hidden; pointer-events: none; white-space: pre-wrap; overflow-wrap: anywhere; font: 14.5px/1.55 var(--ag-v2-font-sans); color: transparent; }
+.gp-at { color: transparent; border-radius: 4px; background: color-mix(in srgb, var(--primary) 30%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 30%, transparent); }
+.gp-composer { position: relative; }
+.gp-atmenu { position: absolute; z-index: 30; left: 10px; bottom: calc(100% + 8px); width: 320px; max-height: 300px; overflow-y: auto; padding: 4px; border-radius: 12px; box-sizing: border-box;
+  background: var(--surface-2); box-shadow: 0 16px 40px -10px rgba(0, 0, 0, .6), 0 0 0 1px var(--border), inset 0 1px 0 var(--specular-color); animation: gpRiseIn 140ms var(--pr-ease-out, ease) both; transform-origin: bottom left; }
+.ag-v2-stage[data-theme="light"] .gp-atmenu { box-shadow: 0 16px 40px -12px rgba(20, 22, 30, .25), 0 0 0 1px var(--border); }
+.gp-atmenu-head { padding: 7px 8px 4px; font-size: 11px; font-weight: 600; color: var(--placeholder); letter-spacing: .02em; }
+.gp-atmenu-item { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 4px 8px; border-radius: 8px; cursor: pointer; color: var(--secondary-foreground); }
+.gp-atmenu-item[aria-selected="true"], .gp-atmenu-item:hover { background: var(--hover-wash); color: var(--foreground); }
+.gp-atmenu-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.gp-atmenu-text b { font-size: 13px; font-weight: 500; }
+.gp-atmenu-text small { font-size: 11.5px; color: var(--placeholder); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gp-atmenu-model { flex: none; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--placeholder); }
+.gp-atmenu kbd { flex: none; font: 11px var(--ag-v2-font-sans); color: var(--placeholder); }
 
 /* The conversations menu in the room's header. */
 .gp-hwrap { position: relative; display: inline-flex; }

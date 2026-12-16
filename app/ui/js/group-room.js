@@ -12,6 +12,7 @@ import { t, getLang } from './i18n.js';
 import { renderMarkdown } from './markdown.js';
 import { faceHtml, facesHtml } from './faces.js';
 import { rowsOf, stateOf, lastText, isAssign, memberOf, questionsHtml, fillThumbs, whyNot } from './groups.js';
+import { mentionsHtml } from './group-mention.js';
 
 const clip = (s, n) => {
   const one = String(s || '').replace(/\s+/g, ' ').trim();
@@ -19,16 +20,6 @@ const clip = (s, n) => {
 };
 
 const LIVE = new Set(['queued', 'working', 'waiting']);
-
-// Long answers fold to a few lines; these remember which ones are long / open.
-const longOnes = new Set();
-const openOnes = new Set();
-
-/** Toggles a folded answer (`key` from data-fold). */
-export function toggleFold(key) {
-  if (openOnes.has(key)) openOnes.delete(key);
-  else openOnes.add(key);
-}
 
 /** A member's report, or why there is none. */
 function reportOf(r, st, view) {
@@ -54,7 +45,7 @@ function itemsOf(view, g) {
     else if (b.kind === 'text' && b.text?.trim()) out.push({ key: `t${b.id}`, say: lead, text: b.text, streaming: !b.done, mdKey: `t${b.id}` });
     else if (isAssign(b)) {
       const rows = rowsOf(b, view);
-      for (const r of rows) out.push({ key: `h${b.id}-${r.key}`, hand: true, b, r, st: stateOf(r, b), from: memberOf(view, r.a?.requester) || lead });
+      for (const r of rows) out.push({ key: `h${b.id}-${r.key}`, hand: true, b, r, st: stateOf(r, b), from: r.a?.requester === 'user' ? { id: 'user', name: t('grp.you') } : memberOf(view, r.a?.requester) || lead });
       for (const r of rows) {
         const st = stateOf(r, b);
         const rep = reportOf(r, st, view);
@@ -78,29 +69,26 @@ function timeOf(ms) {
   }
 }
 
-function meHtml(it) {
+function meHtml(it, g) {
   const b = it.b;
   const pics = b.imageMeta?.length || b.images?.length || 0;
   return html`<div class="gp-me" data-key="${it.key}" data-testid="group-me">
-    <div class="gp-me-bubble pr-selectable">${b.text}${pics ? html`<span class="gp-me-pics">${icon('image', 12)}${t('grp.room.pics', { n: pics })}</span>` : ''}</div>
+    <div class="gp-me-bubble pr-selectable">${mentionsHtml(b.text, g)}${pics ? html`<span class="gp-me-pics">${icon('image', 12)}${t('grp.room.pics', { n: pics })}</span>` : ''}</div>
     ${b.at ? html`<time class="gp-me-time">${timeOf(b.at)}</time>` : ''}
   </div>`;
 }
 
 function sayHtml(it, first, g) {
   const m = it.say || {};
-  const long = longOnes.has(it.mdKey);
-  const open = openOnes.has(it.mdKey);
   return html`<div class="gp-msg is-member" data-key="${it.key}" data-first="${first}" data-testid="group-say" data-who="${m.id || ''}">
     ${first ? faceHtml(m, { size: 30, lead: m.id === g.lead }) : html`<span class="gp-msg-gap" aria-hidden="true"></span>`}
     <div class="gp-msg-body">
       ${first ? html`<div class="gp-msg-who"><b>${m.name || ''}</b>${m.title ? html`<span>${m.title}</span>` : ''}</div>` : ''}
-      <div class="gp-bubble-wrap" data-long="${long}" data-open="${open}">
+      <div class="gp-bubble-wrap">
         ${it.text ? html`<article class="gp-bubble pr-md pr-selectable" data-md="${it.mdKey}" data-morph="skip"></article>` : ''}
         ${it.images?.length
           ? html`<div class="gp-bubble is-pics"><div class="pr-gh-thumbs">${it.images.map((p) => html`<span class="pr-gh-thumb" data-thumb="${p}" data-morph="skip" title="${p}"><span class="pr-spin is-xs" aria-hidden="true"></span></span>`)}</div></div>`
           : ''}
-        ${long ? html`<button type="button" class="gp-fold" data-gp="fold" data-fold="${it.mdKey}">${open ? t('grp.room.less') : t('grp.room.more')}</button>` : ''}
       </div>
     </div>
   </div>`;
@@ -110,7 +98,7 @@ function handHtml(it) {
   const { r, st, from } = it;
   const brief = r.a?.brief || it.b.args?.brief || '';
   return html`<div class="gp-hand" data-key="${it.key}" data-state="${st}" data-testid="group-hand" title="${brief}">
-    ${from ? faceHtml(from, { size: 16 }) : ''}<b>${from?.name || ''}</b>
+    ${from && from.id !== 'user' ? faceHtml(from, { size: 16 }) : ''}<b>${from?.name || ''}</b>
     <span class="gp-hand-verb">${t('grp.room.handTo')}</span>
     ${r.m ? faceHtml(r.m, { size: 16, state: st === 'working' ? 'working' : '' }) : ''}<b>${r.m?.name || r.key}</b>
     ${brief ? html`<span class="gp-hand-brief">${clip(brief, 72)}</span>` : html`<span class="gp-hand-brief"></span>`}
@@ -174,7 +162,7 @@ export function roomConvHtml(view, g) {
   let prev = null;
   const parts = items.map((it) => {
     let out;
-    if (it.me) out = meHtml(it);
+    if (it.me) out = meHtml(it, g);
     else if (it.say) out = sayHtml(it, prev?.say?.id !== it.say.id || !!prev?.hand || !!prev?.note, g);
     else if (it.hand) out = handHtml(it);
     else out = html`<div class="gp-note" data-key="${it.key}" data-level="${it.level}">${icon(it.level === 'error' ? 'x-circle' : 'info', 12)}<span>${it.note}</span></div>`;
@@ -195,15 +183,10 @@ function sources(view, g) {
   return map;
 }
 
-/**
- * After a morph: Markdown into the bubbles (skipped by it), pictures, and
- * which answers are long enough to fold. Returns true when that changed
- * (the caller renders again to show the fold buttons).
- */
+/** After a morph: Markdown into the bubbles (skipped by it) and pictures. */
 export function fillRoom(node, view, g) {
-  if (!node) return false;
+  if (!node) return;
   const src = sources(view, g);
-  let changed = false;
   for (const el of node.querySelectorAll('[data-md]')) {
     const s = src.get(el.dataset.md);
     if (!s) continue;
@@ -212,13 +195,6 @@ export function fillRoom(node, view, g) {
       renderMarkdown(el, s.text, { streaming: s.streaming });
       el._src = key;
     }
-    const long = !s.streaming && el.scrollHeight > 420;
-    if (long !== longOnes.has(el.dataset.md)) {
-      if (long) longOnes.add(el.dataset.md);
-      else longOnes.delete(el.dataset.md);
-      changed = true;
-    }
   }
   fillThumbs(node, view);
-  return changed;
 }

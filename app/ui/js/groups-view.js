@@ -17,7 +17,8 @@ import { confirmDialog } from './dialogs.js';
 import { enabledOf, providerLabel } from './providers/core.js';
 import { modelLabel } from './picker.js';
 import { folderLabel, projectFor, recentFolders, shortPath, isScratch } from './projects.js';
-import { roomConvHtml, fillRoom, toggleFold } from './group-room.js';
+import { roomConvHtml, fillRoom } from './group-room.js';
+import { syncMirror, updateMenu, closeMenu, menuKey, callable } from './group-mention.js';
 import { bindQuestions } from './groups.js';
 import { syncApproval } from './approval.js';
 
@@ -30,6 +31,7 @@ let folderOpen = false; // the work-folder menu on a group's page
 let historyOpen = false; // the conversations menu in a room's header
 let tick = 0; // a second's timer while the room's conversation runs
 let rafPending = false;
+const drafts = {}; // what is typed in each room's box, kept across renders
 
 // The conversation each room shows: a thread id, or 'new' for a fresh one;
 // none picked = the group's latest.
@@ -71,8 +73,24 @@ export function initGroupsView(el, actions) {
     if (!ta) return;
     ta.style.height = 'auto';
     ta.style.height = `${ta.scrollHeight}px`;
+    const g = byId(ta.closest('form')?.dataset.id);
+    if (g) drafts[g.id] = ta.value;
+    syncMirror(ta, g);
+    updateMenu(ta, g);
+  });
+  // The @ menu follows the caret; the highlight layer follows the scroll.
+  root.addEventListener('keyup', (e) => {
+    const ta = e.target.closest('.gp-composer .pp-start-input');
+    if (ta && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End')) updateMenu(ta, byId(ta.closest('form')?.dataset.id));
+  });
+  root.addEventListener('scroll', (e) => {
+    if (e.target.matches?.('.gp-composer .pp-start-input')) syncMirror(e.target, byId(e.target.closest('form')?.dataset.id));
+  }, true);
+  root.addEventListener('focusout', (e) => {
+    if (e.target.matches?.('.gp-composer .pp-start-input')) closeMenu();
   });
   root.addEventListener('keydown', (e) => {
+    if (e.target.closest('.gp-composer .pp-start-input') && !e.isComposing && e.keyCode !== 229 && menuKey(e)) return;
     const ta = e.target.closest('.pp-start-input');
     if (ta && e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
       e.preventDefault();
@@ -357,7 +375,9 @@ function render() {
   emit('groups-title');
   if (room) {
     const sc = $('.gp-feed', root);
-    if (view && fillRoom(sc, view, room)) return render();
+    if (view) fillRoom(sc, view, room);
+    const ta = $('.gp-composer .pp-start-input', root);
+    if (ta) syncMirror(ta, room);
     const key = `${room.id}|${convId || 'new'}`;
     if (sc && (sc.dataset.conv !== key || stick)) {
       sc.dataset.conv = key;
@@ -576,9 +596,12 @@ function composerHtml(g, view) {
   const lead = leadOf(g);
   const ph = view ? t('grp.room.replyPh', { name: lead?.name || g.name }) : t('grp.startPh', { name: g.name });
   return html`<form class="gp-composer" data-gp-start data-id="${g.id}" data-running="${running}">
-    <textarea class="pp-start-input pr-selectable" rows="1" placeholder="${ph}" spellcheck="false" data-testid="group-start-input"></textarea>
+    <div class="gp-inwrap">
+      <div class="gp-mirror" data-morph="skip" aria-hidden="true"></div>
+      <textarea class="pp-start-input pr-selectable" rows="1" placeholder="${ph}" spellcheck="false" data-testid="group-start-input">${drafts[g.id] || ''}</textarea>
+    </div>
     <div class="gp-composer-foot">
-      <span class="pp-start-hint">${folderChipHtml(g)}<span class="pp-dot">·</span><span>${running ? t('grp.room.interjectHint') : view ? t('grp.room.replyHint') : t('grp.startHint')}</span></span>
+      <span class="pp-start-hint">${folderChipHtml(g)}<span class="pp-dot">·</span><span>${running ? t('grp.room.interjectHint') : view ? t('grp.room.replyHint') : t('grp.startHint')}</span>${callable(g).length ? html`<span class="pp-dot">·</span><span>${t('grp.room.atHint')}</span>` : ''}</span>
       ${running
         ? html`<button type="button" class="gp-send is-stop" data-gp="stop" data-testid="group-stop" title="${t('composer.stop')}" aria-label="${t('composer.stop')}"><span class="gp-stop-sq" aria-hidden="true"></span></button>`
         : html`<button type="submit" class="gp-send" data-testid="group-start" title="${t('composer.send')}" aria-label="${t('composer.send')}">${icon('arrow-up', 15)}</button>`}
@@ -1044,6 +1067,9 @@ async function start(f) {
   if (!g || !text) return;
   ta.value = '';
   ta.style.height = '';
+  drafts[g.id] = '';
+  closeMenu();
+  syncMirror(ta, g);
   const id = curConvOf(g);
   if (id) {
     syncActive(id);
@@ -1126,10 +1152,7 @@ async function onClick(e) {
     case 'stop':
       acts.stop?.();
       break;
-    case 'fold':
-      toggleFold(a.dataset.fold);
-      render();
-      break;
+
     case 'fresh-done':
       page.fresh = false;
       render();
