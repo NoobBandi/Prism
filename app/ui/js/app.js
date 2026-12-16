@@ -94,7 +94,7 @@ initSidebar($('#sidebar'), { newChat, openThread, deleteThread, openSettings, ne
 initImages($('#view-images'));
 initGarden($('#view-garden'));
 initProjectsView($('#view-projects'), { openThread, startChat: startChatIn });
-initGroupsView($('#view-groups'), { startGroup, openThread });
+initGroupsView($('#view-groups'), { startGroup, openThread, send: (text) => send(text), stop: () => stop(), loadThread });
 initSettings($('#settings-layer'), { reloadConfig });
 initInspector($('#inspector'));
 initApproval(stage);
@@ -409,8 +409,11 @@ function openGroupsView(next = { mode: 'list' }) {
   showGroups(next);
 }
 
-/** A new conversation handed to a group (its lead answers), starting with `text`. */
-async function startGroup(group, text) {
+/**
+ * A new conversation handed to a group (its lead answers), starting with
+ * `text`. opts.stay keeps it in the group's room (opts.created(id) first).
+ */
+async function startGroup(group, text, opts = {}) {
   try {
     // The group's own folder, else the folder the app has open ('' = scratch).
     const folder = groupFolder(group).path;
@@ -422,13 +425,15 @@ async function startGroup(group, text) {
     view.title = text.slice(0, 48);
     view.group = groupStatusOf({ group, assignments: [], run: { index: 0 }, plan_revision: 0 });
     const lead = group.members.find((m) => m.id === group.lead) || group.members[0];
+    opts.created?.(id);
     state.activeId = id;
     stage.dataset.running = 'false';
-    setView('chat');
-    emit('active');
+    if (!opts.stay) setView('chat');
     state.threads.unshift({ id, title: view.title, cwd: res.cwd || (noFolder ? '' : folder), provider: lead?.provider, model: lead?.model, group: group.name, group_id: group.id, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), message_count: 0 });
+    emit('active');
     emit('threads');
     await send(text);
+    return id;
   } catch (e) {
     toast({ level: 'error', text: t('err.generic', { e: e.message }) });
   }
@@ -471,12 +476,29 @@ function newChat() {
   focusComposer();
 }
 
-async function openThread(id) {
+/**
+ * Opens a conversation. A group's conversations open in the group's room
+ * unless opts.full asks for the ordinary view (every step of the work).
+ */
+async function openThread(id, opts = {}) {
+  const th = state.threads.find((x) => x.id === id);
+  if (!opts.full && th?.group_id && (state.groups || []).some((g) => g.id === th.group_id)) {
+    openGroupsView({ mode: 'detail', id: th.group_id, conv: id });
+    return;
+  }
   state.activeId = id;
   const view = getView(id);
   stage.dataset.running = String(view.running);
   setView('chat');
   emit('active');
+  await loadThread(id);
+  scrollToBottom();
+  focusComposer();
+}
+
+/** Fetches a conversation's record the first time it is shown. */
+async function loadThread(id) {
+  const view = getView(id);
   if (!view.loaded) {
     try {
       const rec = await transport.call('get_thread', { thread_id: id });
@@ -493,8 +515,6 @@ async function openThread(id) {
       if (!view.blocks.length && !view.session) toast({ level: 'error', text: t('err.generic', { e: e.message }) });
     }
   }
-  scrollToBottom();
-  focusComposer();
 }
 
 async function deleteThread(id) {

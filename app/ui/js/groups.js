@@ -55,7 +55,7 @@ export function rowsOf(b, view) {
 }
 
 /** Row state: queued | working | waiting | asking | done | failed | stopped | refused. */
-function stateOf(r, b) {
+export function stateOf(r, b) {
   const a = r.a;
   if (!a) return b.status === 'running' ? 'queued' : 'refused';
   if (a.status === 'running' && a.question && a.question.answer == null) return 'waiting';
@@ -82,7 +82,7 @@ function secsOf(r, st) {
   return Math.round((a.duration_ms || 0) / 1000);
 }
 
-function lastText(sub) {
+export function lastText(sub) {
   for (let i = (sub?.blocks.length || 0) - 1; i >= 0; i--) {
     const x = sub.blocks[i];
     if (x.kind === 'text' && x.text?.trim()) return x;
@@ -246,6 +246,11 @@ export function fillHandoff(node, seg, view) {
       }
     }
   }
+  fillThumbs(node, view);
+}
+
+/** Picture thumbnails (`[data-thumb]`) from the conversation's work folder. */
+export function fillThumbs(node, view) {
   const cwd = view.session?.cwd || '';
   for (const el of node.querySelectorAll('[data-thumb]')) {
     if (el._filled) continue;
@@ -353,7 +358,7 @@ function meter(label, used, max, fmt = (x) => x) {
 }
 
 /** Why a target was not handed the work: the paused run in the UI's language, else the engine's words. */
-function whyNot(text, view) {
+export function whyNot(text, view) {
   const p = view.group?.run?.paused;
   return p && /paused/i.test(text) ? pausedText(p) : text;
 }

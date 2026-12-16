@@ -72,7 +72,8 @@ export function initChat(els) {
     attachJobs(v);
     schedule();
   });
-  on('blocks', (id) => id === state.activeId && schedule());
+  // A group's room may hold the active conversation; it paints its own.
+  on('blocks', (id) => id === state.activeId && state.view === 'chat' && schedule());
   on('active', () => {
     rendered = { viewId: null, els: new Map(), segs: new Map() };
     setFollow(true);

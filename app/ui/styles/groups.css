@@ -330,22 +330,67 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-team-chip:hover { background: var(--hover-wash); color: var(--foreground); }
 .gp-team-chip:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
 
-/* Your requests and the lead's line under each. */
-.gp-convs { display: flex; flex-direction: column; gap: 16px; }
+/* The conversation in the room: you on the right, the group on the left,
+   hand-offs as quiet lines, the work itself only as a typing line. */
 .gp-day { display: flex; justify-content: center; }
 .gp-day span { padding: 3px 10px; border-radius: 999px; font-size: 11.5px; color: var(--placeholder); background: color-mix(in srgb, var(--foreground) 4%, transparent); }
-.gp-conv { display: flex; flex-direction: column; gap: 6px; animation: ppIn 260ms var(--pr-ease-out) both; }
-.gp-ask { all: unset; box-sizing: border-box; align-self: flex-end; max-width: 78%; padding: 9px 13px; border-radius: 14px 4px 14px 14px; cursor: pointer;
-  font-size: 13.5px; line-height: 1.55; color: var(--foreground); background: color-mix(in srgb, var(--foreground) 9%, transparent); overflow-wrap: anywhere;
-  transition: background-color 140ms var(--pr-ease-out, ease); }
-.gp-ask:hover { background: color-mix(in srgb, var(--foreground) 12%, transparent); }
-.gp-reply-line { all: unset; box-sizing: border-box; align-self: flex-start; display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px 0 5px; border-radius: 999px; cursor: pointer;
-  font-size: 12.5px; color: var(--muted-foreground); transition: background-color 140ms var(--pr-ease-out, ease), color 140ms var(--pr-ease-out, ease); }
-.gp-reply-line time { font-size: 11px; color: var(--placeholder); font-variant-numeric: tabular-nums; }
-.gp-reply-line > svg { color: var(--placeholder); }
-.gp-reply-line:hover { background: var(--hover-wash); color: var(--foreground); }
-.gp-conv[data-live="true"] .gp-reply-line { color: var(--secondary-foreground); }
-.gp-ask:focus-visible, .gp-reply-line:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
+.gp-thread { display: flex; flex-direction: column; gap: 12px; }
+.gp-me { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; max-width: 78%; animation: ppIn 220ms var(--pr-ease-out) both; }
+.gp-me-bubble { padding: 9px 13px; border-radius: 14px 4px 14px 14px; font-size: 13.5px; line-height: 1.55; color: var(--foreground); white-space: pre-wrap; overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--foreground) 9%, transparent); }
+.gp-me-pics { display: flex; align-items: center; gap: 5px; margin-top: 4px; font-size: 12px; color: var(--muted-foreground); }
+.gp-me-time { padding-right: 4px; font-size: 10.5px; color: var(--placeholder); font-variant-numeric: tabular-nums; }
+.gp-msg[data-first="false"] { margin-top: -6px; }
+.gp-msg-gap { flex: none; width: 30px; }
+.gp-bubble-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; max-width: 100%; }
+.gp-bubble.pr-md > :first-child { margin-top: 0; }
+.gp-bubble.pr-md > :last-child { margin-bottom: 0; }
+.gp-bubble.pr-md { max-width: 100%; box-sizing: border-box; }
+.gp-bubble.is-pics { padding: 8px; }
+.gp-bubble-wrap[data-long="true"][data-open="false"] .gp-bubble.pr-md { max-height: 300px; overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent); mask-image: linear-gradient(to bottom, #000 72%, transparent); }
+.gp-fold { all: unset; box-sizing: border-box; height: 24px; padding: 0 8px; border-radius: 7px; cursor: pointer; font-size: 12px; color: var(--muted-foreground);
+  transition: background-color 140ms var(--pr-ease-out, ease), color 140ms var(--pr-ease-out, ease); }
+.gp-fold:hover { background: var(--hover-wash); color: var(--foreground); }
+.gp-fold:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
+
+.gp-hand { align-self: center; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; box-sizing: border-box; height: 28px; padding: 0 12px 0 6px;
+  border-radius: 999px; font-size: 12px; color: var(--muted-foreground); box-shadow: inset 0 0 0 1px var(--border-etched); animation: ppIn 220ms var(--pr-ease-out) both; }
+.gp-hand b { flex: none; font-weight: 600; color: var(--secondary-foreground); }
+.gp-hand-verb { flex: none; color: var(--placeholder); }
+.gp-hand-brief { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--placeholder); }
+.gp-hand-brief:not(:empty)::before { content: "·"; margin-right: 6px; }
+.gp-hand-st { flex: none; font-size: 11px; color: var(--placeholder); }
+.gp-hand-st::before { content: "·"; margin-right: 6px; }
+.gp-hand-st[data-live="true"] { color: var(--secondary-foreground); }
+.gp-hand[data-state="failed"] .gp-hand-st, .gp-hand[data-state="refused"] .gp-hand-st { color: var(--warning); }
+
+.gp-note { align-self: center; display: inline-flex; align-items: center; gap: 6px; max-width: 90%; font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
+.gp-note svg { flex: none; color: var(--warning); }
+.gp-note[data-level="error"] svg { color: var(--danger); }
+
+/* The typing line: who is at it and what they are doing, never the commands. */
+.gp-typing { display: flex; align-items: center; gap: 8px; min-height: 30px; font-size: 12.5px; color: var(--muted-foreground); animation: ppIn 220ms var(--pr-ease-out) both; }
+.gp-typing .gf-stack, .gp-typing > .gf { flex: none; }
+.gp-dots { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 8px; border-radius: 999px; background: color-mix(in srgb, var(--foreground) 6%, transparent); }
+.gp-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--muted-foreground); animation: gpDot 1.2s ease-in-out infinite; }
+.gp-dots i:nth-child(2) { animation-delay: .15s; }
+.gp-dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes gpDot { 0%, 60%, 100% { opacity: .3; transform: none; } 30% { opacity: 1; transform: translateY(-2px); } }
+.gp-typing-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gp-typing[data-wait="true"] .gp-typing-text { color: var(--warning); }
+.gp-typing time { flex: none; font-size: 11px; color: var(--placeholder); font-variant-numeric: tabular-nums; }
+.gp-typing-full { all: unset; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; gap: 2px; height: 24px; margin-left: 2px; padding: 0 6px 0 8px; border-radius: 7px; cursor: pointer;
+  font-size: 11.5px; color: var(--placeholder); transition: background-color 140ms var(--pr-ease-out, ease), color 140ms var(--pr-ease-out, ease); }
+.gp-typing-full:hover { background: var(--hover-wash); color: var(--foreground); }
+.gp-typing-full:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
+.gp-asks { display: flex; flex-direction: column; gap: 10px; padding-left: 40px; }
+
+/* The conversations menu in the room's header. */
+.gp-hwrap { position: relative; display: inline-flex; }
+.pr-fm.gp-hm { top: calc(100% + 6px); bottom: auto; left: auto; right: 0; width: 320px; max-height: min(440px, 64vh); transform-origin: top right; animation-name: gpDropIn; }
+.gp-hm-when { font-family: inherit; }
+.gp-icon-btn:disabled { opacity: .35; cursor: default; background: none; }
 
 /* The composer, like the conversation's. */
 .gp-composer { width: min(760px, calc(100% - 48px)); margin: 0 auto 44px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; padding: 12px 10px 8px 16px; border-radius: 18px;
@@ -359,7 +404,8 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-send:hover { opacity: .88; }
 .gp-send:active { transform: scale(.95); }
 .gp-send:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 2px; }
-.gp-composer:not(:has(.pp-start-input:not(:placeholder-shown))) .gp-send { opacity: .35; }
+.gp-composer:not(:has(.pp-start-input:not(:placeholder-shown))) .gp-send:not(.is-stop) { opacity: .35; }
+.gp-stop-sq { width: 10px; height: 10px; border-radius: 2.5px; background: currentColor; }
 
 /* The info panel. */
 .gp-panel { min-height: 0; overflow-y: auto; border-left: 1px solid var(--border-etched); padding: 26px 16px 24px; display: flex; flex-direction: column; gap: 22px;
@@ -392,8 +438,8 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 
 @media (max-width: 1180px) { .gp-room[data-panel="true"] { grid-template-columns: minmax(0, 1fr) 260px; } }
 @media (max-width: 980px) { .gp-shell { grid-template-columns: 220px minmax(0, 1fr); } .gp-room[data-panel="true"] { grid-template-columns: minmax(0, 1fr); } .gp-room[data-panel="true"] .gp-panel { display: none; } }
-@media (prefers-reduced-motion: reduce) { .gp-msg, .gp-conv, .gp-panel { animation: none; } }
-#stage[data-motion="off"] .gp-msg, #stage[data-motion="off"] .gp-conv, #stage[data-motion="off"] .gp-panel { animation: none; }
+@media (prefers-reduced-motion: reduce) { .gp-msg, .gp-me, .gp-hand, .gp-typing, .gp-panel, .gp-dots i { animation: none; } }
+#stage[data-motion="off"] .gp-msg, #stage[data-motion="off"] .gp-me, #stage[data-motion="off"] .gp-hand, #stage[data-motion="off"] .gp-typing, #stage[data-motion="off"] .gp-panel, #stage[data-motion="off"] .gp-dots i { animation: none; }
 
 /* Member dialog: the colour, as the face it will have. */
 .gp-colors { display: flex; flex-wrap: wrap; gap: 8px; --gf-ring: var(--surface-1); }

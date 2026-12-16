@@ -7,7 +7,7 @@
 // With no groups yet the page is the create form.
 // Same building blocks as the Projects page (pp-* styles in projects.css).
 
-import { state, emit, on } from './state.js';
+import { state, emit, on, getView } from './state.js';
 import { transport } from './transport.js';
 import { html, morph, $, basename } from './util.js';
 import { icon } from './icons.js';
@@ -17,6 +17,9 @@ import { confirmDialog } from './dialogs.js';
 import { enabledOf, providerLabel } from './providers/core.js';
 import { modelLabel } from './picker.js';
 import { folderLabel, projectFor, recentFolders, shortPath, isScratch } from './projects.js';
+import { roomConvHtml, fillRoom, toggleFold } from './group-room.js';
+import { bindQuestions } from './groups.js';
+import { syncApproval } from './approval.js';
 
 let root;
 let acts;
@@ -24,6 +27,20 @@ let page = { mode: 'list', id: null };
 let form = null; // { group, error, busy, from }
 let imageModels = null;
 let folderOpen = false; // the work-folder menu on a group's page
+let historyOpen = false; // the conversations menu in a room's header
+let tick = 0; // a second's timer while the room's conversation runs
+let rafPending = false;
+
+// The conversation each room shows: a thread id, or 'new' for a fresh one;
+// none picked = the group's latest.
+const convPick = (() => {
+  try {
+    return JSON.parse(localStorage.getItem('prism.groupConv') || '{}') || {};
+  } catch {
+    return {};
+  }
+})();
+const saveConvPick = () => localStorage.setItem('prism.groupConv', JSON.stringify(convPick));
 
 const byId = (id) => (state.groups || []).find((g) => g.id === id) || null;
 const POLICIES = ['always_ask', 'dangerous_only', 'full_auto'];
@@ -40,6 +57,7 @@ export async function loadGroups() {
 export function initGroupsView(el, actions) {
   root = el;
   acts = actions;
+  bindQuestions(root);
   root.addEventListener('click', onClick);
   root.addEventListener('change', onChange);
   root.addEventListener('submit', (e) => {
@@ -62,12 +80,25 @@ export function initGroupsView(el, actions) {
     }
   });
   document.addEventListener('pointerdown', (e) => {
+    if (historyOpen && !e.target.closest('.gp-hm, [data-gp="history"]')) {
+      historyOpen = false;
+      render();
+    }
+  });
+  document.addEventListener('pointerdown', (e) => {
     if (folderOpen && !e.target.closest('.gp-fm, [data-gp="folder"]')) {
       folderOpen = false;
       render();
     }
   });
   root.addEventListener('keydown', (e) => {
+    if (historyOpen && e.key === 'Escape') {
+      e.stopPropagation();
+      historyOpen = false;
+      render();
+      $('[data-gp="history"]', root)?.focus();
+      return;
+    }
     if (folderOpen && e.key === 'Escape') {
       e.stopPropagation();
       folderOpen = false;
@@ -81,7 +112,10 @@ export function initGroupsView(el, actions) {
   on('projects', rerender);
   on('threads', rerender);
   on('turn-complete', rerender);
-  on('group', rerender);
+  on('group', (id) => state.view === 'groups' && !form && (id === state.activeId ? schedule() : render()));
+  // The room's conversation streams in like a chat (one paint per frame).
+  on('blocks', (id) => state.view === 'groups' && !form && id === state.activeId && schedule());
+  on('running', (id) => state.view === 'groups' && !form && schedule());
   on('config', rerender);
   on('models', () => state.view === 'groups' && render());
   onLang(() => state.view === 'groups' && render());
@@ -91,6 +125,11 @@ export function initGroupsView(el, actions) {
 export async function showGroups(next = { mode: 'list' }) {
   page = { mode: next.mode || 'list', id: next.id || null, fresh: !!next.fresh };
   form = null;
+  historyOpen = false;
+  if (next.conv && next.id) {
+    convPick[next.id] = next.conv;
+    saveConvPick();
+  }
   if (!state.groups?.length) await loadGroups();
   if (!imageModels) {
     imageModels = [];
@@ -254,13 +293,60 @@ async function pickOtherFolder(id) {
 
 // ── rendering ───────────────────────────────────────────────────────────────
 
+function schedule() {
+  if (rafPending) return;
+  rafPending = true;
+  requestAnimationFrame(() => {
+    rafPending = false;
+    if (state.view === 'groups' && !form) render();
+  });
+}
+
+/** The thread the room of `g` shows (null: a fresh conversation). */
+function curConvOf(g) {
+  const want = convPick[g.id];
+  if (want === 'new') return null;
+  const convs = convsOf(g);
+  if (want && convs.some((c) => c.id === want)) return want;
+  return convs[convs.length - 1]?.id || null;
+}
+
+/**
+ * The room's conversation is the app's active one while the room is shown:
+ * approvals, questions, Stop and the title bar's RUNNING then work as in a
+ * chat. Loads the thread the first time.
+ */
+function syncActive(id) {
+  if (state.view !== 'groups') return;
+  if (state.activeId !== id) {
+    state.activeId = id;
+    emit('active');
+    syncApproval();
+  }
+  if (!id) return;
+  const v = getView(id);
+  if (!v.loaded && !v.loading) {
+    v.loading = true;
+    Promise.resolve(acts.loadThread?.(id)).finally(() => {
+      v.loading = false;
+      schedule();
+    });
+  }
+}
+
 function render() {
   if (!root) return;
   const groups = state.groups || [];
   const sel = page.mode === 'detail' || page.mode === 'edit' ? byId(page.id) : null;
+  const room = !form && sel && page.mode === 'detail' ? sel : null;
+  const convId = room ? curConvOf(room) : null;
+  syncActive(convId);
+  const view = convId ? getView(convId) : null;
+  const sc0 = $('.gp-feed', root);
+  const stick = !sc0 || sc0.scrollHeight - sc0.scrollTop - sc0.clientHeight < 90;
   let main;
   if (form) main = html`<div class="pp-scroll ag-v2-scroll gp-formscroll"><div class="pp-page gp-page" data-mode="${form.group.id ? 'edit' : 'create'}">${form.group.id ? settingsHtml() : createHtml()}</div></div>`;
-  else if (sel) main = roomHtml(sel);
+  else if (sel) main = roomHtml(sel, view);
   else main = pickHtml(groups);
   // No groups yet: the create form alone, without an empty list beside it.
   const lone = !groups.length;
@@ -269,12 +355,21 @@ function render() {
     <section class="gp-main">${main}</section>
   </div>`);
   emit('groups-title');
-  if (!form && sel) {
+  if (room) {
     const sc = $('.gp-feed', root);
-    if (sc && sc.dataset.gid !== String(sel.id)) {
-      sc.dataset.gid = sel.id;
+    if (view && fillRoom(sc, view, room)) return render();
+    const key = `${room.id}|${convId || 'new'}`;
+    if (sc && (sc.dataset.conv !== key || stick)) {
+      sc.dataset.conv = key;
       sc.scrollTop = sc.scrollHeight;
     }
+  }
+  // The typing line's clock.
+  const live = !!view?.running;
+  if (live && !tick) tick = setInterval(schedule, 1000);
+  else if (!live && tick) {
+    clearInterval(tick);
+    tick = 0;
   }
 }
 
@@ -331,7 +426,9 @@ function rowHtml(g, on) {
   const work = workingOf(g);
   const who = work.ids.size ? g.members.find((m) => work.ids.has(m.id)) : null;
   let preview;
+  const said = last ? lastSaid(g, last.id) : null;
   if (who) preview = html`<span class="gp-row-live">${t('grp.isWorking', { name: who.name })}</span>`;
+  else if (said) preview = html`<span class="gp-row-from">${said.name}：</span>${said.text}`;
   else if (last) preview = html`<span class="gp-row-from">${t('grp.you')}：</span>${last.title}`;
   else preview = g.description || t('grp.nMembers', { n: g.members.length });
   return html`<button type="button" class="gp-row" data-gp="open" data-id="${g.id}" data-on="${on}" aria-current="${on ? 'true' : 'false'}" data-key="gr-${g.id}" data-testid="group-card">
@@ -341,6 +438,18 @@ function rowHtml(g, on) {
       <span class="gp-row-sub">${preview}</span>
     </span>
   </button>`;
+}
+
+/** The last thing said in a loaded conversation: {name, text}. */
+function lastSaid(g, id) {
+  const v = state.views.get(id);
+  if (!v?.loaded) return null;
+  for (let i = v.blocks.length - 1; i >= 0; i--) {
+    const b = v.blocks[i];
+    if (b.kind === 'user') return { name: t('grp.you'), text: b.text.slice(0, 80) };
+    if (b.kind === 'text' && b.text?.trim()) return { name: leadOf(g)?.name || '', text: b.text.replace(/^\s*(?:[-*•]|\d+\.)\s+/gm, '').replace(/[#*`>_]/g, '').replace(/\s+/g, ' ').slice(0, 80) };
+  }
+  return null;
 }
 
 /** Nothing picked: a quiet note beside the list. */
@@ -355,7 +464,7 @@ function pickHtml(groups) {
 
 // ── the room (a group's page) ───────────────────────────────────────────────
 
-function roomHtml(g) {
+function roomHtml(g, view) {
   const work = workingOf(g);
   const who = work.ids.size ? g.members.find((m) => work.ids.has(m.id)) : null;
   const panel = panelOpen();
@@ -370,16 +479,21 @@ function roomHtml(g) {
         <button type="button" class="gp-rfaces" data-gp="panel" aria-expanded="${panel}" aria-label="${t('grp.nMembers', { n: g.members.length })}" title="${t('grp.info')}" data-testid="group-faces">
           ${facesHtml(g.members, { max: 4, size: 24, lead: g.lead, working: work.ids })}
         </button>
+        <button type="button" class="gp-icon-btn" data-gp="new-conv" data-id="${g.id}" title="${t('grp.room.newConv')}" aria-label="${t('grp.room.newConv')}" data-testid="group-new-conv" ${view ? '' : 'disabled'}>${icon('edit', 15)}</button>
+        <span class="gp-hwrap">
+          <button type="button" class="gp-icon-btn" data-gp="history" data-id="${g.id}" aria-expanded="${historyOpen}" title="${t('grp.room.history')}" aria-label="${t('grp.room.history')}" data-testid="group-history" ${convsOf(g).length ? '' : 'disabled'}>${icon('clock-history', 15)}</button>
+          ${historyOpen ? historyHtml(g, view) : ''}
+        </span>
         <button type="button" class="gp-icon-btn" data-gp="edit" data-id="${g.id}" title="${t('grp.settings')}" aria-label="${t('grp.settings')}" data-testid="group-edit">${icon('settings-gear', 15)}</button>
       </header>
       <div class="gp-feed ag-v2-scroll" data-testid="group-feed">
         <div class="gp-feed-in">
           ${introHtml(g)}
           ${page.fresh ? step2Html() : ''}
-          ${convsHtml(g)}
+          ${view ? html`${startLineHtml(view, g)}${roomConvHtml(view, g)}` : ''}
         </div>
       </div>
-      ${page.fresh ? '' : composerHtml(g)}
+      ${page.fresh ? '' : composerHtml(g, view)}
     </div>
     ${panel ? panelHtml(g, work) : ''}
   </div>`;
@@ -419,28 +533,30 @@ function step2Html() {
   </div>`;
 }
 
-/** Each conversation: what you asked (right) and the lead's line under it (left). */
-function convsHtml(g) {
-  const convs = convsOf(g);
-  if (!convs.length) return '';
-  const lead = leadOf(g);
-  let day = '';
-  return html`<div class="gp-convs">${convs.map((th) => {
-    const d = new Date(th.updated_at || th.created_at || '').toDateString();
-    const sep = d !== day ? html`<div class="gp-day"><span>${dayLabel(th.updated_at || th.created_at)}</span></div>` : '';
-    day = d;
-    const v = state.views.get(th.id);
-    const live = !!v?.running;
-    return html`${sep}<div class="gp-conv" data-key="cv-${th.id}" data-live="${live}">
-      <button type="button" class="gp-ask" data-gp="conv" data-thread="${th.id}" title="${t('grp.openConv')}">${th.title}</button>
-      <button type="button" class="gp-reply-line" data-gp="conv" data-thread="${th.id}" data-testid="group-conv">
-        ${lead ? faceHtml(lead, { size: 18, state: live ? 'working' : '' }) : ''}
-        <span>${live ? t('grp.convLive', { name: lead?.name || '' }) : t('grp.convDone', { name: lead?.name || '' })}</span>
-        <time>${when(th.updated_at || th.created_at)}</time>
-        ${icon('chevron-right', 12)}
-      </button>
-    </div>`;
-  })}</div>`;
+/** The conversations menu: a fresh one, the earlier ones, the full trace. */
+function historyHtml(g, view) {
+  const convs = convsOf(g).slice().reverse();
+  return html`<div class="pr-fm gp-hm" role="menu" data-testid="group-history-menu">
+    <button type="button" class="pr-fm-item is-action" role="menuitem" data-gp="new-conv" data-id="${g.id}"><span class="pr-fm-ico">${icon('edit', 14)}</span><span class="pr-fm-name">${t('grp.room.newConv')}</span></button>
+    <div class="pr-fm-sep"></div>
+    <div class="pr-fm-label">${t('grp.room.earlier')}</div>
+    ${convs.map((th) => html`<button type="button" class="pr-fm-item" role="menuitemradio" aria-checked="${th.id === view?.id}" data-current="${th.id === view?.id}" data-gp="pick-conv" data-id="${g.id}" data-thread="${th.id}" data-testid="group-conv">
+      <span class="pr-fm-ico">${icon('message', 14)}</span>
+      <span class="pr-fm-text"><span class="pr-fm-name">${th.title || t('sidebar.untitled')}</span><span class="pr-fm-path gp-hm-when">${dayLabel(th.updated_at || th.created_at)} · ${when(th.updated_at || th.created_at)}</span></span>
+      ${th.id === view?.id ? html`<span class="pr-fm-check">${icon('check', 13)}</span>` : ''}
+    </button>`)}
+    ${view ? html`<div class="pr-fm-sep"></div>
+      <button type="button" class="pr-fm-item" role="menuitem" data-gp="full" data-thread="${view.id}" data-testid="group-full-menu"><span class="pr-fm-ico">${icon('list', 14)}</span><span class="pr-fm-text"><span class="pr-fm-name">${t('grp.room.fullTrace')}</span><span class="pr-fm-path gp-hm-when">${t('grp.room.fullTraceSub')}</span></span></button>` : ''}
+  </div>`;
+}
+
+/** "Today · 14:05": where the conversation starts, under the lead's hello. */
+function startLineHtml(view, g) {
+  const th = (state.threads || []).find((x) => x.id === view.id);
+  const first = view.blocks.find((b) => b.kind === 'user');
+  const iso = first?.at ? new Date(first.at).toISOString() : th?.created_at;
+  if (!iso) return '';
+  return html`<div class="gp-day" data-key="day-${view.id}"><span>${dayLabel(iso)} · ${when(iso) || ''}</span></div>`;
 }
 
 function dayLabel(iso) {
@@ -455,12 +571,17 @@ function dayLabel(iso) {
   }
 }
 
-function composerHtml(g) {
-  return html`<form class="gp-composer" data-gp-start data-id="${g.id}">
-    <textarea class="pp-start-input pr-selectable" rows="1" placeholder="${t('grp.startPh', { name: g.name })}" spellcheck="false" data-testid="group-start-input"></textarea>
+function composerHtml(g, view) {
+  const running = !!view?.running;
+  const lead = leadOf(g);
+  const ph = view ? t('grp.room.replyPh', { name: lead?.name || g.name }) : t('grp.startPh', { name: g.name });
+  return html`<form class="gp-composer" data-gp-start data-id="${g.id}" data-running="${running}">
+    <textarea class="pp-start-input pr-selectable" rows="1" placeholder="${ph}" spellcheck="false" data-testid="group-start-input"></textarea>
     <div class="gp-composer-foot">
-      <span class="pp-start-hint">${folderChipHtml(g)}<span class="pp-dot">·</span><span>${t('grp.startHint')}</span></span>
-      <button type="submit" class="gp-send" data-testid="group-start" title="${t('pp.start')}" aria-label="${t('pp.start')}">${icon('arrow-up', 15)}</button>
+      <span class="pp-start-hint">${folderChipHtml(g)}<span class="pp-dot">·</span><span>${running ? t('grp.room.interjectHint') : view ? t('grp.room.replyHint') : t('grp.startHint')}</span></span>
+      ${running
+        ? html`<button type="button" class="gp-send is-stop" data-gp="stop" data-testid="group-stop" title="${t('composer.stop')}" aria-label="${t('composer.stop')}"><span class="gp-stop-sq" aria-hidden="true"></span></button>`
+        : html`<button type="submit" class="gp-send" data-testid="group-start" title="${t('composer.send')}" aria-label="${t('composer.send')}">${icon('arrow-up', 15)}</button>`}
     </div>
   </form>`;
 }
@@ -915,11 +1036,29 @@ function memberDialog(g, i, opts = {}) {
   focusFirst();
 }
 
+/** Sends what was typed into the room's conversation (a new one when there is none). */
 async function start(f) {
   const g = byId(f?.dataset.id);
-  const text = $('.pp-start-input', f)?.value.trim();
+  const ta = $('.pp-start-input', f);
+  const text = ta?.value.trim();
   if (!g || !text) return;
-  acts.startGroup(g, text);
+  ta.value = '';
+  ta.style.height = '';
+  const id = curConvOf(g);
+  if (id) {
+    syncActive(id);
+    await acts.send(text);
+  } else {
+    await acts.startGroup(g, text, {
+      stay: true,
+      created: (nid) => {
+        convPick[g.id] = nid;
+        saveConvPick();
+      },
+    });
+  }
+  schedule();
+  $('.pp-start-input', root)?.focus();
 }
 
 async function onClick(e) {
@@ -962,8 +1101,34 @@ async function onClick(e) {
       render();
       break;
     }
-    case 'conv':
-      acts.openThread?.(a.dataset.thread);
+    case 'new-conv':
+      convPick[id] = 'new';
+      saveConvPick();
+      historyOpen = false;
+      render();
+      $('.pp-start-input', root)?.focus();
+      break;
+    case 'history':
+      historyOpen = !historyOpen;
+      render();
+      if (historyOpen) $('.gp-hm .pr-fm-item', root)?.focus();
+      break;
+    case 'pick-conv':
+      convPick[id] = a.dataset.thread;
+      saveConvPick();
+      historyOpen = false;
+      render();
+      break;
+    case 'full':
+      historyOpen = false;
+      acts.openThread?.(a.dataset.thread, { full: true });
+      break;
+    case 'stop':
+      acts.stop?.();
+      break;
+    case 'fold':
+      toggleFold(a.dataset.fold);
+      render();
       break;
     case 'fresh-done':
       page.fresh = false;

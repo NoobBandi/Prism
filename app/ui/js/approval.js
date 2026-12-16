@@ -116,7 +116,8 @@ function bodyHtml(req) {
 export function syncApproval() {
   if (!root) return;
   const cur = current();
-  if (!cur || state.view !== 'chat') {
+  // A group's room shows its conversation too: approvals come up there as well.
+  if (!cur || (state.view !== 'chat' && state.view !== 'groups')) {
     if (!root.hidden) {
       root.dataset.closing = '1';
       setTimeout(() => {
