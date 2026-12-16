@@ -161,13 +161,15 @@ function setView(v) {
 // ── Titlebar ────────────────────────────────────────────────────────────────
 const titlebar = $('#titlebar');
 titlebar.addEventListener('click', (e) => {
-  const a = e.target.closest('[data-action]');
-  if (!a) return;
-  if (a.dataset.action === 'sidebar-toggle') emit('sidebar-toggle');
-  if (a.dataset.action === 'tb-search') openSearch({ openThread, openImage });
-  if (a.dataset.action === 'inspector') setInspectorOpen(!state.prefs.inspectorOpen);
-  if (a.dataset.action === 'workbench') toggleWorkbench();
-  if (a.dataset.action === 'usage') {
+  // Read the action once: a handler re-renders the titlebar, and the morph may
+  // reuse this very button for another one (a chip appearing before it).
+  const act = e.target.closest('[data-action]')?.dataset.action;
+  if (!act) return;
+  if (act === 'sidebar-toggle') emit('sidebar-toggle');
+  else if (act === 'tb-search') openSearch({ openThread, openImage });
+  else if (act === 'inspector') setInspectorOpen(!state.prefs.inspectorOpen);
+  else if (act === 'workbench') toggleWorkbench();
+  else if (act === 'usage') {
     state.prefs.inspectorTab = 'usage';
     setInspectorOpen(true);
   }
