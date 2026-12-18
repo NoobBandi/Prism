@@ -1924,10 +1924,13 @@ function memberDialog(g, i, opts = {}) {
 }
 
 /** The group's own folder differs from where its conversation runs: a new thread there. */
+/** The group's folder changed to a scratch folder while its conversation
+ *  works in a real one: that alone starts a new part (a scratch folder is
+ *  made for a new conversation). A move to another real folder keeps the
+ *  conversation: the engine moves it there at the next message. */
 function folderMoved(g, th) {
   if (typeof g.folder !== 'string') return false;
-  if (!g.folder) return !isScratch(th.cwd || '');
-  return g.folder.replace(/\/+$/, '') !== String(th.cwd || '').replace(/\/+$/, '');
+  return !g.folder && !isScratch(th.cwd || '');
 }
 
 /** Sends what was typed (and attached) into the room's conversation. */

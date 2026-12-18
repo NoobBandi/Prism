@@ -165,12 +165,33 @@ impl Thread {
     pub(super) fn start_group_run(&mut self) {
         let Some(ctx) = self.group.clone() else { return };
         self.reload_group_definition();
+        self.follow_group_folder();
         {
             let mut sh = ctx.lock();
             runtime::start_run(&mut sh.g, Utc::now());
             sh.writer = None;
         }
         self.emit_group_update();
+    }
+
+    /// A message starts in the group's work folder: when it was changed (to
+    /// a folder that exists), the conversation moves there and carries on,
+    /// history and members included, instead of starting over. Checkpoints
+    /// and the sandbox follow the new folder. A scratch choice ('') keeps the
+    /// current folder.
+    fn follow_group_folder(&mut self) {
+        let Some(ctx) = self.group.clone().filter(|g| g.root) else { return };
+        let Some(folder) = ctx.lock().g.group.folder.clone().filter(|f| !f.trim().is_empty()) else { return };
+        let Ok(dir) = std::fs::canonicalize(folder.trim()) else { return };
+        if !dir.is_dir() || dir == self.cwd {
+            return;
+        }
+        self.cwd = dir.clone();
+        self.rec.cwd = dir.display().to_string();
+        // Snapshots belong to a folder: open them again for the new one.
+        self.checkpointer = None;
+        self.checkpoints_disabled = false;
+        self.emit_session_configured();
     }
 
     /// Read the group's definition again (it may have been edited): members,

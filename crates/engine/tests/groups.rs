@@ -582,6 +582,25 @@ async fn an_edit_in_the_panel_applies_to_the_open_conversation_at_once() {
 }
 
 #[tokio::test]
+async fn a_new_work_folder_keeps_the_conversation() {
+    let mut g = start_group(studio(GroupBudgets::default()), vec![("lead", vec![Step::Events(text("We agree on Astro")), Step::Events(text("Building it there"))])]);
+    g.say("let's discuss the site");
+    g.turn().await;
+    let site = tempfile::tempdir().unwrap();
+    let mut def = studio(GroupBudgets::default());
+    def.folder = Some(site.path().display().to_string());
+    prism_engine::config::groups::save_groups_to(&g.home.path().join("groups.json"), &[def]).unwrap();
+    g.say("now build it");
+    g.turn().await;
+    let rec = g.record();
+    assert_eq!(std::path::Path::new(&rec.cwd), site.path().canonicalize().unwrap(), "the conversation moved to the new folder");
+    // Same conversation: the lead still has the discussion.
+    let second = &g.reqs("lead")[1];
+    assert!(all_text(second).contains("let's discuss the site") && all_text(second).contains("We agree on Astro"), "history kept");
+    assert_history_valid(&rec.messages);
+}
+
+#[tokio::test]
 async fn naming_a_teammate_mid_sentence_brings_no_one() {
     let mut g = start_group(
         studio(GroupBudgets::default()),

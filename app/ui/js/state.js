@@ -195,6 +195,15 @@ export function applyEvent(view, ev) {
         ssh_hosts: ev.ssh_hosts || [],
       };
       if (ev.context_window && view.usage) view.usage.context_window ??= ev.context_window;
+      // A conversation that moved to another folder (a group's new work
+      // folder): the list shows where it works now.
+      {
+        const th = ev.cwd && (state.threads || []).find((x) => x.id === view.id);
+        if (th && th.cwd !== ev.cwd) {
+          th.cwd = ev.cwd;
+          queueMicrotask(() => emit('threads'));
+        }
+      }
       hint.session = true;
       hint.blocks = false;
       break;
