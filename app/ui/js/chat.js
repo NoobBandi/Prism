@@ -11,7 +11,8 @@ import { icon, modelGlyph, modelLogo } from './icons.js';
 import { t, getLang, onLang } from './i18n.js';
 import { renderMarkdown } from './markdown.js';
 import { toolCardHtml, toolVerb, argsSummary } from './tools.js';
-import { aggregate, changesCardHtml, statHtml, totals } from './changes.js';
+import { aggregate, changesCardHtml, statHtml, totals, restoredBackups } from './changes.js';
+import { restoreRemote, labelOf as hostLabel } from './hosts.js';
 import { restoreCheckpoint } from './inspector.js';
 import { modelLabel } from './picker.js';
 import { parseFences } from './editor.js';
@@ -245,9 +246,22 @@ function onStreamClick(e) {
   if (act?.dataset.action === 'open-file') return emit('open-file', { path: act.dataset.path, cwd: v?.session?.cwd || '' });
   if (act?.dataset.action === 'open-job') return openJob(act.dataset.id);
   if (act?.dataset.action === 'stop-job') return stopJob(act.dataset.id);
+  if (act?.dataset.action === 'restore-remote' && v) {
+    const b = act.dataset.backup;
+    act.disabled = true;
+    restoreRemote(v.id, b).then((ok) => {
+      if (ok) restoredBackups.add(b);
+      act.disabled = false;
+      schedule();
+    });
+    return;
+  }
   if (act?.dataset.action === 'open-diff' && v) {
     const key = act.closest('[data-foot]')?.dataset.foot;
-    const f = segmentsOf(v).find((s) => s.key === key)?.files?.find((x) => x.path === act.dataset.path);
+    const host = act.dataset.host || '';
+    const f = segmentsOf(v).find((s) => s.key === key)?.files?.find((x) => x.path === act.dataset.path && (x.host || '') === host);
+    // A file on a host opens as its diff only, named by host and path.
+    if (f?.host) return emit('open-diff', { ...f, path: `${hostLabel(f.host)}:${f.path}`, cwd: '' });
     if (f) return emit('open-diff', { ...f, cwd: v.session?.cwd || '' });
     return emit('open-file', { path: act.dataset.path, cwd: v.session?.cwd || '' });
   }
@@ -1067,7 +1081,7 @@ function render() {
       }
     } else if (seg.foot) {
       const files = seg.files || [];
-      const k = `${seg.blocks.map((b) => b.id).join(',')}|${files.map((f) => `${f.path}:${f.added}:${f.removed}`).join(',')}|${openChanges.has(seg.key)}|${getLang()}`;
+      const k = `${seg.blocks.map((b) => b.id).join(',')}|${files.map((f) => `${f.host || ''}:${f.path}:${f.added}:${f.removed}:${f.backup && restoredBackups.has(f.backup) ? 'r' : ''}`).join(',')}|${openChanges.has(seg.key)}|${getLang()}`;
       node = segs.get(seg.key);
       if (!node || node.dataset.k !== k) {
         const next = toNode(footHtml(seg));

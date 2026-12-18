@@ -587,6 +587,8 @@ impl Thread {
         let mode = if job.read_only { AgentMode::Plan } else { AgentMode::Build };
         let mut rec = new_record(new_id(), &self.cwd, self.rec.provider.clone(), job.model.clone(), self.rec.effort, mode, self.rec.approval_policy);
         rec.title = job.description.clone();
+        // A subagent reaches the conversation's hosts, like the conversation.
+        rec.ssh_hosts = self.rec.ssh_hosts.clone();
         ChildSpec {
             rec,
             tools: child_tools(&self.tools, &job.def),
@@ -752,6 +754,7 @@ impl Thread {
             checkpoints: None,
             skills_home: self.skills_home.clone(),
             background: self.background.clone(),
+            ssh: self.ssh.clone(),
         };
         let owner = spec.rec.id.clone();
         let mut child = Thread::new(env, spec.rec, op_rx, ev_tx);
@@ -903,7 +906,7 @@ impl Thread {
                 notices: rec.notices,
             },
         );
-        self.finish_call(call, Ok(ToolOutput { content, is_error, changes: out.changes, sandbox_denied: None }), ms)
+        self.finish_call(call, Ok(ToolOutput { content, is_error, changes: out.changes, sandbox_denied: None, audit: None }), ms)
     }
 }
 
@@ -993,7 +996,7 @@ mod tests {
 
     #[test]
     fn summary_merges_paths() {
-        let fc = |p: &str, k, a, r| FileChange { path: p.into(), kind: k, added: a, removed: r, diff: String::new() };
+        let fc = |p: &str, k, a, r| FileChange { path: p.into(), kind: k, added: a, removed: r, diff: String::new(), host: None, backup: None };
         let s = changes_summary(&[fc("a.rs", FileChangeKind::Created, 3, 0), fc("b.rs", FileChangeKind::Modified, 1, 1), fc("a.rs", FileChangeKind::Modified, 2, 1)]);
         assert_eq!(s, "- a.rs (created, +5 -1)\n- b.rs (modified, +1 -1)");
     }

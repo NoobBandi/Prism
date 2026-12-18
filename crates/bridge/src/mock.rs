@@ -29,6 +29,12 @@ mod group;
 
 const CONTEXT_WINDOW: u64 = 262_144;
 
+/// What the engine tells the model when the user denies a call.
+const DENIED_TEXT: &str = "The user denied this tool call. Do not retry it unchanged; adjust your approach or ask the user.";
+
+#[path = "mock_ssh.rs"]
+mod ssh_turn;
+
 struct MockThread {
     record: ThreadRecord,
     /// Background processes started in this conversation (`background` script).
@@ -55,6 +61,8 @@ struct Inner {
     threads: Mutex<HashMap<String, MockThread>>,
     /// Space the fake checkpoint stores use: (bytes, stores, orphan bytes, orphan stores).
     checkpoints: Mutex<(u64, u64, u64, u64)>,
+    /// Fake SSH hosts (Settings › Hosts, chips, remote turns).
+    hosts: crate::mock_hosts::MockHosts,
     sink: EventSink,
 }
 
@@ -86,7 +94,7 @@ fn fc(path: &str, kind: FileChangeKind, added: u32, removed: u32) -> FileChange 
     if ctx > 0 {
         diff.push_str(" // unchanged line 3\n");
     }
-    FileChange { path: path.into(), kind, added, removed, diff }
+    FileChange { path: path.into(), kind, added, removed, diff, host: None, backup: None }
 }
 
 fn now() -> String {
@@ -172,6 +180,7 @@ fn sample_config() -> Config {
             ..Default::default()
         },
     );
+    c.ssh_hosts = crate::mock_hosts::sample_hosts();
     c
 }
 
@@ -596,6 +605,7 @@ impl MockBridge {
                 generation: std::sync::atomic::AtomicU64::new(1),
                 threads: Mutex::new(HashMap::new()),
                 checkpoints: Mutex::new(MOCK_CHECKPOINTS),
+                hosts: crate::mock_hosts::MockHosts::new(sink.clone()),
                 sink,
             }),
         }
@@ -624,6 +634,7 @@ impl MockBridge {
                 mode: rec.mode,
                 approval_policy: rec.approval_policy,
                 context_window: Some(CONTEXT_WINDOW),
+                ssh_hosts: rec.ssh_hosts.clone(),
             },
         );
     }
@@ -804,6 +815,7 @@ impl MockBridge {
         let server = ["server", "dev server", "devserver", "伺服器", "serve"].iter().any(|k| lower.contains(k));
         let sandboxed = ["sandbox", "沙盒"].iter().any(|k| lower.contains(k));
         let grouped = self.with_thread(&tid, |t| t.record.group.is_some()).unwrap_or(false);
+        let remote = ["ssh", "遠端", "主機", "staging", "remote", "nginx"].iter().any(|k| lower.contains(k));
         let reason = if grouped {
             self.group_script(&tid, &prompt, &files, images, &mut cancel).await
         } else if !files.is_empty() || images > 0 {
@@ -815,6 +827,8 @@ impl MockBridge {
             self.answer_script(&tid, ANSWER_MATH, &mut cancel).await
         } else if rejected {
             self.rejected_script(&tid, &mut cancel).await
+        } else if remote {
+            self.ssh_script(&tid, &mut cancel).await
         } else if sandboxed {
             self.sandbox_script(&tid, &mut cancel).await
         } else if server {
@@ -1307,6 +1321,7 @@ impl MockBridge {
                     command: "cargo test --quiet".into(),
                     cwd: "~/demo".into(),
                     sandbox_denied: None,
+                    ssh: false,
                 },
             )
             .await;
@@ -1588,6 +1603,7 @@ impl MockBridge {
                 command: command.into(),
                 cwd,
                 sandbox_denied: Some(blocked.lines().filter(|l| l.contains("EPERM")).collect::<Vec<_>>().join("\n")),
+                ssh: false,
             },
             subagent: None,
         });
@@ -1667,6 +1683,7 @@ impl MockBridge {
                 output_bytes: 86,
                 call_id: Some("call_serve".into()),
                 by_subagent: false,
+                host: None,
             });
         })?;
         self.emit(tid, Event::ToolCallEnd {
@@ -1781,6 +1798,7 @@ impl MockBridge {
                 mode: if agent == "explorer" { AgentMode::Plan } else { AgentMode::Build },
                 approval_policy: policy,
                 context_window: Some(CONTEXT_WINDOW),
+                ssh_hosts: vec![],
             });
             self.sub(tid, id, Event::TurnStarted { turn_id: uuid::Uuid::new_v4().to_string() });
         }
@@ -2115,6 +2133,12 @@ impl MockBridge {
                 drop(threads);
                 self.session_configured(&rec);
             }
+            Op::SetHosts { hosts } => {
+                t.record.ssh_hosts = hosts;
+                let rec = t.record.clone();
+                drop(threads);
+                self.session_configured(&rec);
+            }
             Op::Compact => {
                 let before = t.record.context_tokens;
                 t.record.context_tokens = before / 4;
@@ -2153,12 +2177,19 @@ fn summary(r: &ThreadRecord) -> ThreadSummary {
         message_count: r.messages.len(),
         group: r.group.as_ref().map(|g| g.group.name.clone()),
         group_id: r.group.as_ref().map(|g| g.group.id.clone()),
+        ssh_hosts: r.ssh_hosts.clone(),
     }
 }
 
 #[async_trait]
 impl Handler for MockBridge {
     async fn call(&self, cmd: &str, args: Value) -> Result<Value, String> {
+        if cmd.starts_with("ssh_") || matches!(cmd, "save_ssh_host" | "delete_ssh_host" | "save_ssh_settings") {
+            let threads: Vec<ThreadSummary> = self.inner.threads.lock().unwrap().values().map(|t| summary(&t.record)).collect();
+            if let Some(r) = self.inner.hosts.call(&self.inner.config, &threads, cmd, &args).await {
+                return r;
+            }
+        }
         let s = |k: &str| {
             args.get(k)
                 .and_then(Value::as_str)
@@ -2630,6 +2661,10 @@ impl Handler for MockBridge {
                     notices: vec![],
                     group: None,
                     repo_map: None,
+                    ssh_hosts: args
+                        .get("ssh_hosts")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_default(),
                 };
                 // The mock never persists last_cwd: it would overwrite the real ~/.prism/app-state.json.
                 self.inner.threads.lock().unwrap().insert(

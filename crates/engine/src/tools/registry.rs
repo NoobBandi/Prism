@@ -43,6 +43,10 @@ impl ToolRegistry {
     pub fn register(&mut self, tool: DynTool) {
         self.tools.insert(tool.name().to_string(), tool);
     }
+    /// Take out the fixed tools whose name `drop` accepts.
+    pub fn remove_where(&mut self, drop: impl Fn(&str) -> bool) {
+        self.tools.retain(|name, _| !drop(name));
+    }
     /// Also offer the tools `source` returns, asked again on every lookup.
     /// Fixed tools win over dynamic ones with the same name.
     pub fn set_dynamic(&mut self, source: ToolSource) {

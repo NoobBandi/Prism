@@ -29,6 +29,7 @@ pub mod repo;
 pub mod sandbox;
 pub mod repomap;
 pub mod skills;
+pub mod ssh;
 pub mod store;
 pub mod tools;
 

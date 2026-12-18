@@ -765,7 +765,7 @@ impl Thread {
             }
             let content = parts.join("\n\n");
             let is_error = ok == 0;
-            results[idx] = Some(self.finish_call(call, Ok(ToolOutput { content, is_error, changes, sandbox_denied: None }), by_id.values().map(|o| o.duration_ms).max().unwrap_or(0)));
+            results[idx] = Some(self.finish_call(call, Ok(ToolOutput { content, is_error, changes, sandbox_denied: None, audit: None }), by_id.values().map(|o| o.duration_ms).max().unwrap_or(0)));
         }
         self.save();
         cancelled

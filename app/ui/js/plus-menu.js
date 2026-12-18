@@ -1,6 +1,7 @@
-// The composer's "+" menu (after Claude Desktop's): attach files, and two
-// submenus that switch Skills and MCP servers on and off without leaving the
-// conversation. Each submenu ends with a link to its Settings page.
+// The composer's "+" menu (after Claude Desktop's): attach files, submenus
+// that switch Skills and MCP servers on and off without leaving the
+// conversation, and one that attaches SSH hosts to this conversation (or the
+// next new one). Each submenu ends with a link to its Settings page.
 //
 // Keyboard: ↑↓ move, → or Enter opens a submenu, ← or Esc goes back, Space or
 // Enter flips a switch. Hovering a submenu row opens it.
@@ -11,6 +12,7 @@ import { t } from './i18n.js';
 import { transport } from './transport.js';
 import { state, activeView, emit, on } from './state.js';
 import { clipIcon } from './attachments.js';
+import { hostState, loadHosts, attachedIds, toggleAttached, toneOf, stateText } from './hosts.js';
 
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 export const ATTACH_KEYS = IS_MAC ? '⌘U' : 'Ctrl+U';
@@ -18,7 +20,7 @@ const SEARCH_FROM = 7; // a filter field once a list is this long
 
 let main = null; // the open menu element
 let sub = null; // the open submenu element
-let subKind = null; // 'skills' | 'mcp'
+let subKind = null; // 'skills' | 'mcp' | 'hosts'
 let anchor = null;
 let opts = null;
 let hoverTimer = 0;
@@ -31,10 +33,10 @@ export function isPlusOpen() {
 }
 
 /** Open (or close) the menu under/above `btn`. `onAttach` opens the file picker. */
-export function togglePlusMenu(btn, { onAttach, onClose } = {}) {
+export function togglePlusMenu(btn, { onAttach, onClose, hosts = true } = {}) {
   if (main) return closePlusMenu();
   anchor = btn;
-  opts = { onAttach, onClose };
+  opts = { onAttach, onClose, hosts };
   main = document.createElement('div');
   main.className = 'pr-ctx pr-plus';
   main.setAttribute('role', 'menu');
@@ -76,6 +78,7 @@ function cwd() {
 }
 
 async function load() {
+  loadHosts();
   const [sk, mc] = await Promise.allSettled([transport.call('list_skills', { cwd: cwd() }), transport.call('mcp_list', {})]);
   skills = sk.status === 'fulfilled' ? sk.value?.skills || [] : [];
   servers = mc.status === 'fulfilled' ? mc.value?.servers || [] : [];
@@ -86,6 +89,11 @@ async function load() {
 
 on('mcp-changed', () => {
   if (main) load();
+});
+on('hosts', () => {
+  if (!main) return;
+  renderMain();
+  if (subKind === 'hosts') renderList();
 });
 
 // ── Main menu ───────────────────────────────────────────────────────────────
@@ -107,7 +115,8 @@ function renderMain() {
       </button>
       <div class="pr-ctx-sep" role="separator"></div>
       ${subRow('skills', 'sparkle', t('plus.skills'), sOn == null ? '' : t('plus.on', { n: sOn }))}
-      ${subRow('mcp', 'plug', t('plus.mcp'), mOn == null ? '' : t('plus.on', { n: mOn }))}`,
+      ${subRow('mcp', 'plug', t('plus.mcp'), mOn == null ? '' : t('plus.on', { n: mOn }))}
+      ${opts?.hosts === false ? '' : subRow('hosts', 'server', t('plus.hosts'), attachedIds().length ? t('plus.hostsOn', { n: attachedIds().length }) : '')}`,
   );
 }
 
@@ -183,8 +192,14 @@ function closeSub() {
   main?.querySelectorAll('[data-sub]').forEach((r) => r.setAttribute('aria-expanded', 'false'));
 }
 
+function listOf(kind) {
+  if (kind === 'skills') return skills;
+  if (kind === 'hosts') return hostState.list && hostState.list.map((h) => ({ ...h, name: h.id, description: `${h.label} ${h.target}` }));
+  return servers;
+}
+
 function items() {
-  const list = subKind === 'skills' ? skills : servers;
+  const list = listOf(subKind);
   if (!list) return null;
   const q = query.trim().toLowerCase();
   if (!q) return list;
@@ -193,19 +208,22 @@ function items() {
 
 function renderSub() {
   if (!sub) return;
-  const all = subKind === 'skills' ? skills : servers;
+  const all = listOf(subKind);
   const searchable = (all?.length || 0) >= SEARCH_FROM;
-  const manage = subKind === 'skills' ? t('plus.manageSkills') : t('plus.manageMcp');
+  const manage = subKind === 'skills' ? t('plus.manageSkills') : subKind === 'hosts' ? t('plus.manageHosts') : t('plus.manageMcp');
+  const placeholder = subKind === 'skills' ? t('plus.searchSkills') : subKind === 'hosts' ? t('plus.searchHosts') : t('plus.searchMcp');
+  const manageIcon = subKind === 'skills' ? 'sparkle' : subKind === 'hosts' ? 'server' : 'plug';
   setHtml(
     sub,
     html`${searchable
-        ? html`<label class="pr-plus-search">${icon('search', 13)}<input type="text" spellcheck="false" placeholder="${subKind === 'skills' ? t('plus.searchSkills') : t('plus.searchMcp')}" value="${query}" /></label>
+        ? html`<label class="pr-plus-search">${icon('search', 13)}<input type="text" spellcheck="false" placeholder="${placeholder}" value="${query}" /></label>
             <div class="pr-ctx-sep" role="separator"></div>`
         : ''}
+      ${subKind === 'hosts' && all?.length ? html`<div class="pr-plus-head">${t('plus.hostsHint')}</div>` : ''}
       <div class="pr-plus-list" data-list></div>
       <div class="pr-ctx-sep" role="separator"></div>
       <button type="button" class="pr-ctx-item" role="menuitem" data-plus="manage" data-testid="plus-manage">
-        <span class="pr-ctx-ico">${icon(subKind === 'skills' ? 'sparkle' : 'plug', 14)}</span>
+        <span class="pr-ctx-ico">${icon(manageIcon, 14)}</span>
         <span class="pr-ctx-label">${manage}</span>
         ${icon('external', 12, 'pr-plus-chev')}
       </button>`,
@@ -222,13 +240,13 @@ function renderList() {
     return;
   }
   if (!list.length) {
-    const none = query ? t('plus.noMatch') : subKind === 'skills' ? t('plus.noSkills') : t('plus.noMcp');
+    const none = query ? t('plus.noMatch') : subKind === 'skills' ? t('plus.noSkills') : subKind === 'hosts' ? t('plus.noHosts') : t('plus.noMcp');
     setHtml(box, html`<div class="pr-plus-empty">${none}</div>`);
     return;
   }
   // Keyboard focus stays on the same row across reloads.
   const had = box.contains(document.activeElement) ? document.activeElement.dataset.name : null;
-  setHtml(box, html`${list.map((x) => (subKind === 'skills' ? skillRow(x) : serverRow(x)))}`);
+  setHtml(box, html`${list.map((x) => (subKind === 'skills' ? skillRow(x) : subKind === 'hosts' ? hostRow(x) : serverRow(x)))}`);
   if (had) [...box.querySelectorAll('[data-name]')].find((r) => r.dataset.name === had)?.focus();
 }
 
@@ -252,11 +270,21 @@ function serverRow(s) {
   </button>`;
 }
 
+function hostRow(h) {
+  const on = attachedIds().includes(h.id);
+  const tone = toneOf(h.id);
+  return html`<button type="button" class="pr-ctx-item pr-plus-row" role="menuitemcheckbox" aria-checked="${on}" data-plus="toggle" data-name="${h.id}" data-testid="plus-host" title="${h.target}">
+    <span class="pr-mcp-dot" data-tone="${tone}" aria-hidden="true">${tone === 'busy' ? html`<span class="pr-spin is-xs"></span>` : ''}</span>
+    <span class="pr-plus-copy"><span class="pr-plus-name">${h.label}${h.production ? html`<span class="pr-host-prod is-sm">${t('hosts.prodBadge')}</span>` : ''}</span><span class="pr-plus-desc">${h.target !== h.label ? `${h.target} · ` : ''}${t(`hosts.access.${h.access}`)}${tone === 'bad' ? html` · ${stateText(h.id)}` : ''}</span></span>
+    <span class="ag-v2-switch pr-switch is-sm" data-on="${on}" aria-hidden="true"></span>
+  </button>`;
+}
+
 async function onSubClick(e) {
   const b = e.target.closest('[data-plus]');
   if (!b) return;
   if (b.dataset.plus === 'manage') {
-    const tab = subKind === 'skills' ? 'skills' : 'mcp';
+    const tab = subKind === 'skills' ? 'skills' : subKind === 'hosts' ? 'hosts' : 'mcp';
     closePlusMenu();
     emit('open-settings', tab);
     return;
@@ -269,6 +297,11 @@ async function onSubClick(e) {
   b.setAttribute('aria-checked', String(on));
   b.querySelector('.pr-switch')?.setAttribute('data-on', String(on));
   b.dataset.busy = '1';
+  if (kind === 'hosts') {
+    delete b.dataset.busy;
+    await toggleAttached(name, on);
+    return;
+  }
   try {
     if (kind === 'skills') {
       await transport.call('set_skill_enabled', { name, enabled: on });

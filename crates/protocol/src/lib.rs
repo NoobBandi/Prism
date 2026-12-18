@@ -17,6 +17,7 @@ pub mod group;
 pub mod mcp;
 pub mod message;
 pub mod ops;
+pub mod ssh;
 pub mod thread;
 
 pub use errors::*;
@@ -25,4 +26,5 @@ pub use group::*;
 pub use mcp::*;
 pub use message::*;
 pub use ops::*;
+pub use ssh::*;
 pub use thread::*;

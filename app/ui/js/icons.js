@@ -28,6 +28,8 @@ const EXTRA = {
   folder: '<path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2.2h7.4a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/>',
   file: '<path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5Z"/><path d="M14 3.5v5h5"/>',
   'file-edit': '<path d="M13 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h4"/><path d="M13 3.5v5h5"/><path d="m14.5 19.5 5.2-5.2a1.6 1.6 0 0 0-2.3-2.3l-5.2 5.2-.6 2.9Z"/>',
+  // A server: two stacked units with a status light each (SSH hosts).
+  server: '<rect x="3.8" y="4" width="16.4" height="7" rx="2"/><rect x="3.8" y="13" width="16.4" height="7" rx="2"/><circle cx="7.6" cy="7.5" r="1" fill="currentColor" stroke="none"/><circle cx="7.6" cy="16.5" r="1" fill="currentColor" stroke="none"/><path d="M11.5 7.5h5M11.5 16.5h5"/>',
   terminal: '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="m7.5 9.5 3 2.5-3 2.5"/><path d="M12.5 15h4"/>',
   list: '<path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.8" cy="6.5" r=".9"/><circle cx="4.8" cy="12" r=".9"/><circle cx="4.8" cy="17.5" r=".9"/>',
   'list-checks': '<path d="m3.8 6.6 1.6 1.6 2.8-3"/><path d="m3.8 15.6 1.6 1.6 2.8-3"/><path d="M11.5 7h8.5M11.5 16h8.5"/>',

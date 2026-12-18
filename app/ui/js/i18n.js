@@ -1248,8 +1248,9 @@ import * as cps from './i18n/checkpoints.js';
 import * as sandbox from './i18n/sandbox.js';
 import * as groups from './i18n/groups.js';
 import * as repomap from './i18n/repomap.js';
+import * as hostsI18n from './i18n/hosts.js';
 
-for (const extra of [provider, chat, power, v02x, v028, v029, agents, bg, cps, sandbox, repomap, groups]) {
+for (const extra of [provider, chat, power, v02x, v028, v029, agents, bg, cps, sandbox, repomap, groups, hostsI18n]) {
   Object.assign(zhTW, extra.zhTW);
   Object.assign(en, extra.en);
 }

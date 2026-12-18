@@ -207,6 +207,7 @@ impl MockBridge {
             mode: if read_only { AgentMode::Plan } else { AgentMode::Build },
             approval_policy: prism_protocol::ApprovalPolicy::FullAuto,
             context_window: Some(CONTEXT_WINDOW),
+            ssh_hosts: vec![],
         });
         self.mem(tid, call, &m.id, Event::TurnStarted { turn_id: uuid::Uuid::new_v4().to_string() });
     }

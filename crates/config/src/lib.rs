@@ -24,7 +24,9 @@ pub mod mcp;
 pub mod presets;
 pub mod projects;
 pub mod servers;
+pub mod ssh;
 pub use mcp::McpServerConfig;
+pub use ssh::{HostAccess, SshConfig, SshHost};
 pub use projects::Project;
 
 use std::collections::BTreeMap;
@@ -510,6 +512,12 @@ pub struct Config {
     /// MCP servers, keyed by name (`[mcp_servers.<name>]`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mcp_servers: BTreeMap<String, McpServerConfig>,
+    /// Settings for every SSH host (`[ssh]`).
+    #[serde(default, skip_serializing_if = "SshConfig::is_default")]
+    pub ssh: SshConfig,
+    /// SSH hosts the agent can work on, keyed by id (`[ssh_hosts.<id>]`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ssh_hosts: BTreeMap<String, SshHost>,
 }
 
 /// Subagents (`[agents]`): the model can hand a task to a separate agent with
@@ -712,6 +720,8 @@ impl Default for Config {
             sandbox: SandboxConfig::default(),
             repo_map: RepoMapConfig::default(),
             mcp_servers: BTreeMap::new(),
+            ssh: SshConfig::default(),
+            ssh_hosts: BTreeMap::new(),
         }
     }
 }
@@ -1092,6 +1102,9 @@ impl Config {
                 }
                 (true, false) => {}
             }
+        }
+        if let Err((id, field, message)) = ssh::validate(&mut self.ssh, &mut self.ssh_hosts) {
+            return Err(invalid(ErrorCode::InvalidConfig, message, Some(&id), field));
         }
         if let Some(t) = &self.translator {
             if !self.providers.contains_key(&t.provider) {

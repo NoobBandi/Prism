@@ -29,9 +29,42 @@ pub enum ApprovalKind {
         /// that show it. Approving runs the command again without the sandbox.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sandbox_denied: Option<String>,
+        /// The command reaches another computer (`ssh`, `scp`, `rsync host:…`):
+        /// it always asks, even in Full auto, and is never remembered for the
+        /// conversation, so the hosts' own rules can't be bypassed.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ssh: bool,
     },
     /// File creation / modification. `diff` is a unified diff (may be empty for binary).
     FileChange { path: String, diff: String },
+    /// A command on an attached SSH host (`ssh_exec`). A separate kind so
+    /// an older renderer can't show it as a local command.
+    RemoteCommand {
+        /// Host id (`[ssh_hosts.<id>]`).
+        host: String,
+        host_label: String,
+        /// `user@host:port` as configured.
+        target: String,
+        command: String,
+        /// Directory on the host.
+        cwd: String,
+        /// "Allow for this chat" may be offered (not for production hosts or `sudo`).
+        #[serde(default)]
+        session_ok: bool,
+    },
+    /// Writing files on an attached host (`ssh_write_file`, `ssh_apply_patch`,
+    /// restoring a backup). `path` may be a comma-joined list.
+    RemoteFileChange {
+        host: String,
+        host_label: String,
+        target: String,
+        path: String,
+        diff: String,
+        #[serde(default)]
+        session_ok: bool,
+    },
+    /// Reading a sensitive file on an attached host (keys, `.env`, `/etc/shadow` …).
+    RemoteFileRead { host: String, host_label: String, target: String, path: String },
     /// MCP tool call. `arguments` is the pretty-printed JSON arguments (clipped).
     McpTool {
         /// Config name of the server (`[mcp_servers.<name>]`).
@@ -79,6 +112,13 @@ pub struct FileChange {
     /// file is binary or the diff is over [`FileChange::MAX_DIFF`]).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub diff: String,
+    /// Set for a file on an SSH host: its host id (`path` is then the
+    /// path on the host).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// A remote file's previous content kept by Prism (`ssh_restore` puts it back).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup: Option<String>,
 }
 
 impl FileChange {
@@ -153,6 +193,9 @@ pub struct BackgroundJob {
     /// Started by a subagent (it stops when the subagent finishes).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub by_subagent: bool,
+    /// Runs on this SSH host (its id); `pid` is then the remote process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -169,6 +212,9 @@ pub enum Event {
         approval_policy: ApprovalPolicy,
         /// Model context window if known.
         context_window: Option<u64>,
+        /// SSH hosts attached to the conversation (see `Op::SetHosts`).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        ssh_hosts: Vec<String>,
     },
     TurnStarted {
         turn_id: String,

@@ -6,6 +6,7 @@ import { icon } from './icons.js';
 import { t } from './i18n.js';
 import { statHtml, totals } from './changes.js';
 import { jobState } from './background.js';
+import { labelOf, hostById } from './hosts.js';
 
 const TOOL_ICON = {
   read_file: 'file',
@@ -22,7 +23,14 @@ const TOOL_ICON = {
   web_fetch: 'link',
   group_plan: 'list-checks',
   ask: 'message',
+  ssh_exec: 'terminal',
+  ssh_read_file: 'file',
+  ssh_write_file: 'file-edit',
+  ssh_apply_patch: 'file-edit',
 };
+
+/** Tools that act on an SSH host (their row carries the host). */
+export const REMOTE_TOOLS = new Set(['ssh_exec', 'ssh_read_file', 'ssh_write_file', 'ssh_apply_patch']);
 
 const TOOL_VERB = {
   read_file: 'READ',
@@ -59,7 +67,7 @@ function pathHtml(text) {
   return html`<span class="pr-tool-dir">${m[1]}</span><span class="pr-tool-base">${m[2]}</span>`;
 }
 
-const PATHY = new Set(['read_file', 'write_file', 'edit_file', 'list_dir', 'apply_patch']);
+const PATHY = new Set(['read_file', 'write_file', 'edit_file', 'list_dir', 'apply_patch', 'ssh_read_file', 'ssh_write_file', 'ssh_apply_patch']);
 
 /** A `shell` call that left a process running (attached by state.js). */
 function jobHtml(b) {
@@ -110,6 +118,16 @@ export function argsSummary(name, args) {
       const diffFiles = [...patch.matchAll(/^\+\+\+ (?:b\/)?(.+)$/gm)].map((m) => m[1]);
       return diffFiles.join(', ') || 'patch';
     }
+    case 'ssh_exec':
+      return `$ ${str(a.command)}`;
+    case 'ssh_read_file': {
+      const range = a.start_line ? ` #L${a.start_line}${a.end_line ? `-${a.end_line}` : ''}` : '';
+      return `${str(a.path)}${range}`;
+    }
+    case 'ssh_write_file':
+      return str(a.path);
+    case 'ssh_apply_patch':
+      return argsSummary('apply_patch', a);
     case 'web_search':
       return str(a.query);
     case 'web_fetch':
@@ -151,6 +169,7 @@ function prettyArgs(args) {
 /** Files a finished tool call can open in the workbench. */
 function openTargets(b) {
   if (b.status !== 'ok') return [];
+  if (REMOTE_TOOLS.has(b.name)) return [];
   if (b.changes?.length) return b.changes.filter((c) => c.kind !== 'deleted').map((c) => c.path).slice(0, 6);
   if (b.name === 'read_file' || b.name === 'write_file' || b.name === 'edit_file') {
     const p = b.args?.path || b.args?.file;
@@ -213,7 +232,8 @@ export function toolCardHtml(b) {
           ${icon('chevron-down', 12, 'pr-tool-chev')}
         </span>
         <span class="pr-tool-label">${toolVerb(b.name)}</span>
-        ${summary ? html`<span class="pr-tool-chip ${mono ? 'is-mono' : ''} ${b.name === 'shell' ? 'is-cmd' : ''}">${sumHtml}</span>` : ''}
+        ${REMOTE_TOOLS.has(b.name) && b.args?.host ? html`<span class="pr-host-badge is-sm" data-prod="${!!hostById(b.args.host)?.production}" title="${hostById(b.args.host)?.target || b.args.host}">${icon('server', 11)}<span>${labelOf(b.args.host)}</span></span>` : ''}
+        ${summary ? html`<span class="pr-tool-chip ${mono ? 'is-mono' : ''} ${b.name === 'shell' || b.name === 'ssh_exec' ? 'is-cmd' : ''}">${sumHtml}</span>` : ''}
         <span class="pr-tool-meta">
           ${b.job ? html`<span class="pr-tool-badge is-live" data-tone="${jobState(b.job).tone}">${jobState(b.job).text}</span>` : ''}
           ${hostedSearch && sources.length ? html`<span class="pr-tool-dur">${t('web.sources', { n: sources.length })}</span>` : ''}
