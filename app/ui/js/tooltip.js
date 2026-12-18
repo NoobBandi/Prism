@@ -9,6 +9,8 @@ let target = null;
 let timer = 0;
 let lastHide = 0;
 let watcher = null;
+let fadeT = 0;
+const FADE_MS = 120; // .pr-tip's opacity transition
 
 function ensure() {
   if (tip) return tip;
@@ -60,6 +62,7 @@ function place(el) {
 }
 
 function show(el) {
+  clearTimeout(fadeT);
   target = el;
   fill(el);
   place(el);
@@ -74,16 +77,20 @@ function show(el) {
   watcher.observe(el, { attributes: true, attributeFilter: ['data-tip', 'data-tip-desc'] });
 }
 
-export function hide() {
+/** Hides the tip: at once (a click, a key, the next control), or fading out
+ *  like it came in when the pointer just leaves (`fade`). */
+export function hide(fade = false) {
   clearTimeout(timer);
+  clearTimeout(fadeT);
   watcher?.disconnect();
   watcher = null;
   if (target) lastHide = performance.now();
+  const was = target;
   target = null;
-  if (tip) {
-    tip.classList.remove('is-on');
-    tip.hidden = true;
-  }
+  if (!tip) return;
+  tip.classList.remove('is-on');
+  if (fade && was) fadeT = setTimeout(() => { if (!target) tip.hidden = true; }, FADE_MS);
+  else tip.hidden = true;
 }
 
 export function initTooltips() {
@@ -100,7 +107,7 @@ export function initTooltips() {
     const el = e.target.closest?.('[data-tip]');
     if (!el) return;
     if (e.relatedTarget && el.contains(e.relatedTarget)) return;
-    if (el === target) hide();
+    if (el === target) hide(true);
     else clearTimeout(timer);
   });
   for (const ev of ['pointerdown', 'wheel', 'keydown', 'blur']) window.addEventListener(ev, (e) => {

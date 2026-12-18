@@ -6,7 +6,7 @@
 
 import { state, emit, on } from './state.js';
 import { transport } from './transport.js';
-import { html, setHtml, morph, $, debounce, lsSet } from './util.js';
+import { html, setHtml, morph, $, debounce, lsSet, settleIn } from './util.js';
 import { icon, brandMark } from './icons.js';
 import { t, onLang, LANGUAGES, setLang, getLang } from './i18n.js';
 import { THEMES, MOTION_TIERS, applyTheme, applyMotion, applySerif } from './theme.js';
@@ -894,7 +894,11 @@ export function render() {
     // Morph (not innerHTML) so typing, focus and scroll survive status updates.
     const tpl = html`<div class="pr-settings" data-testid="settings-view" data-tab="providers"><div class="pr-set-main pv-main">${providersPageHtml()}</div></div>`;
     if ($('.pr-settings[data-tab="providers"]', root)) morph(root, tpl);
-    else setHtml(root, tpl);
+    else {
+      const switching = !!$('.pr-settings', root);
+      setHtml(root, tpl);
+      if (switching) settleIn($('.pv-main', root));
+    }
     markHits();
     return;
   }
@@ -908,6 +912,12 @@ export function render() {
   // Same section: morph, so switches slide, dependent rows fold (revealRow)
   // and scroll and focus stay put. A new section is built fresh.
   if ($(`.pr-settings[data-tab="${tab}"]`, root)) morph(root, tpl);
-  else setHtml(root, tpl);
+  else {
+    // Another section: it settles in like a place does (not on opening,
+    // where the dialog itself animates).
+    const switching = !!$('.pr-settings', root);
+    setHtml(root, tpl);
+    if (switching) settleIn($('.pr-set-inner', root));
+  }
   markHits();
 }
