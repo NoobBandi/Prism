@@ -551,7 +551,15 @@ impl Thread {
             return Some(("killed", "Paused: the STOP file exists (Pause all).".into()));
         }
         let (global, cap) = hub.as_ref().map(|h| (h.global_today(), h.global_cap())).unwrap_or((0.0, 0.0));
-        self.with_run(|r| ps::check_wake(r, now, global, cap)).flatten()
+        let token_cap = self.tokens_capped();
+        self.with_run(|r| ps::check_wake_for(r, now, global, cap, token_cap)).flatten()
+    }
+
+    /// Whether the run's token budget applies to this conversation's model: not
+    /// for a self-hosted one (this computer, the LAN or a tailnet), which costs
+    /// nothing per token; its working time, wakes and deadline still bound it.
+    fn tokens_capped(&self) -> bool {
+        !self.config.providers.get(&self.rec.provider).is_some_and(|p| p.is_self_hosted_local() || prism_config::endpoint::is_local_url(&p.base_url))
     }
 
     /// `Op::Wake`: the scheduler (or the thread itself) wakes the run.
@@ -846,7 +854,8 @@ impl Thread {
             let max_out = self.max_output_tokens().map(|n| n as u64).unwrap_or(8192);
             let est = ps::estimate_cost(input_tokens, max_out, self.model_info.as_ref());
             let (global, cap) = hub.as_ref().map(|h| (h.global_today(), h.global_cap())).unwrap_or((0.0, 0.0));
-            self.with_run(|r| ps::preflight(r, est, input_tokens + max_out, now, global, cap)).flatten()
+            let token_cap = self.tokens_capped();
+            self.with_run(|r| ps::preflight_for(r, est, input_tokens + max_out, now, global, cap, token_cap)).flatten()
         };
         let (reason, msg) = stop?;
         if self.is_run_root() {

@@ -162,6 +162,12 @@ pub fn pause(run: &mut PersistentRun, reason: &str, message: impl Into<String>, 
 /// A limit that stops the run, if one is reached: `(reason, message)`.
 /// `global`: what every run spent today, against `global_cap`.
 pub fn check_limits(run: &mut PersistentRun, now: DateTime<Utc>, global: f64, global_cap: f64) -> Option<(&'static str, String)> {
+    check_limits_for(run, now, global, global_cap, true)
+}
+
+/// [`check_limits`]; `token_cap` false: the run's model is self-hosted (free),
+/// so its tokens aren't capped (its working time, wakes and deadline are).
+pub fn check_limits_for(run: &mut PersistentRun, now: DateTime<Utc>, global: f64, global_cap: f64, token_cap: bool) -> Option<(&'static str, String)> {
     roll_day(run, now);
     let b = run.budget;
     let s = &run.spent;
@@ -177,7 +183,7 @@ pub fn check_limits(run: &mut PersistentRun, now: DateTime<Utc>, global: f64, gl
     if global_cap > 0.0 && global >= global_cap {
         return Some(("global_cap", format!("All runs together used today's limit (${global:.2} of ${global_cap:.2}).")));
     }
-    if s.tokens >= b.max_tokens {
+    if token_cap && s.tokens >= b.max_tokens {
         return Some(("tokens", format!("The run used its token budget ({} of {}).", s.tokens, b.max_tokens)));
     }
     if s.active_secs >= b.max_active_minutes as u64 * 60 {
@@ -188,7 +194,12 @@ pub fn check_limits(run: &mut PersistentRun, now: DateTime<Utc>, global: f64, gl
 
 /// Before a wake starts: the limits, and the number of wakes today.
 pub fn check_wake(run: &mut PersistentRun, now: DateTime<Utc>, global: f64, global_cap: f64) -> Option<(&'static str, String)> {
-    if let Some(r) = check_limits(run, now, global, global_cap) {
+    check_wake_for(run, now, global, global_cap, true)
+}
+
+/// [`check_wake`] with [`check_limits_for`]'s `token_cap`.
+pub fn check_wake_for(run: &mut PersistentRun, now: DateTime<Utc>, global: f64, global_cap: f64, token_cap: bool) -> Option<(&'static str, String)> {
+    if let Some(r) = check_limits_for(run, now, global, global_cap, token_cap) {
         return Some(r);
     }
     if run.spent.wakes_today >= run.budget.max_wakes_per_day {
@@ -200,7 +211,12 @@ pub fn check_wake(run: &mut PersistentRun, now: DateTime<Utc>, global: f64, glob
 /// Before a model request: would it cross a cap? `est_cost`: the request's
 /// worst case (None: the model has no prices); `est_tokens`: its tokens.
 pub fn preflight(run: &mut PersistentRun, est_cost: Option<f64>, est_tokens: u64, now: DateTime<Utc>, global: f64, global_cap: f64) -> Option<(&'static str, String)> {
-    if let Some(r) = check_limits(run, now, global, global_cap) {
+    preflight_for(run, est_cost, est_tokens, now, global, global_cap, true)
+}
+
+/// [`preflight`] with [`check_limits_for`]'s `token_cap`.
+pub fn preflight_for(run: &mut PersistentRun, est_cost: Option<f64>, est_tokens: u64, now: DateTime<Utc>, global: f64, global_cap: f64, token_cap: bool) -> Option<(&'static str, String)> {
+    if let Some(r) = check_limits_for(run, now, global, global_cap, token_cap) {
         return Some(r);
     }
     let b = run.budget;
@@ -216,7 +232,7 @@ pub fn preflight(run: &mut PersistentRun, est_cost: Option<f64>, est_tokens: u64
             return Some(("global_cap", format!("The next step could cost up to ${c:.2}, past today's limit for all runs (${global:.2} of ${global_cap:.2} used).")));
         }
     }
-    if s.tokens + est_tokens > b.max_tokens {
+    if token_cap && s.tokens + est_tokens > b.max_tokens {
         return Some(("tokens", format!("The next step would pass the run's token budget ({} of {} used).", s.tokens, b.max_tokens)));
     }
     None
@@ -771,6 +787,7 @@ mod tests {
         // Tokens (local models) and active time.
         r2.spent.tokens = r2.budget.max_tokens;
         assert_eq!(check_limits(&mut r2, next, 0.0, 10.0).unwrap().0, "tokens");
+        assert!(check_limits_for(&mut r2, next, 0.0, 10.0, false).is_none(), "a self-hosted model's tokens aren't capped");
         r2.spent.tokens = 0;
         r2.spent.active_secs = 240 * 60;
         assert_eq!(check_limits(&mut r2, next, 0.0, 10.0).unwrap().0, "active_time");
