@@ -268,3 +268,10 @@
 #stage:is([data-focus="false"], [data-power="saver"]) [data-testid="conversation-row-sidebar"],
 #stage:is([data-focus="false"], [data-power="saver"]) [data-testid="conversation-row-sidebar"]::before,
 #stage:is([data-focus="false"], [data-power="saver"]) [data-testid="status-loading-spinner"] [data-agent-state-dot] { animation-play-state: paused !important; }
+/* The refraction beams are decoration, and each frame of them repaints a
+   conic gradient: they stand still in the background or in Battery saver
+   (the stop button, the RUNNING chip and the status line still say it runs). */
+#stage:is([data-focus="false"], [data-power="saver"]) [data-testid="agent-input-box"]::after,
+#stage:is([data-focus="false"], [data-power="saver"]) .pr-sendpill.is-running::before,
+#stage:is([data-focus="false"], [data-power="saver"]) .ig-go::before,
+#stage:is([data-focus="false"], [data-power="saver"]) .pr-img-thumb::before { animation-play-state: paused !important; }
