@@ -94,7 +94,7 @@ initSidebar($('#sidebar'), { newChat, openThread, deleteThread, openSettings, ne
 initImages($('#view-images'));
 initGarden($('#view-garden'));
 initProjectsView($('#view-projects'), { openThread, startChat: startChatIn });
-initGroupsView($('#view-groups'), { startGroup, openThread, send: (text) => send(text), stop: () => stop(), loadThread });
+initGroupsView($('#view-groups'), { startGroup, openThread, send: (text, images, meta) => send(text, images, meta), stop: () => stop(), loadThread });
 initSettings($('#settings-layer'), { reloadConfig });
 initInspector($('#inspector'));
 initApproval(stage);
@@ -421,7 +421,8 @@ function openGroupsView(next = { mode: 'list' }) {
 
 /**
  * A new conversation handed to a group (its lead answers), starting with
- * `text`. opts.stay keeps it in the group's room (opts.created(id) first).
+ * `text` (and opts.images / opts.meta, as for send). opts.stay keeps it in
+ * the group's room (opts.created(id) first).
  */
 async function startGroup(group, text, opts = {}) {
   try {
@@ -432,7 +433,7 @@ async function startGroup(group, text, opts = {}) {
     const id = res.thread_id;
     const view = getView(id);
     view.loaded = true;
-    view.title = text.slice(0, 48);
+    view.title = (opts.meta?.title || text).slice(0, 48);
     view.group = groupStatusOf({ group, assignments: [], run: { index: 0 }, plan_revision: 0 });
     const lead = group.members.find((m) => m.id === group.lead) || group.members[0];
     opts.created?.(id);
@@ -442,7 +443,7 @@ async function startGroup(group, text, opts = {}) {
     state.threads.unshift({ id, title: view.title, cwd: res.cwd || (noFolder ? '' : folder), provider: lead?.provider, model: lead?.model, group: group.name, group_id: group.id, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), message_count: 0 });
     emit('active');
     emit('threads');
-    await send(text);
+    await send(text, opts.images || [], opts.meta || {});
     return id;
   } catch (e) {
     toast({ level: 'error', text: t('err.generic', { e: e.message }) });

@@ -19,7 +19,8 @@ import { enabledOf, providerLabel } from './providers/core.js';
 import { modelLabel } from './picker.js';
 import { folderLabel, projectFor, recentFolders, shortPath, isScratch } from './projects.js';
 import { roomRows, roomFeedHtml, fillRoom, WINDOW } from './group-room.js';
-import { openLightbox } from './attachments.js';
+import { pending, readFile, readPath, compose, fileChipHtml, imageChipHtml, openLightbox, clipIcon, MAX_FILES } from './attachments.js';
+import { togglePlusMenu, ATTACH_KEYS } from './plus-menu.js';
 import { syncMirror, updateMenu, closeMenu, menuKey, callable } from './group-mention.js';
 import { bindQuestions } from './groups.js';
 import { syncApproval } from './approval.js';
@@ -33,6 +34,7 @@ let folderOpen = false; // the work-folder menu on a group's page
 let tick = 0; // a second's timer while the room's conversation runs
 let rafPending = false;
 const drafts = {}; // what is typed in each room's box, kept across renders
+const roomFiles = new Map(); // group id → files attached in its box (in memory only)
 // Each room's timeline: the oldest thread loaded, the first row on the page
 // and which rows came in as history (no entrance for those).
 const rooms = new Map(); // group id → { from, startKey, seen: Map<key, quiet>, missed }
@@ -524,20 +526,27 @@ function step2Html() {
 function composerHtml(g, view, tl, stick) {
   const running = !!view?.running;
   const ph = t(view ? 'grp.room.replyPh' : 'grp.startPh', { name: g.name });
+  const files = roomFiles.get(g.id) || [];
   const st = rooms.get(g.id);
   const missed = st?.missed != null ? Math.max(0, countSaid(tl.rows) - st.missed) : 0;
-  return html`<form class="gp-composer" data-gp-start data-id="${g.id}" data-running="${running}" data-testid="group-composer">
+  return html`<form class="gp-composer" data-gp-start data-id="${g.id}" data-running="${running}" data-files="${files.some((f) => f.status === 'ready')}" data-testid="group-composer">
     <button type="button" class="pr-jump gp-jump" data-gp="jump" data-key="jump" data-show="${!stick}" data-fresh="${missed > 0}" data-testid="group-jump" aria-label="${t('chat.jump')}">${icon('chevron-down', 13)}<span>${t('chat.jump')}</span>${missed ? html`<span class="pr-jump-n">${missed}</span>` : ''}</button>
+    <div class="pr-drop-veil gp-drop-veil" aria-hidden="true"><span>${clipIcon(15)}${t('att.drop')}</span></div>
+    ${files.length
+      ? html`<div class="pr-attach-row gp-attach-row" data-testid="group-attach-row">${files.map((f) => (f.cat === 'image' ? imageChipHtml(f, { removable: true }) : fileChipHtml(f, { removable: true })))}</div>`
+      : ''}
     <div class="gp-inwrap">
       <div class="gp-mirror" data-morph="skip" aria-hidden="true"></div>
       <textarea class="pp-start-input pr-selectable" rows="1" placeholder="${ph}" spellcheck="false" data-testid="group-start-input">${drafts[g.id] || ''}</textarea>
     </div>
     <div class="gp-composer-foot">
+      <button type="button" class="gp-plus" data-gp="plus" data-testid="group-plus" aria-haspopup="menu" aria-expanded="false" aria-label="${t('plus.label')}" title="${t('plus.label')} · ${ATTACH_KEYS}">${icon('plus', 16)}</button>
       <span class="pp-start-hint"><span>${running ? t('grp.room.interjectHint') : t(`grp.reply.hint.${g.reply || 'auto'}`)}</span>${callable(g).length > 1 ? html`<span class="pp-dot">·</span><span>${t('grp.room.atHint')}</span>` : ''}</span>
       ${running
         ? html`<button type="button" class="gp-send is-stop" data-gp="stop" data-testid="group-stop" title="${t('composer.stop')}" aria-label="${t('composer.stop')}"><span class="gp-stop-sq" aria-hidden="true"></span></button>`
         : html`<button type="submit" class="gp-send" data-testid="group-start" title="${t('composer.send')}" aria-label="${t('composer.send')}">${icon('arrow-up', 15)}</button>`}
     </div>
+    <input type="file" class="gp-file" multiple hidden tabindex="-1" aria-hidden="true" data-morph="skip" />
   </form>`;
 }
 
@@ -645,16 +654,130 @@ function syncJump() {
   else if (st && st.missed == null) st.missed = st.said || 0;
 }
 
-// ── the room's box ──────────────────────────────────────────────────────────
+// ── the room's box: text, @, files and pictures ─────────────────────────────
+
+const filesOf = (g) => {
+  if (!roomFiles.has(g.id)) roomFiles.set(g.id, []);
+  return roomFiles.get(g.id);
+};
+
+/** Attach DOM files (picker, drop, paste) to the room's box. */
+function addFiles(g, list) {
+  const files = filesOf(g);
+  const room = MAX_FILES - files.length;
+  if (room <= 0 || list.length > room) emit('toast', { level: 'warning', text: t('att.tooMany', { n: MAX_FILES }) });
+  for (const file of list.slice(0, Math.max(0, room))) attachWith(g, pending(file.name, file.size, file.type), () => readFile(file));
+}
+
+/** Attach files by path (the Tauri window's drag-drop). */
+function addPaths(g, paths) {
+  const files = filesOf(g);
+  const room = MAX_FILES - files.length;
+  if (paths.length > room) emit('toast', { level: 'warning', text: t('att.tooMany', { n: MAX_FILES }) });
+  for (const p of paths.slice(0, Math.max(0, room))) attachWith(g, pending(String(p).split(/[\\/]/).pop(), null), () => readPath(p));
+}
+
+function attachWith(g, item, read) {
+  const files = filesOf(g);
+  // The same file again is read again in place.
+  const same = files.find((f) => f.name === item.name && (item.size == null || f.size == null || f.size === item.size));
+  if (same) {
+    Object.assign(same, { status: 'loading', error: null });
+    item = same;
+  } else files.push(item);
+  render();
+  read()
+    .then((res) => Object.assign(item, res, { status: 'ready' }))
+    .catch((e) => Object.assign(item, { status: 'error', error: e?.code || 'read_failed' }))
+    .finally(() => state.view === 'groups' && render());
+}
+
+/** The room shown now (its box takes drops and pastes). */
+const shownRoom = () => (state.view === 'groups' && !form && page.mode === 'detail' && !page.fresh ? byId(page.id) : null);
 
 function initRoomInput() {
+  root.addEventListener('paste', (e) => {
+    const g = shownRoom();
+    if (!g || !e.target.closest?.('.gp-composer')) return;
+    const list = [...(e.clipboardData?.files || [])];
+    if (!list.length) return;
+    e.preventDefault();
+    addFiles(g, list);
+  });
+  root.addEventListener('change', (e) => {
+    if (!e.target.matches?.('.gp-file')) return;
+    const g = byId(e.target.closest('form')?.dataset.id);
+    const list = [...e.target.files];
+    e.target.value = '';
+    if (g && list.length) addFiles(g, list);
+    $('.gp-composer .pp-start-input', root)?.focus();
+  });
   root.addEventListener('scroll', (e) => {
     if (e.target.matches?.('.gp-feed')) syncJump();
   }, true);
   root.addEventListener('click', (e) => {
     const img = e.target.closest('[data-att="view"]');
-    if (img) openLightbox(img.getAttribute('src'), img.getAttribute('alt') || '');
+    if (img) return openLightbox(img.getAttribute('src'), img.getAttribute('alt') || '');
+    const x = e.target.closest('.gp-composer [data-att="remove"]');
+    if (x) {
+      const g = byId(x.closest('form')?.dataset.id);
+      if (!g) return;
+      roomFiles.set(g.id, filesOf(g).filter((f) => f.id !== x.dataset.id));
+      render();
+      $('.gp-composer .pp-start-input', root)?.focus();
+    }
   });
+  // ⌘U attaches here too.
+  document.addEventListener('keydown', (e) => {
+    if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || (e.key !== 'u' && e.key !== 'U') || !shownRoom()) return;
+    e.preventDefault();
+    $('.gp-composer .gp-file', root)?.click();
+  }, true);
+  // Drop anywhere on the room: the box shows it takes files.
+  const veil = (on) => {
+    const f = $('.gp-composer', root);
+    if (f) f.dataset.drop = String(!!on);
+  };
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  let depth = 0;
+  root.addEventListener('dragenter', (e) => {
+    if (!hasFiles(e) || !shownRoom()) return;
+    e.preventDefault();
+    depth++;
+    veil(true);
+  });
+  root.addEventListener('dragover', (e) => {
+    if (!hasFiles(e) || !shownRoom()) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  });
+  root.addEventListener('dragleave', (e) => {
+    if (!hasFiles(e)) return;
+    depth = Math.max(0, depth - 1);
+    if (!depth || !e.relatedTarget) {
+      depth = 0;
+      veil(false);
+    }
+  });
+  root.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    depth = 0;
+    veil(false);
+    const g = shownRoom();
+    if (g) addFiles(g, [...e.dataTransfer.files]);
+  });
+  const ev = window.__TAURI__?.event;
+  if (ev?.listen) {
+    ev.listen('tauri://drag-enter', () => shownRoom() && veil(true)).catch(() => {});
+    ev.listen('tauri://drag-leave', () => veil(false)).catch(() => {});
+    ev.listen('tauri://drag-drop', (e) => {
+      veil(false);
+      const g = shownRoom();
+      const paths = e.payload?.paths || [];
+      if (g && paths.length) addPaths(g, paths);
+    }).catch(() => {});
+  }
 }
 
 // ── the info panel (right): who is in the group and how it works ────────────
@@ -1129,15 +1252,22 @@ function folderMoved(g, th) {
   return g.folder.replace(/\/+$/, '') !== String(th.cwd || '').replace(/\/+$/, '');
 }
 
-/** Sends what was typed into the room's conversation. */
+/** Sends what was typed (and attached) into the room's conversation. */
 async function start(f) {
   const g = byId(f?.dataset.id);
   const ta = $('.pp-start-input', f);
-  const text = ta?.value.trim();
-  if (!g || !text) return;
+  if (!g || !ta) return;
+  const prompt = ta.value.trim();
+  const files = filesOf(g);
+  if (files.some((x) => x.status === 'loading')) return;
+  const ready = files.filter((x) => x.status === 'ready');
+  if (!prompt && !ready.length) return;
+  const msg = compose(prompt, files);
+  const meta = { title: prompt || ready[0]?.name || '', images: msg.images, imageMeta: msg.imageMeta };
   ta.value = '';
   ta.style.height = '';
   drafts[g.id] = '';
+  roomFiles.set(g.id, []);
   closeMenu();
   syncMirror(ta, g);
   // Sending brings the view back to the newest message.
@@ -1146,9 +1276,9 @@ async function start(f) {
   const latest = latestOf(g);
   if (latest && !folderMoved(g, latest)) {
     syncActive(latest.id);
-    await acts.send(text);
+    await acts.send(msg.text, msg.images, meta);
   } else {
-    await acts.startGroup(g, text, { stay: true });
+    await acts.startGroup(g, msg.text, { stay: true, images: msg.images, meta });
   }
   schedule();
   $('.pp-start-input', root)?.focus();
@@ -1210,7 +1340,9 @@ async function onClick(e) {
       else sc.scrollTo({ top, behavior: 'smooth' });
       break;
     }
-
+    case 'plus':
+      togglePlusMenu(a, { onAttach: () => $('.gp-composer .gp-file', root)?.click() });
+      break;
     case 'stop':
       acts.stop?.();
       break;

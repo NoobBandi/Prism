@@ -508,5 +508,19 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-me { position: relative; }
 .gp-me-time { position: absolute; right: calc(100% + 8px); bottom: 4px; padding: 0; white-space: nowrap; opacity: 0; transition: opacity 140ms var(--pr-ease-out, ease); }
 .gp-me:hover .gp-me-time { opacity: 1; }
+.gp-me-files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 100%; }
+.gp-me-files .pr-file-chip { animation: none; background: color-mix(in srgb, var(--foreground) 5%, transparent); }
+.gp-me-files .pr-img-chip { width: 72px; height: 72px; animation: none; }
 
+/* The box: files above the text, + on the left, the jump pill above it. */
+.gp-attach-row { padding: 0 0 6px; margin-left: -4px; }
+.gp-composer-foot { justify-content: flex-start; }
+.gp-composer-foot .pp-start-hint { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gp-plus { all: unset; box-sizing: border-box; flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-left: -6px; border-radius: 8px; cursor: pointer;
+  color: var(--muted-foreground); transition: background-color 140ms var(--pr-ease-out, ease), color 140ms var(--pr-ease-out, ease); }
+.gp-plus:hover, .gp-plus[aria-expanded="true"] { background: var(--hover-wash); color: var(--foreground); }
+.gp-plus:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
+.gp-composer[data-files="true"] .gp-send:not(.is-stop) { opacity: 1 !important; }
+.gp-composer[data-drop="true"] { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--primary) 55%, transparent); }
+.gp-composer[data-drop="true"] .gp-drop-veil { display: flex; animation: prFade 140ms ease both; }
 
