@@ -254,6 +254,17 @@ const resolveSoon = debounce(async () => {
   if (st?.f === f) renderForm();
 }, 180);
 
+/** Form header: logo, 「新增 …」 and one quiet line saying what it is. */
+function formHead(logo, title, sub = '') {
+  return html`<div class="pv-form-head">${logo}<div class="pv-form-titles"><h2 class="pv-serif">${title}</h2>${sub ? html`<div class="pv-form-sub">${sub}</div>` : ''}</div><button type="button" class="pv-x" data-close aria-label="${t('common.cancel')}">${icon('x-close', 14)}</button></div>`;
+}
+
+function cloudSub(p) {
+  const bits = [t(`pv.fmt.${p.kind || 'openai_compat'}`)];
+  if (p.model_count) bits.push(t('pal.sub.models', { n: p.model_count }));
+  return html`${bits.join(' · ')}${p.docs_url ? html`<span class="pv-sep"> · </span><a class="pv-link" href="${p.docs_url}">${t('pal.docs')}${icon('external', 11)}</a>` : ''}`;
+}
+
 function seg(name, options, value) {
   return html`<div class="pv-seg" role="group" data-seg="${name}">${options.map((o) => html`<button type="button" data-seg-val="${o.value}" aria-pressed="${o.value === value}">${o.label}</button>`)}</div>`;
 }
@@ -283,7 +294,7 @@ function selfFormHtml(f) {
   const errShown = !!(c && f.sig === sigOf(f) && c.error && !c.needs_key);
   const keyUrl = f.loc === 'cloud' ? p.cloud?.key_url : p.key_url;
   return html`
-    <div class="pv-form-head">${logoHtml(p, 22)}<h2 class="pv-serif">${t('pal.addTitle', { name: p.name })}</h2><button type="button" class="pv-x" data-close aria-label="${t('common.cancel')}">${icon('x-close', 14)}</button></div>
+    ${formHead(logoHtml(p, 24), t('pal.addTitle', { name: p.name }), html`${t('pal.sub.self')}${p.default_port ? html`<span class="pv-sep"> · </span><span class="pr-mono">:${p.default_port}</span>` : ''}${p.docs_url ? html`<span class="pv-sep"> · </span><a class="pv-link" href="${p.docs_url}">${t('pal.docs')}${icon('external', 11)}</a>` : ''}`)}
     <div class="pv-form-body">
       <div class="pv-where"><div class="pv-field-label is-top">${t('pal.where')}</div>${seg('loc', locs.map((l) => ({ value: l, label: locLabel(l) })), f.loc)}</div>
       <div class="pv-rule"></div>
@@ -342,28 +353,28 @@ function cloudFormHtml(f) {
   const keyUrl = v?.key_url || p.key_url;
   const needsKey = p.auth !== 'none';
   return html`
-    <div class="pv-form-head">${logoHtml(p, 22)}<h2 class="pv-serif">${t('pal.addTitle', { name: p.name })}</h2><button type="button" class="pv-x" data-close aria-label="${t('common.cancel')}">${icon('x-close', 14)}</button></div>
+    ${formHead(logoHtml(p, 24), t('pal.addTitle', { name: p.name }), cloudSub(p))}
     <div class="pv-form-body">
       ${variants.length > 1
         ? field(t('pv.variant'), variants.length <= 3 ? seg('variant', variants.map((x) => ({ value: x.id, label: variantLabel(x) })), f.variant) : html`<select class="pv-input pv-select" data-f="variant">${variants.map((x) => html`<option value="${x.id}" ${x.id === f.variant ? 'selected' : ''}>${variantLabel(x)}</option>`)}</select>`, v?.separate_key ? html`<div class="pv-help">${t('pv.separateKey')}</div>` : '')
         : ''}
       ${(p.vars || []).map((x) => field(x.label, html`<input class="pv-input pr-mono" data-var="${x.name}" value="${f.vars[x.name] || ''}" placeholder="${x.example || ''}" spellcheck="false" />`))}
       ${needsKey ? field(t('pv.key'), html`<input class="pv-input pr-mono" type="password" data-f="key" value="${f.key}" placeholder="${t('pv.keyPh')}" autocomplete="off" spellcheck="false" />`, html`${keyUrl ? html`<a class="pv-link" href="${keyUrl}">${t('pv.getKey')}${icon('external', 11)}</a>` : ''}`) : ''}
-      ${f.resolved ? field('', html`<div class="pv-url pr-mono">→ ${f.resolved.chat_url}</div>${warningsHtml(f.resolved.warnings)}`) : ''}
+      ${f.resolved ? field(t('pv.endpoint'), html`<div class="pv-url pr-mono is-plain is-field">${f.resolved.chat_url}</div>${warningsHtml(f.resolved.warnings)}`) : ''}
       ${p.note ? html`<div class="pv-note">${icon('info', 13)}<span>${t(`pal.note.${p.note}`)}</span></div>` : ''}
       ${f.error ? errorBoxHtml(f.error, { keyUrl }) : ''}
       ${f.verified ? html`<div class="pv-status" data-tone="ok">${dot('ok')}${t('pal.connected', { n: f.verified.model_count ?? 0, ms: f.verified.latency_ms ?? '—' })}</div>` : ''}
     </div>
     <div class="pv-form-foot">
-      <span class="pv-foot-note">${needsKey ? t('pal.keyStored') : ''}</span>
+      <span class="pv-foot-note">${needsKey ? html`${picon('lock', 11)}${t('pal.keyStored')}` : ''}</span>
       <button type="button" class="pv-btn" data-close>${t('common.cancel')}</button>
-      <button type="button" class="pv-btn is-ink" data-pal-action="add-cloud" ${(!needsKey || f.key.trim()) && !f.busy ? '' : 'disabled'}>${f.busy ? html`<span class="pr-spin is-sm"></span>${t('pal.verifying')}` : t('pal.add')}</button>
+      <button type="button" class="pv-btn is-ink" data-pal-action="add-cloud" ${(!needsKey || f.key.trim()) && !f.busy ? '' : 'disabled'}>${f.busy ? html`<span class="pr-spin is-sm"></span>${t('pal.verifying')}` : needsKey ? t('pal.verifyAdd') : t('pal.add')}</button>
     </div>`;
 }
 
 function customFormHtml(f) {
   return html`
-    <div class="pv-form-head"><span class="pv-logo is-glyph">${picon('code', 20)}</span><h2 class="pv-serif">${t('pal.customTitle')}</h2><button type="button" class="pv-x" data-close aria-label="${t('common.cancel')}">${icon('x-close', 14)}</button></div>
+    ${formHead(html`<span class="pv-logo is-glyph">${picon('code', 22)}</span>`, t('pal.customTitle'), t('pal.sub.custom'))}
     <div class="pv-form-body">
       ${field(t('pv.format'), html`<select class="pv-input pv-select" data-f="format">${FORMATS.map((x) => html`<option value="${x.kind}" ${x.kind === f.format ? 'selected' : ''}>${t(`pv.fmt.${x.kind}`)}</option>`)}</select>`, html`<div class="pv-help">${t('pv.formatHelp')}</div>`)}
       ${field(t('pv.baseUrl'), html`<input class="pv-input pr-mono" data-f="url" value="${f.url}" placeholder="https://api.example.com/v1" spellcheck="false" autocomplete="off" />`, resolvedHtml(f))}

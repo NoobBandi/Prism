@@ -1,11 +1,15 @@
 // Settings › Provider: two columns (Zed / Cherry Studio style).
-//   left   search · 雲端 / 自架 groups · logo, calm status dot, model count,
-//          self-hosted rows carry their host · 「+ 新增 Provider ⌘K」
+//   left   search · 雲端 / 自架 groups · two-line rows: logo, name, then the
+//          state in words (「3 / 6 個模型」, 「金鑰錯誤」, a self-hosted host)
+//          and a calm status dot · 「+ 新增 Provider ⌘K」
 //   right  header (name, status, count, latency, 重新整理 / 完整測試),
 //          connection (key for cloud; location · host · port for self-hosted,
-//          with the resolved URL underneath), models (search, enable,
-//          context 實際／上限, capability icons, sync with a preview) and a
-//          collapsed 進階 section (name, headers, overrides, env var, delete).
+//          with the resolved URL underneath), models (a toolbar that stays
+//          in view: 全部 / 已啟用, search, sync; tick a row anywhere, tick a
+//          maker's group or everything shown at once; context 實際／上限,
+//          capabilities, sync with a preview) and a collapsed 進階 section
+//          (name, headers, overrides, env var, delete).
+//   empty  no provider yet: the popular vendors as tiles, self-hosted links.
 // Status is refreshed when the page opens and on user action — never on a timer.
 
 import { state, emit, on } from '../state.js';
@@ -17,7 +21,7 @@ import { confirmDialog } from '../dialogs.js';
 import {
   providersMap, presetFor, isSelfHosted, enabledOf, hostOf, hostPort, statusOf, dotHtml, logoHtml, picon, capsHtml,
   ctxText, ctxLow, loadModels, dropModels, refreshChangedModels, keyChanged, verifyResults, parseErr, describeError, errorBoxHtml, errorLine,
-  warningsHtml, codeify, loadPresets, enableSuggested, reloadConfig, defaultRef, serverName, urlErrHtml,
+  warningsHtml, codeify, loadPresets, enableSuggested, reloadConfig, defaultRef, serverName, urlErrHtml, presetsNow, presetById,
 } from './core.js';
 import { openAddPalette } from './palette.js';
 import { SUB_CHATGPT, initChatgpt, loadChatgpt, onChatgptAction, subscriptionRowsHtml, chatgptDetailHtml, planProviderId } from './chatgpt.js';
@@ -31,6 +35,7 @@ const MODEL_CAP = 80;
 let sel = null;
 let q = '';
 let mq = '';
+let mfilter = 'all'; // 'all' | 'on': every model, or only the enabled ones
 let showAll = false;
 let adv = false;
 let sync = null; // { pid, res, picks:Set, busy }
@@ -60,13 +65,21 @@ export function onProvidersOpen() {
   loadPresets();
   loadChatgpt();
   const ids = Object.keys(providersMap());
-  if (!sel || (!providersMap()[sel] && !isSub(sel)) || isPlan(providersMap()[sel])) sel = ids.find((id) => !isPlan(providersMap()[id])) || SUB_CHATGPT;
+  if (!sel || (!providersMap()[sel] && !isSub(sel)) || isPlan(providersMap()[sel])) sel = defaultSel();
   keptRows.clear();
   for (const pid of ids) {
     const entry = state.models.get(pid);
     loadModels(pid, !!entry && !entry.loading && Date.now() - entry.at > MODELS_STALE_MS);
   }
   if (sel && !isSub(sel)) verify(sel, 'quick', { quiet: true });
+}
+
+/** Where the page opens: the first API provider; with none, the ChatGPT plan
+ *  if you use it, otherwise nothing (the vendor tiles of the empty page). */
+function defaultSel() {
+  const ps = providersMap();
+  const signedIn = state.chatgpt?.signed_in && state.chatgpt?.plan_enabled;
+  return Object.keys(ps).find((id) => !isPlan(ps[id])) || (signedIn || planProviderId() ? SUB_CHATGPT : null);
 }
 
 export function selectProvider(pid) {
@@ -229,17 +242,30 @@ function resolvedFor(pid, p) {
   return null;
 }
 
-async function toggleModel(pid, id) {
+async function setEnabled(pid, next) {
   const p = providersMap()[pid];
-  const cur = enabledOf(p);
-  const next = cur.includes(id) ? cur.filter((m) => m !== id) : [...cur, id];
-  // Optimistic: flip locally so the row reacts immediately.
+  // Optimistic: flip locally so the rows react immediately.
   p.enabled_models = next;
   p.models = next;
   rerender();
   await upsert(pid, { enabled_models: next });
   const d = defaultRef();
   if ((!d || !providersMap()[d.provider]) && next[0]) await transport.call('set_default_model', { provider: pid, model: next[0] }).catch(() => {});
+}
+
+function toggleModel(pid, id) {
+  const cur = enabledOf(providersMap()[pid]);
+  return setEnabled(pid, cur.includes(id) ? cur.filter((m) => m !== id) : [...cur, id]);
+}
+
+/** Tick or untick several at once: everything shown, or one maker's group.
+ *  All of them on already → off; otherwise → on. */
+function toggleMany(pid, ids) {
+  if (!ids.length) return;
+  const cur = enabledOf(providersMap()[pid]);
+  const all = ids.every((id) => cur.includes(id));
+  const drop = new Set(ids);
+  return setEnabled(pid, all ? cur.filter((m) => !drop.has(m)) : [...cur, ...ids.filter((id) => !cur.includes(id))]);
 }
 
 async function startSync(pid) {
@@ -322,6 +348,7 @@ export async function onProvidersClick(e) {
       if (isSub(pid)) {
         sel = pid;
         mq = '';
+        mfilter = 'all';
         showAll = false;
         sync = null;
         rerender();
@@ -335,6 +362,7 @@ export async function onProvidersClick(e) {
       if (sel !== pid) {
         sel = pid;
         mq = '';
+        mfilter = 'all';
         showAll = false;
         sync = null;
         rerender();
@@ -345,8 +373,18 @@ export async function onProvidersClick(e) {
       }
       break;
     case 'add':
-      openAddPalette({ onDone: (id) => { sel = id; rerender(); } });
+      openAddPalette({ presetId: a.dataset.preset || null, servers: a.dataset.servers === 'true', onDone: (id) => { sel = id; rerender(); } });
       break;
+    case 'mfilter':
+      mfilter = a.dataset.filter === 'on' ? 'on' : 'all';
+      rerender();
+      break;
+    case 'toggle-all': {
+      const { shown } = modelView(pid, providersMap()[pid]);
+      const v = a.dataset.vendor;
+      toggleMany(pid, shown.filter((m) => v == null || splitModelId(m.id).vendor === v).map((m) => m.id));
+      break;
+    }
     case 'refresh':
       refresh(pid);
       break;
@@ -511,13 +549,20 @@ export function onProvidersKey(e) {
 
 // ── Templates ───────────────────────────────────────────────────────────────
 
+/** A provider in the list: logo, name, then one quiet line that says how it
+ *  is (models in use when it works, the problem in words when it doesn't;
+ *  self-hosted rows also carry their host), and a status dot on the right. */
 function rowHtml(pid, p) {
   const s = statusOf(pid);
   const self = isSelfHosted(p);
-  const right = s.tone === 'ok' ? html`${dotHtml('ok')}<span class="pv-count pr-mono">${s.count ?? ''}</span>` : s.tone === 'busy' ? html`<span class="pr-spin is-sm"></span>` : s.tone === 'idle' ? dotHtml('idle') : html`${dotHtml(s.tone)}<span class="pv-row-st" data-tone="${s.tone}">${s.label}</span>`;
-  return html`<button type="button" class="pv-row" data-pv="select" data-pid="${pid}" data-key="${pid}" aria-current="${pid === sel ? 'true' : 'false'}">
-    ${logoHtml(p, 16)}
-    <span class="pv-row-name"><span>${p.name || pid}</span>${self ? html`<small class="pr-mono">${hostOf(p)}</small>` : ''}</span>
+  const right = s.tone === 'busy' ? html`<span class="pr-spin is-sm"></span>` : dotHtml(s.tone);
+  const word = s.tone === 'ok'
+    ? (s.count != null ? html`<span class="pv-row-n">${t('pv.rowModels', { e: enabledOf(p).length, n: s.count })}</span>` : '')
+    : html`<span class="pv-row-st" data-tone="${s.tone}">${s.label}</span>`;
+  const host = self ? html`<span class="pr-mono">${hostOf(p)}</span>` : '';
+  return html`<button type="button" class="pv-row" data-pv="select" data-pid="${pid}" data-key="${pid}" aria-current="${pid === sel ? 'true' : 'false'}" title="${p.name || pid}">
+    ${logoHtml(p, 18)}
+    <span class="pv-row-name"><span>${p.name || pid}</span><small>${self && s.tone === 'ok' ? host : html`${word}${host ? html`<span class="pv-sep">·</span>${host}` : ''}`}</small></span>
     <span class="pv-row-right">${right}</span>
   </button>`;
 }
@@ -661,8 +706,9 @@ function nameCell(m, grouped) {
 }
 
 /** Rows under a header per maker when the ids name two or more of them
- *  (an aggregator's `deepseek/…`, `z-ai/…`): in order of first appearance. */
-function groupedRows(list, rowHtml) {
+ *  (an aggregator's `deepseek/…`, `z-ai/…`): in order of first appearance.
+ *  Each header has a box that ticks the maker's shown models at once. */
+function groupedRows(list, rowHtml, enabled, pid) {
   const vendors = new Map();
   for (const m of list) {
     const v = splitModelId(m.id).vendor;
@@ -672,14 +718,23 @@ function groupedRows(list, rowHtml) {
   if (vendors.size < 2 || vendors.has('')) return { grouped: false, html: list.map((m) => rowHtml(m, false)) };
   return {
     grouped: true,
-    html: [...vendors].map(([v, ms]) => html`<div class="pv-mgroup" data-key="g-${v}">${modelLogo(null, ms[0].id, 13)}<span>${vendorName(v, ms.find((m) => m.name)?.name)}</span><em>${ms.length}</em></div>${ms.map((m) => rowHtml(m, true))}`),
+    html: [...vendors].map(([v, ms]) => html`<div class="pv-mgroup" data-key="g-${v}">${checkAll(ms, enabled, { pid, vendor: v, label: vendorName(v, ms.find((m) => m.name)?.name) })}${modelLogo(null, ms[0].id, 13)}<span>${vendorName(v, ms.find((m) => m.name)?.name)}</span><em>${ms.length}</em></div>${ms.map((m) => rowHtml(m, true))}`),
   };
+}
+
+/** The box that ticks several rows: on when all are on, a dash when some are. */
+function checkAll(list, enabled, { pid, vendor = null, label = '' } = {}) {
+  const n = list.filter((m) => enabled.includes(m.id)).length;
+  const st = !list.length || !n ? 'false' : n === list.length ? 'true' : 'mixed';
+  const tip = st === 'true' ? t('pv.untickAll', { n: list.length }) : t('pv.tickAll', { n: list.length });
+  return html`<button type="button" class="pv-check is-all" role="checkbox" aria-checked="${st}" data-pv="toggle-all" data-pid="${pid}" ${vendor != null ? html`data-vendor="${vendor}"` : ''} title="${label ? `${label} · ${tip}` : tip}" aria-label="${label ? `${label} · ${tip}` : tip}" ${list.length ? '' : 'disabled'}>${st === 'true' ? icon('check', 11) : ''}</button>`;
 }
 
 function modelRow(pid, p, m, enabled, grouped = false) {
   const self = isSelfHosted(p);
   const low = self && ctxLow(m);
-  return html`<div class="pv-mrow" data-key="${m.id}" data-on="${enabled}">
+  // The whole row ticks the model (a big target in a long list); the box stays the keyboard stop.
+  return html`<div class="pv-mrow" data-key="${m.id}" data-on="${enabled}" data-pv="toggle-model" data-pid="${pid}" data-model="${m.id}">
     <button type="button" class="pv-check" role="checkbox" aria-checked="${enabled}" data-pv="toggle-model" data-pid="${pid}" data-model="${m.id}" aria-label="${m.id}">${enabled ? icon('check', 11) : ''}</button>
     ${nameCell(m, grouped)}
     <span class="pv-mctx pr-mono" data-low="${low}" title="${m.context_source ? t(`pv.ctxsrc.${m.context_source}`) : ''}">${ctxText(m)}</span>
@@ -701,7 +756,9 @@ function syncHtml(pid) {
   </div>`;
 }
 
-function modelsHtml(pid, p) {
+/** What the model table holds for `pid` right now: every row, the rows the
+ *  filter and search leave (`shown`), and those drawn under the cap. */
+function modelView(pid, p) {
   const entry = state.models.get(pid);
   const enabled = enabledOf(p);
   const list = entry?.models || [];
@@ -709,28 +766,60 @@ function modelsHtml(pid, p) {
   // The server's order, so ticking a model does not move it. Enabled models the
   // server does not list (or cannot be reached for) have no place in it: on top.
   const rows = [...enabled.filter((id) => !known.has(id)).map((id) => ({ id, missing: true })), ...list];
-  const ql = mq.trim().toLowerCase();
-  const shown = ql ? rows.filter((m) => `${m.id} ${m.name || ''}`.toLowerCase().includes(ql)) : rows;
   for (const id of enabled) keptRows.add(`${pid}\n${id}`);
+  const ql = mq.trim().toLowerCase();
+  // 「已啟用」 keeps a row you just unticked until you leave, so it doesn't vanish under the cursor.
+  const filtered = mfilter === 'on' ? rows.filter((m) => enabled.includes(m.id) || keptRows.has(`${pid}\n${m.id}`)) : rows;
+  const shown = ql ? filtered.filter((m) => `${m.id} ${m.name || ''}`.toLowerCase().includes(ql)) : filtered;
   const capped = showAll || ql ? shown : shown.filter((m, i) => i < MODEL_CAP || keptRows.has(`${pid}\n${m.id}`));
-  const lowModel = isSelfHosted(p) && rows.find((m) => enabled.includes(m.id) && ctxLow(m));
+  return { entry, enabled, list, rows, shown, capped, ql };
+}
+
+/** Placeholder rows while the first list loads: the table's shape, still. */
+const skeletonHtml = () => html`<div class="pv-mskel" aria-hidden="true">${[62, 48, 70, 54].map((w) => html`<div class="pv-mskel-row"><i></i><b style="width:${w}%"></b><b></b><b></b></div>`)}</div>`;
+
+function modelsHtml(pid, p) {
+  const { entry, enabled, list, rows, shown, capped, ql } = modelView(pid, p);
+  const self = isSelfHosted(p);
+  const lowModel = self && rows.find((m) => enabled.includes(m.id) && ctxLow(m));
+  const firstLoad = entry?.loading && !list.length;
+  const missingRow = (m, grouped) => html`<div class="pv-mrow" data-key="${m.id}" data-on="true" data-pv="toggle-model" data-pid="${pid}" data-model="${m.id}"><button type="button" class="pv-check" role="checkbox" aria-checked="true" data-pv="toggle-model" data-pid="${pid}" data-model="${m.id}" aria-label="${m.id}">${icon('check', 11)}</button>${nameCell(m, grouped)}<span class="pv-mctx pr-mono">—</span><span class="pv-mcaps"><span class="pv-muted">${entry?.error ? '' : entry?.loading ? '' : t('pv.notOnServer')}</span></span></div>`;
+  const body = groupedRows(capped, (m, grouped) => (m.missing ? missingRow(m, grouped) : modelRow(pid, p, m, enabled.includes(m.id), grouped)), enabled);
+  let state_ = '';
+  if (!rows.length) {
+    state_ = firstLoad
+      ? skeletonHtml()
+      : entry?.error
+      ? html`<div class="pv-mstate" data-tone="warn"><span class="pv-mstate-title">${t('pv.modelsErrTitle')}</span><span class="pv-muted">${t('pv.modelsErrSub')}</span><button type="button" class="pv-btn" data-pv="refresh" data-pid="${pid}">${icon('refresh', 13)}<span>${t('pv.retry')}</span></button></div>`
+      : html`<div class="pv-mstate"><span class="pv-mstate-title">${t('pv.noModels')}</span><span class="pv-muted">${t('pv.noModelsSub')}</span><button type="button" class="pv-btn" data-pv="sync" data-pid="${pid}">${t('pv.sync')}</button></div>`;
+  } else if (!shown.length) {
+    state_ = ql
+      ? html`<div class="pv-mstate is-sm"><span class="pv-muted">${t('picker.empty')}</span></div>`
+      : html`<div class="pv-mstate is-sm"><span class="pv-mstate-title">${t('pv.noneEnabled')}</span><span class="pv-muted">${t('pv.noneEnabledSub')}</span><button type="button" class="pv-btn" data-pv="mfilter" data-filter="all">${t('pv.showAllModels')}</button></div>`;
+  }
   return html`<section class="pv-card pv-models">
-    <div class="pv-mhead">
-      <span class="pv-ctitle">${t('pv.models')}</span>
-      <span class="pv-muted">${entry?.loading && !list.length ? t('pv.loading') : t('pv.modelCount', { n: list.length, e: enabled.length })}</span>
-      <span class="pv-flex"></span>
-      <label class="pv-search is-sm">${icon('search', 12)}<input type="text" data-pv-mq value="${mq}" placeholder="${t('pv.search')}" spellcheck="false" autocomplete="off" /></label>
-      <button type="button" class="pv-btn" data-pv="sync" data-pid="${pid}" ${sync?.busy ? 'disabled' : ''} title="${t('pv.syncTip')}">${t('pv.sync')}</button>
+    <div class="pv-mtop">
+      <div class="pv-mhead">
+        <span class="pv-ctitle">${t('pv.models')}</span>
+        ${firstLoad
+          ? html`<span class="pv-muted pv-mload"><span class="pr-spin is-sm"></span>${t('pv.loading')}</span>`
+          : html`<div class="pv-seg is-sm" role="group" aria-label="${t('pv.models')}">
+              <button type="button" data-pv="mfilter" data-filter="all" aria-pressed="${mfilter === 'all'}">${t('pv.f.all')}<em>${rows.length}</em></button>
+              <button type="button" data-pv="mfilter" data-filter="on" aria-pressed="${mfilter === 'on'}">${t('pv.f.on')}<em>${enabled.length}</em></button>
+            </div>`}
+        <span class="pv-flex"></span>
+        <label class="pv-search is-sm">${icon('search', 12)}<input type="text" data-pv-mq value="${mq}" placeholder="${t('pv.searchModels')}" spellcheck="false" autocomplete="off" /></label>
+        <button type="button" class="pv-btn" data-pv="sync" data-pid="${pid}" ${sync?.busy ? 'disabled' : ''} title="${t('pv.syncTip')}">${icon('refresh', 13)}<span>${t('pv.sync')}</span></button>
+      </div>
+      ${shown.length ? html`<div class="pv-mrow is-head">${checkAll(shown, enabled, { pid })}<span>${t('pv.col.name')}</span><span>${self ? t('pv.col.ctxSelf') : t('pv.col.ctx')}</span><span>${t('pv.col.caps')}</span></div>` : ''}
     </div>
     ${syncHtml(pid)}
-    ${rows.length
+    ${shown.length
       ? html`<div class="pv-mtable">
-          <div class="pv-mrow is-head"><span></span><span>${t('pv.col.name')}</span><span>${isSelfHosted(p) ? t('pv.col.ctxSelf') : t('pv.col.ctx')}</span><span>${t('pv.col.caps')}</span></div>
-          ${groupedRows(capped, (m, grouped) => (m.missing ? html`<div class="pv-mrow" data-key="${m.id}" data-on="true"><button type="button" class="pv-check" role="checkbox" aria-checked="true" data-pv="toggle-model" data-pid="${pid}" data-model="${m.id}">${icon('check', 11)}</button>${nameCell(m, grouped)}<span class="pv-mctx pr-mono">—</span><span class="pv-mcaps"><span class="pv-muted">${entry?.error ? '' : entry?.loading ? '' : t('pv.notOnServer')}</span></span></div>` : modelRow(pid, p, m, enabled.includes(m.id), grouped))).html}
+          ${body.html}
           ${capped.length < shown.length ? html`<button type="button" class="pv-linkbtn pv-showall" data-pv="show-all">${t('pv.showAll', { n: shown.length })}</button>` : ''}
-          ${ql && !shown.length ? html`<div class="pv-muted is-text">${t('picker.empty')}</div>` : ''}
         </div>`
-      : html`<div class="pv-muted is-text">${entry?.loading ? html`<span class="pr-spin is-sm"></span> ${t('pv.loading')}` : entry?.error ? t('pv.modelsUnavailable') : t('pv.noModels')}</div>`}
+      : state_}
     ${lowModel ? html`<div class="pv-note" data-tone="warn">${icon('info', 13)}<span>${codeify(t(p.server === 'ollama' ? (p.location === 'local' ? 'pv.ctxLowLocal' : 'pv.ctxLowLan') : 'pv.ctxLowGeneric', { m: lowModel.id, a: ctxText({ context_window: lowModel.context_window }), b: ctxText({ context_window: lowModel.context_max }) }))}</span></div>` : ''}
   </section>`;
 }
@@ -761,11 +850,24 @@ function advancedHtml(pid, p) {
   </section>`;
 }
 
+// No provider yet: pick a vendor right here (Msty / Cherry Studio style), the
+// add form opens on top with that vendor; ⌘K still lists everything.
+const EMPTY_CLOUD = ['deepseek', 'openai', 'anthropic', 'gemini', 'qwen', 'openrouter'];
+const EMPTY_SELF = ['ollama', 'lmstudio'];
+
 function emptyHtml() {
-  return html`<section class="pv-detail is-empty"><div class="pv-empty">
+  const presets = presetsNow();
+  const tile = (id) => {
+    const pr = presetById(id);
+    if (presets.length && !pr) return '';
+    return html`<button type="button" class="pv-vtile" data-pv="add" data-preset="${id}">${logoHtml(pr || { logo: id === 'anthropic' ? 'claude' : id }, 22)}<span>${pr?.name || id}</span></button>`;
+  };
+  return html`<section class="pv-detail is-empty" data-testid="providers-empty"><div class="pv-empty">
     <h2 class="pv-serif">${t('pv.emptyTitle')}</h2>
     <p class="pv-muted">${t('pv.emptySub')}</p>
-    <button type="button" class="pv-btn is-ink" data-pv="add">${icon('plus', 13)}<span>${t('pv.add')}</span><kbd>⌘K</kbd></button>
+    <div class="pv-vgrid">${EMPTY_CLOUD.map(tile)}</div>
+    <div class="pv-vself"><span class="pv-onb-label">${t('onb.self')}</span>${EMPTY_SELF.map((id) => html`<button type="button" class="pv-onb-link" data-pv="add" data-preset="${id}">${presetById(id)?.name || (id === 'ollama' ? 'Ollama' : 'LM Studio')}</button>`)}<button type="button" class="pv-onb-link" data-pv="add" data-servers="true">${t('onb.moreServers')}</button></div>
+    <button type="button" class="pv-btn" data-pv="add">${icon('plus', 13)}<span>${t('pv.addOther')}</span><kbd>⌘K</kbd></button>
   </div></section>`;
 }
 
@@ -773,7 +875,7 @@ export function providersPageHtml() {
   const ps = providersMap();
   if (sel && !ps[sel] && !isSub(sel)) sel = null;
   if (sel && isPlan(ps[sel])) sel = SUB_CHATGPT;
-  if (!sel) sel = Object.keys(ps).find((id) => !isPlan(ps[id])) || SUB_CHATGPT;
+  if (!sel) sel = defaultSel();
   const p = sel && ps[sel];
   const planId = planProviderId();
   return html`<div class="pv-page" data-pv-page data-testid="providers-page">
