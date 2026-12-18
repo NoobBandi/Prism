@@ -280,6 +280,17 @@
 .ag-v2-stage [data-testid="input-box-bottom-toolbar"] .ag-v2-send-btn.is-running { border-radius: 11px; }
 .ag-v2-stage[data-theme="light"] [data-testid="agent-input-box"] { box-shadow: 0 10px 28px -16px rgba(20, 22, 30, 0.28), inset 0 0 0 1px var(--border); }
 .ag-v2-stage[data-theme="light"] [data-testid="agent-input-box"]:focus-within { box-shadow: 0 10px 28px -16px rgba(20, 22, 30, 0.28), inset 0 0 0 1px color-mix(in srgb, var(--primary) 45%, var(--border)), 0 0 0 4px color-mix(in srgb, var(--primary) 10%, transparent); }
+/* While the agent works: one steady edge, a little stronger than at rest, and
+   nothing that moves. Focus inside it is the same single neutral ring as the
+   group room's box (no tint, no halo), so the box never shows two outlines. */
+#stage[data-running="true"] [data-testid="agent-input-box"] {
+  box-shadow: 0 10px 30px -14px rgba(0, 0, 0, 0.55), inset 0 0 0 1px var(--border-strong), inset 0 1px 0 var(--specular-color);
+}
+#stage[data-running="true"] [data-testid="agent-input-box"]:focus-within {
+  box-shadow: 0 10px 30px -14px rgba(0, 0, 0, 0.55), inset 0 0 0 1px color-mix(in srgb, var(--foreground) 22%, var(--border)), inset 0 1px 0 var(--specular-color);
+}
+#stage[data-theme="light"][data-running="true"] [data-testid="agent-input-box"] { box-shadow: 0 10px 28px -16px rgba(20, 22, 30, 0.28), inset 0 0 0 1px var(--border-strong); }
+#stage[data-theme="light"][data-running="true"] [data-testid="agent-input-box"]:focus-within { box-shadow: 0 10px 28px -16px rgba(20, 22, 30, 0.28), inset 0 0 0 1px color-mix(in srgb, var(--foreground) 22%, var(--border)); }
 
 /* ── Sidebar header + workspace card ─────────────────────────────────────── */
 .ag-v2-sidebar-top { height: 36px; flex-basis: 36px; margin-bottom: 6px; }
@@ -735,6 +746,11 @@ html[data-shell="tauri"] .pr-sb-brand { display: none; }
 
 /* ── Compact model picker (v0.2.5) ─────────────────────────────────────── */
 .ag-v2-stage .pr-picker.pr-mini[data-testid="model-selector-panel"] { width: 288px; }
+/* The composer's menus (model, effort, context) pop up like the + menu: a
+   short rise and fade, no blur keyframe on a glass layer. */
+.ag-v2-stage :is(.pr-picker, .pr-vial-pop):not(.is-closing) { animation: prPopUp var(--pr-t-in) var(--pr-ease-out) both; }
+.ag-v2-stage :is(.pr-picker, .pr-vial-pop).ag-v2-popover-docked { transform-origin: left bottom; }
+.ag-v2-stage .pr-vial-pop.is-right { transform-origin: right bottom; }
 .pr-mini-inner { padding: 5px; gap: 1px; max-height: min(520px, calc(100vh - 200px)); overflow-y: auto; }
 .pr-mini-label { padding: 7px 9px 4px; font: 500 11px/1.3 var(--ag-v2-font-sans); color: var(--placeholder); letter-spacing: 0.01em; }
 .pr-mini-sep { height: 1px; margin: 4px 6px; background: var(--border-etched); flex: none; }

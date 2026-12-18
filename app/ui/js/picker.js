@@ -516,9 +516,15 @@ function openSub(focus) {
   if (focus) requestAnimationFrame(() => (sub?.querySelector('[data-selected="true"]') || sub?.querySelector('[data-level]'))?.focus());
 }
 
-function closeSub() {
+// It leaves like the menu does (is-closing); `fade: false` when the whole
+// menu goes at once (the full picker takes its place).
+function closeSub({ fade = true } = {}) {
   if (!sub) return;
-  sub.remove();
+  const s = sub;
+  if (fade) {
+    s.classList.add('is-closing');
+    setTimeout(() => s.remove(), 140);
+  } else s.remove();
   sub = null;
   mini?.querySelector('.pr-mini-row[data-mini="effort"]')?.setAttribute('aria-expanded', 'false');
 }
@@ -550,7 +556,7 @@ function showFull(q = '') {
 }
 
 function closeMiniNow() {
-  closeSub();
+  closeSub({ fade: false });
   if (mini) mini.remove();
   mini = null;
 }

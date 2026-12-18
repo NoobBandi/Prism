@@ -10,7 +10,7 @@
 
 import { state, emit, on, getView } from './state.js';
 import { transport } from './transport.js';
-import { html, morph, morphElement, toNode, $, basename, fmtDate, prefersReducedMotion } from './util.js';
+import { html, morph, morphElement, toNode, $, basename, fmtDate, prefersReducedMotion, still } from './util.js';
 import { icon } from './icons.js';
 import { t, onLang, getLang } from './i18n.js';
 import { faceHtml, facesHtml, clusterHtml, COLORS, memberColor, initial } from './faces.js';
@@ -40,6 +40,11 @@ let rafPending = false;
 let need = 0; // what the next frame repaints: 1 = the room's live thread only, 2 = the whole page
 let pageHtml = ''; // the page's last markup: a render that changes nothing patches nothing
 let rowsSig = ''; // the room's rows at the last full render (a new row needs one: jump count, list)
+// When the page last changed place (the Groups page shown, another room):
+// the box's parts (the run's row, the chip, the files) come in with the room,
+// still, for a moment; after that they open and fold their room (data-reveal).
+let shownAt = 0;
+let shownId = null;
 const drafts = {}; // what is typed in each room's box, kept across renders
 // Keep working: on or off per room (unset: the group's "always on"), the
 // done-when typed in its chip's popover, and the open status menu ('pill' | 'row').
@@ -171,6 +176,7 @@ export async function showGroups(next = { mode: 'list' }) {
   resetPanel();
   page = { mode: next.mode || 'list', id: next.id || null, fresh: !!next.fresh };
   form = null;
+  shownAt = performance.now();
   if (!state.groups?.length) await loadGroups();
   if (!imageModels) {
     imageModels = [];
@@ -451,9 +457,14 @@ function render() {
     ${lone ? '' : listHtml(groups, sel?.id || (form?.group.id ?? ''))}
     <section class="gp-main">${main}</section>
   </div>`;
+  if ((room?.id || null) !== shownId) {
+    shownId = room?.id || null;
+    shownAt = performance.now();
+  }
   if (tpl.s !== pageHtml) {
     pageHtml = tpl.s;
-    morph(root, tpl);
+    if (performance.now() - shownAt < 500) still(() => morph(root, tpl));
+    else morph(root, tpl);
     for (const th of root.querySelectorAll('.gp-thread')) th._html = '';
   }
   rowsSig = tl ? sigOf(tl) : '';
@@ -706,7 +717,7 @@ function composerHtml(g, view, tl, stick) {
     <button type="button" class="pr-jump gp-jump" data-gp="jump" data-key="jump" data-show="${!stick}" data-fresh="${missed > 0}" data-testid="group-jump" aria-label="${t('chat.jump')}">${icon('chevron-down', 13)}<span>${t('chat.jump')}</span>${missed ? html`<span class="pr-jump-n">${missed}</span>` : ''}</button>
     <div class="pr-drop-veil gp-drop-veil" aria-hidden="true"><span>${clipIcon(15)}${t('att.drop')}</span></div>
     ${files.length
-      ? html`<div class="pr-attach-row gp-attach-row" data-testid="group-attach-row">${files.map((f) => (f.cat === 'image' ? imageChipHtml(f, { removable: true }) : fileChipHtml(f, { removable: true })))}</div>`
+      ? html`<div class="pr-attach-row gp-attach-row" data-key="attach" data-reveal data-testid="group-attach-row">${files.map((f) => (f.cat === 'image' ? imageChipHtml(f, { removable: true }) : fileChipHtml(f, { removable: true })))}</div>`
       : ''}
     <div class="gp-inwrap">
       <div class="gp-mirror" data-morph="skip" aria-hidden="true"></div>
@@ -717,8 +728,8 @@ function composerHtml(g, view, tl, stick) {
       ${keep ? keepChipHtml(keepDone[g.id], isKeepPopOpen('group')) : ''}
       ${hint ? html`<span class="pp-start-hint"><span>${hint}</span>${callable(g).length > 1 ? html`<span class="pp-dot">·</span><span>${t('grp.room.atHint')}</span>` : ''}</span>` : ''}
       ${running
-        ? html`<button type="button" class="gp-send is-stop" data-gp="stop" data-testid="group-stop" title="${t('composer.stop')}" aria-label="${t('composer.stop')}"><span class="gp-stop-sq" aria-hidden="true"></span></button>`
-        : html`<button type="submit" class="gp-send" data-testid="group-start" title="${t('composer.send')}" aria-label="${t('composer.send')}">${icon('arrow-up', 15)}</button>`}
+        ? html`<button type="button" class="gp-send is-stop" data-gp="stop" data-testid="group-stop" title="${t('composer.stop')}" aria-label="${t('composer.stop')}"><span class="gp-stop-sq" data-key="stop" data-reveal="fade" aria-hidden="true"></span></button>`
+        : html`<button type="submit" class="gp-send" data-testid="group-start" title="${t('composer.send')}" aria-label="${t('composer.send')}"><span class="gp-send-ico" data-key="go" data-reveal="fade">${icon('arrow-up', 15)}</span></button>`}
     </div>
     <input type="file" class="gp-file" multiple hidden tabindex="-1" aria-hidden="true" data-morph="skip" />
   </form>`;
@@ -2001,7 +2012,9 @@ async function onClick(e) {
       $('.gp-kw-menu [role="menuitem"]', root)?.focus({ preventScroll: true });
       break;
     case 'kw-act':
+      // The menu closes as the choice is made (End asks first, over a closed menu).
       kwPop = null;
+      render();
       kwAct(a.dataset.thread, a.dataset.act);
       break;
     case 'kw-wake':

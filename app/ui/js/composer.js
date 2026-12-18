@@ -13,7 +13,7 @@
 // modified for the Prism desktop app, 2026-11-28 to 2026-12-05.
 
 import { state, activeView, emit, on } from './state.js';
-import { html, setHtml, morph, $, fmtUsd, modelBrand, lsGet, lsSet, settleIn } from './util.js';
+import { html, setHtml, morph, $, fmtUsd, modelBrand, lsGet, lsSet, settleIn, easeSize, reveal, stopReveal, still } from './util.js';
 import { icon, modelGlyph, modelLogo } from './icons.js';
 import { t, onLang } from './i18n.js';
 import { current, setMode, setPolicy } from './session.js';
@@ -55,6 +55,22 @@ let visionNote = null; // { verdict: false|null } while the "model can't see ima
 const keepOn = new Map();
 const keepDone = new Map();
 let kwPop = null;
+// When the box last changed hands (another conversation, or home): the row and
+// the chip of the new one come in with it, still, for a moment (its run may
+// load a beat later); after that they open and fold their room. Sending from
+// home carries the box over to the new conversation: no swap.
+let boxFor = null; // the draft the box last painted
+let swappedAt = 0;
+let carried = false;
+function paint(fn) {
+  const key = state.activeId || 'new';
+  if (key !== boxFor) {
+    if (!(carried && boxFor === 'new')) swappedAt = performance.now();
+    carried = false;
+    boxFor = key;
+  }
+  return performance.now() - swappedAt > 500 ? fn() : still(fn);
+}
 let draftTimer = 0;
 function saveDrafts() {
   clearTimeout(draftTimer);
@@ -154,8 +170,12 @@ export function initComposer(root, { onSend, onStop }) {
     const msg = compose(prompt, files, { withImages: vision !== 'drop' });
     if (!msg.text && !msg.images.length) return;
     if (prompt) sentLog.push(prompt);
-    hideVisionNote();
+    hideVisionNote({ fold: true });
+    // A long draft empties: the box eases down to one line instead of jumping.
+    const typed = $('#composer-editor', els.root);
+    const h0 = typed.offsetHeight;
     editor.clear();
+    easeSize(typed, h0);
     delete drafts[draftKey];
     fileDrafts.delete(draftKey);
     saveDrafts();
@@ -168,6 +188,7 @@ export function initComposer(root, { onSend, onStop }) {
       closeKeepPop();
     }
     renderRight();
+    carried = !state.activeId;
     onSend(msg.text, msg.images, meta);
     renderLeft();
     renderKeep();
@@ -186,7 +207,7 @@ export function initComposer(root, { onSend, onStop }) {
     if (!b) return;
     const what = b.dataset.vision;
     if (what === 'cancel') {
-      hideVisionNote();
+      hideVisionNote({ fold: true });
       focusComposer();
     } else if (what === 'model') {
       closeVial();
@@ -536,7 +557,7 @@ function modelChipHtml() {
 
 function renderLeft() {
   const mode = current().mode || 'build';
-  morph(
+  paint(() => morph(
     els.left,
     html`
       <button type="button" class="pr-attach-btn pr-plus-btn" data-action="plus" data-testid="composer-plus" aria-haspopup="menu" aria-expanded="false" aria-label="${t('plus.label')}" title="${t('plus.label')}">${icon('plus', 17)}</button>
@@ -546,7 +567,7 @@ function renderLeft() {
         <button type="button" data-action="mode" data-mode="plan" data-active="${mode === 'plan'}" title="${t('mode.planDesc')}">${icon('compass', 12)}<span>${t('mode.plan')}</span></button>
       </div>
       ${keepWanted() ? keepChipHtml(keepDone.get(draftKey), isKeepPopOpen('chat')) : ''}`,
-  );
+  ));
   placeModeThumb();
   watchThumb();
   syncKeepPop('chat', $('.pr-kw-chip', els.left));
@@ -585,7 +606,7 @@ function watchThumb() {
 }
 document.fonts?.ready.then(() => placeModeThumb(false));
 
-let pillRunning = null; // the send pill's last state: send ⇄ stop cross-fades its content
+let pillSig = null; // the send pill's last face (send / plan / stop): a change cross-fades its content
 
 function renderRight() {
   const view = activeView();
@@ -596,6 +617,11 @@ function renderRight() {
   const planMode = (current().mode || 'build') === 'plan';
   const rate = view?.rate;
   const cost = view?.usage?.cost_usd;
+  // Send ⇄ plan ⇄ stop: the pill keeps its node; a new face settles in and
+  // the width follows it (Stop's "esc" key is wider than ↵).
+  const sig = running ? 'stop' : planMode ? 'plan' : 'send';
+  const turned = pillSig !== null && pillSig !== sig;
+  const w0 = turned ? els.right.querySelector('.pr-sendpill')?.offsetWidth : 0;
   morph(
     els.right,
     html`
@@ -607,7 +633,7 @@ function renderRight() {
         ${ctxTriggerHtml(view)}
       </div>
       ${running && hasText
-        ? html`<button type="button" class="pr-interject-btn" data-action="send" title="${t('composer.interject')}">${icon('arrow-up-launch', 13)}<span>${t('composer.interject')}</span></button>`
+        ? html`<button type="button" class="pr-interject-btn" data-key="interject" data-reveal="x" data-action="send" title="${t('composer.interject')}">${icon('arrow-up-launch', 13)}<span>${t('composer.interject')}</span></button>`
         : ''}
       <button type="button" class="pr-sendpill ${running ? 'is-running' : ''}" data-key="send" data-mode="${planMode ? 'plan' : 'build'}" data-testid="${running ? 'composer-stop' : 'composer-send'}" data-action="${running ? 'stop' : 'send'}" aria-label="${running ? t('composer.stop') : t('composer.send')}" title="${running ? t('composer.stopHint') : t('composer.sendHint')}" ${running || hasText ? '' : 'disabled'}>
         ${running
@@ -615,9 +641,12 @@ function renderRight() {
           : html`<span class="pr-sp-label">${planMode ? t('composer.sendPlan') : t('composer.send')}</span><kbd class="pr-sp-key" aria-hidden="true">↵</kbd>`}
       </button>`,
   );
-  // Send ⇄ stop: the label and key swap in place; let the new ones settle in.
-  if (pillRunning !== null && pillRunning !== running) for (const c of els.right.querySelector('.pr-sendpill')?.children || []) settleIn(c, { y: 2, ms: 180 });
-  pillRunning = running;
+  if (turned) {
+    const pill = els.right.querySelector('.pr-sendpill');
+    for (const c of pill?.children || []) settleIn(c, { y: 2, ms: 180 });
+    easeSize(pill, w0, { axis: 'x' });
+  }
+  pillSig = sig;
 }
 
 // Working folder chip under the input box (Claude Desktop style). For a new
@@ -818,8 +847,7 @@ function renderKeep() {
   const view = activeView();
   const run = runOfView();
   if (!run && kwPop) kwPop = null;
-  morph(els.kw, run && view ? keepRowHtml(view, run, kwPop, { all: state.persist?.stopped ? 'resume' : 'pause' }) : html``);
-  els.kw.hidden = !run;
+  paint(() => morph(els.kw, run && view ? keepRowHtml(view, run, kwPop, { all: state.persist?.stopped ? 'resume' : 'pause' }) : html``));
   els.box.dataset.kw = run ? 'run' : keepWanted() ? 'order' : '';
 }
 
@@ -889,11 +917,21 @@ function showVisionNote(verdict) {
   renderVisionNote();
 }
 
-function hideVisionNote() {
+// The notice opens its room in the box and folds it when answered (`fold`:
+// sent, cancelled, a model that can see); a swap of drafts drops it at once.
+let noteOpen = false;
+function hideVisionNote({ fold = false } = {}) {
   visionNote = null;
-  if (els.note) {
+  if (!els.note || !noteOpen) return;
+  noteOpen = false;
+  const gone = () => {
     els.note.hidden = true;
     els.note.replaceChildren();
+  };
+  if (fold) reveal(els.note, false, { done: gone });
+  else {
+    stopReveal(els.note);
+    gone();
   }
 }
 
@@ -905,8 +943,10 @@ function renderVisionNote() {
   const n = files.filter((f) => f.cat === 'image').length;
   const onlyImages = !editor.value() && files.every((f) => f.cat === 'image');
   const unknown = visionNote.verdict == null;
+  const opening = !noteOpen;
+  noteOpen = true;
   els.note.hidden = false;
-  setHtml(
+  morph(
     els.note,
     html`<span class="pr-vn-ico">${imageIcon(15)}</span>
       <span class="pr-vn-text"><b>${t(unknown ? 'att.visionUnknown' : 'att.visionNo', { model: name })}</b><small>${t(onlyImages ? 'att.visionOnly' : 'att.visionAsk', { n })}</small></span>
@@ -917,6 +957,7 @@ function renderVisionNote() {
         ${unknown ? html`<button type="button" class="pr-btn-solid" data-vision="send">${t('att.sendAnyway')}</button>` : ''}
       </span>`,
   );
+  if (opening) reveal(els.note, true);
 }
 
 /** Model / catalog changed: refresh warnings; drop the notice once it no longer applies. */
@@ -925,7 +966,7 @@ function syncVision() {
   editor.refreshFiles();
   if (!visionNote) return;
   const hasImages = editor.files().some((f) => f.cat === 'image' && f.status === 'ready');
-  if (!hasImages || visionOf() === true) hideVisionNote();
+  if (!hasImages || visionOf() === true) hideVisionNote({ fold: true });
   else {
     visionNote.verdict = visionOf();
     renderVisionNote();

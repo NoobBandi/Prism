@@ -13,7 +13,9 @@
 .pr-kw-chip { --kw-tint: color-mix(in srgb, var(--primary) 12%, transparent);
   flex: 0 1 auto; display: inline-flex; align-items: center; min-width: 0; max-width: 300px; height: 26px; border-radius: 8px;
   color: color-mix(in srgb, var(--primary) 78%, var(--foreground)); background: var(--kw-tint);
-  transition: background-color var(--pr-t-hover, 120ms) ease; animation: prFade 140ms ease both; }
+  transition: background-color var(--pr-t-hover, 120ms) ease; }
+/* It opens and folds its own room as it comes and goes (data-reveal="x"). */
+.pr-kw-chip[data-leaving] { pointer-events: none; }
 .pr-kw-chip:hover, .pr-kw-chip[data-open="true"] { --kw-tint: color-mix(in srgb, var(--primary) 17%, transparent); }
 .pr-kw-chip-main { all: unset; box-sizing: border-box; flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 6px; height: 100%; padding: 0 2px 0 8px; border-radius: 8px 0 0 8px; cursor: pointer;
   font: 500 12.5px/1 var(--ag-v2-font-sans); }
@@ -55,7 +57,10 @@
 
 /* ── The row above the order while a run goes ────────────────────────────── */
 .gp-kw-row { display: flex; align-items: center; gap: 10px; margin: -4px -2px 6px -6px; padding: 2px 0 9px 4px; border-bottom: 1px solid var(--border-etched); }
-.gp-kw-row-ico { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; color: var(--secondary-foreground); background: color-mix(in srgb, var(--foreground) 5%, transparent); }
+.gp-kw-row-ico { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; color: var(--secondary-foreground); background: color-mix(in srgb, var(--foreground) 5%, transparent);
+  transition: color var(--pr-t-hover, 120ms) ease, background-color var(--pr-t-hover, 120ms) ease; }
+.gp-kw-row-glyph { display: grid; place-items: center; }
+.gp-kw-row[data-leaving] { pointer-events: none; }
 .gp-kw-row[data-state="needs_you"] .gp-kw-row-ico { color: var(--warning); background: var(--warning-soft); }
 .gp-kw-row[data-state="paused"] .gp-kw-row-ico { color: var(--placeholder); }
 .gp-kw-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -166,7 +171,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .gp-kw-wake[data-live="true"] .gp-kw-tick { animation: none; }
-  .pr-kw-chip, .gp-kw-notes, .gp-kw-away { animation: none; }
+  .gp-kw-notes, .gp-kw-away { animation: none; }
 }
 
 /* New rows enter like messages do; history comes in still (data-quiet). */
@@ -198,8 +203,9 @@
 /* No editing or rewinding while a run builds on the history. */
 #stream[data-kw="active"] :is(.pr-rewind-btn, .pr-edit-btn) { display: none; }
 
-/* The box: the run's row at its top while it goes. */
-#input-box .pr-kw-slot[hidden] { display: none; }
+/* The box: the run's row at its top while it goes (the slot is empty, and
+   takes no room, once the row has folded away). */
+#input-box .pr-kw-slot:empty { display: none; }
 #input-box .pr-kw-slot .gp-kw-row { margin: -2px -4px 8px -4px; padding: 0 0 9px 0; }
 
 /* The sidebar: a chat whose run rests, waits for you, is paused or works. */

@@ -178,7 +178,7 @@ function onMainHover(e) {
 function openSub(kind, row, { focus = false } = {}) {
   if (!main) return;
   if (subKind !== kind) {
-    closeSub();
+    closeSub({ fade: false });
     subKind = kind;
     query = '';
     sub = document.createElement('div');
@@ -205,10 +205,17 @@ function openSub(kind, row, { focus = false } = {}) {
   if (focus) focusFirst(sub);
 }
 
-function closeSub() {
+// It leaves with the menu, or when the pointer moves off it, the way the menus
+// do (pr-ctx data-leaving). Keyboard ← / Esc and switching straight to another
+// submenu swap it at once (`fade: false`): the focus moves with it.
+function closeSub({ fade = true } = {}) {
   if (!sub) return;
   subRO.unobserve(sub);
-  sub.remove();
+  const s = sub;
+  if (fade) {
+    s.setAttribute('data-leaving', '');
+    setTimeout(() => s.remove(), 140);
+  } else s.remove();
   sub = null;
   subKind = null;
   main?.querySelectorAll('[data-sub]').forEach((r) => r.setAttribute('aria-expanded', 'false'));
@@ -382,7 +389,7 @@ function onKey(e) {
       if (inSub && !inInput) {
         e.preventDefault();
         const kind = subKind;
-        closeSub();
+        closeSub({ fade: false });
         main?.querySelector(`[data-sub="${kind}"]`)?.focus();
       }
       break;
@@ -391,7 +398,7 @@ function onKey(e) {
       e.stopPropagation();
       if (inSub) {
         const kind = subKind;
-        closeSub();
+        closeSub({ fade: false });
         main?.querySelector(`[data-sub="${kind}"]`)?.focus();
       } else closePlusMenu({ refocus: true });
       break;

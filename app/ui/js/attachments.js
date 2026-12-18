@@ -353,7 +353,8 @@ export function fileChipHtml(f, { removable = false } = {}) {
         ? errorText(f.error)
         : metaLine(f) + (f.truncated ? ` · ${t('att.truncated')}` : '');
   const title = state === 'error' ? `${f.name}\n${errorText(f.error)}` : f.truncated ? `${f.name}\n${t('att.truncTip', { n: TEXT_CAP.toLocaleString() })}` : f.name;
-  return html`<div class="pr-file-chip" data-id="${f.id || ''}" data-tone="${tone}" data-state="${state}" title="${title}">
+  // In a box (removable) a chip opens and folds its own room as it comes and goes.
+  return html`<div class="pr-file-chip" data-id="${f.id || ''}" data-tone="${tone}" data-state="${state}" title="${title}" ${removable ? 'data-reveal=x' : ''}>
     <span class="pr-file-ico">${glyph}</span>
     <span class="pr-file-copy"><b>${f.name}</b><small>${sub}</small></span>
     ${removable ? html`<button type="button" class="pr-file-x" data-att="remove" data-id="${f.id}" aria-label="${t('att.remove')}" title="${t('att.remove')}">${xIcon()}</button>` : ''}
@@ -365,7 +366,7 @@ export function imageChipHtml(f, { removable = false, warn = false, src = null }
   const url = src || (f.data ? dataUrl(f.mime, f.data) : '');
   const state = f.status || 'ready';
   const label = [f.name, f.size != null ? fmtBytes(f.size) : '', warn ? t('att.noVisionTip') : ''].filter(Boolean).join('\n');
-  return html`<div class="pr-img-chip" data-id="${f.id || ''}" data-state="${state}" data-warn="${!!warn}" title="${state === 'error' ? `${f.name}\n${errorText(f.error)}` : label}">
+  return html`<div class="pr-img-chip" data-id="${f.id || ''}" data-state="${state}" data-warn="${!!warn}" title="${state === 'error' ? `${f.name}\n${errorText(f.error)}` : label}" ${removable ? 'data-reveal=x' : ''}>
     ${state === 'loading'
       ? html`<span class="pr-img-wait"><span class="pr-spin is-sm" aria-hidden="true"></span></span>`
       : state === 'error'

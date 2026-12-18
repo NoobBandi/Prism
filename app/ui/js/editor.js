@@ -20,7 +20,7 @@
 // appended as fenced text), so the engine and transcripts stay plain text.
 // Files are kept apart (`files()`); the composer serialises them.
 
-import { html, setHtml, $ } from './util.js';
+import { html, setHtml, morph, reveal, still, $ } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
 import { fileChipHtml, imageChipHtml, openLightbox } from './attachments.js';
@@ -262,10 +262,28 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
   }
 
   // ── attachments (long pastes) ──
+  // The chips are patched in place (a re-render doesn't replay their pop-in);
+  // the row opens and closes its room in the box instead of making it jump,
+  // and a chip that goes folds away (data-reveal, set by attachments.js).
+  let attachOpen = false;
   function renderAttach() {
-    attachRow.hidden = !attachments.length && !files.length;
+    const show = !!(attachments.length || files.length);
+    if (!show) {
+      if (!attachOpen) return;
+      attachOpen = false;
+      reveal(attachRow, false, {
+        done: () => {
+          attachRow.hidden = true;
+          attachRow.replaceChildren();
+        },
+      });
+      return;
+    }
+    const opening = !attachOpen;
+    attachOpen = true;
+    attachRow.hidden = false;
     const warn = !!imageWarn?.();
-    setHtml(
+    morph(
       attachRow,
       html`${files.map((f) => (f.cat === 'image' ? imageChipHtml(f, { removable: true, warn }) : fileChipHtml(f, { removable: true })))}${attachments.map((a) => {
         const lines = a.text.split('\n').length;
@@ -281,6 +299,7 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
         </div>`;
       })}`,
     );
+    if (opening) reveal(attachRow, true);
   }
 
   // ── serialisation ──
@@ -298,10 +317,13 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
   }
   const isEmpty = () => !value();
 
-  function setValue(md = '', { focus = true } = {}) {
+  // `still`: the text is swapped wholesale (a draft, a recalled message), so
+  // the chips row follows at once.
+  function setValue(md = '', { focus = true, still: quiet = false } = {}) {
     for (const s of segs()) if (s !== first) s.remove();
     attachments.length = 0;
-    renderAttach();
+    if (quiet) still(renderAttach);
+    else renderAttach();
     const parts = parseFences(md);
     first.value = parts[0]?.kind === 'text' ? parts[0].text : '';
     let cur = first;
@@ -438,7 +460,7 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
     if (next >= hist.length) return true;
     histIdx = next;
     const text = histIdx === -1 ? histDraft || '' : hist[hist.length - 1 - histIdx];
-    setValue(text);
+    setValue(text, { still: true });
     return true;
   }
 
@@ -720,7 +742,8 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
   return {
     value,
     isEmpty,
-    setValue,
+    /** Swap the text (another draft, a message to edit): no animation. */
+    setValue: (md, o = {}) => setValue(md, { still: true, ...o }),
     clear,
     focus: () => focusSeg(segs()[segs().length - 1]),
     /** Opens an empty code block at the end (the /code command). */
@@ -734,10 +757,10 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
     setHistory: (fn) => (getHistory = fn),
     // ── files ──
     files: () => files.slice(),
-    /** Replace the file list (per-conversation drafts). */
+    /** Replace the file list (per-conversation drafts): no animation. */
     setFiles: (list) => {
       files = (list || []).slice();
-      renderAttach();
+      still(renderAttach);
       changed();
     },
     addFile: (f) => {
