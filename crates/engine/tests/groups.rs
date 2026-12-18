@@ -125,6 +125,7 @@ fn start_group(group: Group, scripts: Vec<(&'static str, Vec<Step>)>) -> G {
         checkpoints: Some(Arc::new(move |_p: &Path| Ok(cps.clone() as Arc<dyn Checkpointer>))),
         skills_home: Some(home.path().to_path_buf()),
         background: None,
+        ssh: None,
     };
     let mut rec = agent::new_record("t1".into(), dir.path(), "lead".into(), "lead-model".into(), Effort::Medium, AgentMode::Build, group.approval_policy);
     rec.group = Some(Box::new(GroupThread::new(group)));
@@ -674,6 +675,7 @@ async fn a_lead_that_cannot_see_pictures_gets_their_paths() {
         checkpoints: None,
         skills_home: Some(home.path().to_path_buf()),
         background: None,
+        ssh: None,
     };
     let mut rec = agent::new_record("t1".into(), dir.path(), "rev".into(), "rev-model".into(), Effort::Medium, AgentMode::Build, group.approval_policy);
     rec.group = Some(Box::new(GroupThread::new(group)));
