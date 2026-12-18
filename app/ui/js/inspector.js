@@ -84,9 +84,21 @@ export function initInspector(el) {
   on('background', soon);
   on('background-ui', soon);
   on('blocks', (id) => id === state.activeId && soon());
-  setInterval(() => backgroundCount() && soon(), 1000);
+  // The once-a-second tick exists only while the Background tab is shown and
+  // something runs (render() starts and stops it): no wakeups otherwise.
+  syncTick = () => {
+    const need = state.prefs.inspectorOpen && state.prefs.inspectorTab === 'background' && backgroundCount() > 0;
+    if (need && !tickT) tickT = setInterval(() => (backgroundCount() ? soon() : syncTick()), 1000);
+    else if (!need && tickT) {
+      clearInterval(tickT);
+      tickT = 0;
+    }
+  };
   setInspectorOpen(state.prefs.inspectorOpen);
 }
+
+let tickT = 0;
+let syncTick = () => {};
 
 export function setInspectorOpen(open) {
   state.prefs.inspectorOpen = open;
@@ -259,7 +271,10 @@ function usageTab(view) {
 }
 
 export function render() {
-  if (!root) return;
+  syncTick();
+  // Closed: nothing to draw (opening renders it). Runs send plan, usage and
+  // session events many times a minute, and each rebuilt the whole panel.
+  if (!root || !state.prefs.inspectorOpen) return;
   const view = activeView();
   // A group conversation has a Group tab first (members, budgets, shared plan).
   const tabs = view?.group ? [{ id: 'group', icon: 'agents' }, ...TABS] : TABS;

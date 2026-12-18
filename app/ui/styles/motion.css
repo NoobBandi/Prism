@@ -192,6 +192,11 @@
 }
 @keyframes prLife { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 
+/* Thumbnail lightbox (on <body>, outside #stage): leaves as it came. */
+.pr-lightbox[data-leaving] { animation: prFadeOut var(--pr-t-out, 130ms) ease-in forwards; pointer-events: none; }
+@keyframes prFadeOut { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pr-lightbox, .pr-lightbox[data-leaving] { animation-duration: 1ms; } }
+
 /* ── 12. Expand / collapse curves ────────────────────────────────────────── */
 .pr-proj-body { transition-duration: var(--pr-t-expand) !important; transition-timing-function: var(--pr-ease-resize) !important; }
 .pr-proj-chev, .pr-fc-chev { transition-timing-function: var(--pr-ease-out) !important; }
@@ -210,11 +215,12 @@
 
 /* ── Reduced motion / motion off: keep state, drop movement and loops ────── */
 @media (prefers-reduced-motion: reduce) {
-  .ag-v2-stage * { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
+  /* `*` alone misses ::before / ::after (switch knobs, spinners, beams, edges). */
+  .ag-v2-stage *, .ag-v2-stage *::before, .ag-v2-stage *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
   #stage[data-running="true"] [data-testid="agent-input-box"]::after, .pr-send.is-running::before { animation: none !important; --prism-a: 300deg; }
   .pr-shimmer, .pr-run-label { animation: none !important; background-position: 50% 0, 0 0; }
 }
-#stage[data-motion="off"] * { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
+#stage[data-motion="off"] *, #stage[data-motion="off"] *::before, #stage[data-motion="off"] *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
 
 /* Send ⇄ stop overrides for the vendor running-button styles */
 .ag-v2-stage .pr-send > .pr-send-ico, .ag-v2-stage .pr-send > .pr-stop-ico,
@@ -268,3 +274,10 @@
 #stage:is([data-focus="false"], [data-power="saver"]) [data-testid="conversation-row-sidebar"],
 #stage:is([data-focus="false"], [data-power="saver"]) [data-testid="conversation-row-sidebar"]::before,
 #stage:is([data-focus="false"], [data-power="saver"]) [data-testid="status-loading-spinner"] [data-agent-state-dot] { animation-play-state: paused !important; }
+/* The refraction beams are decoration, and each frame of them repaints a
+   conic gradient: they stand still in the background or in Battery saver
+   (the stop button, the RUNNING chip and the status line still say it runs). */
+#stage:is([data-focus="false"], [data-power="saver"]) [data-testid="agent-input-box"]::after,
+#stage:is([data-focus="false"], [data-power="saver"]) .pr-sendpill.is-running::before,
+#stage:is([data-focus="false"], [data-power="saver"]) .ig-go::before,
+#stage:is([data-focus="false"], [data-power="saver"]) .pr-img-thumb::before { animation-play-state: paused !important; }

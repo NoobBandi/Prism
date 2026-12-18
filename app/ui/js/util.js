@@ -82,22 +82,39 @@ export function timeAgo(iso) {
   return `${Math.floor(s / 3600)}h`;
 }
 
-export function fmtTime(iso, lang) {
+/**
+ * A shared Intl.DateTimeFormat per language + options. toLocale*String()
+ * builds a new formatter on every call, which shows up when lists of times
+ * render once per frame.
+ */
+const dateFmts = new Map();
+export function dateFmt(lang, opts) {
+  const k = `${lang || ''}|${JSON.stringify(opts)}`;
+  let f = dateFmts.get(k);
+  if (!f) {
+    f = new Intl.DateTimeFormat(lang || undefined, opts);
+    dateFmts.set(k, f);
+  }
+  return f;
+}
+
+/** Formats `d` (Date, ms or ISO string); '' for a date that isn't one. */
+export function fmtDate(d, lang, opts) {
+  const x = d instanceof Date ? d : new Date(d ?? '');
+  if (Number.isNaN(+x)) return '';
   try {
-    const d = new Date(iso);
-    return d.toLocaleTimeString(lang || undefined, { hour: '2-digit', minute: '2-digit' });
+    return dateFmt(lang, opts).format(x);
   } catch {
     return '';
   }
 }
 
+export function fmtTime(iso, lang) {
+  return fmtDate(iso, lang, { hour: '2-digit', minute: '2-digit' });
+}
+
 export function fmtDateTime(iso, lang) {
-  try {
-    const d = new Date(iso);
-    return d.toLocaleString(lang || undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-  } catch {
-    return '';
-  }
+  return fmtDate(iso, lang, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 export function basename(p) {
@@ -116,6 +133,17 @@ export function debounce(fn, ms) {
 
 export function prefersReducedMotion() {
   return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/**
+ * The "settles in" entrance of a place (motion.css .pr-view-in: 220 ms,
+ * opacity + 4 px rise, --pr-ease-out) played with the Web Animations API, so
+ * a later morph of the element's class or a display toggle can't cut or
+ * replay it. Nothing with reduced motion or motion off.
+ */
+export function settleIn(el, { y = 4, ms = 220 } = {}) {
+  if (!el?.animate || prefersReducedMotion() || document.getElementById('stage')?.dataset.motion === 'off') return;
+  el.animate([{ opacity: 0, transform: `translateY(${y}px)` }, { opacity: 1, transform: 'none' }], { duration: ms, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
 }
 
 export function lsGet(key, fallback) {
@@ -196,24 +224,45 @@ function patchNode(a, b) {
 }
 
 function morphChildren(from, to) {
+  const olds = Array.from(from.childNodes).filter((n) => !leaving(n));
+  const news = Array.from(to.childNodes);
+  // A key that is not unique among the siblings (several buttons carrying the
+  // same data-id) identifies nothing: those nodes match by position, else the
+  // map keeps only the last one and every render re-creates the others.
+  const keys = new Map();
+  const dup = new Set();
+  for (const list of [olds, news]) {
+    const seen = new Set();
+    for (const n of list) {
+      const k = keyOf(n);
+      if (!k) continue;
+      keys.set(n, k);
+      if (seen.has(k)) dup.add(k);
+      seen.add(k);
+    }
+  }
+  const kOf = (n) => {
+    const k = keys.get(n);
+    return k && !dup.has(k) ? k : null;
+  };
   const keyed = new Map();
-  for (const n of Array.from(from.childNodes)) {
-    const k = keyOf(n);
-    if (k && !leaving(n)) keyed.set(k, n);
+  for (const n of olds) {
+    const k = kOf(n);
+    if (k) keyed.set(k, n);
   }
   let cursor = from.firstChild;
   const nextLive = (n) => {
     while (n && leaving(n)) n = n.nextSibling;
     return n;
   };
-  for (const nb of Array.from(to.childNodes)) {
+  for (const nb of news) {
     cursor = nextLive(cursor);
-    const k = keyOf(nb);
+    const k = kOf(nb);
     let match = null;
     if (k) {
       match = keyed.get(k) || null;
       if (match) keyed.delete(k);
-    } else if (cursor && !keyOf(cursor) && cursor.nodeType === nb.nodeType && cursor.nodeName === nb.nodeName) {
+    } else if (cursor && !kOf(cursor) && cursor.nodeType === nb.nodeType && cursor.nodeName === nb.nodeName) {
       match = cursor;
     }
     if (match) {

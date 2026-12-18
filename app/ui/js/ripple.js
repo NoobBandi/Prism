@@ -76,12 +76,17 @@ export function initRipple(backdropEl, listenEl) {
   };
 
   // Power: the field draws only while waves / the pointer aura are live, and
-  // goes still (keeping its last frame) whenever the page is hidden or the
-  // window is not focused.
+  // goes still (keeping its last frame) whenever the page is hidden, the
+  // window is not focused, or nobody has touched the app for IDLE_MS: a
+  // pointer merely resting over Home keeps the aura live, which redrew ~60
+  // times a second for as long as it stayed there. Any input wakes it.
+  const IDLE_MS = 20000;
+  let lastInput = performance.now();
   let blurred = typeof document.hasFocus === 'function' ? !document.hasFocus() : false;
   const sleeping = (now) => {
     if (!waves || !field || dormant()) return true;
     if (prefersReducedMotion() || state.prefs.motion === 'off' || state.prefs.powerSaver || document.hidden || blurred) return drawnStatic;
+    if (now - lastInput > IDLE_MS) return drawnStatic;
     if (!drawnStatic || now - mountedAt < 1600 || aura.active) return false;
     return typeof field.busy === 'function' ? !field.busy() : !waves.active();
   };
@@ -136,7 +141,13 @@ export function initRipple(backdropEl, listenEl) {
   }, { passive: true });
 
   window.addEventListener('blur', () => { blurred = true; aura.active = false; });
-  window.addEventListener('focus', () => { if (!blurred) return; blurred = false; wake(); });
+  window.addEventListener('focus', () => { lastInput = performance.now(); if (!blurred) return; blurred = false; wake(); });
+  const onInput = () => {
+    const idle = performance.now() - lastInput > IDLE_MS;
+    lastInput = performance.now();
+    if (idle && !dormant()) wake();
+  };
+  for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel']) window.addEventListener(ev, onInput, { capture: true, passive: true });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
 
   // Rebuilding the field (new grid, new GL programs) costs a frame or more: while

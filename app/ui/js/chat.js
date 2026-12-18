@@ -195,6 +195,9 @@ export function schedule() {
   rafPending = true;
   requestAnimationFrame(() => {
     rafPending = false;
+    // Another place is shown (Projects, Images, Garden …): nothing to paint.
+    // The 'view' handler draws the conversation on the way back.
+    if (state.view !== 'chat' && state.view !== 'home') return;
     render();
   });
 }
@@ -726,6 +729,13 @@ function updateNode(el, b, view) {
     requestAnimationFrame(() => syncRail(el));
     return el;
   }
+  if (b.kind === 'tool') {
+    // Patch in place: a replaced row replays its entrance in the trace and its
+    // running shimmer on every output chunk, and its body could not animate
+    // open or shut.
+    morphElement(el, toNode(toolCardHtml(b)));
+    return el;
+  }
   const next = blockNode(b, view);
   el.replaceWith(next);
   return next;
@@ -1161,8 +1171,10 @@ function render() {
       status = document.createElement('div');
       status.className = 'pr-run-status';
     }
-    streamEl.appendChild(status);
-    setHtml(status, runStatusHtml(view));
+    // Patched in place, never re-inserted: a moved or re-created node restarts
+    // its CSS animations (the label's shimmer, the live dot) on every frame.
+    if (streamEl.lastChild !== status) streamEl.appendChild(status);
+    morph(status, runStatusHtml(view));
   } else if (status) {
     status.remove();
   }

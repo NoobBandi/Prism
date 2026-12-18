@@ -402,7 +402,10 @@ function onBoxKey(e) {
 }
 export function closeLightbox() {
   if (!box) return;
-  box.remove();
+  // Fades out as it faded in (motion.css), then goes.
+  const el = box;
+  el.setAttribute('data-leaving', '');
+  setTimeout(() => el.remove(), 130);
   box = null;
   document.removeEventListener('keydown', onBoxKey, true);
 }
