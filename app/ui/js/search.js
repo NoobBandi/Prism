@@ -18,13 +18,37 @@ let acts = null;
 const when = (x) => String(x.updated_at || x.created_at || '');
 const newestFirst = (a, b) => when(b).localeCompare(when(a));
 
+/** The live group a conversation belongs to (null: not a group's, or the group is gone). */
+function groupOf(th) {
+  if (!th.group_id && !th.group) return null;
+  return (state.groups || []).find((g) => (th.group_id ? g.id === th.group_id : g.name === th.group)) || null;
+}
+
+/** A group is one conversation (its room): one row, found by its name or anything said in it. */
+function groupItems(q) {
+  const rows = new Map();
+  for (const th of state.threads) {
+    const g = groupOf(th);
+    if (!g) continue;
+    const row = rows.get(g.id) || { g, at: '', hit: !q || `${g.name} ${g.description || ''}`.toLowerCase().includes(q), latest: null };
+    if (when(th) > row.at) {
+      row.at = when(th);
+      row.latest = th;
+    }
+    if (q && !row.hit && `${th.title}`.toLowerCase().includes(q)) row.hit = true;
+    rows.set(g.id, row);
+  }
+  return [...rows.values()].filter((r) => r.hit).map((r) => ({ kind: 'group', id: r.latest.id, title: r.g.name, sub: t('search.group'), at: r.at }));
+}
+
 function items() {
   const q = st.query.trim().toLowerCase();
-  const chats = state.threads
-    .filter((th) => !q || `${th.title} ${th.cwd} ${th.model}`.toLowerCase().includes(q))
-    .sort(newestFirst)
-    .slice(0, q ? LIMIT : RECENT)
-    .map((th) => ({ kind: 'chat', id: th.id, title: th.title || t('sidebar.untitled'), sub: chatSub(th), at: when(th) }));
+  const chats = [
+    ...state.threads.filter((th) => !groupOf(th) && (!q || `${th.title} ${th.cwd} ${th.model} ${th.group || ''}`.toLowerCase().includes(q))).map((th) => ({ kind: 'chat', id: th.id, title: th.title || t('sidebar.untitled'), sub: chatSub(th), at: when(th) })),
+    ...groupItems(q),
+  ]
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .slice(0, q ? LIMIT : RECENT);
   const images = (state.imageSessions || [])
     .filter((s) => !q || String(s.title || '').toLowerCase().includes(q))
     .sort(newestFirst)
@@ -42,7 +66,7 @@ function chatSub(th) {
 }
 
 function rowHtml(it, i) {
-  const ico = it.kind === 'image' ? 'image' : 'message';
+  const ico = it.kind === 'image' ? 'image' : it.kind === 'group' ? 'agents' : 'message';
   return html`<button type="button" class="pv-pal-row pr-search-row" data-i="${i}" data-kb="${i === st.kb}" role="option" aria-selected="${i === st.kb}">
     <span class="pr-search-ico">${icon(ico, 14)}</span>
     <span class="pv-pal-name"><span>${it.title}</span>${it.sub ? html`<small>${it.sub}</small>` : ''}</span>

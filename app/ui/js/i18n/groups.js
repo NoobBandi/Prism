@@ -230,6 +230,8 @@ export const zhTW = {
   'grp.paused.time': '這次執行的時間上限到了，已暫停。再傳一則訊息就會繼續。',
   'grp.paused.repeated': '同一件事派了三次，已停下來。請說明下一步要怎麼做。',
   'grp.paused.failures': '連續失敗五次，已停下來。請看看哪裡卡住了。',
+  // room (g-room)
+  'search.group': '群組',
 };
 
 export const en = {
@@ -460,4 +462,6 @@ export const en = {
   'grp.paused.time': 'This run reached its time limit and is paused. Send another message to go on.',
   'grp.paused.repeated': 'The same hand-off was made three times, so the run stopped. Say how to go on.',
   'grp.paused.failures': 'Five hand-offs failed in a row, so the run stopped. See what keeps failing.',
+  // room (g-room)
+  'search.group': 'Group',
 };

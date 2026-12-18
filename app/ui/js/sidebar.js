@@ -10,7 +10,6 @@
 import { state, emit, on } from './state.js';
 import { html, morph, $, lsGet, lsSet } from './util.js';
 import { icon } from './icons.js';
-import { faceHtml } from './faces.js';
 import { t, onLang } from './i18n.js';
 import { confirmDialog } from './dialogs.js';
 import { projectFor, chatsOf, removeProject } from './projects.js';
@@ -319,6 +318,9 @@ function matches(th, q) {
   return !q || `${th.title} ${th.cwd} ${th.model}`.toLowerCase().includes(q);
 }
 
+/** A group's conversation lives in the group's room (the Groups place), not in this list. */
+const isGroupThread = (th) => !!(th.group_id || th.group);
+
 /** Image sessions (and a brand-new one being generated) as list items. */
 function imageRows(q) {
   const rows = (state.imageSessions || []).filter((s) => !q || s.title.toLowerCase().includes(q)).map((s) => ({ ...s, kind: 'image' }));
@@ -347,20 +349,12 @@ function hydrateThumbs() {
   });
 }
 
-/** A group conversation: its lead's face (the group icon when the group is gone). */
-function groupMark(th) {
-  const g = (state.groups || []).find((x) => (th.group_id ? x.id === th.group_id : x.name === th.group));
-  const lead = g && (g.members.find((m) => m.id === g.lead) || g.members[0]);
-  return html`<span class="pr-row-group" title="${th.group}" aria-label="${th.group}">${lead ? faceHtml(lead, { size: 16, title: th.group }) : icon('agents', 12)}</span>`;
-}
-
 function rowHtml(th) {
   if (th.kind === 'image') return imageRowHtml(th);
   const active = th.id === state.activeId && state.view === 'chat';
   const running = !!state.views.get(th.id)?.running;
   return html`<button type="button" data-testid="conversation-row-sidebar" data-glide-row data-action="open" data-id="${th.id}" data-active="${active}" data-running="${running}" title="${th.cwd}">
     ${active ? html`<span class="ag-v2-glide-bg" aria-hidden="true"></span>` : ''}
-    ${th.group ? groupMark(th) : ''}
     <span class="ag-v2-row-title">${th.title || t('sidebar.untitled')}</span>
     ${running ? html`<span class="ag-v2-row-spinner-wrap"><span data-testid="status-loading-spinner"><span data-agent-state-dot></span><span data-agent-state-dot></span><span data-agent-state-dot></span></span></span>` : ''}
     <span class="ag-v2-row-more pr-row-copy" data-action="copy-id" data-testid="conversation-copy-id" data-id="${th.id}" title="${t('sidebar.copyId')}" role="button">${icon('copy', 12)}</span>
@@ -373,7 +367,7 @@ function currentCwd() {
 }
 
 function projectHtml(p, q) {
-  const all = chatsOf(p).filter((th) => matches(th, q));
+  const all = chatsOf(p).filter((th) => !isGroupThread(th) && matches(th, q));
   if (q && !all.length && !p.name.toLowerCase().includes(q)) return '';
   const open = q ? true : openProjects.has(p.id);
   const current = projectFor(currentCwd())?.id === p.id;
@@ -421,7 +415,7 @@ function sessionsHtml() {
     seededOpen = true;
   }
   const loose = state.threads
-    .filter((th) => !projectFor(th.cwd) && matches(th, q))
+    .filter((th) => !isGroupThread(th) && !projectFor(th.cwd) && matches(th, q))
     .sort((a, b) => String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at)));
   const imgs = imageRows(q).sort((a, b) => String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at)));
   const projHtml = projects.map((p) => projectHtml(p, q)).filter(Boolean);
