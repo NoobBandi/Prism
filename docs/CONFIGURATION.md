@@ -213,11 +213,12 @@ auto_tokens = 1024   # its size (256–4096)
 
 ## Keep working
 
-A group can keep working toward a standing order for hours or days (the ∞
-toggle in the room's box, or "Always on" in the group's panel). These are the
-app-wide settings (also in Settings › General); each group sets its own run
-and daily limits and deadline. Creating `$PRISM_HOME/persistent/STOP` pauses
-every run (Pause all does the same); `persistent/index.json` lists the runs.
+A group or a chat can keep working toward a standing order for hours or days
+(the ∞ toggle in the room's or the chat's box, or "Always on" in a group's
+panel). These are the app-wide settings (also in Settings › General); each
+group sets its own run and daily limits and deadline, and a chat takes them
+from here. Creating `$PRISM_HOME/persistent/STOP` pauses every run (Pause all
+does the same); `persistent/index.json` lists the runs.
 
 ```toml
 [persistent]
@@ -232,6 +233,9 @@ away_after_secs = 120             # away this long: approvals and questions wait
 pending_expiry_hours = 24         # unanswered requests then count as denied
 resume_on_launch = true           # runs left working resume after a quit or crash
 notification_details = true       # false: notifications say only "Group X needs you"
+max_cost_usd = 10.0               # a chat's run: money for the whole run
+max_cost_per_day_usd = 3.0        # a chat's run: money per local day
+deadline_hours = 24               # a chat's run: hours from its start (renewable up to 7 days)
 ```
 
 ## Skills
