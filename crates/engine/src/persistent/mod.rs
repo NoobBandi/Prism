@@ -1,8 +1,9 @@
-//! Keep working (持續工作): a group conversation goes on working toward a
-//! standing order for hours or days. The lead works in **wakes** (its normal
-//! turn loop, which can assign members) and **rests** between them; the rest
-//! is saved with the conversation, and a wall-clock scheduler wakes the run
-//! again after the app restarts or the Mac sleeps.
+//! Keep working (持續工作): a conversation (a group's room, or a chat with one
+//! agent) goes on working toward a standing order for hours or days. The lead
+//! (the chat's agent) works in **wakes** (its normal turn loop, which in a
+//! group can assign members) and **rests** between them; the rest is saved
+//! with the conversation, and a wall-clock scheduler wakes the run again after
+//! the app restarts or the Mac sleeps.
 //!
 //! - this file  — pure rules on [`PersistentRun`] (no I/O, the clock passed in),
 //!   in the style of `group::runtime`: limits with the local-day rollover,
@@ -12,7 +13,7 @@
 //!   run index (`$PRISM_HOME/persistent/index.json`), the STOP file, presence,
 //!   the global daily spend.
 //! - `scheduler` — the wall-clock task that wakes resting runs.
-//! - `prompt`    — the lead's system prompt section, the wake packet and the tools.
+//! - `prompt`    — the system prompt section, the wake packet and the tools.
 //!
 //! The thread side (wakes, tools, approvals while away) is in
 //! `agent::persist`.
@@ -130,6 +131,7 @@ pub fn new_run(id: String, order: &str, done_when: Option<&str>, budget: Persist
         seq: RunSeq::default(),
         notified: vec![],
         local: false,
+        notes: String::new(),
     }
 }
 

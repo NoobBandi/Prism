@@ -23,8 +23,11 @@ import { rowsOf, stateOf, lastText, isAssign, memberOf, questionsHtml, fillThumb
 import { mentionsHtml, markMentions } from './group-mention.js';
 import { parseMessage, fileChipHtml, imageChipHtml } from './attachments.js';
 import { folderLabel, isScratch } from './projects.js';
-import { money, when, whyWord, openPending } from './persist.js';
-import { isStructured, askCardBody, parseAnswer, answerRows, answeredHtml } from './ask-card.js';
+import { openPending } from './persist.js';
+import { parseAnswer, answerRows, answeredHtml } from './ask-card.js';
+import { openQuiet, openSig, restUntil, wakeHtml, restHtml, quietHtml, persistMarkHtml, pendingHtml, awayHtml } from './persist-rows.js';
+
+export { toggleOpen } from './persist-rows.js';
 
 /** Rows on the page when a room opens; scrolling up adds this many more
  *  (`prism.roomWindow` in localStorage overrides it, for tests). */
@@ -75,22 +78,6 @@ function reportOf(r, st, view) {
   if (r.m?.kind === 'image') return { images: a?.images || [], text: '' };
   const text = (a?.result || lastText(r.sub)?.text || '').trim();
   return text ? { text } : null;
-}
-
-// Keep working: which wake rows and quiet stretches are open (by row key).
-const openWakes = new Set();
-const openQuiet = new Set();
-export function toggleOpen(kind, key) {
-  const set = kind === 'quiet' ? openQuiet : openWakes;
-  if (set.has(key)) set.delete(key);
-  else set.add(key);
-}
-const openSig = () => `${openWakes.size}:${openQuiet.size}:${[...openWakes, ...openQuiet].join(',').length}`;
-
-/** The rest's end from its tool result ("Resting until 15:00 (2026-…Z)."). */
-function restUntil(b) {
-  const m = /\((\d{4}-\d\d-\d\dT[^)]+)\)/.exec(b.output || '');
-  return m ? Date.parse(m[1]) || 0 : 0;
 }
 
 /**
@@ -380,117 +367,6 @@ function typingHtml(view, g, quiet = false) {
   </div>`;
 }
 
-// ── Keep working rows ───────────────────────────────────────────────────────
-
-/** A wake: "14:30 woke · rest ended · 6 steps · $0.04"; it opens to its work notes. */
-function wakeHtml(it, active) {
-  const log = it.log;
-  const live = !log && active?.persistent?.status === 'working';
-  const kind = log?.why?.kind || (live ? active.persistent.waking?.kind : '') || 'timer';
-  const why = t(`kw.wake.w.${kind}`) === `kw.wake.w.${kind}` ? t('kw.wake.w.timer') : t(`kw.wake.w.${kind}`);
-  const open = openWakes.has(it.key);
-  const meta = log ? [log.steps ? t('kw.wake.steps', { n: log.steps }) : '', log.cost_usd > 0.0005 ? money(log.cost_usd) : ''].filter(Boolean).join(' · ') : '';
-  return html`<div class="gp-kw-wake" data-key="${it.key}" data-open="${open}" data-live="${live}" data-quiet="${it.quiet}" data-testid="kw-wake">
-    <button type="button" class="gp-kw-wake-line" data-gp="kw-wake" data-k="${it.key}" aria-expanded="${open}">
-      <span class="gp-kw-tick" aria-hidden="true"></span>
-      <span class="gp-kw-wake-text">${t('kw.wake.row', { t: hhmm(it.t || Date.now()), why })}</span>
-      ${meta ? html`<span class="gp-kw-wake-meta">${meta}</span>` : ''}
-      ${icon('chevron-down', 11)}
-    </button>
-    ${open
-      ? html`<div class="gp-kw-notes" data-testid="kw-notes">${it.notes.length ? it.notes.map((n) => html`<p>${clip(n, 600)}</p>`) : html`<p class="is-empty">${t('kw.wake.noNotes')}</p>`}</div>`
-      : ''}
-  </div>`;
-}
-
-/** A rest: "Resting until 15:00 · waiting for CI". */
-function restHtml(it) {
-  const why = clip(it.reason, 90);
-  const text = it.until ? t('kw.rest.row', { t: when(it.until), why }) : t('kw.rest.rowOpen', { why });
-  return html`<div class="gp-kw-rest" data-key="${it.key}" data-quiet="${it.quiet}" data-testid="kw-rest">${icon('moon', 11)}<span>${text}</span></div>`;
-}
-
-/** Quiet checks folded into one row ("9 checks, nothing new · 01:10–07:40"). */
-function quietHtml(it, active) {
-  const range = it.until && hhmm(it.until) !== hhmm(it.t) ? `${hhmm(it.t)}–${hhmm(it.until)}` : hhmm(it.t);
-  return html`<div class="gp-kw-quietwrap" data-key="${it.key}" data-quiet="${it.quiet}">
-    <button type="button" class="gp-kw-quiet" data-gp="kw-quiet" data-k="${it.key}" aria-expanded="${it.open}" data-testid="kw-quiet">
-      ${icon('moon', 11)}<span>${t('kw.quiet', { n: it.quietN })} · ${range}</span>${icon('chevron-down', 11)}
-    </button>
-    ${it.open ? html`<div class="gp-kw-quietrows">${it.items.map((x) => (x.wake ? wakeHtml(x, active) : restHtml(x)))}</div>` : ''}
-  </div>`;
-}
-
-/** Where the run started, paused, resumed, ended. */
-function persistMarkHtml(it) {
-  const [code, why] = String(it.persist).split(':');
-  const text = code === 'paused' ? t('kw.notice.paused', { why: whyWord(why) || t('kw.st.paused') }) : t(`kw.notice.${code}`);
-  const ico = code === 'started' || code === 'resumed' ? 'infinity' : code === 'done' ? 'check' : code === 'paused' ? 'pause' : 'circle';
-  return html`<div class="gp-kw-mark" data-key="${it.key}" data-code="${code}" data-quiet="${it.quiet}" data-testid="kw-mark">${icon(ico, 11)}<span>${text}</span></div>`;
-}
-
-/** Requests that wait for the person (approvals, questions), at the room's end. */
-function pendingHtml(view, g) {
-  const pend = openPending(view.persistent);
-  if (!pend.length) return '';
-  const nameOf = (id) => g.members.find((m) => m.id === id)?.name || id;
-  return html`${pend.map((p) => {
-    const exp = Date.parse(p.expires_at || '') || 0;
-    const foot = html`<span class="gp-kw-req-foot">${t('kw.req.queued')}${exp ? html` · ${t('kw.req.expires', { t: when(exp) })}` : ''}</span>`;
-    if (p.kind === 'approval') {
-      return html`<section class="pr-ask gp-kw-req" data-req="${p.id}" data-key="req-${p.id}" data-testid="kw-request">
-        <div class="pr-ask-head">${icon('shield-alert', 13)}<span>${t('kw.req.approval', { name: nameOf(p.from) })}</span></div>
-        <pre class="gp-kw-req-cmd pr-mono pr-selectable">${p.summary}</pre>
-        <div class="gp-kw-req-row">${foot}
-          <button type="button" class="pp-ghost is-sm" data-gp="kw-deny" data-req="${p.id}" data-thread="${view.id}" data-testid="kw-deny">${t('kw.req.deny')}</button>
-          <button type="button" class="pp-ink is-sm" data-gp="kw-approve" data-req="${p.id}" data-thread="${view.id}" data-testid="kw-approve">${t('kw.req.approve')}</button>
-        </div>
-      </section>`;
-    }
-    const head = html`<div class="pr-ask-head">${icon('message', 13)}<span>${t('kw.req.question', { name: nameOf(p.from) })}</span>${isStructured(p) ? html`<span class="pr-ask-n">${t('ask.count', { n: p.items.length })}</span>` : ''}${p.category ? html`<span class="pr-ask-cat">${t(`grp.cat.${p.category}`)}</span>` : ''}</div>`;
-    // Decisions to pick from, as in the live card; the queued line sits by the buttons.
-    if (isStructured(p)) {
-      const lead = p.items.map((it) => it.header).join(' · ') === p.summary ? '' : p.summary;
-      return html`<section class="pr-ask gp-kw-req is-items" data-req="${p.id}" data-key="req-${p.id}" data-testid="kw-request">
-        ${head}
-        ${lead ? html`<p class="pr-ask-q">${lead}</p>` : ''}
-        ${askCardBody(`kw:${view.id}:${p.id}`, p, { kind: 'kw', request: p.id, thread: view.id, scope: 'room', foot })}
-      </section>`;
-    }
-    return html`<section class="pr-ask gp-kw-req" data-req="${p.id}" data-key="req-${p.id}" data-testid="kw-request">
-      ${head}
-      <p class="pr-ask-q">${p.summary}</p>
-      <form class="pr-ask-form" data-kw-answer="${p.id}" data-thread="${view.id}">
-        <input class="pr-ask-input" name="answer" type="text" autocomplete="off" spellcheck="false" placeholder="${t('kw.req.answerPh')}" />
-        <div class="gp-kw-req-row">${foot}
-          ${p.default ? html`<button type="button" class="pp-ghost is-sm" data-gp="kw-default" data-req="${p.id}" data-thread="${view.id}" data-default="${p.default}" title="${p.default}">${t('kw.req.useDefault', { d: clip(p.default, 28) })}</button>` : ''}
-          <button type="submit" class="pp-ink is-sm">${t('kw.req.answer')}</button>
-        </div>
-      </form>
-    </section>`;
-  })}`;
-}
-
-/** "While you were away": what happened, and the way back. */
-function awayHtml(a, view, g) {
-  const bits = [
-    t('kw.away.wakes', { n: a.wakes }),
-    a.posts ? t('kw.away.posts', { n: a.posts }) : '',
-    a.files ? t('kw.away.files', { n: a.files }) : '',
-    a.spent > 0.004 ? t('kw.away.spent', { n: money(a.spent) }) : '',
-    a.pending ? t('kw.away.pending', { n: a.pending }) : '',
-  ].filter(Boolean);
-  return html`<section class="gp-kw-away" data-key="away" data-testid="kw-away">
-    <div class="gp-kw-away-head"><b>${t('kw.away.title')}</b><span>${t('kw.away.since', { t: when(a.since) })}</span></div>
-    <p class="gp-kw-away-sum">${bits.join(' · ')}</p>
-    <div class="gp-kw-away-act">
-      ${a.checkpoint ? html`<button type="button" class="pp-ghost is-sm" data-gp="kw-undo" data-cp="${a.checkpoint}" data-thread="${view.id}" data-testid="kw-away-undo">${icon('undo', 12)}<span>${t('kw.away.undo')}</span></button>` : ''}
-      <span class="gp-grow"></span>
-      <button type="button" class="pp-ink is-sm" data-gp="kw-away-ok" data-gid="${g.id}" data-testid="kw-away-ok">${t('kw.away.dismiss')}</button>
-    </div>
-  </section>`;
-}
-
 const noteHtml = (it) => html`<div class="gp-note" data-key="${it.key}" data-level="${it.level}" data-quiet="${it.quiet}">${icon(it.level === 'error' ? 'x-circle' : 'info', 12)}<span>${it.note}</span></div>`;
 const markHtml = (it) => html`<div class="gp-mark" data-key="${it.key}" data-quiet="${it.quiet}" data-testid="group-compacted"><span>${t('grp.room.compacted')}</span></div>`;
 
@@ -536,10 +412,10 @@ export function roomFeedHtml(rows, from, { g, active, earlier, only = null, quie
     const live = active?.id === s.id;
     return html`<div class="gp-thread" data-key="th-${s.id}" data-thread="${s.id}">
       ${parts}
-      ${live && away ? awayHtml(away, active, g) : ''}
+      ${live && away ? awayHtml(away, active, g.id) : ''}
       ${live ? typingHtml(active, g, quietTyping) : ''}
       ${live && active.questions?.length ? html`<div class="gp-asks" data-key="asks">${questionsHtml(active, 'room')}</div>` : ''}
-      ${live && openPending(active.persistent).length ? html`<div class="gp-asks" data-key="kw-asks">${pendingHtml(active, g)}</div>` : ''}
+      ${live && openPending(active.persistent).length ? html`<div class="gp-asks" data-key="kw-asks">${pendingHtml(active, (id) => g.members.find((m) => m.id === id)?.name || id)}</div>` : ''}
     </div>`;
   });
   if (only) return html`${body}`;

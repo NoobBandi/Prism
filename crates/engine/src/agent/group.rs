@@ -208,12 +208,16 @@ impl Thread {
         true
     }
 
-    /// One model request of the lead: counts toward the run's budgets.
+    /// One model request of the lead: counts toward the run's budgets. (In a
+    /// chat, or a chat's subagent, it counts toward the chat's Keep-working run.)
     pub(super) fn group_step(&mut self, cost_before: f64) {
-        let Some(ctx) = self.group.clone().filter(|g| g.root) else { return };
         let delta = self.cost.unwrap_or(0.0) - cost_before;
-        // Keep working: the run's spend (and the step of the wake).
         let tokens = self.last_usage.input_tokens + self.last_usage.output_tokens;
+        if self.chat_run.is_some() {
+            self.persist_step(delta.max(0.0), tokens);
+        }
+        let Some(ctx) = self.group.clone().filter(|g| g.root) else { return };
+        // Keep working: the run's spend (and the step of the wake).
         self.persist_step(delta.max(0.0), tokens);
         let paused = runtime::record_step(&mut ctx.lock().g, delta, Utc::now());
         if paused {
@@ -263,9 +267,10 @@ impl Thread {
             Ok(q) => q,
             Err(e) => return Ok(ToolOutput::err(e)),
         };
-        let ctx = self.group.clone().expect("group tool outside a group");
+        // A chat's agent asks too while its Keep-working run works (no group then).
+        let me = self.group.as_ref().map(|c| c.me.clone()).unwrap_or_default();
         // `other` goes to whoever assigned the work; the lead reports to the person.
-        if q.category == AskCategory::Other && !ctx.root {
+        if let Some(ctx) = self.group.clone().filter(|c| q.category == AskCategory::Other && !c.root) {
             let requester = {
                 let mut sh = ctx.lock();
                 let a = ctx.assignment.as_deref().and_then(|id| sh.g.assignments.iter_mut().find(|a| a.id == id));
@@ -292,7 +297,7 @@ impl Thread {
         self.emit(Event::Question {
             request_id: request_id.clone(),
             call_id: call.id.clone(),
-            from: ctx.me.clone(),
+            from: me,
             question: q.question.clone(),
             category: q.category,
             default: q.default.clone(),

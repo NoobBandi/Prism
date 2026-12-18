@@ -3,7 +3,9 @@
 // telemetry (tok/s, cost), the context ring and file attachments (paperclip,
 // drag-drop — DOM files in the browser, paths on Tauri — and paste; see
 // attachments.js). Images for a model that cannot see them stop at an inline
-// notice before sending.
+// notice before sending. Keep working: the ∞ toggle makes the message a
+// standing order (with an optional done-when); while a run goes, a quiet row
+// at the top of the box says where it stands and holds its controls.
 // DOM structure and class names derived from Obsidian Prism workbench/app.js
 // (https://github.com/RMvdesi/obsidian-prism, Copyright (C) 2026 RMvdesi, GPL-3.0);
 // modified for the Prism desktop app, 2026-11-28 to 2026-12-05.
@@ -26,6 +28,8 @@ import { transport } from './transport.js';
 import { mentionables } from './groups.js';
 import { pending, readFile, readPath, compose, parseMessage, clipIcon, imageIcon, MAX_FILES } from './attachments.js';
 import { attachedIds, hostById, statusOf, toneOf, stateText, labelOf, toggleAttached, connectHost, disconnectHost, hostState } from './hosts.js';
+import { isActive, kwAct } from './persist.js';
+import { keepRowHtml } from './persist-rows.js';
 
 const POLICIES = ['always_ask', 'dangerous_only', 'full_auto'];
 // Same icon language as the settings page's policy cards.
@@ -43,6 +47,11 @@ const sentLog = [];
 // not written to localStorage).
 const fileDrafts = new Map();
 let visionNote = null; // { verdict: false|null } while the "model can't see images" notice is up
+// Keep working: the ∞ toggle and the done-when per draft ('new' = the home
+// composer), and which of the row's menus is open.
+const keepOn = new Map();
+const keepDone = new Map();
+let kwPop = null;
 let draftTimer = 0;
 function saveDrafts() {
   clearTimeout(draftTimer);
@@ -62,6 +71,7 @@ export function initComposer(root, { onSend, onStop }) {
         <div class="ag-v2-mascot-stage" data-mascot-stage="true" data-floating="true" id="mascot-stage"></div>
         <div class="ag-prism-rim" data-prism-tier="1" data-testid="agent-input-box" id="input-box">
           <div class="pr-drop-veil" aria-hidden="true"><span>${clipIcon(15)}${t('att.drop')}</span></div>
+          <div class="pr-kw-slot" id="kw-slot"></div>
           <div class="pr-attach-note" id="attach-note" role="alert" hidden></div>
           <div class="pr-attach-row" id="attach-row" hidden></div>
           <div class="pr-editor ag-v2-scroll" id="composer-editor">
@@ -86,6 +96,7 @@ export function initComposer(root, { onSend, onStop }) {
   els.box = $('#input-box', root);
   els.note = $('#attach-note', root);
   els.file = $('#attach-input', root);
+  els.kw = $('#kw-slot', root);
   on('active', () => loadJobs());
   on('turn-complete', () => loadJobs());
 
@@ -145,8 +156,16 @@ export function initComposer(root, { onSend, onStop }) {
     delete drafts[draftKey];
     fileDrafts.delete(draftKey);
     saveDrafts();
+    const meta = { title: prompt || ready.find((f) => f.cat !== 'image' || vision !== 'drop')?.name || '', images: msg.images, imageMeta: msg.imageMeta };
+    // Keep working: the message is the standing order (a run already going hears it as a message).
+    if (keepWanted()) {
+      meta.persistent = { done_when: (keepDone.get(draftKey) || '').trim() || null };
+      keepOn.delete(draftKey);
+      keepDone.delete(draftKey);
+    }
     renderRight();
-    onSend(msg.text, msg.images, { title: prompt || ready.find((f) => f.cat !== 'image' || vision !== 'drop')?.name || '', images: msg.images, imageMeta: msg.imageMeta });
+    onSend(msg.text, msg.images, meta);
+    renderKeep();
   };
   els.send = send;
 
@@ -172,6 +191,43 @@ export function initComposer(root, { onSend, onStop }) {
   });
   initDrop();
 
+  // Keep working: the toggle, the row's buttons and its menu.
+  root.addEventListener('click', (e) => {
+    const g = e.target.closest('[data-gp]');
+    if (!g || !root.contains(g)) return;
+    switch (g.dataset.gp) {
+      case 'keep':
+        keepOn.set(draftKey, !keepWanted());
+        render();
+        if (keepWanted()) $('.pr-kw-done-in', root)?.focus();
+        else focusComposer();
+        break;
+      case 'kw-pop':
+        kwPop = kwPop === g.dataset.which ? null : g.dataset.which;
+        renderKeep();
+        $('.gp-kw-menu [role="menuitem"]', root)?.focus({ preventScroll: true });
+        break;
+      case 'kw-act': {
+        kwPop = null;
+        const v = activeView();
+        kwAct(g.dataset.thread, g.dataset.act, v?.title || '').then(renderKeep);
+        renderKeep();
+        break;
+      }
+      default:
+    }
+  });
+  root.addEventListener('input', (e) => {
+    const dw = e.target.closest('.pr-kw-done-in');
+    if (dw) keepDone.set(draftKey, dw.value);
+  });
+  root.addEventListener('keydown', (e) => {
+    const dw = e.target.closest('.pr-kw-done-in');
+    if (dw && e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+      e.preventDefault();
+      send();
+    }
+  });
   root.addEventListener('click', (e) => {
     const a = e.target.closest('[data-action]');
     if (!a) return;
@@ -289,6 +345,10 @@ export function initComposer(root, { onSend, onStop }) {
     // Each popover closes on a press anywhere outside itself and its own
     // trigger — also elsewhere in the composer (the text box, other chips).
     const t = e.target;
+    if (kwPop && !t.closest?.('.gp-kw-menu, [data-gp="kw-pop"]')) {
+      kwPop = null;
+      renderKeep();
+    }
     if (!t.closest?.('.pr-picker, [data-action="open-picker"]')) closePicker();
     if (!t.closest?.('.pr-vial-pop, [data-action="toggle-vial"]')) closeVial();
     if (!t.closest?.('.pr-menu, [data-action="policy-menu"]')) closeMenu();
@@ -299,6 +359,12 @@ export function initComposer(root, { onSend, onStop }) {
       e.preventDefault();
       closePlusMenu();
       els.file.click();
+      return;
+    }
+    if (e.key === 'Escape' && kwPop) {
+      kwPop = null;
+      renderKeep();
+      e.preventDefault();
       return;
     }
     if (e.key === 'Escape') {
@@ -347,8 +413,18 @@ export function initComposer(root, { onSend, onStop }) {
     if (id !== state.activeId) return;
     renderRight();
     refreshVial();
+    // The run's row ("Working · 4 min", what it spent) follows each step.
+    renderKeep();
   });
   on('picker-toggle', renderMeta);
+  // Keep working: the run's state (the row, the toggle) and Pause all.
+  on('persist', (id) => id === state.activeId && render());
+  on('persist-summary', renderKeep);
+  on('config', renderKeep);
+  on('view', () => {
+    renderLeft();
+    renderKeep();
+  });
   on('models', () => {
     renderMeta();
     syncVision();
@@ -472,7 +548,10 @@ function renderLeft() {
         <span class="pr-seg-thumb" aria-hidden="true" data-keep-style></span>
         <button type="button" data-action="mode" data-mode="build" data-active="${mode === 'build'}" title="${t('mode.buildDesc')}">${icon('hammer', 12)}<span>${t('mode.build')}</span></button>
         <button type="button" data-action="mode" data-mode="plan" data-active="${mode === 'plan'}" title="${t('mode.planDesc')}">${icon('compass', 12)}<span>${t('mode.plan')}</span></button>
-      </div>`,
+      </div>
+      ${runGoing() || !keepHere()
+        ? ''
+        : html`<button type="button" class="gp-keep pr-keep" data-gp="keep" data-on="${keepWanted()}" aria-pressed="${keepWanted()}" title="${t('kw.chat.toggleTip')}" aria-label="${t('kw.toggle')}" data-testid="kw-toggle">${icon('infinity', 17)}<span>${t('kw.toggle')}</span></button>`}`,
   );
   placeModeThumb();
   watchThumb();
@@ -673,10 +752,60 @@ function render() {
   renderLeft();
   renderRight();
   renderMeta();
+  renderKeep();
   syncVision();
   const running = !!activeView()?.running;
-  els.input.placeholder = running ? t('composer.placeholderRunning') : activeView()?.group ? t('grp.placeholder') : t('composer.placeholder');
+  els.input.placeholder = running ? t('composer.placeholderRunning') : keepWanted() ? t('kw.chat.orderPh') : runGoing() ? t('kw.chat.replyPh') : activeView()?.group ? t('grp.placeholder') : t('composer.placeholder');
   els.root.dataset.running = String(running);
+}
+
+// ── Keep working ────────────────────────────────────────────────────────────
+
+/** Keep working belongs to a chat here: a group's conversation has its room
+ *  (and while another place is shown, this box is hidden: nothing to draw). */
+function keepHere() {
+  const v = activeView();
+  return (state.view === 'chat' || state.view === 'home') && !v?.group && !(v && state.threads.find((x) => x.id === v.id)?.group_id);
+}
+
+/** The open conversation's run, while it goes or is paused (it can resume). */
+function runOfView() {
+  const run = keepHere() ? activeView()?.persistent : null;
+  return run && (isActive(run) || run.status === 'paused') ? run : null;
+}
+
+const runGoing = () => !!runOfView();
+
+/** Whether the next message starts Keep working (not while a run goes). */
+function keepWanted() {
+  return keepHere() && !runGoing() && !!keepOn.get(draftKey);
+}
+
+/** "Up to 24 h · $10 a run, $3 a day" from Settings › Keep working. */
+function limitsHint() {
+  const p = state.config?.persistent || {};
+  const hours = +p.deadline_hours || 24;
+  const h = hours % 24 ? t('kw.p.hours', { n: hours }) : hours === 24 ? t('kw.p.hours', { n: 24 }) : t('kw.p.days', { n: hours / 24 });
+  // Whole dollars stay whole ("$3", as the group's hint says it).
+  const cap = (n) => `$${+(+n).toFixed(2)}`;
+  return t('kw.hint', { hours: h, cost: cap(+p.max_cost_usd || 10), day: cap(+p.max_cost_per_day_usd || 3) });
+}
+
+/** The top of the box: the run's row while it goes, else done-when while ∞ is on. */
+function renderKeep() {
+  if (!els.kw) return;
+  const view = activeView();
+  const run = runOfView();
+  if (!run && kwPop) kwPop = null;
+  let tpl = html``;
+  if (run && view) {
+    tpl = keepRowHtml(view, run, kwPop, { all: state.persist?.stopped ? 'resume' : 'pause' });
+  } else if (keepWanted()) {
+    tpl = html`<label class="gp-kw-done pr-kw-done" data-testid="kw-done"><span>${icon('check-circle', 12)}${t('kw.doneWhen')}</span><input class="gp-kw-done-in pr-kw-done-in" type="text" maxlength="300" spellcheck="false" autocomplete="off" placeholder="${t('kw.doneWhenPh')}" value="${keepDone.get(draftKey) || ''}" data-keep-style data-testid="kw-done-input" /><small class="pr-kw-limits" data-testid="kw-limits">${limitsHint()}</small></label>`;
+  }
+  morph(els.kw, tpl);
+  els.kw.hidden = !run && !keepWanted();
+  els.box.dataset.kw = run ? 'run' : keepWanted() ? 'order' : '';
 }
 
 // ── Attachments ─────────────────────────────────────────────────────────────

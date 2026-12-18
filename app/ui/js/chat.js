@@ -23,6 +23,10 @@ import { isSpawn, agentsHtml, agentsKey, fillReports, runningLabel } from './age
 import { faceHtml } from './faces.js';
 import { isAssign, handoffHtml, handoffKey, fillHandoff, questionsHtml, questionsKey, bindQuestions, handoffRunning } from './groups.js';
 import { openJob, stopJob } from './background.js';
+import { isActive, openPending, awaySummary, dismissAway, answerReq } from './persist.js';
+import { openWakes, openQuiet, toggleOpen, restUntil, wakeHtml, restHtml, quietHtml, persistMarkHtml, pendingHtml, awayHtml } from './persist-rows.js';
+import { parseAnswer, answerRows, answeredHtml, askRevision } from './ask-card.js';
+import { confirmDialog } from './dialogs.js';
 
 let scrollEl;
 let streamEl;
@@ -37,8 +41,21 @@ export function initChat(els) {
   planDock = els.planDock;
 
   streamEl.addEventListener('click', onStreamClick);
-  bindQuestions(streamEl);
+  // Questions for you; a Keep-working request card (kind kw) answers the run.
+  bindQuestions(streamEl, (card, a) => answerReq(card.dataset.thread, card.dataset.request, a ? { text: a.note, picks: a.picks } : {}));
+  // A question that waits as a pending request: answered in the conversation.
+  streamEl.addEventListener('submit', (e) => {
+    const f = e.target.closest('[data-kw-answer]');
+    if (!f) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const text = f.querySelector('input')?.value.trim();
+    answerReq(f.dataset.thread, f.dataset.kwAnswer, { text: text || null });
+  }, true);
   on('group', (id) => id === state.activeId && schedule());
+  // Keep working: the run's rows and cards, and the person coming back.
+  on('persist', (id) => id === state.activeId && schedule());
+  on('persist-away', () => schedule());
   initScrollPin();
   streamEl.addEventListener('keydown', (e) => {
     const ta = e.target.closest?.('.pr-edit-input');
@@ -216,9 +233,46 @@ function holdPosition(el, view) {
   setFollow(false);
 }
 
+/** Keep working's rows and cards in the conversation (`data-gp="kw-…"`). */
+async function onKeepClick(el, v) {
+  switch (el.dataset.gp) {
+    case 'kw-wake':
+    case 'kw-quiet':
+      holdPosition(el, v);
+      toggleOpen(el.dataset.gp === 'kw-quiet' ? 'quiet' : 'wake', el.dataset.k);
+      schedule();
+      break;
+    case 'kw-approve':
+    case 'kw-deny':
+      answerReq(el.dataset.thread, el.dataset.req, { approve: el.dataset.gp === 'kw-approve' });
+      break;
+    case 'kw-default':
+      answerReq(el.dataset.thread, el.dataset.req, { text: el.dataset.default || null });
+      break;
+    case 'kw-away-ok':
+      dismissAway(v.id);
+      break;
+    case 'kw-undo': {
+      const ok = await confirmDialog({ title: t('kw.away.undoTitle'), body: t('kw.away.undoBody'), confirm: t('kw.away.undo') });
+      if (!ok) break;
+      try {
+        await transport.call('submit', { thread_id: el.dataset.thread, op: { type: 'restore_checkpoint', checkpoint_id: el.dataset.cp } });
+        emit('toast', { level: 'success', text: t('kw.away.undone') });
+        dismissAway(v.id);
+      } catch (err) {
+        emit('toast', { level: 'error', text: t('err.generic', { e: err.message }) });
+      }
+      break;
+    }
+    default:
+  }
+}
+
 function onStreamClick(e) {
   const v = activeView();
   const target = e.target;
+  const kw = target.closest('[data-gp^="kw-"]');
+  if (kw && v) return void onKeepClick(kw, v);
   const act = target.closest('[data-action]');
   if (act && TOGGLES.has(act.dataset.action)) holdPosition(act, v);
   if (act?.dataset.action === 'pick-folder') return emit('pick-folder');
@@ -799,11 +853,56 @@ function runStatusHtml(view) {
 // reasoning / tool / checkpoint blocks into one card with a timeline rail.
 const ACTIVITY = new Set(['reasoning', 'tool', 'checkpoint']);
 
+/** An `ask` call that offered decisions to pick from. */
+const askedItems = (b) => ['items', 'questions'].some((k) => Array.isArray(b.args?.[k]) && b.args[k].length > 0);
+
+/** The answer to a structured question: in its result, or (asked while you
+ *  were away) in the Keep-working request it waited as. */
+function answeredOf(b, view) {
+  const direct = parseAnswer(b.output);
+  if (direct) return direct;
+  const req = /waits as request (r\d+)/.exec(b.output || '')?.[1];
+  const p = req && (view.persistent?.pending || []).find((x) => x.id === req);
+  return p?.answer?.text && !p.answer.expired ? answerRows(p.answer.text) : null;
+}
+
+/** A wake that found nothing new: no posts, no files, no progress (and folded). */
+const quietWake = (sg) => sg.kw === 'wake' && !sg.open && !!sg.log && !sg.log.posts && !sg.log.files && sg.log.outcome !== 'progress';
+
+/** After a night, consecutive quiet checks (a folded wake + its timed rest) fold into one row. */
+function collapseQuiet(segs) {
+  const out = [];
+  let i = 0;
+  while (i < segs.length) {
+    let j = i;
+    const pairs = [];
+    while (j + 1 < segs.length && quietWake(segs[j]) && segs[j + 1].kw === 'rest' && segs[j + 1].until) {
+      pairs.push(segs[j], segs[j + 1]);
+      j += 2;
+    }
+    if (pairs.length >= 4) {
+      const key = `q:${pairs[0].key}`;
+      const open = openQuiet.has(key);
+      out.push({ key, kw: 'quiet', quietN: pairs.length / 2, items: pairs, t: pairs[0].t, until: pairs[pairs.length - 2].t, open });
+      // Opened: its checks show one by one below the row.
+      if (open) out.push(...pairs);
+      i = j;
+    } else {
+      out.push(segs[i]);
+      i++;
+    }
+  }
+  return out;
+}
+
 function segmentsOf(view) {
   const segs = [];
   let needHead = true;
   let turnTexts = [];
   let turnTools = [];
+  // Keep working: the wake whose blocks follow ({ open }), and the run's wake log.
+  let wake = null;
+  const logs = new Map((view.persistent?.wakes || []).map((w) => [w.id, w]));
   const closeTurn = (done) => {
     const files = done ? aggregate(turnTools) : [];
     if (done && (turnTexts.length || files.length)) {
@@ -816,11 +915,55 @@ function segmentsOf(view) {
   for (const b of view.blocks) {
     if (b.kind === 'user') {
       closeTurn(true);
+      wake = null;
       segs.push({ key: `b${b.id}`, block: b });
       needHead = true;
       continue;
     }
-    if (b.kind === 'text' && b.text?.trim()) turnTexts.push(b);
+    // ── Keep working: marks, wakes (their work folds away), posts, the finish, rests ──
+    if (b.kind === 'persist') {
+      segs.push({ key: `k${b.id}`, kw: 'mark', persist: b.code });
+      continue;
+    }
+    if (b.kind === 'wake') {
+      closeTurn(true);
+      const key = `w${b.id}`;
+      const log = logs.get(b.wake) || null;
+      wake = { open: openWakes.has(key) };
+      segs.push({ key, kw: 'wake', wake: true, log, notes: [], t: Date.parse(log?.at || '') || b.at || 0, open: wake.open });
+      needHead = false;
+      continue;
+    }
+    if (b.kind === 'tool' && b.name === 'post' && b.args?.text) {
+      segs.push({ key: `p${b.id}`, kw: 'post', b });
+      continue;
+    }
+    if (b.kind === 'tool' && b.name === 'finish' && b.args?.summary && b.status !== 'error') {
+      if (b.status === 'running') continue;
+      segs.push({ key: `f${b.id}`, kw: 'finish', b });
+      continue;
+    }
+    if (b.kind === 'tool' && b.name === 'rest' && b.status !== 'error') {
+      if (b.status === 'running') continue;
+      // What the wake (or the turn) changed sits above its rest.
+      closeTurn(true);
+      segs.push({ key: `r${b.id}`, kw: 'rest', rest: true, reason: b.args?.reason || '', until: restUntil(b) });
+      wake = null;
+      continue;
+    }
+    if (b.kind === 'tool' && b.name === 'ask' && askedItems(b)) {
+      const ans = answeredOf(b, view);
+      if (ans) {
+        segs.push({ key: `q${b.id}`, kw: 'answered', ...ans });
+        continue;
+      }
+    }
+    if (wake && !wake.open) {
+      // A folded wake: its work stays behind its row (the files it changed still count).
+      if (b.kind === 'tool' && b.changes?.length) turnTools.push(b);
+      continue;
+    }
+    if (b.kind === 'text' && b.text?.trim() && !wake) turnTexts.push(b);
     if (b.kind === 'tool' && b.changes?.length) turnTools.push(b);
     if (needHead) {
       segs.push({ key: `h${b.id}`, head: true });
@@ -841,11 +984,77 @@ function segmentsOf(view) {
     } else {
       segs.push({ key: `b${b.id}`, block: b });
     }
+    // An opened wake's work: marked so it reads as the wake's, not a reply.
+    if (wake) segs[segs.length - 1].inWake = true;
   }
   closeTurn(!view.running);
+  const out = view.persistent ? collapseQuiet(segs) : segs;
   // Questions for the person wait at the end, where the run stopped for them.
-  if (view.questions?.length) segs.push({ key: 'q', questions: true });
-  return segs;
+  if (view.questions?.length) out.push({ key: 'q', questions: true });
+  if (view.persistent) {
+    const away = awaySummary(view.id, view.persistent, view);
+    if (away) out.push({ key: 'kw-away', kw: 'away', away });
+    if (openPending(view.persistent).length) out.push({ key: 'kw-req', kw: 'pending' });
+  }
+  return out;
+}
+
+// ── Keep working segments ───────────────────────────────────────────────────
+
+const clipLine = (s, n) => {
+  const one = String(s || '').replace(/\s+/g, ' ').trim();
+  return one.length > n ? `${one.slice(0, n)}…` : one;
+};
+
+/** A post or the finish: the agent's message to the person (a bell when it notified). */
+function kwPostHtml(seg, view) {
+  const b = seg.b;
+  const finish = seg.kw === 'finish';
+  const s = view.session || {};
+  const brand = modelBrand(s.provider, s.model);
+  const at = b.startedAt || 0;
+  return html`<section class="pr-kw-post" data-testid="kw-post" data-finish="${finish}" data-notified="${!finish && !!b.args?.notify}">
+    <div class="pr-turn-head pr-kw-post-head">
+      <span class="pr-turn-glyph" data-brand="${brand}">${modelGlyph(brand, 15)}</span>
+      <span class="pr-turn-name">${leadName(view) || 'Prism'}</span>
+      <span class="pr-kw-post-kind">${icon(finish ? 'check-circle' : 'infinity', 11)}<span>${t(finish ? 'kw.post.finish' : 'kw.post.update')}</span></span>
+      ${!finish && b.args?.notify ? html`<span class="gp-kw-bell" title="${t('kw.notified')}" aria-label="${t('kw.notified')}">${icon('bell', 11)}</span>` : ''}
+      ${at ? html`<time class="pr-kw-post-time">${fmtTime(at, getLang())}</time>` : ''}
+    </div>
+    <article class="pr-md pr-kw-post-body pr-selectable" data-md="${seg.key}" data-morph="skip"></article>
+    ${finish && b.args?.evidence ? html`<p class="gp-kw-evidence">${icon('check-circle', 12)}<span>${t('kw.evidence', { text: clipLine(b.args.evidence, 220) })}</span></p>` : ''}
+  </section>`;
+}
+
+/** A Keep-working segment's markup and what it depends on (its node is patched only when that changes). */
+function kwSeg(seg, view, quiet) {
+  const lang = getLang();
+  const it = { ...seg, quiet };
+  switch (seg.kw) {
+    case 'mark':
+      return { tpl: persistMarkHtml(it), k: `${seg.persist}|${lang}` };
+    case 'wake': {
+      const live = !seg.log && view.persistent?.status === 'working';
+      return { tpl: wakeHtml(it, view, { notes: false }), k: `${seg.open}|${seg.log ? `${seg.log.steps}:${seg.log.cost_usd}:${seg.log.why?.kind}` : `live:${live}:${view.persistent?.waking?.kind || ''}`}|${seg.t}|${lang}` };
+    }
+    case 'rest':
+      return { tpl: restHtml(it), k: `${seg.reason}|${seg.until}|${lang}` };
+    case 'quiet':
+      return { tpl: quietHtml(it, view, { notes: false }), k: `${seg.open}|${seg.quietN}|${seg.t}|${seg.until}|${lang}` };
+    case 'post':
+    case 'finish':
+      return { tpl: kwPostHtml(seg, view), k: `${seg.b.rev}|${leadName(view)}|${view.session?.model || ''}|${lang}` };
+    case 'answered':
+      return { tpl: answeredHtml({ key: seg.key, who: leadName(view) || 'Prism', rows: seg.rows, note: seg.note }), k: `${JSON.stringify(seg.rows)}|${seg.note || ''}|${lang}` };
+    case 'away':
+      return { tpl: awayHtml(seg.away, view, view.id), k: `${JSON.stringify(seg.away)}|${lang}` };
+    case 'pending': {
+      const pend = openPending(view.persistent);
+      return { tpl: html`<div class="pr-asks pr-kw-asks" data-testid="kw-requests">${pendingHtml(view, () => leadName(view) || 'Prism')}</div>`, k: `${pend.map((p) => `${p.id}:${p.expires_at}`).join(',')}#${askRevision()}|${lang}` };
+    }
+    default:
+      return { tpl: html`<div></div>`, k: '' };
+  }
 }
 
 // Turns whose file card shows every file (keyed by the foot segment).
@@ -1055,12 +1264,17 @@ function render() {
     streamEl.classList.add('pr-stream-swap');
   }
   const { els, segs } = rendered;
+  // A Keep-working run builds on the history: no editing or rewinding while it goes.
+  streamEl.dataset.kw = isActive(view.persistent) ? 'active' : '';
   const all = segmentsOf(view);
   const from = windowFrom(all);
   const segments = from > 0 ? all.slice(from) : all;
   const seenBlocks = new Set();
   const seenSegs = new Set();
   let prev = syncEarlier(from > 0);
+  // The live end of the turn: before the cards that wait for the person.
+  let lastWork = segments.length - 1;
+  while (lastWork > 0 && (segments[lastWork].questions || segments[lastWork].kw === 'pending' || segments[lastWork].kw === 'away')) lastWork--;
   segments.forEach((seg, i) => {
     seenSegs.add(seg.key);
     let node;
@@ -1090,6 +1304,32 @@ function render() {
         else enter(next);
         node = next;
         segs.set(seg.key, node);
+      }
+    } else if (seg.kw) {
+      node = segs.get(seg.key);
+      // History comes in still; a row keeps how it came in (a re-patch never replays it).
+      const quiet = node ? node.dataset.quiet === 'true' : !rendered.ready;
+      const { tpl, k } = kwSeg(seg, view, quiet);
+      if (!node || node.dataset.k !== k) {
+        const next = toNode(tpl);
+        if (node && node.tagName === next.tagName && node.className === next.className) morphElement(node, next);
+        else {
+          if (node) node.replaceWith(next);
+          else if (seg.kw === 'post' || seg.kw === 'finish' || seg.kw === 'answered' || seg.kw === 'pending' || seg.kw === 'away') enter(next);
+          node = next;
+        }
+        node.dataset.k = k;
+        node.dataset.quiet = String(quiet);
+        segs.set(seg.key, node);
+      }
+      // The post's Markdown (its body is skipped by the patch).
+      const md = (seg.kw === 'post' || seg.kw === 'finish') && node.querySelector('[data-md]');
+      if (md) {
+        const text = String(seg.kw === 'finish' ? seg.b.args.summary : seg.b.args.text);
+        if (md._text !== text) {
+          renderMarkdown(md, text, { streaming: false });
+          md._text = text;
+        }
       }
     } else if (seg.handoff || seg.questions) {
       node = segs.get(seg.key);
@@ -1130,7 +1370,7 @@ function render() {
         node = enter(groupShell(seg));
         segs.set(seg.key, node);
       }
-      const st = groupState(seg, view, i === segments.length - 1);
+      const st = groupState(seg, view, i === lastWork);
       node.dataset.live = String(st.live);
       node.dataset.lite = String(st.lite);
       node.dataset.open = String(st.open || st.lite);
@@ -1160,6 +1400,7 @@ function render() {
         for (const b of seg.blocks) seenBlocks.add(b.id);
       }
     }
+    if (node?.classList) node.classList.toggle('pr-kw-in', !!seg.inWake);
     placeAfter(streamEl, prev, node);
     prev = node;
   });

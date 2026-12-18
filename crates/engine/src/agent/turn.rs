@@ -802,9 +802,18 @@ impl Thread {
         let mut i = 0;
         while i < n && !cancelled {
             let call = calls[i].clone();
-            // Keep working: the lead's rest, post, finish and schedule.
-            if self.group.is_some() && call.invalid.is_none() && crate::persistent::prompt::is_persist_tool(&call.name) {
+            // Keep working: the run's rest, post, finish and schedule (a group's lead, a chat).
+            if (self.group.is_some() || self.chat_run.is_some()) && call.invalid.is_none() && crate::persistent::prompt::is_persist_tool(&call.name) {
                 results[i] = Some(self.run_persist_tool(&call));
+                i += 1;
+                continue;
+            }
+            // A chat's `ask` while its run works.
+            if self.group.is_none() && call.invalid.is_none() && call.name == crate::group::ASK_TOOL && self.chat_asks() {
+                match self.run_group_tool(&call).await {
+                    Ok(part) => results[i] = Some(part),
+                    Err(Cancelled) => cancelled = true,
+                }
                 i += 1;
                 continue;
             }
@@ -1234,6 +1243,15 @@ impl Thread {
     }
 }
 
+/// A 4xx that says the hosted `web_search` tool isn't available here.
+fn refuses_web_search(e: &ProviderError) -> bool {
+    let info = e.info();
+    let text = format!("{e} {}", info.detail.unwrap_or_default()).to_ascii_lowercase();
+    let mentions = text.contains("web_search") || text.contains("web search") || text.contains("web-search");
+    let client_side = matches!(info.status, Some(s) if (400..500).contains(&s) && s != 429);
+    mentions && (client_side || text.contains("not supported") || text.contains("not enabled") || text.contains("unsupported"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1333,13 +1351,4 @@ mod tests {
         );
         assert!(Assembler::default().partial().is_none());
     }
-}
-
-/// A 4xx that says the hosted `web_search` tool isn't available here.
-fn refuses_web_search(e: &ProviderError) -> bool {
-    let info = e.info();
-    let text = format!("{e} {}", info.detail.unwrap_or_default()).to_ascii_lowercase();
-    let mentions = text.contains("web_search") || text.contains("web search") || text.contains("web-search");
-    let client_side = matches!(info.status, Some(s) if (400..500).contains(&s) && s != 429);
-    mentions && (client_side || text.contains("not supported") || text.contains("not enabled") || text.contains("unsupported"))
 }

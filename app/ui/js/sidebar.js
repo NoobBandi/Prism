@@ -16,6 +16,7 @@ import { projectFor, chatsOf, removeProject } from './projects.js';
 import { imageThumb, cachedThumb } from './images.js';
 import { updateState, installUpdate, hideUpdateCard } from './updater.js';
 import { writeClipboard } from './contextmenu.js';
+import { runStatusOf } from './persist.js';
 
 const PREVIEW = 5;
 let root;
@@ -197,6 +198,9 @@ export function initSidebar(el, acts) {
   on('groups', render);
   on('active', render);
   on('running', renderSessions);
+  // Keep working: a chat's run rests, needs you, pauses (the row's mark).
+  on('persist', renderSessions);
+  on('persist-summary', renderSessions);
   // A group at work while you are elsewhere: a dot on Groups (the rows may be out of the list).
   on('running', () => {
     const live = String(groupsLive());
@@ -359,13 +363,19 @@ function hydrateThumbs() {
   });
 }
 
+// Keep working: a quiet mark on a chat whose run rests, waits for you, is paused or works.
+const KW_ROW = { working: ['infinity', 'kw.st.working'], resting: ['moon', 'kw.st.resting'], needs_you: ['bell', 'kw.st.needsYou'], paused: ['pause', 'kw.st.paused'] };
+
 function rowHtml(th) {
   if (th.kind === 'image') return imageRowHtml(th);
   const active = th.id === state.activeId && state.view === 'chat';
   const running = !!state.views.get(th.id)?.running;
-  return html`<button type="button" data-testid="conversation-row-sidebar" data-glide-row data-action="open" data-id="${th.id}" data-active="${active}" data-running="${running}" title="${th.cwd}">
+  const kw = runStatusOf(th.id, th.persistent);
+  const mark = !running && KW_ROW[kw];
+  return html`<button type="button" data-testid="conversation-row-sidebar" data-glide-row data-action="open" data-id="${th.id}" data-active="${active}" data-running="${running}" data-kw="${mark ? kw : ''}" title="${th.cwd}">
     ${active ? html`<span class="ag-v2-glide-bg" aria-hidden="true"></span>` : ''}
     <span class="ag-v2-row-title">${th.title || t('sidebar.untitled')}</span>
+    ${mark ? html`<span class="pr-row-kw" data-kw="${kw}" data-testid="sidebar-kw" title="${t(mark[1])}" aria-label="${t(mark[1])}">${icon(mark[0], 11)}</span>` : ''}
     ${running ? html`<span class="ag-v2-row-spinner-wrap"><span data-testid="status-loading-spinner"><span data-agent-state-dot></span><span data-agent-state-dot></span><span data-agent-state-dot></span></span></span>` : ''}
     <span class="ag-v2-row-more pr-row-copy" data-action="copy-id" data-testid="conversation-copy-id" data-id="${th.id}" title="${t('sidebar.copyId')}" role="button">${icon('copy', 12)}</span>
     <span class="ag-v2-row-more pr-row-del" data-action="delete" data-id="${th.id}" title="${t('sidebar.delete')}" role="button">${icon('trash', 13)}</span>

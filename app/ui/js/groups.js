@@ -30,7 +30,8 @@ export function memberOf(view, key) {
   return (view?.group?.group?.members || []).find((m) => m.id.toLowerCase() === k || m.name.toLowerCase() === k) || null;
 }
 
-const nameOf = (view, id) => (id === 'user' ? t('grp.you') : memberOf(view, id)?.name || id);
+// No id: a chat's own agent (asking while it keeps working).
+const nameOf = (view, id) => (id === 'user' ? t('grp.you') : !id ? 'Prism' : memberOf(view, id)?.name || id);
 
 /** Why a target was not handed the work ("## Name — not assigned\n…" in the tool result). */
 function refusal(b, name) {

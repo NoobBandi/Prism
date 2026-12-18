@@ -406,6 +406,16 @@ async function onChange(e, reloadConfig) {
     case 'kw_cap':
       next.persistent = { ...kwCfg(next), global_daily_cap_usd: Math.max(0, Math.round((+el.value || 0) * 100) / 100) };
       break;
+    // A chat's limits (a group sets its own in its panel); 0 keeps the default.
+    case 'kw_chat_cost':
+      next.persistent = { ...kwCfg(next), max_cost_usd: Math.max(0, Math.round((+el.value || 0) * 100) / 100) || KW_DEFAULTS.max_cost_usd };
+      break;
+    case 'kw_chat_day':
+      next.persistent = { ...kwCfg(next), max_cost_per_day_usd: Math.max(0, Math.round((+el.value || 0) * 100) / 100) || KW_DEFAULTS.max_cost_per_day_usd };
+      break;
+    case 'kw_chat_deadline':
+      next.persistent = { ...kwCfg(next), deadline_hours: Math.min(168, Math.max(1, +el.value || 24)) };
+      break;
     case 'language':
       next.language = el.value;
       setLang(el.value);
@@ -574,10 +584,12 @@ const agentsCfg = (c) => ({ ...(c?.agents || {}), enabled: c?.agents?.enabled !=
 const checkpointsOn = (c) => c?.checkpoints?.enabled !== false;
 
 /** `[persistent]` with its defaults (left out of the file while default). */
-const KW_DEFAULTS = { enabled: true, keep_running_when_closed: true, launch_at_login: false, keep_awake_while_working: false, on_battery: 'local_models_pause', max_parallel_runs: 2, global_daily_cap_usd: 10, away_after_secs: 120, pending_expiry_hours: 24, resume_on_launch: true, notification_details: true };
+const KW_DEFAULTS = { enabled: true, keep_running_when_closed: true, launch_at_login: false, keep_awake_while_working: false, on_battery: 'local_models_pause', max_parallel_runs: 2, global_daily_cap_usd: 10, away_after_secs: 120, pending_expiry_hours: 24, resume_on_launch: true, notification_details: true, max_cost_usd: 10, max_cost_per_day_usd: 3, deadline_hours: 24 };
+/** A chat's deadline choices (hours; renewable up to 7 days). */
+const KW_CHAT_HOURS = [6, 12, 24, 48, 72, 168];
 const kwCfg = (c) => ({ ...KW_DEFAULTS, ...(c?.persistent || {}) });
 
-/** Keep working: what happens when the window closes, sleep, login, money for all groups. */
+/** Keep working: what happens when the window closes, sleep, login, money for all runs, a chat's limits. */
 function keepCardHtml(c) {
   const p = kwCfg(c);
   const mac = /Mac/i.test(navigator.platform || navigator.userAgent || '');
@@ -588,6 +600,9 @@ function keepCardHtml(c) {
       ${row(t('kw.set.login'), t('kw.set.loginDesc'), switchBtn('toggle-kw-login', p.launch_at_login))}
       ${row(t('kw.set.battery'), '', select('kw_battery', p.on_battery, ['local_models_pause', 'run', 'pause_all'].map((v) => ({ value: v, label: t(`kw.set.battery.${v}`) }))))}
       ${row(t('kw.set.cap'), t('kw.set.capDesc'), html`<span class="pr-money-in">$<input class="pr-input-field is-num" type="number" min="0" step="1" data-field="kw_cap" value="${p.global_daily_cap_usd}" /></span>`)}
+      ${row(t('kw.set.chatCost'), t('kw.set.chatDesc'), html`<span class="pr-money-in">$<input class="pr-input-field is-num" type="number" min="0.5" step="1" data-field="kw_chat_cost" data-testid="kw-chat-cost" value="${p.max_cost_usd}" /></span>`)}
+      ${row(t('kw.set.chatDay'), '', html`<span class="pr-money-in">$<input class="pr-input-field is-num" type="number" min="0.5" step="1" data-field="kw_chat_day" data-testid="kw-chat-day" value="${p.max_cost_per_day_usd}" /></span>`)}
+      ${row(t('kw.set.chatDeadline'), '', select('kw_chat_deadline', String(p.deadline_hours), KW_CHAT_HOURS.map((h) => ({ value: String(h), label: h % 24 ? t('kw.p.hours', { n: h }) : h === 24 ? t('kw.p.hours', { n: 24 }) : t('kw.p.days', { n: h / 24 }) }))))}
     </section>`;
 }
 

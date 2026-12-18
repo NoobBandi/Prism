@@ -1,5 +1,5 @@
-// UI strings for Keep working (持續工作): a group keeps working toward a
-// standing order for hours or days, resting between checks.
+// UI strings for Keep working (持續工作): a group or a chat keeps working
+// toward a standing order for hours or days, resting between checks.
 // Merged into the main dictionaries by ../i18n.js.
 export const zhTW = {
   // ── The box ──
@@ -10,6 +10,12 @@ export const zhTW = {
   'kw.orderPh': '交給「{name}」一件要持續做的事…',
   'kw.hint': '最多 {hours} · 每次 {cost}、每天 {day}',
   'kw.hintRun': '你的訊息會叫醒組長，持續工作不會中斷',
+  // A chat (one agent)
+  'kw.chat.toggleTip': '打開後，這則訊息會成為長期指令：Prism 會一直做下去，等待時休息，不花費用。',
+  'kw.chat.orderPh': '交給 Prism 一件要持續做的事…',
+  'kw.chat.replyPh': '直接傳訊息給它，持續工作不會中斷…',
+  'kw.post.update': '回報',
+  'kw.post.finish': '完成',
 
   // ── Status ──
   'kw.st.working': '工作中',
@@ -124,8 +130,8 @@ export const zhTW = {
   // ── Everywhere ──
   'kw.pauseAll': '全部暫停',
   'kw.resumeAll': '全部繼續',
-  'kw.pauseAllTip': '暫停所有群組的持續工作',
-  'kw.resumeAllTip': '讓所有群組的持續工作繼續',
+  'kw.pauseAllTip': '暫停所有持續工作（群組和對話）',
+  'kw.resumeAllTip': '讓所有持續工作繼續（群組和對話）',
   'kw.allPaused': '持續工作已全部暫停',
   'kw.allResumed': '持續工作已全部繼續',
   'kw.n.needs_you': '{group} 需要你',
@@ -137,18 +143,22 @@ export const zhTW = {
   // ── Settings ──
   'kw.set.title': '持續工作',
   'kw.set.closed': '關閉視窗時在選單列繼續',
-  'kw.set.closedDesc': '有群組在持續工作時，關閉視窗只會把 Prism 收到選單列。要完全結束，從選單列選「結束 Prism」。',
+  'kw.set.closedDesc': '有群組或對話在持續工作時，關閉視窗只會把 Prism 收到選單列。要完全結束，從選單列選「結束 Prism」。',
   'kw.set.awake': '工作時讓 Mac 保持清醒',
   'kw.set.awakeDesc': '只在真的在工作時避免閒置睡眠，休息時照常睡眠。闔上筆電時仍會睡眠。',
   'kw.set.login': '登入時啟動 Prism',
   'kw.set.loginDesc': '開機登入後在選單列安靜啟動，把沒做完的持續工作接著做。',
   'kw.set.cap': '每天總上限',
-  'kw.set.capDesc': '所有群組加起來。到了就全部暫停。',
+  'kw.set.capDesc': '所有群組和對話加起來。到了就全部暫停。',
+  'kw.set.chatDesc': '一般對話開始持續工作時用這些上限；群組在自己的資訊面板裡設定。休息時不花費用。',
+  'kw.set.chatCost': '對話每次上限',
+  'kw.set.chatDay': '對話每天上限',
+  'kw.set.chatDeadline': '對話期限',
   'kw.set.battery': '使用電池時',
-  'kw.set.battery.local_models_pause': '本機模型的群組先暫停',
+  'kw.set.battery.local_models_pause': '用本機模型的先暫停',
   'kw.set.battery.run': '照常工作',
   'kw.set.battery.pause_all': '全部暫停',
-  'upd.waiting': '等群組休息後再安裝…',
+  'upd.waiting': '等持續工作休息後再安裝…',
 };
 
 export const en = {
@@ -159,6 +169,11 @@ export const en = {
   'kw.orderPh': 'Give {name} something to keep working on…',
   'kw.hint': 'Up to {hours} · {cost} a run, {day} a day',
   'kw.hintRun': 'Your message wakes the lead; Keep working goes on',
+  'kw.chat.toggleTip': 'Turn on to make this message a standing order: Prism keeps working on it, resting (at no cost) while it waits.',
+  'kw.chat.orderPh': 'Give Prism something to keep working on…',
+  'kw.chat.replyPh': 'Write to it any time; Keep working goes on…',
+  'kw.post.update': 'Update',
+  'kw.post.finish': 'Done',
 
   'kw.st.working': 'Working',
   'kw.st.workingFor': 'Working · {d}',
@@ -266,8 +281,8 @@ export const en = {
 
   'kw.pauseAll': 'Pause all',
   'kw.resumeAll': 'Resume all',
-  'kw.pauseAllTip': 'Pause Keep working in every group',
-  'kw.resumeAllTip': 'Let every group keep working again',
+  'kw.pauseAllTip': 'Pause Keep working everywhere (groups and chats)',
+  'kw.resumeAllTip': 'Let Keep working go on everywhere (groups and chats)',
   'kw.allPaused': 'Keep working is paused everywhere',
   'kw.allResumed': 'Keep working goes on everywhere',
   'kw.n.needs_you': '{group} needs you',
@@ -278,16 +293,20 @@ export const en = {
 
   'kw.set.title': 'Keep working',
   'kw.set.closed': 'Keep running in the menu bar when the window closes',
-  'kw.set.closedDesc': 'While a group keeps working, closing the window only hides Prism to the menu bar. To quit, choose Quit Prism from the menu bar.',
+  'kw.set.closedDesc': 'While a group or a chat keeps working, closing the window only hides Prism to the menu bar. To quit, choose Quit Prism from the menu bar.',
   'kw.set.awake': 'Keep the Mac awake while working',
-  'kw.set.awakeDesc': 'Prevents idle sleep only while a group is actually working, never while it rests. Closing the lid still sleeps.',
+  'kw.set.awakeDesc': 'Prevents idle sleep only while a run is actually working, never while it rests. Closing the lid still sleeps.',
   'kw.set.login': 'Start Prism at login',
   'kw.set.loginDesc': 'Starts quietly in the menu bar when you log in and picks up unfinished work.',
   'kw.set.cap': 'Daily limit',
-  'kw.set.capDesc': 'All groups together. Reached, every group pauses.',
+  'kw.set.capDesc': 'All groups and chats together. Reached, every run pauses.',
+  'kw.set.chatDesc': 'A chat that keeps working starts with these limits; a group sets its own in its panel. Resting costs nothing.',
+  'kw.set.chatCost': 'A chat’s budget per run',
+  'kw.set.chatDay': 'A chat’s budget per day',
+  'kw.set.chatDeadline': 'A chat’s deadline',
   'kw.set.battery': 'On battery',
-  'kw.set.battery.local_models_pause': 'Pause groups on local models',
+  'kw.set.battery.local_models_pause': 'Pause runs on local models',
   'kw.set.battery.run': 'Keep working',
   'kw.set.battery.pause_all': 'Pause all',
-  'upd.waiting': 'Installs once the groups rest…',
+  'upd.waiting': 'Installs once Keep working rests…',
 };

@@ -530,9 +530,11 @@ max_minutes}, created_at, updated_at}`.
 
 ### Keep working (持續工作)
 
-A group conversation can keep working toward a standing order: the lead works
-in wakes and rests between them (no model requests while resting). The run is
-`ThreadRecord.group.persistent` (`PersistentRun`: `{id, status:
+A group conversation, or a chat with one agent, can keep working toward a
+standing order: the lead (the chat's agent) works in wakes and rests between
+them (no model requests while resting). A group's run is
+`ThreadRecord.group.persistent`, a chat's `ThreadRecord.persistent`
+(`PersistentRun`: `{id, status:
 "working"|"resting"|"needs_you"|"paused"|"done"|"stopped"|"expired", order,
 done_when?, started_at, deadline_at, budget: {max_cost_usd,
 max_cost_per_day_usd, max_tokens, max_active_minutes, max_wakes_per_day,
@@ -541,14 +543,20 @@ active_secs, day, cost_today_usd, wakes_today, wakes_total}, rest?: {since,
 until?, reason, next_check, watch_jobs, watch_pattern?, then}, pending:
 [PendingRequest], schedules, wakes: [{id, at, why: {kind, …}, steps, cost_usd,
 secs, outcome, posts, files, note}], guard, paused?: {reason, message, at},
-finished?: {summary, evidence, at}, working_since?, waking?}`), earlier runs in
-`group.past_runs`. `ThreadSummary.persistent` is the run's status. A wake
-starts with a user-role message beginning `[Wake w3] ` (Prism's, not the
-person's); the lead's `rest`, `post`, `finish` and `schedule` calls are
-ordinary tool calls (a `post`'s `text` is a message in the room). Notices of
-kind `persistent` (`started`, `paused:<reason>`, `resumed`, `stopped`, `done`,
-`expired`) mark the room. Group definitions gain `persistent: {always_on,
-max_cost_usd, max_cost_per_day_usd, deadline_hours}`.
+finished?: {summary, evidence, at}, working_since?, waking?, notes?}`), earlier
+runs in `group.past_runs` (a chat's in `past_runs`). `ThreadSummary.persistent`
+is the run's status. A wake starts with a user-role message beginning
+`[Wake w3] ` (Prism's, not the person's); the `rest`, `post`, `finish` and
+`schedule` calls are ordinary tool calls (a `post`'s `text` is a message in the
+room or the chat). A chat's agent also gets `ask` while its run works
+(`question` events with `from: ""`), and remembers with its own plan
+(`update_plan`) and the `notes` it gives `rest` (`PersistentRun.notes`); a
+group's lead uses the shared plan. Notices of kind `persistent` (`started`,
+`paused:<reason>`, `resumed`, `stopped`, `done`, `expired`) mark the room or
+the chat. Group definitions gain `persistent: {always_on, max_cost_usd,
+max_cost_per_day_usd, deadline_hours}`; a chat's run takes these limits from
+`[persistent]` (`max_cost_usd`, `max_cost_per_day_usd`, `deadline_hours`).
+Editing or rewinding a chat's message is refused while its run is active.
 
 Control a run with `submit` and `{type: "persistent", action: {action: …}}`:
 `start {order, done_when?, images?}` (the order shows as the person's message),
@@ -561,18 +569,20 @@ why}` itself.
 
 Events: thread `{type: "persistent", run: PersistentRun | null}` on every
 change (the newest 60 wakes); thread `{type: "persistent_notify", kind:
-"needs_you"|"report"|"paused"|"done", group, text}` (rate-limited; the desktop
+"needs_you"|"report"|"paused"|"done", group, text}` (`group`: the group's name
+or the chat's title; rate-limited; the desktop
 app shows these natively while the window is away); global (`thread_id: null`)
 `{type: "persistent_summary", summary: {working, resting, needs_you, paused,
-stopped, runs: [{thread_id, group, status, next_due?, deadline_at, pending,
-reason, order}]}}`.
+stopped, runs: [{thread_id, group, chat?, status, next_due?, deadline_at,
+pending, reason, order}]}}` (groups' and chats' runs alike; `chat: true` for a
+chat, `group` its title).
 
 | cmd | args | result |
 | --- | --- | --- |
 | `persistent_list` | – | the summary above |
 | `persistent_pause_all` / `persistent_resume_all` | – | `{ affected }`: creates / removes `$PRISM_HOME/persistent/STOP` and pauses / resumes runs |
 | `set_presence` | `{ present }` | `null`: the person is at the window (approvals and questions queue as pending requests after 2 minutes away) |
-| `set_on_battery` | `{ on }` | `null`: the host's power source (local-model groups pause on battery) |
+| `set_on_battery` | `{ on }` | `null`: the host's power source (runs on local models pause on battery) |
 | `persistent_settings` | – | `{ config: [persistent], platform: {os, sandbox, tray, notifications, autostart, keep_awake, mock} }` |
 | `app_autostart` | `{ on }` | desktop app only: install or remove the login item (starts Prism hidden with `--background`) |
 

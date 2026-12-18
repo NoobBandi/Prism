@@ -1,10 +1,12 @@
-//! The lead's Keep-working prompt section, the wake packet and the tools.
+//! The Keep-working prompt section, the wake packet and the tools, for a
+//! group's lead and for a chat's agent (which keeps its memory in its own plan
+//! and the notes it gives `rest`, not in a shared plan).
 //!
 //! The prompt is adapted from OpenAI Codex's `prompts/templates/persistent_mode.md`
 //! and Goal mode's `continuation.md` (Apache-2.0; see NOTICE).
 
 use chrono::{DateTime, Utc};
-use prism_protocol::{PendingKind, PersistentRun, ToolSpec, WakeWhy};
+use prism_protocol::{PendingKind, PersistentRun, PlanItem, PlanStatus, ToolSpec, WakeWhy};
 use serde_json::json;
 
 use super::{local_hhmm, local_long, parse};
@@ -20,8 +22,49 @@ pub fn is_persist_tool(name: &str) -> bool {
 
 /// Most characters of the plan carried in a wake packet.
 const PLAN_CHARS: usize = 1500;
+/// Most characters of a chat run's notes kept (and carried in a wake packet).
+pub const NOTES_CHARS: usize = 2000;
 
-pub fn tool_specs() -> Vec<ToolSpec> {
+/// What the agent remembers across rests: a group's shared plan, or a chat's
+/// own plan (update_plan) with the run's notes.
+pub enum Memory<'a> {
+    /// The shared plan (revision, text); None: no plan store.
+    Group(Option<(u64, String)>),
+    /// The chat's plan items (the notes are on the run).
+    Chat(&'a [PlanItem]),
+}
+
+/// The tools of a run. `chat`: a chat's agent (the conversation, not a room;
+/// notes with `rest` instead of the shared plan).
+pub fn tool_specs(chat: bool) -> Vec<ToolSpec> {
+    let mut v = group_tool_specs();
+    if chat {
+        for t in v.iter_mut() {
+            match t.name.as_str() {
+                REST_TOOL => {
+                    t.description.push_str(" notes: where things stand in a few lines (what you found, what is left); they are your memory across rests and context resets, shown in your next wake.");
+                    if let Some(props) = t.parameters.get_mut("properties").and_then(|p| p.as_object_mut()) {
+                        props.insert("notes".into(), json!({ "type": "string", "description": "Where things stand, in a few lines: kept across rests and context resets." }));
+                    }
+                }
+                POST_TOOL => {
+                    t.description = "Put a message in the conversation for the person without ending the wake. Your plain text during a wake is a private work note; only post reaches the person. \
+Post only meaningful changes (a result, a decision needed, a blocker), leading with the finding. Never repeat an earlier post. notify: also send a system notification (for what the person should see soon)."
+                        .into();
+                }
+                FINISH_TOOL => {
+                    t.description = t.description.replace("summary goes to the room", "summary goes to the conversation");
+                    // The plan stays on screen after the run: let it show what was done.
+                    t.description.push_str(" Before finishing, mark the done steps of your plan completed with update_plan.");
+                }
+                _ => {}
+            }
+        }
+    }
+    v
+}
+
+fn group_tool_specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
             name: REST_TOOL.into(),
@@ -92,8 +135,11 @@ Never finish because the budget is low or because you are tired of waiting; a pe
     ]
 }
 
-/// The lead's system prompt section while a run is active.
-pub fn system_section(run: &PersistentRun) -> String {
+/// The system prompt section while a run is active (`chat`: a chat's agent).
+pub fn system_section(run: &PersistentRun, chat: bool) -> String {
+    if chat {
+        return chat_section(run);
+    }
     let done_when = run.done_when.as_deref().unwrap_or("not set: decide from the evidence, then finish");
     let deadline = parse(&run.deadline_at).map(local_long).unwrap_or_default();
     format!(
@@ -114,6 +160,31 @@ Don't repeat an earlier post, question or approval request unless something chan
 - Persistence never widens what you may do. Anything new, out of scope or touching the outside world needs the person's approval. While they are away such steps wait as pending requests: keep working on what doesn't depend on them, or rest. An answer wakes you.\n\
 - Before a rest longer than 30 minutes, stop background processes the wait doesn't depend on.\n\
 - Only you rest, post, finish and schedule; members work through `assign` within your wake.\n",
+        run.order.trim()
+    )
+}
+
+/// A chat's section: the same rules, with its own plan and notes as memory.
+fn chat_section(run: &PersistentRun) -> String {
+    let done_when = run.done_when.as_deref().unwrap_or("not set: decide from the evidence, then finish");
+    let deadline = parse(&run.deadline_at).map(local_long).unwrap_or_default();
+    format!(
+        "\n\n# Keep working\n\
+The person switched this conversation to Keep working. You keep working toward their standing order for hours or days, in wakes, resting in between.\n\
+Standing order:\n<order>\n{}\n</order>\nDone when: {done_when}\nDeadline: {deadline}\n\n\
+How it works:\n\
+- Each wake starts with a `[Wake …]` message from Prism, not from the person: the time, why you woke, the run's budget and what changed. Re-check the current state before acting on memory.\n\
+- Work toward the order. When it is done and verified against done-when, bring your plan up to date, then call `finish` with the evidence. Never finish because the budget is low or because you are stopping.\n\
+- When waiting is useful, call `rest` with a concrete next_check and the soonest time worth checking. Prefer watch_jobs (a background process ending, or printing watch_pattern) over guessing a time. \
+Absent a cadence from the person, use 1–3 minutes for active near-term work and back off when progress is slow. Don't rest long while an earlier check is still due.\n\
+- If you end a wake without `rest` or `finish`, Prism wakes you again soon. Wakes without progress back off, and three in a row pause the run, so rest deliberately.\n\
+- Your memory across rests and context resets: keep your plan current with update_plan, and give `rest` short notes of where things stand (what you found, what is left). Both come back in your next wake.\n\
+- During a wake your plain text is a private work note, folded away. Only `post` puts a message in the conversation. Post meaningful changes only (a result, a decision needed, a blocker); lead with the finding. \
+Don't repeat an earlier post, question or approval request unless something changed or the person asked. Being woken is not a reason to post. When the person writes to you, answer them as usual (that reply is shown).\n\
+- A pending, running, inconclusive or unchanged result is not completion. Don't invent early stopping points for monitoring the person asked for.\n\
+- Classify each wake honestly: progress, a deliberate wait (rest with state waiting) or blocked (state blocked). The same blocker three times pauses the run, so ask the person (ask) and rest.\n\
+- Persistence never widens what you may do. Anything new, out of scope or touching the outside world needs the person's approval. While they are away such steps wait as pending requests: keep working on what doesn't depend on them, or rest. An answer wakes you.\n\
+- Before a rest longer than 30 minutes, stop background processes the wait doesn't depend on.\n",
         run.order.trim()
     )
 }
@@ -160,7 +231,7 @@ fn dur(secs: i64) -> String {
 }
 
 /// The synthetic message that starts a wake.
-pub fn wake_packet(id: &str, why: &WakeWhy, run: &PersistentRun, now: DateTime<Utc>, plan: Option<(u64, String)>) -> String {
+pub fn wake_packet(id: &str, why: &WakeWhy, run: &PersistentRun, now: DateTime<Utc>, memory: Memory<'_>) -> String {
     let mut s = format!("[Wake {id}] {} · why: {}\n", local_long(now), why_words(why, run));
     s.push_str(&format!("Standing order: {}\n", run.order.trim()));
     s.push_str(&format!("Done when: {}\n", run.done_when.as_deref().unwrap_or("not set: decide from the evidence, then finish")));
@@ -238,12 +309,41 @@ pub fn wake_packet(id: &str, why: &WakeWhy, run: &PersistentRun, now: DateTime<U
     if !sched.is_empty() {
         s.push_str(&format!("Schedules:\n{}\n", sched.join("\n")));
     }
-    if let Some((rev, text)) = plan.filter(|(r, _)| *r > 0) {
-        let excerpt = plan_excerpt(&text);
-        s.push_str(&format!("Shared plan (revision {rev}), State and Next check (read the rest with group_plan):\n{excerpt}\n"));
+    match memory {
+        Memory::Group(plan) => {
+            if let Some((rev, text)) = plan.filter(|(r, _)| *r > 0) {
+                let excerpt = plan_excerpt(&text);
+                s.push_str(&format!("Shared plan (revision {rev}), State and Next check (read the rest with group_plan):\n{excerpt}\n"));
+            }
+        }
+        Memory::Chat(items) => {
+            if !items.is_empty() {
+                let mut lines = String::new();
+                for it in items {
+                    let mark = match it.status {
+                        PlanStatus::Completed => "[done]",
+                        PlanStatus::InProgress => "[now]",
+                        PlanStatus::Pending => "[ ]",
+                    };
+                    lines.push_str(&format!("- {mark} {}\n", it.step.trim()));
+                }
+                s.push_str(&format!("Your plan (update_plan):\n{}\n", cut(lines.trim_end(), PLAN_CHARS)));
+            }
+            if !run.notes.trim().is_empty() {
+                s.push_str(&format!("Your notes from your last rest:\n{}\n", cut(run.notes.trim(), PLAN_CHARS)));
+            }
+        }
     }
     s.push_str("Go on toward the order: rest, post or finish as needed.");
     s
+}
+
+fn cut(s: &str, n: usize) -> String {
+    if s.chars().count() > n {
+        format!("{}…", s.chars().take(n).collect::<String>())
+    } else {
+        s.to_string()
+    }
 }
 
 /// The plan's `## State`, `## Open loops` and `## Next check` sections (else its start), cut.
@@ -273,13 +373,14 @@ fn plan_excerpt(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::persistent::{fmt, new_run};
+    use prism_protocol::{PlanItem, PlanStatus};
 
     #[test]
     fn packet_carries_the_order_and_the_run() {
         let now = parse("2026-12-19T06:00:00Z").unwrap();
         let mut run = new_run("p1".into(), "Watch CI on PR #12", Some("CI is green"), Default::default(), now);
         run.spent.cost_usd = 1.84;
-        let p = wake_packet("w3", &WakeWhy::CatchUp { missed: 26, since: fmt(now) }, &run, now, Some((9, "# Plan\n\n## State\nwaiting\n\n## Decisions\nlots\n".into())));
+        let p = wake_packet("w3", &WakeWhy::CatchUp { missed: 26, since: fmt(now) }, &run, now, Memory::Group(Some((9, "# Plan\n\n## State\nwaiting\n\n## Decisions\nlots\n".into()))));
         assert!(p.starts_with("[Wake w3] "));
         assert!(prism_protocol::is_wake_text(&p));
         assert!(p.contains("Standing order: Watch CI on PR #12"));
@@ -288,8 +389,31 @@ mod tests {
         assert!(p.contains("26 check(s) were missed"));
         assert!(p.contains("## State\nwaiting"));
         assert!(!p.contains("lots"), "only the state sections");
-        let sys = system_section(&run);
-        assert!(sys.contains("Watch CI on PR #12") && sys.contains("`rest`"));
-        assert_eq!(tool_specs().len(), 4);
+        let sys = system_section(&run, false);
+        assert!(sys.contains("Watch CI on PR #12") && sys.contains("`rest`") && sys.contains("group_plan"));
+        assert_eq!(tool_specs(false).len(), 4);
+    }
+
+    #[test]
+    fn a_chat_remembers_with_its_plan_and_notes() {
+        let now = parse("2026-12-19T06:00:00Z").unwrap();
+        let mut run = new_run("p1".into(), "Watch status.txt", Some("it says done"), Default::default(), now);
+        run.notes = "status.txt said 'running' at 14:02.".into();
+        let plan = vec![
+            PlanItem { step: "Read status.txt".into(), status: PlanStatus::Completed },
+            PlanItem { step: "Wait for done".into(), status: PlanStatus::InProgress },
+        ];
+        let p = wake_packet("w2", &WakeWhy::Timer, &run, now, Memory::Chat(&plan));
+        assert!(p.contains("- [done] Read status.txt\n- [now] Wait for done"), "{p}");
+        assert!(p.contains("Your notes from your last rest:\nstatus.txt said 'running'"), "{p}");
+        assert!(!p.contains("group_plan"));
+        let sys = system_section(&run, true);
+        assert!(sys.contains("this conversation") && sys.contains("update_plan") && !sys.contains("group_plan") && !sys.contains("assign"));
+        let tools = tool_specs(true);
+        let rest = tools.iter().find(|t| t.name == REST_TOOL).unwrap();
+        assert!(rest.parameters["properties"]["notes"].is_object());
+        assert!(tools.iter().find(|t| t.name == POST_TOOL).unwrap().description.contains("conversation"));
+        assert!(tools.iter().find(|t| t.name == FINISH_TOOL).unwrap().description.contains("update_plan"));
+        assert!(tool_specs(false).iter().find(|t| t.name == REST_TOOL).unwrap().parameters["properties"].get("notes").is_none());
     }
 }

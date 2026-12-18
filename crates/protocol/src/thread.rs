@@ -80,6 +80,23 @@ pub struct ThreadRecord {
     /// listed, without tools.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ssh_hosts: Vec<String>,
+    /// Keep working in a chat (one agent): the current (or last) run. A
+    /// group's run lives in `group.persistent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persistent: Option<crate::persistent::PersistentRun>,
+    /// A chat's earlier runs, newest last (at most 20).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub past_runs: Vec<crate::persistent::RunSummary>,
+}
+
+impl ThreadRecord {
+    /// The conversation's Keep-working run (a group's or a chat's).
+    pub fn run(&self) -> Option<&crate::persistent::PersistentRun> {
+        match self.group.as_deref() {
+            Some(g) => g.persistent.as_ref(),
+            None => self.persistent.as_ref(),
+        }
+    }
 }
 
 /// A notice kept with the conversation so it is still there after reopening it.

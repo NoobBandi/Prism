@@ -151,6 +151,8 @@ pub fn new_record(
         group: None,
         repo_map: None,
         ssh_hosts: vec![],
+        persistent: None,
+        past_runs: vec![],
     }
 }
 
@@ -242,6 +244,9 @@ pub(crate) struct Thread {
     answers: HashMap<String, prism_protocol::AskReply>,
     /// Keep working: the wake in progress.
     wake: Option<persist::WakeState>,
+    /// Keep working in a chat (no group): its run, shared with the subagents
+    /// it starts. None in a group's threads.
+    chat_run: Option<persist::ChatRunCell>,
 
     events: mpsc::UnboundedSender<Event>,
     ops: mpsc::UnboundedReceiver<Submission>,
@@ -299,6 +304,7 @@ impl Thread {
             room_inputs: group::RoomInputs::default(),
             answers: HashMap::new(),
             wake: None,
+            chat_run: rec.group.is_none().then(|| persist::chat_run_of(&rec)),
             rec,
             cwd,
             provider: None,
@@ -368,6 +374,7 @@ impl Thread {
     /// Persist the record (only once it has messages).
     fn save(&mut self) {
         self.sync_group();
+        self.sync_chat_run();
         if self.rec.messages.is_empty() {
             return;
         }
@@ -471,7 +478,7 @@ impl Thread {
     async fn run(mut self) {
         self.prepare().await;
         self.emit_group_update();
-        if self.is_group_root() && self.run_status().is_some() {
+        if self.is_run_root() && self.run_status().is_some() {
             self.emit_persistent();
         }
         if !self.rec.plan.is_empty() {
@@ -511,6 +518,11 @@ impl Thread {
                     self.run_room(text, images).await;
                     return;
                 }
+                // A chat in a Keep-working run: the person's message is a wake of the run.
+                if self.is_run_root() && self.run_active() {
+                    self.person_round(text, images).await;
+                    return;
+                }
                 let msg = user_message(text, images);
                 self.run_turn(msg).await;
             }
@@ -536,6 +548,10 @@ impl Thread {
                 self.save();
             }
             Op::RestoreCheckpoint { checkpoint_id } => self.restore_checkpoint(checkpoint_id).await,
+            // A Keep-working run builds on the history: pause or end it before rewriting it.
+            Op::EditUserMessage { .. } | Op::RewindToUserMessage { .. } if self.is_run_root() && self.run_active() => {
+                self.emit(Event::error("Keep working is on in this conversation: pause or end it before editing or rewinding a message."));
+            }
             Op::EditUserMessage {
                 from_end,
                 original,
