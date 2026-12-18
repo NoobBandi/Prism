@@ -239,7 +239,7 @@ function folderMenuHtml(g, ns = 'gp') {
   const seen = new Set();
   const item = (p, name, sub, ico) => {
     seen.add(p);
-    return html`<button type="button" class="pr-fm-item" role="menuitem" data-${ns}="fm-pick" data-id="${g.id}" data-path="${p}" data-current="${p === cur}" title="${p}">
+    return html`<button type="button" class="pr-fm-item" role="menuitem" data-${ns}="fm-pick" data-gid="${g.id}" data-path="${p}" data-current="${p === cur}" title="${p}">
       <span class="pr-fm-ico">${icon(ico, 14)}</span>
       <span class="pr-fm-text"><span class="pr-fm-name">${name}</span><span class="pr-fm-path">${sub}</span></span>
       ${p === cur ? html`<span class="pr-fm-check">${icon('check', 13)}</span>` : ''}
@@ -249,7 +249,7 @@ function folderMenuHtml(g, ns = 'gp') {
   const recent = recentFolders().filter((r) => !seen.has(r.path)).map((r) => item(r.path, basename(r.path) || r.path, shortPath(r.path), 'history'));
   const extra = cur && !seen.has(cur) ? item(cur, basename(cur) || cur, shortPath(cur), 'folder') : '';
   return html`<div class="pr-fm ${ns === 'pp' ? 'gp-pop' : 'gp-fm'}" role="menu" ${ns === 'pp' ? html`data-exit data-key="pop-folder" data-up="${popUp}"` : ''}>
-    <button type="button" class="pr-fm-item" role="menuitem" data-${ns}="fm-none" data-id="${g.id}" data-current="${!cur}">
+    <button type="button" class="pr-fm-item" role="menuitem" data-${ns}="fm-none" data-gid="${g.id}" data-current="${!cur}">
       <span class="pr-fm-ico">${icon('message', 14)}</span>
       <span class="pr-fm-text"><span class="pr-fm-name">${t('grp.scratch')}</span><span class="pr-fm-path">${t('grp.scratchSub')}</span></span>
       ${!cur ? html`<span class="pr-fm-check">${icon('check', 13)}</span>` : ''}
@@ -259,7 +259,7 @@ function folderMenuHtml(g, ns = 'gp') {
     ${projects.length ? html`<div class="pr-fm-label">${t('folder.projects')}</div>${projects}` : ''}
     ${recent.length ? html`<div class="pr-fm-label">${t('folder.recent')}</div>${recent}` : ''}
     <div class="pr-fm-sep"></div>
-    <button type="button" class="pr-fm-item is-action" role="menuitem" data-${ns}="fm-open" data-id="${g.id}"><span class="pr-fm-ico">${icon('folder-plus', 14)}</span><span class="pr-fm-name">${t('folder.open')}</span></button>
+    <button type="button" class="pr-fm-item is-action" role="menuitem" data-${ns}="fm-open" data-gid="${g.id}"><span class="pr-fm-ico">${icon('folder-plus', 14)}</span><span class="pr-fm-name">${t('folder.open')}</span></button>
   </div>`;
 }
 
@@ -583,7 +583,7 @@ function roomHtml(g, view, tl, stick) {
         <button type="button" class="gp-rfaces" data-gp="panel" aria-expanded="${panel}" aria-label="${t('grp.nMembers', { n: g.members.length })}" title="${t('grp.info')}" data-testid="group-faces">
           ${facesHtml(g.members, { max: 4, size: 24, lead: g.lead, working: work.ids })}
         </button>
-        <button type="button" class="gp-icon-btn" data-gp="edit" data-id="${g.id}" title="${t('grp.settings')}" aria-label="${t('grp.settings')}" data-testid="group-edit">${icon('settings-gear', 15)}</button>
+        <button type="button" class="gp-icon-btn" data-gp="edit" data-gid="${g.id}" title="${t('grp.settings')}" aria-label="${t('grp.settings')}" data-testid="group-edit">${icon('settings-gear', 15)}</button>
       </header>
       <div class="gp-feed ag-v2-scroll" data-testid="group-feed">
         <div class="gp-feed-in">
@@ -613,7 +613,7 @@ function introHtml(g) {
       <div class="gp-msg-who"><b>${lead.name}</b>${lead.title ? html`<span>${lead.title}</span>` : ''}</div>
       <p class="gp-bubble">${text}</p>
       ${others.length
-        ? html`<div class="gp-team">${others.map((m) => html`<button type="button" class="gp-team-chip" data-gp="member" data-id="${g.id}" data-i="${g.members.indexOf(m)}" title="${modelLabel(m.provider, m.model)}">
+        ? html`<div class="gp-team">${others.map((m) => html`<button type="button" class="gp-team-chip" data-gp="member" data-gid="${g.id}" data-i="${g.members.indexOf(m)}" title="${modelLabel(m.provider, m.model)}">
             ${faceHtml(m, { size: 18 })}<span>${m.name}</span>${m.title ? html`<small>${m.title}</small>` : ''}
           </button>`)}</div>`
         : ''}
@@ -646,7 +646,7 @@ function composerHtml(g, view, tl, stick) {
       : ''}
     <div class="gp-inwrap">
       <div class="gp-mirror" data-morph="skip" aria-hidden="true"></div>
-      <textarea class="pp-start-input pr-selectable" rows="1" placeholder="${ph}" spellcheck="false" data-testid="group-start-input">${drafts[g.id] || ''}</textarea>
+      <textarea class="pp-start-input pr-selectable" rows="1" placeholder="${ph}" spellcheck="false" data-keep-style data-testid="group-start-input">${drafts[g.id] || ''}</textarea>
     </div>
     <div class="gp-composer-foot">
       <button type="button" class="gp-plus" data-gp="plus" data-testid="group-plus" aria-haspopup="menu" aria-expanded="false" aria-label="${t('plus.label')}" title="${t('plus.label')} · ${ATTACH_KEYS}">${icon('plus', 16)}</button>
@@ -990,10 +990,10 @@ function panelHtml(g, work) {
     </div>
     <div class="gp-p-sec" data-testid="group-members">
       <div class="gp-p-head"><span>${t('grp.members')}</span>
-        <button type="button" class="gp-p-add" data-gp="add-member" data-id="${g.id}" data-testid="group-add-member" ${g.members.length >= 12 ? 'disabled' : ''}>${icon('plus', 12)}<span>${t('grp.addMember')}</span></button>
+        <button type="button" class="gp-p-add" data-gp="add-member" data-gid="${g.id}" data-testid="group-add-member" ${g.members.length >= 12 ? 'disabled' : ''}>${icon('plus', 12)}<span>${t('grp.addMember')}</span></button>
       </div>
       ${g.members.map((m, i) => html`<div class="gp-p-member" data-key="pm-${m.id}" data-pop="${pop === `model:${i}`}" data-testid="group-member-row">
-        <button type="button" class="gp-p-mmain" data-gp="member" data-id="${g.id}" data-i="${i}" title="${t('grp.editMember')}">
+        <button type="button" class="gp-p-mmain" data-gp="member" data-gid="${g.id}" data-i="${i}" title="${t('grp.editMember')}">
           ${faceHtml(m, { size: 32, lead: m.id === g.lead, state: work.ids.has(m.id) ? 'working' : '' })}
           <span class="gp-p-mtext">
             <b>${m.name}${m.id === g.lead ? html`<em>${t('grp.lead')}</em>` : ''}</b>
@@ -1015,7 +1015,7 @@ function panelHtml(g, work) {
       <p class="gp-p-note">${t('grp.autoLimits')}</p>
     </div>
     <div class="gp-p-foot">
-      <button type="button" class="gp-p-delete" data-gp="delete" data-id="${g.id}" data-testid="group-delete">${icon('trash', 13)}<span>${t('grp.delete')}</span></button>
+      <button type="button" class="gp-p-delete" data-gp="delete" data-gid="${g.id}" data-testid="group-delete">${icon('trash', 13)}<span>${t('grp.delete')}</span></button>
     </div>
     <span class="gp-sr" role="status" aria-live="polite">${announce}</span>
   </aside>`;
@@ -1735,7 +1735,9 @@ async function start(f) {
 async function onClick(e) {
   const a = e.target.closest('[data-gp]');
   if (!a) return;
-  const id = a.dataset.id;
+  // data-gid: buttons that act on a group (several per group, so not a key);
+  // data-id: a group's own row.
+  const id = a.dataset.gid ?? a.dataset.id;
   switch (a.dataset.gp) {
     case 'new':
       showGroups({ mode: 'create' });

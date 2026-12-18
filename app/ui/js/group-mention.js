@@ -122,9 +122,14 @@ function queryAt(ta) {
   return { from: before.length - m[2].length - 1, q: m[2].toLowerCase() };
 }
 
+/** Closes the menu: it leaves the way it came (groups.css), then goes. */
 export function closeMenu() {
-  menu?.el.remove();
+  const el = menu?.el;
   menu = null;
+  if (!el?.isConnected || el.hasAttribute('data-leaving')) return;
+  el.setAttribute('data-leaving', '');
+  el.removeAttribute('data-testid'); // what leaves is no longer the menu
+  setTimeout(() => el.remove(), 130);
 }
 
 export const menuOpen = () => !!menu;
