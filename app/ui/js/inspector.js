@@ -258,7 +258,9 @@ function usageTab(view) {
 }
 
 export function render() {
-  if (!root) return;
+  // Closed: nothing to draw (opening renders it). Runs send plan, usage and
+  // session events many times a minute, and each rebuilt the whole panel.
+  if (!root || !state.prefs.inspectorOpen) return;
   const view = activeView();
   const tab = state.prefs.inspectorTab;
   const body = tab === 'checkpoints' ? cpTab(view) : tab === 'usage' ? usageTab(view) : tab === 'background' ? backgroundTabHtml(view) : planTab(view);
