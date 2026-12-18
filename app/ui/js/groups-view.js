@@ -1181,7 +1181,7 @@ function panelHtml(g, work) {
     <div class="gp-p-sec">
       <div class="gp-p-head"><span>${t('grp.howItWorks')}</span></div>
       ${row('folder', 'folder', t('grp.folderRow'), none ? t('grp.scratch') : folderLabel(path), () => folderMenuHtml(g, 'pp'), none ? t('grp.scratchSub') : path)}
-      ${row('cost', 'coins', t('grp.costRow'), money(b.max_cost_usd), () => costMenuHtml(g))}
+      ${groupFree(g) ? '' : row('cost', 'coins', t('grp.costRow'), money(b.max_cost_usd), () => costMenuHtml(g))}
       ${row('reply', 'message', t('grp.reply.label'), t(`grp.reply.${reply}`), () => replyMenuHtml(g))}
       ${row('approval', 'shield', t('grp.approvals'), t(`policy.${g.approval_policy}`), () => approvalMenuHtml(g))}
       ${row('keep', 'infinity', t('kw.p.row'), g.persistent?.always_on ? t('kw.p.always') : t('kw.p.manual'), () => keepMenuHtml(g))}
@@ -1226,10 +1226,8 @@ function keepMenuHtml(g) {
     ${choiceHtml('keep', 'always', !!p.always_on, 'infinity', t('kw.p.always'), t('kw.p.alwaysDesc'))}
     ${choiceHtml('keep', 'manual', !p.always_on, 'circle', t('kw.p.manual'), t('kw.p.manualDesc'))}
     <div class="pr-fm-sep"></div>
-    ${free
-      ? seg('deadline', KW_HOURS, p.deadline_hours, hoursLabel, t('kw.lim.time'))
-      : html`${seg('cost', KW_COST, p.max_cost_usd, (v) => money(v))}
-        ${seg('deadline', KW_HOURS, p.deadline_hours, hoursLabel)}`}`, free ? t('kw.lim.free') : t('kw.p.foot'));
+    ${free ? '' : seg('cost', KW_COST, p.max_cost_usd, (v) => money(v))}
+    ${seg('deadline', KW_HOURS, p.deadline_hours, hoursLabel, t('kw.lim.time'))}`, free ? t('kw.lim.free') : t('kw.p.foot'));
 }
 
 function replyMenuHtml(g) {
