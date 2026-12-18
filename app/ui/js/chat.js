@@ -716,6 +716,13 @@ function updateNode(el, b, view) {
     requestAnimationFrame(() => syncRail(el));
     return el;
   }
+  if (b.kind === 'tool') {
+    // Patch in place: a replaced row replays its entrance in the trace and its
+    // running shimmer on every output chunk, and its body could not animate
+    // open or shut.
+    morphElement(el, toNode(toolCardHtml(b)));
+    return el;
+  }
   const next = blockNode(b, view);
   el.replaceWith(next);
   return next;
