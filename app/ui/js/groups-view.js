@@ -647,7 +647,7 @@ function roomHtml(g, view, tl, stick) {
           <b>${g.name}</b>
           <small data-live="${!!who}">${who ? t('grp.isWorking', { name: who.name }) : g.description || t('grp.nMembers', { n: g.members.length })}</small>
         </button>
-        ${run ? pillHtml(run, view) : ''}
+        ${run ? pillHtml(run, view, g) : ''}
         <span class="gp-grow"></span>
         <button type="button" class="gp-rfaces" data-gp="panel" aria-expanded="${panel}" aria-label="${t('grp.nMembers', { n: g.members.length })}" title="${t('grp.info')}" data-testid="group-faces">
           ${facesHtml(g.members, { max: 4, size: 24, lead: g.lead, working: work.ids })}
@@ -713,7 +713,7 @@ function composerHtml(g, view, tl, stick) {
   // While Keep working is on, its chip says so (the limits are in its popover).
   const hint = going ? t('kw.hintRun') : keep ? '' : running ? t('grp.room.interjectHint') : t(`grp.reply.hint.${g.reply || 'auto'}`);
   return html`<form class="gp-composer" data-gp-start data-id="${g.id}" data-running="${running}" data-keep="${keep}" data-run="${run?.status || ''}" data-files="${files.some((f) => f.status === 'ready')}" data-testid="group-composer">
-    ${run && (isActive(run) || run.status === 'paused') ? keepRowHtml(view, run, kwPop) : ''}
+    ${run && (isActive(run) || run.status === 'paused') ? keepRowHtml(view, run, kwPop, { free: groupFree(g) }) : ''}
     <button type="button" class="pr-jump gp-jump" data-gp="jump" data-key="jump" data-show="${!stick}" data-fresh="${missed > 0}" data-testid="group-jump" aria-label="${t('chat.jump')}">${icon('chevron-down', 13)}<span>${t('chat.jump')}</span>${missed ? html`<span class="pr-jump-n">${missed}</span>` : ''}</button>
     <div class="pr-drop-veil gp-drop-veil" aria-hidden="true"><span>${clipIcon(15)}${t('att.drop')}</span></div>
     ${files.length
@@ -752,14 +752,20 @@ function runGoing(g) {
   return isActive(run) || run?.status === 'paused';
 }
 
-/** "Up to 24 h · $10 a run, $3 a day": the group's own limits ("Up to 24 h ·
- *  self-hosted, free" when every member's model is served locally). */
+/** Every member (the lead, the others, image members too) runs on a model
+ *  served from this computer, the LAN or a tailnet (the bridge asks the
+ *  engine): nothing is paid, so only time bounds the group's runs, as the
+ *  engine has it. One priced member and the money limits stay. (Not the run's
+ *  `local`, which means some member is unpriced.) */
+const groupFree = (g) => !!g?.members?.length && g.members.every((m) => !!state.config?.runs_locally?.[m.provider]);
+
+/** "Up to 24 h · $10 a run": the group's own limits ("Up to 24 h ·
+ *  self-hosted, free" when every member runs locally). */
 const groupLimits = (g) => {
   const lim = g.persistent || {};
   const hours = hoursLabel(+lim.deadline_hours || 24);
-  const chat = g.members.filter((m) => m.kind !== 'image');
-  if (chat.length && chat.every((m) => state.config?.runs_locally?.[m.provider])) return t('kw.hintFree', { hours });
-  return t('kw.hint', { hours, cost: money(+lim.max_cost_usd || 10), day: money(+lim.max_cost_per_day_usd || 3) });
+  if (groupFree(g)) return t('kw.hintFree', { hours });
+  return t('kw.hint', { hours, cost: money(+lim.max_cost_usd || 10) });
 };
 
 /** Keep working on or off for the room's next message (the + menu's switch,
@@ -807,10 +813,10 @@ function openKeepRow(g) {
 }
 
 /** The header's pill: "Working · 4 min", "Resting until 15:00", "Needs you · 2"… */
-function pillHtml(run, view) {
+function pillHtml(run, view, g) {
   const st = statusOf(run);
   if (!st) return '';
-  const menu = kwPop === 'pill' && kwMenuHtml(run, view.id, kwPop);
+  const menu = kwPop === 'pill' && kwMenuHtml(run, view.id, kwPop, { free: groupFree(g) });
   return html`<span class="gp-kw-pillwrap" data-key="kw-pill">
     <button type="button" class="gp-kw-pill" data-gp="kw-pop" data-which="pill" data-state="${st.state}" aria-haspopup="menu" aria-expanded="${kwPop === 'pill'}" data-testid="kw-pill">
       ${icon(KW_ICON[st.state], 12)}<span data-kw-text>${st.text}</span>
@@ -1204,23 +1210,26 @@ function choiceHtml(which, v, on, ico, name, sub = '') {
 }
 
 const KW_COST = [5, 10, 20, 50];
-const KW_DAY = [1, 3, 5, 10];
 const KW_HOURS = [6, 12, 24, 72, 168];
 
-/** Always on or not, and the limits a run starts with (choices in a row each). */
+/** Always on or not, and the limits a run starts with (choices in a row
+ *  each): per run and how long (a per-day cap is only config.toml's). Every
+ *  member running locally: how long only, and that it costs nothing. */
 function keepMenuHtml(g) {
-  const p = { always_on: false, max_cost_usd: 10, max_cost_per_day_usd: 3, deadline_hours: 24, ...(g.persistent || {}) };
-  const seg = (which, list, cur, fmt) => html`<div class="gp-kw-seg" role="group" aria-label="${t(`kw.p.${which}`)}">
-      <span class="gp-kw-seg-l">${t(`kw.p.${which}`)}</span>
+  const p = { always_on: false, max_cost_usd: 10, deadline_hours: 24, ...(g.persistent || {}) };
+  const free = groupFree(g);
+  const seg = (which, list, cur, fmt, label = t(`kw.p.${which}`)) => html`<div class="gp-kw-seg" role="group" aria-label="${label}" data-testid="group-kw-${which}">
+      <span class="gp-kw-seg-l">${label}</span>
       <span class="gp-kw-seg-opts">${list.map((v) => html`<button type="button" class="gp-kw-seg-b" role="menuitemradio" aria-checked="${+cur === v}" data-pp="pick" data-which="keep-${which}" data-v="${v}">${fmt(v)}</button>`)}</span>
     </div>`;
   return popHtml('keep', t('kw.p.row'), html`
     ${choiceHtml('keep', 'always', !!p.always_on, 'infinity', t('kw.p.always'), t('kw.p.alwaysDesc'))}
     ${choiceHtml('keep', 'manual', !p.always_on, 'circle', t('kw.p.manual'), t('kw.p.manualDesc'))}
     <div class="pr-fm-sep"></div>
-    ${seg('cost', KW_COST, p.max_cost_usd, (v) => money(v))}
-    ${seg('day', KW_DAY, p.max_cost_per_day_usd, (v) => money(v))}
-    ${seg('deadline', KW_HOURS, p.deadline_hours, hoursLabel)}`, t('kw.p.foot'));
+    ${free
+      ? seg('deadline', KW_HOURS, p.deadline_hours, hoursLabel, t('kw.lim.time'))
+      : html`${seg('cost', KW_COST, p.max_cost_usd, (v) => money(v))}
+        ${seg('deadline', KW_HOURS, p.deadline_hours, hoursLabel)}`}`, free ? t('kw.lim.free') : t('kw.p.foot'));
 }
 
 function replyMenuHtml(g) {
@@ -1346,11 +1355,12 @@ function pick(which, v) {
   else if (which === 'approval' && v !== g.approval_policy) patch(g.id, which, (n) => (n.approval_policy = v), t('grp.approvals'), t(`policy.${v}`));
   else if (which === 'cost' && +v !== +g.budgets.max_cost_usd) patch(g.id, which, (n) => (n.budgets.max_cost_usd = +v), t('grp.costRow'), money(v));
   else if (which === 'keep' || which.startsWith('keep-')) {
-    const base = { always_on: false, max_cost_usd: 10, max_cost_per_day_usd: 3, deadline_hours: 24, ...(g.persistent || {}) };
+    const base = { always_on: false, max_cost_usd: 10, deadline_hours: 24, ...(g.persistent || {}) };
+    // A per-day value saved by an older Prism isn't a setting any more.
+    delete base.max_cost_per_day_usd;
     const next = { ...base };
     if (which === 'keep') next.always_on = v === 'always';
     else if (which === 'keep-cost') next.max_cost_usd = +v;
-    else if (which === 'keep-day') next.max_cost_per_day_usd = +v;
     else if (which === 'keep-deadline') next.deadline_hours = +v;
     if (JSON.stringify(next) !== JSON.stringify(base)) {
       if (which === 'keep') keepOn.delete(g.id);

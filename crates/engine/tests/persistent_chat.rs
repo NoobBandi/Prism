@@ -337,12 +337,12 @@ async fn a_chat_run_takes_the_limits_chosen_as_it_starts() {
 
 #[tokio::test]
 async fn limits_left_out_take_the_defaults() {
-    // None chosen: the defaults ($10 a run, $3 a day, 24 hours).
+    // None chosen: the defaults ($10 a run, 24 hours, no per-day cap).
     let mut c = C::new(ApprovalPolicy::FullAuto, "chat", vec![rest("r1", 30.0, "waiting")]);
     c.start("Watch CI", None);
     c.turn().await;
     let run = c.run();
-    assert_eq!((run.budget.max_cost_usd, run.budget.max_cost_per_day_usd, run.budget.deadline_hours), (10.0, 3.0, 24));
+    assert_eq!((run.budget.max_cost_usd, run.budget.max_cost_per_day_usd, run.budget.deadline_hours), (10.0, 0.0, 24));
     assert_eq!(run.deadline_at, prism_engine::persistent::fmt(t0() + Duration::hours(24)));
     // Only the time chosen (a self-hosted model): the money limits stay
     // config.toml's; nonsense values are ignored, a deadline past 7 days is cut.
@@ -374,6 +374,40 @@ async fn a_chat_run_takes_its_limits_from_config_and_pauses_before_spending() {
     c.send(Op::Persistent { action: PersistentAction::Resume { cost_usd: Some(50.0), hours: None } });
     c.turn().await;
     assert_eq!(c.reqs("pricey").len(), 1);
+}
+
+#[tokio::test]
+async fn a_chat_run_has_no_per_day_cap_unless_config_sets_one() {
+    // A step that costs more than $3: with no per-day cap it goes out (the run's own budget allows it).
+    let roomy = RunLimits { max_cost_usd: Some(1000.0), ..Default::default() };
+    let mut c = C::new(ApprovalPolicy::FullAuto, "pricey", vec![Step::Events(text("done"))]);
+    c.start_with("Do something costly", None, roomy);
+    c.turn().await;
+    assert_eq!(c.run().budget.max_cost_per_day_usd, 0.0);
+    assert_eq!(c.reqs("pricey").len(), 1, "the request went out");
+    assert!(c.run().paused.is_none(), "{:?}", c.run().paused);
+    // config.toml sets one ($3 a day): it applies, and the same step waits for tomorrow.
+    let pcfg = PersistentConfig { max_cost_per_day_usd: 3.0, ..Default::default() };
+    let mut c = C::with(ApprovalPolicy::FullAuto, "pricey", vec![Step::Events(text("done"))], Config::default(), pcfg);
+    c.start_with("Do something costly", None, roomy);
+    c.turn().await;
+    assert_eq!(c.run().budget.max_cost_per_day_usd, 3.0);
+    assert!(c.reqs("pricey").is_empty(), "paused before the request");
+    assert_eq!(c.run().paused.as_ref().unwrap().reason, "cost_day");
+}
+
+#[tokio::test]
+async fn a_self_hosted_chat_run_is_not_bounded_by_money() {
+    // A model served from this computer, even one a catalog prices: only time bounds the run.
+    let mut config = Config::default();
+    config.providers.insert("pricey".into(), prism_engine::config::ProviderConfig { kind: prism_engine::config::ProviderKind::OpenaiCompat, base_url: "http://100.101.1.2:8000/v1".into(), ..Default::default() });
+    let pcfg = PersistentConfig { global_daily_cap_usd: 1.0, ..Default::default() };
+    let mut c = C::with(ApprovalPolicy::FullAuto, "pricey", vec![Step::Events(text("done"))], config, pcfg);
+    c.hub.add_global(5.0);
+    c.start("Do something costly", None);
+    c.turn().await;
+    assert_eq!(c.reqs("pricey").len(), 1, "the request went out");
+    assert!(c.run().paused.is_none(), "{:?}", c.run().paused);
 }
 
 #[tokio::test]

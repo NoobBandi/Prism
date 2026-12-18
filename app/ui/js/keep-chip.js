@@ -7,8 +7,8 @@
 // handles them and opens the popover with openKeepPop().
 //
 // The popover: the done-when, then the run's limits. A chat chooses its own
-// (per run, per day, how long; a self-hosted model only how long), each a row
-// that opens its choices under it, like the group panel's property rows. A
+// (per run and how long; a self-hosted model only how long), each a row that
+// opens its choices under it, like the group panel's property rows. A
 // group's room shows the group's limits with a way to its panel, where they
 // are set. Enter or Esc closes it and hands the focus back to the message box
 // (Enter never sends; during IME composition it does nothing; Esc first folds
@@ -23,8 +23,9 @@ const oneLine = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 
 // ── Limits ──────────────────────────────────────────────────────────────────
 
-/** The engine's defaults for a chat's run (PersistentBudget). */
-const LIMIT_DEFAULTS = { max_cost_usd: 10, max_cost_per_day_usd: 3, deadline_hours: 24 };
+/** The engine's defaults for a chat's run (no per-day cap unless config.toml
+ *  sets one; the popover doesn't offer it). */
+const LIMIT_DEFAULTS = { max_cost_usd: 10, deadline_hours: 24 };
 const MONEY = [1, 3, 5, 10, 20];
 /** How long a run may go: up to 7 days (the engine's renewable maximum). */
 const HOURS = [6, 12, 24, 48, 72, 168];
@@ -35,13 +36,12 @@ export const dollars = (n) => `$${+(+n || 0).toFixed(2)}`;
 /** "12 小時", "24 小時", "3 天". */
 export const hoursLabel = (h) => (h % 24 || h === 24 ? t('kw.p.hours', { n: h }) : t('kw.p.days', { n: h / 24 }));
 
-/** Where a chat's limits start: config.toml's `[persistent]` keys, else $10 / $3 / 24 h. */
+/** Where a chat's limits start: config.toml's `[persistent]` keys, else $10 / 24 h. */
 export function chatLimitDefaults(config) {
   const p = config?.persistent || {};
   const pos = (v, d) => (+v > 0 && Number.isFinite(+v) ? +v : d);
   return {
     max_cost_usd: pos(p.max_cost_usd, LIMIT_DEFAULTS.max_cost_usd),
-    max_cost_per_day_usd: pos(p.max_cost_per_day_usd, LIMIT_DEFAULTS.max_cost_per_day_usd),
     deadline_hours: Math.min(MAX_HOURS, Math.round(pos(p.deadline_hours, LIMIT_DEFAULTS.deadline_hours))),
   };
 }
@@ -52,7 +52,6 @@ export function limitsChipText(lim, def, free = false) {
   if (!lim || !def) return '';
   const bits = [];
   if (!free && lim.max_cost_usd !== def.max_cost_usd) bits.push(dollars(lim.max_cost_usd));
-  if (!free && lim.max_cost_per_day_usd !== def.max_cost_per_day_usd) bits.push(t('kw.lim.perDay', { n: dollars(lim.max_cost_per_day_usd) }));
   if (lim.deadline_hours !== def.deadline_hours) bits.push(hoursLabel(lim.deadline_hours));
   return bits.join(' · ');
 }
@@ -204,10 +203,7 @@ function limitsHtml() {
       ${cfg.edit ? html`<button type="button" class="pr-kw-pop-link" data-lim-edit data-testid="kw-lim-edit"><span>${cfg.edit.label}</span>${icon('chevron-right', 11)}</button>` : ''}`;
   }
   const l = cfg.lim;
-  return html`${cfg.free
-      ? ''
-      : html`${rowHtml('cost', t('kw.p.cost'), dollars(l.max_cost_usd), () => moneyChoices('max_cost_usd'))}
-        ${rowHtml('day', t('kw.p.day'), dollars(l.max_cost_per_day_usd), () => moneyChoices('max_cost_per_day_usd'))}`}
+  return html`${cfg.free ? '' : rowHtml('cost', t('kw.p.cost'), dollars(l.max_cost_usd), () => moneyChoices('max_cost_usd'))}
     ${rowHtml('time', t('kw.lim.time'), hoursLabel(l.deadline_hours), hourChoices)}
     ${cfg.free ? html`<p class="pr-kw-pop-limits" data-key="free" data-testid="kw-free">${t('kw.lim.free')}</p>` : ''}`;
 }
@@ -234,7 +230,7 @@ function moneyChoices(key) {
 
 const hourChoices = () => html`${HOURS.map((h) => html`<button type="button" class="pr-kw-lim-b" role="radio" aria-checked="${cfg.lim.deadline_hours === h}" data-lim-set="deadline_hours" data-v="${h}">${hoursLabel(h)}</button>`)}`;
 
-const ROW_OF = { max_cost_usd: 'cost', max_cost_per_day_usd: 'day', deadline_hours: 'time' };
+const ROW_OF = { max_cost_usd: 'cost', deadline_hours: 'time' };
 
 function paintLimits() {
   const box = pop?.querySelector('.pr-kw-lims');

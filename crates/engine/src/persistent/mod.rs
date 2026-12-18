@@ -159,31 +159,45 @@ pub fn pause(run: &mut PersistentRun, reason: &str, message: impl Into<String>, 
     run.waking = None;
 }
 
+/// Which of a run's limits apply besides time (its deadline, working time
+/// and wakes always do). A self-hosted model (this computer, the LAN or a
+/// tailnet) costs nothing: its tokens aren't capped (`tokens`), and a run
+/// whose every model is self-hosted isn't bounded by money (`money`: the
+/// run's and today's budget, and the cap for all runs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Caps {
+    pub tokens: bool,
+    pub money: bool,
+}
+
+impl Caps {
+    pub const ALL: Caps = Caps { tokens: true, money: true };
+}
+
 /// A limit that stops the run, if one is reached: `(reason, message)`.
 /// `global`: what every run spent today, against `global_cap`.
 pub fn check_limits(run: &mut PersistentRun, now: DateTime<Utc>, global: f64, global_cap: f64) -> Option<(&'static str, String)> {
-    check_limits_for(run, now, global, global_cap, true)
+    check_limits_for(run, now, global, global_cap, Caps::ALL)
 }
 
-/// [`check_limits`]; `token_cap` false: the run's model is self-hosted (free),
-/// so its tokens aren't capped (its working time, wakes and deadline are).
-pub fn check_limits_for(run: &mut PersistentRun, now: DateTime<Utc>, global: f64, global_cap: f64, token_cap: bool) -> Option<(&'static str, String)> {
+/// [`check_limits`] with only the `caps` that apply to the run's models.
+pub fn check_limits_for(run: &mut PersistentRun, now: DateTime<Utc>, global: f64, global_cap: f64, caps: Caps) -> Option<(&'static str, String)> {
     roll_day(run, now);
     let b = run.budget;
     let s = &run.spent;
     if parse(&run.deadline_at).is_some_and(|d| now >= d) {
         return Some(("deadline", format!("The deadline passed ({}).", local_long(parse(&run.deadline_at).unwrap_or(now)))));
     }
-    if s.cost_usd >= b.max_cost_usd {
+    if caps.money && s.cost_usd >= b.max_cost_usd {
         return Some(("cost", format!("The run used its budget (${:.2} of ${:.2}).", s.cost_usd, b.max_cost_usd)));
     }
-    if s.cost_today_usd >= b.max_cost_per_day_usd {
+    if caps.money && b.max_cost_per_day_usd > 0.0 && s.cost_today_usd >= b.max_cost_per_day_usd {
         return Some(("cost_day", format!("The run used today's budget (${:.2} of ${:.2}).", s.cost_today_usd, b.max_cost_per_day_usd)));
     }
-    if global_cap > 0.0 && global >= global_cap {
+    if caps.money && global_cap > 0.0 && global >= global_cap {
         return Some(("global_cap", format!("All runs together used today's limit (${global:.2} of ${global_cap:.2}).")));
     }
-    if token_cap && s.tokens >= b.max_tokens {
+    if caps.tokens && s.tokens >= b.max_tokens {
         return Some(("tokens", format!("The run used its token budget ({} of {}).", s.tokens, b.max_tokens)));
     }
     if s.active_secs >= b.max_active_minutes as u64 * 60 {
@@ -194,12 +208,12 @@ pub fn check_limits_for(run: &mut PersistentRun, now: DateTime<Utc>, global: f64
 
 /// Before a wake starts: the limits, and the number of wakes today.
 pub fn check_wake(run: &mut PersistentRun, now: DateTime<Utc>, global: f64, global_cap: f64) -> Option<(&'static str, String)> {
-    check_wake_for(run, now, global, global_cap, true)
+    check_wake_for(run, now, global, global_cap, Caps::ALL)
 }
 
-/// [`check_wake`] with [`check_limits_for`]'s `token_cap`.
-pub fn check_wake_for(run: &mut PersistentRun, now: DateTime<Utc>, global: f64, global_cap: f64, token_cap: bool) -> Option<(&'static str, String)> {
-    if let Some(r) = check_limits_for(run, now, global, global_cap, token_cap) {
+/// [`check_wake`] with [`check_limits_for`]'s `caps`.
+pub fn check_wake_for(run: &mut PersistentRun, now: DateTime<Utc>, global: f64, global_cap: f64, caps: Caps) -> Option<(&'static str, String)> {
+    if let Some(r) = check_limits_for(run, now, global, global_cap, caps) {
         return Some(r);
     }
     if run.spent.wakes_today >= run.budget.max_wakes_per_day {
@@ -211,28 +225,28 @@ pub fn check_wake_for(run: &mut PersistentRun, now: DateTime<Utc>, global: f64, 
 /// Before a model request: would it cross a cap? `est_cost`: the request's
 /// worst case (None: the model has no prices); `est_tokens`: its tokens.
 pub fn preflight(run: &mut PersistentRun, est_cost: Option<f64>, est_tokens: u64, now: DateTime<Utc>, global: f64, global_cap: f64) -> Option<(&'static str, String)> {
-    preflight_for(run, est_cost, est_tokens, now, global, global_cap, true)
+    preflight_for(run, est_cost, est_tokens, now, global, global_cap, Caps::ALL)
 }
 
-/// [`preflight`] with [`check_limits_for`]'s `token_cap`.
-pub fn preflight_for(run: &mut PersistentRun, est_cost: Option<f64>, est_tokens: u64, now: DateTime<Utc>, global: f64, global_cap: f64, token_cap: bool) -> Option<(&'static str, String)> {
-    if let Some(r) = check_limits_for(run, now, global, global_cap, token_cap) {
+/// [`preflight`] with [`check_limits_for`]'s `caps`.
+pub fn preflight_for(run: &mut PersistentRun, est_cost: Option<f64>, est_tokens: u64, now: DateTime<Utc>, global: f64, global_cap: f64, caps: Caps) -> Option<(&'static str, String)> {
+    if let Some(r) = check_limits_for(run, now, global, global_cap, caps) {
         return Some(r);
     }
     let b = run.budget;
     let s = &run.spent;
-    if let Some(c) = est_cost.filter(|c| c.is_finite() && *c > 0.0) {
+    if let Some(c) = est_cost.filter(|c| caps.money && c.is_finite() && *c > 0.0) {
         if s.cost_usd + c > b.max_cost_usd {
             return Some(("cost", format!("The next step could cost up to ${c:.2}, past the run's budget (${:.2} of ${:.2} used).", s.cost_usd, b.max_cost_usd)));
         }
-        if s.cost_today_usd + c > b.max_cost_per_day_usd {
+        if b.max_cost_per_day_usd > 0.0 && s.cost_today_usd + c > b.max_cost_per_day_usd {
             return Some(("cost_day", format!("The next step could cost up to ${c:.2}, past today's budget (${:.2} of ${:.2} used).", s.cost_today_usd, b.max_cost_per_day_usd)));
         }
         if global_cap > 0.0 && global + c > global_cap {
             return Some(("global_cap", format!("The next step could cost up to ${c:.2}, past today's limit for all runs (${global:.2} of ${global_cap:.2} used).")));
         }
     }
-    if token_cap && s.tokens + est_tokens > b.max_tokens {
+    if caps.tokens && s.tokens + est_tokens > b.max_tokens {
         return Some(("tokens", format!("The next step would pass the run's token budget ({} of {} used).", s.tokens, b.max_tokens)));
     }
     None
@@ -560,10 +574,14 @@ pub fn notify_ok(run: &mut PersistentRun, now: DateTime<Utc>) -> bool {
 }
 
 /// More money or time for a run (from the pause banner or the status menu).
+/// More money goes to the run's budget and today's (a run without a per-day
+/// cap stays without one).
 pub fn extend(run: &mut PersistentRun, cost_usd: Option<f64>, hours: Option<u32>, now: DateTime<Utc>) {
     if let Some(c) = cost_usd.filter(|c| c.is_finite() && *c > 0.0) {
         run.budget.max_cost_usd = run.spent.cost_usd.max(run.budget.max_cost_usd) + c;
-        run.budget.max_cost_per_day_usd = run.spent.cost_today_usd.max(run.budget.max_cost_per_day_usd) + c;
+        if run.budget.max_cost_per_day_usd > 0.0 {
+            run.budget.max_cost_per_day_usd = run.spent.cost_today_usd.max(run.budget.max_cost_per_day_usd) + c;
+        }
     }
     if let Some(h) = hours.filter(|h| *h > 0) {
         let started = parse(&run.started_at).unwrap_or(now);
@@ -766,7 +784,17 @@ mod tests {
     #[test]
     fn limits_with_local_midnight_rollover() {
         let late = local(2026, 12, 19, 23, 30);
+        // No per-day cap unless config.toml sets one: a day's spend alone stops nothing.
+        let mut free_day = run_at(late);
+        record_spend(&mut free_day, 9.0, 0, late);
+        assert_eq!(free_day.budget.max_cost_per_day_usd, 0.0);
+        assert!(check_limits(&mut free_day, late, 0.0, 0.0).is_none());
+        assert!(preflight(&mut free_day, Some(0.5), 10, late, 0.0, 0.0).is_none());
+        extend(&mut free_day, Some(5.0), None, late);
+        assert_eq!((free_day.budget.max_cost_usd, free_day.budget.max_cost_per_day_usd), (15.0, 0.0), "more money adds no per-day cap");
+        // With one ($3 a day):
         let mut r = run_at(late);
+        r.budget.max_cost_per_day_usd = 3.0;
         record_spend(&mut r, 2.9, 1000, late);
         assert!(check_limits(&mut r, late, 0.0, 10.0).is_none());
         record_spend(&mut r, 0.2, 10, late);
@@ -787,7 +815,7 @@ mod tests {
         // Tokens (local models) and active time.
         r2.spent.tokens = r2.budget.max_tokens;
         assert_eq!(check_limits(&mut r2, next, 0.0, 10.0).unwrap().0, "tokens");
-        assert!(check_limits_for(&mut r2, next, 0.0, 10.0, false).is_none(), "a self-hosted model's tokens aren't capped");
+        assert!(check_limits_for(&mut r2, next, 0.0, 10.0, Caps { tokens: false, money: true }).is_none(), "a self-hosted model's tokens aren't capped");
         r2.spent.tokens = 0;
         r2.spent.active_secs = 240 * 60;
         assert_eq!(check_limits(&mut r2, next, 0.0, 10.0).unwrap().0, "active_time");
@@ -815,6 +843,7 @@ mod tests {
         assert!(preflight(&mut r, Some(0.2), 100, now, 0.0, 10.0).is_none());
         assert_eq!(preflight(&mut r, Some(0.5), 100, now, 0.0, 10.0).unwrap().0, "cost");
         let mut r = run_at(now);
+        r.budget.max_cost_per_day_usd = 3.0;
         r.spent.cost_today_usd = 2.9;
         assert_eq!(preflight(&mut r, Some(0.2), 100, now, 0.0, 10.0).unwrap().0, "cost_day");
         let mut r = run_at(now);
@@ -824,6 +853,15 @@ mod tests {
         r.budget.max_tokens = 1000;
         assert!(preflight(&mut r, None, 900, now, 0.0, 10.0).is_none());
         assert_eq!(preflight(&mut r, None, 1001, now, 0.0, 10.0).unwrap().0, "tokens");
+        // Every model self-hosted: money bounds nothing (the run's, today's, all runs'); time still does.
+        let free = Caps { tokens: false, money: false };
+        let mut r = run_at(now);
+        r.spent.cost_usd = 50.0;
+        r.spent.cost_today_usd = 50.0;
+        assert!(check_limits_for(&mut r, now, 99.0, 10.0, free).is_none());
+        assert!(preflight_for(&mut r, Some(5.0), 100, now, 99.0, 10.0, free).is_none());
+        assert_eq!(preflight_for(&mut r, Some(5.0), 100, now, 0.0, 0.0, Caps::ALL).unwrap().0, "cost", "priced: the same run pauses");
+        assert_eq!(check_limits_for(&mut r, now + Duration::hours(25), 0.0, 0.0, free).unwrap().0, "deadline");
         let info = prism_protocol::ModelInfo { input_price_per_mtok: Some(3.0), output_price_per_mtok: Some(15.0), ..Default::default() };
         let c = estimate_cost(30_000, 8_000, Some(&info)).unwrap();
         assert!((c - (0.09 + 0.12)).abs() < 1e-9);
@@ -1025,6 +1063,7 @@ mod tests {
     fn extend_resume_expire() {
         let now = t("2026-12-19T06:00:00Z");
         let mut r = run_at(now);
+        r.budget.max_cost_per_day_usd = 3.0;
         r.spent.cost_usd = 10.0;
         r.spent.cost_today_usd = 3.0;
         pause(&mut r, "cost", "used", now);

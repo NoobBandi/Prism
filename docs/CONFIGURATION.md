@@ -215,9 +215,12 @@ auto_tokens = 1024   # its size (256–4096)
 
 A group or a chat can keep working toward a standing order for hours or days
 (Keep working in the + menu of the room's or the chat's box, or "Always on" in
-a group's panel). Each run has its own limits: a chat's are chosen in the Keep
-working chip's popover as the run starts (per run, per day, how long; a
-self-hosted model is bounded by time only), a group's are set in its panel.
+a group's panel). Each run has its own limits, money for the whole run and how
+long it may go: a chat's are chosen in the Keep working chip's popover as the
+run starts, a group's are set in its panel. A run whose every model is self-hosted (this
+computer, the LAN or a tailnet: a chat's model, or every member of a group)
+costs nothing and is bounded by time only; a group with one priced member
+keeps its money limits.
 These are the app-wide settings; the switches are also in Settings › General.
 Creating `$PRISM_HOME/persistent/STOP` pauses every run (Pause all does the
 same); `persistent/index.json` lists the runs.
@@ -236,13 +239,17 @@ pending_expiry_hours = 24         # unanswered requests then count as denied
 resume_on_launch = true           # runs left working resume after a quit or crash
 notification_details = true       # false: notifications say only "Group X needs you"
 max_cost_usd = 10.0               # a chat's run: money for the whole run, where the popover starts
-max_cost_per_day_usd = 3.0        # a chat's run: money per local day, where the popover starts
+max_cost_per_day_usd = 0.0        # every run (chats and groups): money per local day; 0 (default) = none
 deadline_hours = 24               # a chat's run: hours from its start (renewable up to 7 days), where the popover starts
 ```
 
-`global_daily_cap_usd` is only in this file: set it above 0 to pause every run
-(groups and chats together) once they have spent that much in a day, whatever
-their own limits allow.
+`global_daily_cap_usd` and `max_cost_per_day_usd` are only in this file. Set
+`max_cost_per_day_usd` above 0 to give every run, groups and chats alike, a
+per-day cap of its own (a group's panel doesn't set one; a value an older Prism
+saved with a group is ignored). Set `global_daily_cap_usd` above 0 to pause
+every run once all of them together have spent that much in a day, whatever
+their own limits allow. Neither applies to a run whose every model is
+self-hosted.
 
 ## Skills
 

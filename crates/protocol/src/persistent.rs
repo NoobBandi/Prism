@@ -59,6 +59,8 @@ impl RunStatus {
 #[serde(default)]
 pub struct PersistentBudget {
     pub max_cost_usd: f64,
+    /// 0: no per-day cap (the default: config.toml's `[persistent]
+    /// max_cost_per_day_usd` sets one for every run).
     pub max_cost_per_day_usd: f64,
     pub max_tokens: u64,
     /// Time spent working (rests excluded).
@@ -80,7 +82,7 @@ impl Default for PersistentBudget {
     fn default() -> Self {
         Self {
             max_cost_usd: 10.0,
-            max_cost_per_day_usd: 3.0,
+            max_cost_per_day_usd: 0.0,
             max_tokens: 20_000_000,
             max_active_minutes: 240,
             max_wakes_per_day: 96,
@@ -465,6 +467,9 @@ pub struct PersistentDefaults {
     /// Every message in the room starts Keep working (the ∞ toggle is on by default).
     pub always_on: bool,
     pub max_cost_usd: f64,
+    /// Ignored: a run's per-day cap comes from config.toml only. Still read,
+    /// so groups saved with one load; no longer written.
+    #[serde(skip_serializing)]
     pub max_cost_per_day_usd: f64,
     pub deadline_hours: u32,
 }
@@ -477,14 +482,12 @@ impl Default for PersistentDefaults {
 }
 
 impl PersistentDefaults {
-    /// The budget a new run starts with.
+    /// The budget a new run starts with (no per-day cap: config.toml's, if
+    /// any, is set by the engine).
     pub fn budget(&self) -> PersistentBudget {
         let mut b = PersistentBudget::default();
         if self.max_cost_usd > 0.0 {
             b.max_cost_usd = self.max_cost_usd;
-        }
-        if self.max_cost_per_day_usd > 0.0 {
-            b.max_cost_per_day_usd = self.max_cost_per_day_usd;
         }
         if self.deadline_hours > 0 {
             b.deadline_hours = self.deadline_hours.min(PersistentBudget::MAX_DEADLINE_HOURS);
@@ -604,13 +607,17 @@ mod tests {
     fn defaults_and_round_trip() {
         let b = PersistentBudget::default();
         assert_eq!(b.max_cost_usd, 10.0);
-        assert_eq!(b.max_cost_per_day_usd, 3.0);
+        assert_eq!(b.max_cost_per_day_usd, 0.0, "no per-day cap");
         assert_eq!(b.deadline_hours, 24);
-        let d = PersistentDefaults { always_on: true, max_cost_usd: 5.0, max_cost_per_day_usd: 0.0, deadline_hours: 999 };
+        let d = PersistentDefaults { always_on: true, max_cost_usd: 5.0, max_cost_per_day_usd: 4.0, deadline_hours: 999 };
         let b2 = d.budget();
         assert_eq!(b2.max_cost_usd, 5.0);
-        assert_eq!(b2.max_cost_per_day_usd, 3.0, "0 keeps the default");
+        assert_eq!(b2.max_cost_per_day_usd, 0.0, "a group's stored per-day value is ignored");
         assert_eq!(b2.deadline_hours, PersistentBudget::MAX_DEADLINE_HOURS);
+        // Older groups saved one: still read, no longer written.
+        let old: PersistentDefaults = serde_json::from_str(r#"{"always_on":true,"max_cost_usd":10,"max_cost_per_day_usd":3,"deadline_hours":24}"#).unwrap();
+        assert_eq!((old.always_on, old.max_cost_per_day_usd), (true, 3.0));
+        assert!(!serde_json::to_string(&old).unwrap().contains("per_day"));
 
         let why = WakeWhy::CatchUp { missed: 3, since: "2026-12-19T01:00:00Z".into() };
         let j = serde_json::to_string(&why).unwrap();
@@ -629,7 +636,7 @@ mod tests {
         assert_eq!(*limits, RunLimits { max_cost_usd: Some(20.0), max_cost_per_day_usd: Some(5.5), deadline_hours: Some(72) });
         assert_eq!(serde_json::from_str::<PersistentAction>(&serde_json::to_string(&s).unwrap()).unwrap(), s);
         let b3 = RunLimits { max_cost_usd: Some(20.0), max_cost_per_day_usd: Some(-1.0), deadline_hours: Some(1000) }.over(d.budget());
-        assert_eq!((b3.max_cost_usd, b3.max_cost_per_day_usd, b3.deadline_hours), (20.0, 3.0, PersistentBudget::MAX_DEADLINE_HOURS));
+        assert_eq!((b3.max_cost_usd, b3.max_cost_per_day_usd, b3.deadline_hours), (20.0, 0.0, PersistentBudget::MAX_DEADLINE_HOURS));
         assert_eq!(RunLimits::default().over(d.budget()), d.budget());
         assert!(is_wake_text("[Wake w2] Fri"));
         assert!(!is_wake_text("Wake up"));

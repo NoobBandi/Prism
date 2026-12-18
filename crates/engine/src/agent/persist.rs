@@ -459,7 +459,8 @@ impl Thread {
             return;
         }
         let now = self.clock_now();
-        let defaults = match self.group.clone() {
+        let pcfg = self.hub().map(|h| h.config()).unwrap_or_default();
+        let mut defaults = match self.group.clone() {
             // The group's definition may have changed (its limits).
             Some(ctx) => {
                 let mut sh = ctx.lock();
@@ -471,8 +472,11 @@ impl Thread {
                 sh.g.group.persistent.unwrap_or_default().budget()
             }
             // A chat: `[persistent]` in config.toml.
-            None => self.hub().map(|h| h.config().chat_budget()).unwrap_or_default(),
+            None => pcfg.chat_budget(),
         };
+        // No per-day cap unless config.toml sets one, for groups and chats alike
+        // (a group's own stored value is ignored).
+        defaults.max_cost_per_day_usd = pcfg.day_cap();
         let budget = limits.over(defaults);
         let local = self.uses_local_models().await;
         let text = match &self.group {
@@ -554,8 +558,13 @@ impl Thread {
             return Some(("killed", "Paused: the STOP file exists (Pause all).".into()));
         }
         let (global, cap) = hub.as_ref().map(|h| (h.global_today(), h.global_cap())).unwrap_or((0.0, 0.0));
-        let token_cap = self.tokens_capped();
-        self.with_run(|r| ps::check_wake_for(r, now, global, cap, token_cap)).flatten()
+        let caps = self.caps();
+        self.with_run(|r| ps::check_wake_for(r, now, global, cap, caps)).flatten()
+    }
+
+    /// The run's limits besides time that apply here (see [`ps::Caps`]).
+    fn caps(&self) -> ps::Caps {
+        ps::Caps { tokens: self.tokens_capped(), money: self.money_capped() }
     }
 
     /// Whether the run's token budget applies to this conversation's model: not
@@ -563,6 +572,22 @@ impl Thread {
     /// nothing per token; its working time, wakes and deadline still bound it.
     fn tokens_capped(&self) -> bool {
         !self.config.providers.get(&self.rec.provider).is_some_and(|p| p.runs_locally())
+    }
+
+    /// Whether money bounds the run: not when every model it runs on is
+    /// self-hosted, so nothing is paid (a chat's own; a group's lead and every
+    /// member, image members too). A group with one priced member keeps its
+    /// money limits. The UI asks the same of the bridge (`runs_locally`).
+    fn money_capped(&self) -> bool {
+        let local = |p: &str| self.config.providers.get(p).is_some_and(|c| c.runs_locally());
+        match &self.group {
+            Some(ctx) => {
+                let sh = ctx.lock();
+                let members = &sh.g.group.members;
+                members.is_empty() || !members.iter().all(|m| local(&m.provider))
+            }
+            None => !local(&self.rec.provider),
+        }
     }
 
     /// `Op::Wake`: the scheduler (or the thread itself) wakes the run.
@@ -857,8 +882,8 @@ impl Thread {
             let max_out = self.max_output_tokens().map(|n| n as u64).unwrap_or(8192);
             let est = ps::estimate_cost(input_tokens, max_out, self.model_info.as_ref());
             let (global, cap) = hub.as_ref().map(|h| (h.global_today(), h.global_cap())).unwrap_or((0.0, 0.0));
-            let token_cap = self.tokens_capped();
-            self.with_run(|r| ps::preflight_for(r, est, input_tokens + max_out, now, global, cap, token_cap)).flatten()
+            let caps = self.caps();
+            self.with_run(|r| ps::preflight_for(r, est, input_tokens + max_out, now, global, cap, caps)).flatten()
         };
         let (reason, msg) = stop?;
         if self.is_run_root() {

@@ -646,12 +646,12 @@ async function send(text, images = [], meta = {}) {
   }
 }
 
-/** Keep working's start: the order, the done-when and the run's own limits
- *  (each left out keeps the engine's default). */
+/** Keep working's start: the order, the done-when and the run's own limits,
+ *  per run and how long (each left out keeps the engine's default). */
 function startAction(order, images, kw) {
   const a = { action: 'start', order, images };
   if (kw.done_when) a.done_when = kw.done_when;
-  for (const k of ['max_cost_usd', 'max_cost_per_day_usd']) if (Number.isFinite(+kw[k]) && +kw[k] > 0) a[k] = +kw[k];
+  if (Number.isFinite(+kw.max_cost_usd) && +kw.max_cost_usd > 0) a.max_cost_usd = +kw.max_cost_usd;
   if (+kw.deadline_hours > 0) a.deadline_hours = Math.round(+kw.deadline_hours);
   return a;
 }

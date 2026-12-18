@@ -641,6 +641,56 @@ async fn a_request_that_could_cross_the_budget_never_starts() {
     assert_eq!(p.reqs("pricey").len(), 1);
 }
 
+/// A config where `ids` are served from this computer (self-hosted, nothing to pay).
+fn served_locally(ids: &[&str]) -> Config {
+    let mut c = Config::default();
+    for id in ids {
+        c.providers.insert(id.to_string(), prism_engine::config::ProviderConfig { kind: prism_engine::config::ProviderKind::OpenaiCompat, base_url: "http://127.0.0.1:11434/v1".into(), ..Default::default() });
+    }
+    c
+}
+
+#[tokio::test]
+async fn a_group_whose_every_member_runs_locally_is_not_bounded_by_money() {
+    // The same pricey step that pauses a priced run goes out: nothing is paid.
+    let pcfg = PersistentConfig { global_daily_cap_usd: 1.0, ..Default::default() };
+    let mut p = P::with(team(ApprovalPolicy::FullAuto, "pricey"), vec![("pricey", vec![Step::Events(text("done"))])], served_locally(&["pricey", "coder"]), pcfg.clone());
+    p.hub.add_global(5.0);
+    p.start("Do something costly", None);
+    p.turn().await;
+    assert_eq!(p.reqs("pricey").len(), 1, "the request went out");
+    assert!(p.run().paused.is_none(), "{:?}", p.run().paused);
+    // One member priced (the coder isn't local): the group keeps its money limits.
+    let mut p = P::with(team(ApprovalPolicy::FullAuto, "pricey"), vec![("pricey", vec![Step::Events(text("done"))])], served_locally(&["pricey"]), PersistentConfig::default());
+    p.start("Do something costly", None);
+    p.turn().await;
+    assert!(p.reqs("pricey").is_empty(), "paused before the request");
+    assert_eq!(p.run().paused.as_ref().unwrap().reason, "cost");
+}
+
+#[tokio::test]
+async fn a_group_run_has_no_per_day_cap_unless_config_sets_one() {
+    // The group was saved with $1 a day (older Prism): ignored; the run's own budget allows the step.
+    let mut g = team(ApprovalPolicy::FullAuto, "pricey");
+    g.persistent = Some(PersistentDefaults { always_on: false, max_cost_usd: 1000.0, max_cost_per_day_usd: 1.0, deadline_hours: 24 });
+    let mut p = P::new(g.clone(), vec![("pricey", vec![Step::Events(text("done"))])]);
+    p.start("Do something costly", None);
+    p.turn().await;
+    let run = p.run();
+    assert_eq!((run.budget.max_cost_usd, run.budget.max_cost_per_day_usd), (1000.0, 0.0));
+    assert_eq!(p.reqs("pricey").len(), 1, "the request went out");
+    assert!(run.paused.is_none(), "{:?}", run.paused);
+    // config.toml sets one: every run gets it, groups too.
+    let pcfg = PersistentConfig { max_cost_per_day_usd: 3.0, ..Default::default() };
+    let mut p = P::with(g, vec![("pricey", vec![Step::Events(text("done"))])], Config::default(), pcfg);
+    p.start("Do something costly", None);
+    p.turn().await;
+    let run = p.run();
+    assert_eq!(run.budget.max_cost_per_day_usd, 3.0);
+    assert!(p.reqs("pricey").is_empty(), "paused before the request");
+    assert_eq!(run.paused.as_ref().unwrap().reason, "cost_day");
+}
+
 #[tokio::test]
 async fn the_global_daily_cap_pauses_a_run() {
     // Off unless config.toml sets it.

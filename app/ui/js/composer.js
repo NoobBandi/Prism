@@ -841,7 +841,7 @@ function openDonePop() {
 }
 
 /** The limits the next run starts with: what was chosen in the popover, else
- *  the defaults (config.toml's `[persistent]` keys, else $10 / $3 / 24 h). */
+ *  the defaults (config.toml's `[persistent]` keys, else $10 / 24 h). */
 function keepLimits() {
   return { ...chatLimitDefaults(state.config), ...(keepLim.get(draftKey) || {}) };
 }
@@ -859,7 +859,7 @@ function renderKeep() {
   const view = activeView();
   const run = runOfView();
   if (!run && kwPop) kwPop = null;
-  paint(() => morph(els.kw, run && view ? keepRowHtml(view, run, kwPop, { all: state.persist?.stopped ? 'resume' : 'pause', chat: true }) : html``));
+  paint(() => morph(els.kw, run && view ? keepRowHtml(view, run, kwPop, { all: state.persist?.stopped ? 'resume' : 'pause', free: keepFree() }) : html``));
   els.box.dataset.kw = run ? 'run' : keepWanted() ? 'order' : '';
 }
 

@@ -259,7 +259,9 @@ impl MockBridge {
         self.with_run(tid, |r| {
             if let Some(c) = cost_usd.filter(|c| *c > 0.0) {
                 r.budget.max_cost_usd = r.spent.cost_usd.max(r.budget.max_cost_usd) + c;
-                r.budget.max_cost_per_day_usd = r.spent.cost_today_usd.max(r.budget.max_cost_per_day_usd) + c;
+                if r.budget.max_cost_per_day_usd > 0.0 {
+                    r.budget.max_cost_per_day_usd = r.spent.cost_today_usd.max(r.budget.max_cost_per_day_usd) + c;
+                }
             }
             if let Some(h) = hours.filter(|h| *h > 0) {
                 let d = chrono::DateTime::parse_from_rfc3339(&r.deadline_at).map(|d| d.with_timezone(&chrono::Utc)).unwrap_or_else(|_| chrono::Utc::now());
@@ -278,6 +280,9 @@ impl MockBridge {
             }
             None => self.inner.config.lock().unwrap().persistent.chat_budget(),
         };
+        // As the engine: no per-day cap unless config.toml sets one (a group's own value is ignored).
+        let mut defaults = defaults;
+        defaults.max_cost_per_day_usd = self.inner.config.lock().unwrap().persistent.day_cap();
         let budget = limits.over(defaults);
         // A chat on a self-hosted model costs nothing (the engine: a model without prices).
         let local = def.is_none() && self.inner.config.lock().unwrap().providers.get(&provider).is_some_and(|p| p.runs_locally());
@@ -505,7 +510,7 @@ impl MockBridge {
                     self.usage(&tid, 14_000, 900);
                     self.with_thread(&tid, |t| t.pstage = 2);
                     if budget_demo {
-                        return Some(End::Pause("cost", "The next step could cost up to $0.42, past today's budget ($2.81 of $3.00 used).".into()));
+                        return Some(End::Pause("cost", "The next step could cost up to $0.42, past the run's budget ($9.81 of $10.00 used).".into()));
                     }
                     Some(End::Rest(rest("等重新跑的 CI", "看 CI 是否全綠", Some(REST_SECS), WakeWhy::Timer)))
                 }

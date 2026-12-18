@@ -157,15 +157,14 @@ export const KW_ICON = { working: 'infinity', resting: 'moon', needs_you: 'bell'
 const MAX_SPAN_MS = 7 * 24 * 3600 * 1000;
 /** No more time to give: the deadline is at its 7 days (less an hour, the menu's step is 12). */
 const timeMaxed = (run) => (Date.parse(run.deadline_at) || 0) >= (Date.parse(run.started_at) || 0) + MAX_SPAN_MS - 3600 * 1000;
-/** A chat's run on a model that costs nothing (self-hosted): money doesn't
- *  bound it. (A group's `local` means only some member is unpriced.) */
-const freeRun = (run, chat) => !!(chat && run.local);
 
 /** Pause or resume, wake now, more money or time, end — what fits the state
  *  (a free run takes no money; time stops at 7 days).
  *  `pop`: which menu is open (`pill`, `row`). `all`: also Pause all / Resume all
- *  (a chat has no groups list to do it from). `chat`: a chat's run. */
-export function kwMenuHtml(run, threadId, pop, { all = null, chat = false } = {}) {
+ *  (a chat has no groups list to do it from). `free`: every model the run
+ *  is on is self-hosted (the view decides, as the engine does: a chat's
+ *  model, or every member of a group), so money doesn't bound it. */
+export function kwMenuHtml(run, threadId, pop, { all = null, free = false } = {}) {
   const item = (act, ico, label) => html`<button type="button" class="pr-fm-item is-action" role="menuitem" data-gp="kw-act" data-act="${act}" data-thread="${threadId}" data-testid="kw-act-${act}">
       <span class="pr-fm-ico">${icon(ico, 14)}</span><span class="pr-fm-text"><span class="pr-fm-name">${label}</span></span></button>`;
   const allItem = all ? html`<div class="pr-fm-sep"></div>${item('all', all === 'resume' ? 'play' : 'pause', t(all === 'resume' ? 'kw.resumeAll' : 'kw.pauseAll'))}` : '';
@@ -180,15 +179,15 @@ export function kwMenuHtml(run, threadId, pop, { all = null, chat = false } = {}
     items = html`${item('pause', 'pause', t('kw.act.pause'))}
       ${run.status !== 'working' ? item('wake', 'bolt', t('kw.act.wake')) : ''}
       ${timeMaxed(run) ? '' : item('extend-time', 'history', t('kw.act.extendTime'))}
-      ${freeRun(run, chat) ? '' : item('extend-cost', 'coins', t('kw.act.extendCost'))}
+      ${free ? '' : item('extend-cost', 'coins', t('kw.act.extendCost'))}
       <div class="pr-fm-sep"></div>${item('stop', 'x', t('kw.act.stop'))}${allItem}`;
   } else return '';
   return html`<div class="pr-fm gp-pop gp-kw-menu" role="menu" data-exit data-key="kw-menu-${pop}" data-at="${pop}" data-testid="kw-menu">${items}</div>`;
 }
 
 /** The row above the box while a run goes: the order, where it stands, and
- *  its own limits: money spent of its budget and the time left (a chat's run
- *  on a self-hosted model costs nothing: the time only). `opts`: kwMenuHtml's. */
+ *  its own limits: money spent of its budget and the time left (a free run,
+ *  `opts.free`, the time only). `opts`: kwMenuHtml's. */
 export function keepRowHtml(view, run, pop, opts = {}) {
   const st = statusOf(run);
   const now = Date.now();
@@ -198,9 +197,11 @@ export function keepRowHtml(view, run, pop, opts = {}) {
   const cost = run.spent?.cost_usd || 0;
   const cap = run.budget?.max_cost_usd || 10;
   const left = t('kw.row.left', { d: span(Math.max(0, t1 - now)) });
-  const free = freeRun(run, opts.chat);
+  const free = !!opts.free;
   const meter = free ? left : `${money(cost)} / ${money(cap)} · ${left}`;
-  const tip = free ? t('kw.lim.free') : `${t('kw.row.spent', { a: money(cost), b: money(cap) })} · ${t('kw.row.perDay', { n: money(run.budget?.max_cost_per_day_usd || 3) })}`;
+  // A per-day cap only where the run has one (a group's; a chat's only from config.toml).
+  const day = +run.budget?.max_cost_per_day_usd || 0;
+  const tip = free ? t('kw.lim.free') : [t('kw.row.spent', { a: money(cost), b: money(cap) }), day > 0 ? t('kw.row.perDay', { n: money(day) }) : ''].filter(Boolean).join(' · ');
   // Paused: the state already says why.
   const next = run.status === 'paused' ? '' : run.rest?.next_check ? t('kw.row.next', { text: run.rest.next_check }) : run.done_when ? t('kw.row.doneWhen', { text: run.done_when }) : '';
   const paused = run.status === 'paused';

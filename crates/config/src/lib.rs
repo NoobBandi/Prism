@@ -562,7 +562,8 @@ pub struct PersistentConfig {
     /// for the whole run. A group's run takes its limits from the group (its
     /// panel). Only in config.toml; the popover starts from it.
     pub max_cost_usd: f64,
-    /// A chat's run, unless chosen as it starts: money per local day.
+    /// Every run (chats and groups): money per local day. 0 (the default):
+    /// none, a run's own budget bounds it. Only in config.toml.
     pub max_cost_per_day_usd: f64,
     /// A chat's run, unless chosen as it starts: hours from the start
     /// (renewable up to 7 days).
@@ -584,7 +585,7 @@ impl Default for PersistentConfig {
             resume_on_launch: true,
             notification_details: true,
             max_cost_usd: 10.0,
-            max_cost_per_day_usd: 3.0,
+            max_cost_per_day_usd: 0.0,
             deadline_hours: 24,
         }
     }
@@ -595,9 +596,22 @@ impl PersistentConfig {
         *self == Self::default()
     }
 
-    /// The limits a chat's new run starts with (0 keeps a default).
+    /// The limits a chat's new run starts with (0 keeps a default; a per-day
+    /// cap only when `max_cost_per_day_usd` is set).
     pub fn chat_budget(&self) -> prism_protocol::PersistentBudget {
-        prism_protocol::PersistentDefaults { always_on: false, max_cost_usd: self.max_cost_usd, max_cost_per_day_usd: self.max_cost_per_day_usd, deadline_hours: self.deadline_hours }.budget()
+        let mut b = prism_protocol::PersistentDefaults { always_on: false, max_cost_usd: self.max_cost_usd, max_cost_per_day_usd: 0.0, deadline_hours: self.deadline_hours }.budget();
+        b.max_cost_per_day_usd = self.day_cap();
+        b
+    }
+
+    /// The per-day cap of every run: `max_cost_per_day_usd` when set, else 0 (none).
+    pub fn day_cap(&self) -> f64 {
+        let day = self.max_cost_per_day_usd;
+        if day.is_finite() && day > 0.0 {
+            day
+        } else {
+            0.0
+        }
     }
 }
 

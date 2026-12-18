@@ -239,14 +239,14 @@ pub fn wake_packet(id: &str, why: &WakeWhy, run: &PersistentRun, now: DateTime<U
     let deadline = parse(&run.deadline_at).unwrap_or(now);
     let b = run.budget;
     let sp = &run.spent;
+    // Today's money only where the run has a per-day cap.
+    let today = if b.max_cost_per_day_usd > 0.0 { format!(" (today ${:.2} of ${:.2})", sp.cost_today_usd, b.max_cost_per_day_usd) } else { String::new() };
     s.push_str(&format!(
-        "Run: {} of {} · spent ${:.2} of ${:.2} (today ${:.2} of ${:.2}) · wake {} · active {} of {} min\n",
+        "Run: {} of {} · spent ${:.2} of ${:.2}{today} · wake {} · active {} of {} min\n",
         dur((now - started).num_seconds()),
         dur((deadline - started).num_seconds()),
         sp.cost_usd,
         b.max_cost_usd,
-        sp.cost_today_usd,
-        b.max_cost_per_day_usd,
         sp.wakes_total,
         sp.active_secs / 60,
         b.max_active_minutes
@@ -385,7 +385,11 @@ mod tests {
         assert!(prism_protocol::is_wake_text(&p));
         assert!(p.contains("Standing order: Watch CI on PR #12"));
         assert!(p.contains("Done when: CI is green"));
-        assert!(p.contains("spent $1.84 of $10.00"));
+        assert!(p.contains("spent $1.84 of $10.00 · wake"), "no per-day cap, no today: {p}");
+        let mut capped = run.clone();
+        capped.budget.max_cost_per_day_usd = 3.0;
+        let p2 = wake_packet("w3", &WakeWhy::Timer, &capped, now, Memory::Group(None));
+        assert!(p2.contains("spent $1.84 of $10.00 (today $0.00 of $3.00)"), "{p2}");
         assert!(p.contains("26 check(s) were missed"));
         assert!(p.contains("## State\nwaiting"));
         assert!(!p.contains("lots"), "only the state sections");
