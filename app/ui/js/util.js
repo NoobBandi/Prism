@@ -82,22 +82,39 @@ export function timeAgo(iso) {
   return `${Math.floor(s / 3600)}h`;
 }
 
-export function fmtTime(iso, lang) {
+/**
+ * A shared Intl.DateTimeFormat per language + options. toLocale*String()
+ * builds a new formatter on every call, which shows up when lists of times
+ * render once per frame.
+ */
+const dateFmts = new Map();
+export function dateFmt(lang, opts) {
+  const k = `${lang || ''}|${JSON.stringify(opts)}`;
+  let f = dateFmts.get(k);
+  if (!f) {
+    f = new Intl.DateTimeFormat(lang || undefined, opts);
+    dateFmts.set(k, f);
+  }
+  return f;
+}
+
+/** Formats `d` (Date, ms or ISO string); '' for a date that isn't one. */
+export function fmtDate(d, lang, opts) {
+  const x = d instanceof Date ? d : new Date(d ?? '');
+  if (Number.isNaN(+x)) return '';
   try {
-    const d = new Date(iso);
-    return d.toLocaleTimeString(lang || undefined, { hour: '2-digit', minute: '2-digit' });
+    return dateFmt(lang, opts).format(x);
   } catch {
     return '';
   }
 }
 
+export function fmtTime(iso, lang) {
+  return fmtDate(iso, lang, { hour: '2-digit', minute: '2-digit' });
+}
+
 export function fmtDateTime(iso, lang) {
-  try {
-    const d = new Date(iso);
-    return d.toLocaleString(lang || undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-  } catch {
-    return '';
-  }
+  return fmtDate(iso, lang, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 export function basename(p) {

@@ -179,14 +179,14 @@ titlebar.addEventListener('click', (e) => {
 
 /** Running processes + subagents of the open conversation (see syncBgCount). */
 let bgRunning = 0;
+/** The title bar's last markup (renderTitlebar skips a patch that changes nothing). */
+let titlebarHtml = '';
 
 function renderTitlebar() {
   const v = activeView();
   const title = state.view === 'images' ? currentImageTitle() : state.view === 'garden' ? t('garden.title') : state.view === 'projects' ? projectsTitle() : v ? v.title || state.threads.find((x) => x.id === v.id)?.title || t('sidebar.untitled') : t('sidebar.new');
   const conn = transport.status;
-  morph(
-    titlebar,
-    html`
+  const tpl = html`
       <div class="pr-tb-lead" data-tauri-drag-region>
         <button type="button" class="pr-tb-btn" data-action="sidebar-toggle" data-testid="sidebar-toggle" aria-label="${state.prefs.sidebarCollapsed ? t('sidebar.expand') : t('sidebar.collapse')}" title="${state.prefs.sidebarCollapsed ? t('sidebar.expand') : t('sidebar.collapse')}">${icon('panel-left', 15)}</button>
         <button type="button" class="pr-tb-btn" data-action="tb-search" data-testid="search-open" aria-label="${t('sidebar.search')}" title="${t('search.title')} ⌘K">${icon('search', 15)}</button>
@@ -203,8 +203,11 @@ function renderTitlebar() {
         ${v?.usage ? html`<button type="button" class="ag-v2-icon-btn" data-action="usage">${icon('coins', 12)}<span>${fmtUsd(v.usage.cost_usd)}</span></button>` : ''}
         <button type="button" class="ag-v2-icon-btn pr-tb-wb" data-action="workbench" data-testid="workbench-toggle" data-active="${$('#stage')?.dataset.wb === 'open' || $('#stage')?.dataset.wb === 'max'}" data-tip="${t('wb.toggle')}" data-tip-desc="${t('wb.toggleDesc')}">${icon('panel-split', 12)}<span>${t('wb.title')}</span></button>
         <button type="button" class="ag-v2-icon-btn" data-action="inspector" data-testid="inspector-toggle" data-active="${state.prefs.inspectorOpen}" title="${bgRunning ? t('bg.badgeTip', { n: bgRunning }) : t('inspector.toggle')}">${icon('panel-right', 12)}<span>${t('inspector.toggle')}</span>${bgRunning ? html`<em class="pr-tb-count" data-testid="background-count">${bgRunning}</em>` : ''}</button>
-      </div>`,
-  );
+      </div>`;
+  // Many events ask for this; most change nothing, so nothing is patched then.
+  if (tpl.s === titlebarHtml) return;
+  titlebarHtml = tpl.s;
+  morph(titlebar, tpl);
 }
 on('active', renderTitlebar);
 // The inspector button counts the conversation's running processes and
