@@ -1114,8 +1114,10 @@ function render() {
       status = document.createElement('div');
       status.className = 'pr-run-status';
     }
-    streamEl.appendChild(status);
-    setHtml(status, runStatusHtml(view));
+    // Patched in place, never re-inserted: a moved or re-created node restarts
+    // its CSS animations (the label's shimmer, the live dot) on every frame.
+    if (streamEl.lastChild !== status) streamEl.appendChild(status);
+    morph(status, runStatusHtml(view));
   } else if (status) {
     status.remove();
   }
