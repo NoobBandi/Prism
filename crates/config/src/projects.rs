@@ -18,6 +18,9 @@ pub struct Project {
     pub instructions: String,
     #[serde(default)]
     pub created_at: String,
+    /// SSH hosts attached to new conversations in this project (ids from `[ssh_hosts]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ssh_hosts: Vec<String>,
 }
 
 pub fn projects_path() -> PathBuf {
@@ -70,7 +73,7 @@ mod tests {
     use super::*;
 
     fn proj(id: &str, cwd: &str, ins: &str) -> Project {
-        Project { id: id.into(), name: id.into(), cwd: cwd.into(), instructions: ins.into(), created_at: String::new() }
+        Project { id: id.into(), name: id.into(), cwd: cwd.into(), instructions: ins.into(), created_at: String::new(), ssh_hosts: vec![] }
     }
 
     #[test]
@@ -87,5 +90,16 @@ mod tests {
         assert!(project_for_cwd(&back, "/work").is_none());
         std::fs::write(&path, "not json").unwrap();
         assert!(load_projects_from(&path).is_empty(), "corrupt file -> empty");
+    }
+
+    #[test]
+    fn default_hosts_are_optional() {
+        let old: Project = serde_json::from_str(r#"{"id":"a","name":"a","cwd":"/w"}"#).unwrap();
+        assert!(old.ssh_hosts.is_empty());
+        let mut p = proj("a", "/w", "");
+        assert!(!serde_json::to_string(&p).unwrap().contains("ssh_hosts"));
+        p.ssh_hosts = vec!["staging".into()];
+        let back: Project = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(back.ssh_hosts, ["staging"]);
     }
 }
