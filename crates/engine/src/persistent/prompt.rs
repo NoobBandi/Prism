@@ -52,7 +52,11 @@ pub fn tool_specs(chat: bool) -> Vec<ToolSpec> {
 Post only meaningful changes (a result, a decision needed, a blocker), leading with the finding. Never repeat an earlier post. notify: also send a system notification (for what the person should see soon)."
                         .into();
                 }
-                FINISH_TOOL => t.description = t.description.replace("summary goes to the room", "summary goes to the conversation"),
+                FINISH_TOOL => {
+                    t.description = t.description.replace("summary goes to the room", "summary goes to the conversation");
+                    // The plan stays on screen after the run: let it show what was done.
+                    t.description.push_str(" Before finishing, mark the done steps of your plan completed with update_plan.");
+                }
                 _ => {}
             }
         }
@@ -170,7 +174,7 @@ The person switched this conversation to Keep working. You keep working toward t
 Standing order:\n<order>\n{}\n</order>\nDone when: {done_when}\nDeadline: {deadline}\n\n\
 How it works:\n\
 - Each wake starts with a `[Wake …]` message from Prism, not from the person: the time, why you woke, the run's budget and what changed. Re-check the current state before acting on memory.\n\
-- Work toward the order. When it is done and verified against done-when, call `finish` with the evidence. Never finish because the budget is low or because you are stopping.\n\
+- Work toward the order. When it is done and verified against done-when, bring your plan up to date, then call `finish` with the evidence. Never finish because the budget is low or because you are stopping.\n\
 - When waiting is useful, call `rest` with a concrete next_check and the soonest time worth checking. Prefer watch_jobs (a background process ending, or printing watch_pattern) over guessing a time. \
 Absent a cadence from the person, use 1–3 minutes for active near-term work and back off when progress is slow. Don't rest long while an earlier check is still due.\n\
 - If you end a wake without `rest` or `finish`, Prism wakes you again soon. Wakes without progress back off, and three in a row pause the run, so rest deliberately.\n\
@@ -409,6 +413,7 @@ mod tests {
         let rest = tools.iter().find(|t| t.name == REST_TOOL).unwrap();
         assert!(rest.parameters["properties"]["notes"].is_object());
         assert!(tools.iter().find(|t| t.name == POST_TOOL).unwrap().description.contains("conversation"));
+        assert!(tools.iter().find(|t| t.name == FINISH_TOOL).unwrap().description.contains("update_plan"));
         assert!(tool_specs(false).iter().find(|t| t.name == REST_TOOL).unwrap().parameters["properties"].get("notes").is_none());
     }
 }
