@@ -27,6 +27,7 @@ import { loadProjects } from './projects.js';
 import { initGlide } from './motion.js';
 import { initUpdater } from './updater.js';
 import { initPower } from './power.js';
+import { initNotify } from './notify.js';
 import { initContextMenu } from './contextmenu.js';
 import { initTooltips } from './tooltip.js';
 import { initWorkbench, toggleWorkbench } from './workbench.js';
@@ -101,6 +102,7 @@ initApproval(stage);
 initMascot($('#mascot-stage'));
 initRipple($('#ripple-backdrop'), main);
 initUpdater();
+initNotify({ openThread: (id) => openThread(id) });
 
 on('toast', toast);
 on('models', () => normalizeEffort());
@@ -303,6 +305,8 @@ transport.on((payload) => {
     }
   }
   if (hint.approval && isActive) syncApproval();
+  // Work that waits for the person (notify.js tells them if they look elsewhere).
+  if (ev.type === 'approval_request') emit('attention', { id, kind: 'approve' });
   if (hint.title) {
     const th = state.threads.find((x) => x.id === id);
     if (th) th.title = ev.title;

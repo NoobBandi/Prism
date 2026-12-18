@@ -29,6 +29,19 @@ export const zhTW = {
   'bg.follow': '跟隨輸出',
   'bg.skipped': '… 略過 {n} 位元組較早的輸出',
   'bg.bySubagent': '子任務啟動',
+  // Word of finished work (notify.js): a notification's body, a toast's line.
+  'notify.done': '完成了',
+  'notify.failed': '停下來了',
+  'notify.answer': '需要你回答',
+  'notify.approve': '需要你核准',
+  'notify.doneLine': '{name} 完成了',
+  'notify.failedLine': '{name} 停下來了',
+  'notify.answerLine': '{name} 需要你回答',
+  'notify.approveLine': '{name} 需要你核准',
+  'notify.open': '開啟',
+  'notify.title': '通知',
+  'notify.setting': '工作完成時通知我',
+  'notify.settingDesc': '你在看別的地方時，對話或群組完成、停下來，或需要你回答、核准，就提醒你。Prism 在背景時用系統通知。',
 };
 
 export const en = {
@@ -60,4 +73,16 @@ export const en = {
   'bg.follow': 'Follow output',
   'bg.skipped': '… {n} earlier bytes skipped',
   'bg.bySubagent': 'Started by a subagent',
+  'notify.done': 'Finished',
+  'notify.failed': 'Stopped',
+  'notify.answer': 'Needs your answer',
+  'notify.approve': 'Needs your approval',
+  'notify.doneLine': '{name} finished',
+  'notify.failedLine': '{name} stopped',
+  'notify.answerLine': '{name} needs your answer',
+  'notify.approveLine': '{name} needs your approval',
+  'notify.open': 'Open',
+  'notify.title': 'Notifications',
+  'notify.setting': 'Notify me when work finishes',
+  'notify.settingDesc': 'While you look elsewhere, tells you when a conversation or a group finishes, stops, or needs your answer or approval. In the background, Prism uses system notifications.',
 };

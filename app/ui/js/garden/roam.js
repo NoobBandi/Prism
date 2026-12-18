@@ -8,9 +8,15 @@
 // Rules of the house:
 //   • never block a control — every frame the floor band is scanned for
 //     interactive elements (composer, policy chip, buttons, inputs, menus);
-//     pets only ever *stop* in clear stretches, and when they walk past a
-//     control they go *behind* it (the overlapping part of the sprite is
-//     clipped away and the pet ignores the pointer while it overlaps)
+//     pets only ever *stop* in clear stretches. Walking past a control:
+//       – a *surface* (the composer card, a text field, a filled button, a
+//         menu or dialog) hides them: they go *behind* it (the overlapping
+//         part of the sprite is clipped away)
+//       – a *flat* control (a text chip or link with no fill of its own, like
+//         the folder / model / policy chips under the composer) can't hide
+//         anything, so they walk in front of it
+//     either way the pet ignores the pointer while it overlaps, so the
+//     control under it still takes every click and hover
 //   • the stage is pointer-events: none; only a pet's own body takes clicks
 //   • the engine survives view switches, so pets carry on where they were
 //   • prefers-reduced-motion: no walking, no hopping — the pets just sit
@@ -38,6 +44,19 @@ const INTERACTIVE = [
   '[role="button"]', '[role="menuitem"]', '[role="tab"]', '[contenteditable="true"]',
   '.ag-v2-popover', '[role="menu"]', '[role="dialog"]',
 ].join(',');
+// controls that are always surfaces, whatever their fill
+const SURFACE = [
+  '.ag-prism-rim', 'input', 'textarea', 'select', '[contenteditable="true"]',
+  '.ag-v2-popover', '[role="menu"]', '[role="menuitem"]', '[role="dialog"]',
+].join(',');
+/** Alpha of a computed colour ("rgba(…)", "rgb(…)", "color(srgb … / a)", …). */
+function alphaOf(c) {
+  if (!c || c === 'transparent') return 0;
+  const m = c.match(/^rgba?\(([^)]*)\)$/);
+  if (m) { const v = m[1].split(/[\s,/]+/).filter(Boolean); return v.length > 3 ? parseFloat(v[3]) : 1; }
+  const a = c.match(/\/\s*([\d.]+)(%?)\s*\)$/);
+  return a ? parseFloat(a[1]) / (a[2] ? 100 : 1) : 1;
+}
 
 // tiny pixel fx (2px grid)
 const FX_ART = {
@@ -70,7 +89,19 @@ export function createRoam(stage, { reduced, isRunning }) {
   stage.appendChild(fxLayer);
 
   let W = 600; // stage width (px)
-  let blocks = []; // [x0, x1, top] in stage px, sorted
+  let blocks = []; // [x0, x1, top] in stage px, sorted: every control (pets never rest here)
+  let solid = []; // the surfaces among them (pets pass behind these)
+  let flat = []; // the flat ones (pets pass in front, pointer-through)
+  // a flat chip gets a wash on hover / while its menu is open: judge each
+  // control by its resting look so a pet doesn't dive behind it mid-stride
+  const flatSeen = new WeakMap();
+  function isFlat(el, cs) {
+    if (el.matches(SURFACE)) return false;
+    if (flatSeen.has(el) && el.matches(':hover, :active, [aria-expanded="true"]')) return flatSeen.get(el);
+    const f = cs.backgroundImage === 'none' && alphaOf(cs.backgroundColor) < 0.3;
+    flatSeen.set(el, f);
+    return f;
+  }
   let visible = false;
   let raf = 0, timer = 0, last = 0, scanT = 0;
   let blurred = typeof document.hasFocus === 'function' ? !document.hasFocus() : false;
@@ -207,10 +238,11 @@ export function createRoam(stage, { reduced, isRunning }) {
       const tf = `translate3d(${Math.round(this.x - BODY / 2)}px, ${-Math.round(this.y)}px, 0)`;
       if (tf !== this.tf) { this.tf = tf; this.el.style.transform = tf; }
       if (flip !== this.flip) { this.flip = flip; this.cv.style.transform = flip < 0 ? 'scaleX(-1)' : ''; }
-      // behind a control? clip the overlapping part and let the pointer through
+      // behind a surface? clip the overlapping part. In front of a flat chip?
+      // stay whole. Either way, let the pointer through while overlapping.
       let l = 0, r = 0, hidden = false;
       const x0 = this.x - CW / 2, x1 = this.x + CW / 2;
-      for (const [b0, b1] of blocks) {
+      for (const [b0, b1] of solid) {
         if (b1 <= x0 || b0 >= x1) continue;
         if (b0 <= x0 && b1 >= x1) { hidden = true; break; }
         if (b0 <= x0) l = Math.max(l, b1 - x0);
@@ -221,7 +253,9 @@ export function createRoam(stage, { reduced, isRunning }) {
       }
       const clip = hidden ? 'inset(0 50% 0 50%)' : l || r ? (flip < 0 ? `inset(0 ${l}px 0 ${r}px)` : `inset(0 ${r}px 0 ${l}px)`) : '';
       if (clip !== this.clip) { this.clip = clip; this.cv.style.clipPath = clip; }
-      const overlapping = hidden || l > (CW - BODY) / 2 || r > (CW - BODY) / 2;
+      const bx0 = this.x - BODY / 2, bx1 = this.x + BODY / 2;
+      const front = flat.some(([b0, b1]) => b1 > bx0 && b0 < bx1);
+      const overlapping = front || hidden || l > (CW - BODY) / 2 || r > (CW - BODY) / 2;
       if (overlapping !== this.overlapping) { this.overlapping = overlapping; this.el.style.pointerEvents = overlapping ? 'none' : ''; }
     }
   }
@@ -283,15 +317,20 @@ export function createRoam(stage, { reduced, isRunning }) {
       if (r.bottom <= band.top || r.top >= band.bottom || r.right <= sr.left || r.left >= sr.right) continue;
       const cs = getComputedStyle(el);
       if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) continue;
-      out.push([r.left - sr.left - 10, r.right - sr.left + 10, r.top - sr.top]);
+      out.push([r.left - sr.left - 10, r.right - sr.left + 10, r.top - sr.top, isFlat(el, cs)]);
     }
     out.sort((a, b) => a[0] - b[0]);
-    const merged = [];
-    for (const b of out) {
-      const m = merged[merged.length - 1];
-      if (m && b[0] <= m[1] + BODY + 12) { m[1] = Math.max(m[1], b[1]); m[2] = Math.min(m[2], b[2]); } else merged.push(b.slice());
-    }
-    blocks = merged;
+    const merge = (list) => {
+      const merged = [];
+      for (const b of list) {
+        const m = merged[merged.length - 1];
+        if (m && b[0] <= m[1] + BODY + 12) { m[1] = Math.max(m[1], b[1]); m[2] = Math.min(m[2], b[2]); } else merged.push(b.slice(0, 3));
+      }
+      return merged;
+    };
+    blocks = merge(out);
+    solid = merge(out.filter((b) => !b[3]));
+    flat = out.filter((b) => b[3]).map((b) => b.slice(0, 3));
     composerRect = (() => {
       const c = host.querySelector('.ag-prism-rim');
       if (!c) return null;
@@ -568,7 +607,7 @@ export function createRoam(stage, { reduced, isRunning }) {
       p.interrupt(p.act('tilt', 1.1, { face }), p.act('gaze', 1.6, { face }));
       kick();
     },
-    debug: () => ({ W, blocks: blocks.map((b) => b.map(Math.round)), segs: freeSegments().map((b) => b.map(Math.round)), pets: pets.map((p) => ({ kind: p.kind, x: Math.round(p.x), pose: p.pose, last: p.last, casual: !!p.task?.casual, q: p.queue.length, clip: p.clip, pe: p.el.style.pointerEvents })) }),
+    debug: () => ({ W, blocks: blocks.map((b) => b.map(Math.round)), solid: solid.map((b) => b.map(Math.round)), flat: flat.map((b) => b.map(Math.round)), segs: freeSegments().map((b) => b.map(Math.round)), pets: pets.map((p) => ({ kind: p.kind, x: Math.round(p.x), pose: p.pose, last: p.last, casual: !!p.task?.casual, q: p.queue.length, clip: p.clip, pe: p.el.style.pointerEvents })) }),
     dispose() {
       visible = false;
       cancel();

@@ -76,6 +76,7 @@ export function initChat(els) {
   on('blocks', (id) => id === state.activeId && state.view === 'chat' && schedule());
   on('active', () => {
     rendered = { viewId: null, els: new Map(), segs: new Map() };
+    catchUp();
     setFollow(true);
     schedule();
     renderPlanDock();
@@ -154,6 +155,7 @@ export function initChat(els) {
   on('running', syncRunTimer);
   on('active', syncRunTimer);
   document.addEventListener('visibilitychange', syncRunTimer);
+  document.addEventListener('visibilitychange', () => !document.hidden && catchUp() && schedule());
   addEventListener('blur', syncRunTimer);
   addEventListener('focus', () => {
     syncRunTimer();
@@ -484,6 +486,21 @@ function drainTick(now) {
 
 function kickDrain() {
   if (!drainRaf) drainRaf = requestAnimationFrame(drainTick);
+}
+
+// Text that streamed in while nobody could see it (another conversation or
+// place was open, or the window was hidden and got no frames) is not typed
+// out again on return — a long backlog would re-render for a while; it is all
+// there in the first paint. Returns whether anything was behind.
+function catchUp(v = activeView()) {
+  let behind = false;
+  for (const b of v?.blocks || []) {
+    if (b.kind !== 'text' || b.shown == null || b.shown >= b.text.length) continue;
+    b.shown = b.text.length;
+    b.rev++;
+    behind = true;
+  }
+  return behind;
 }
 
 // ── Block templates ─────────────────────────────────────────────────────────

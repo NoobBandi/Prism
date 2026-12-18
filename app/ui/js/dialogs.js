@@ -84,12 +84,17 @@ export function promptDialog({ title, body, value = '', placeholder = '', confir
 }
 
 let toastRoot;
-export function toast({ level = 'info', text }) {
+function toasts() {
   if (!toastRoot) {
     toastRoot = document.createElement('div');
     toastRoot.className = 'pr-toasts';
     document.getElementById('stage').appendChild(toastRoot);
   }
+  return toastRoot;
+}
+
+export function toast({ level = 'info', text }) {
+  const toastRoot = toasts();
   const el = document.createElement('div');
   el.className = 'pr-toast';
   el.dataset.level = level;
@@ -101,4 +106,82 @@ export function toast({ level = 'info', text }) {
     el.dataset.closing = '1';
     setTimeout(() => el.remove(), 220);
   }, life);
+}
+
+/** Takes away the work toast of conversation `key` (you opened it another way). */
+export function dropWorkToast(key) {
+  for (const el of toastRoot?.querySelectorAll('.pr-toast.is-work') || []) if (el.dataset.key === key) el.drop?.();
+}
+
+const WORK_GLYPH = { done: 'check-circle', failed: 'x-circle', answer: 'message', approve: 'shield-alert' };
+const WORK_LIFE = 8000;
+
+/**
+ * Work that finished elsewhere (notify.js): one toast per conversation
+ * (`key`), a click opens it. Its time runs only while the window is in front
+ * and the pointer is not on it, so one that came while you were away is
+ * still there when you are back.
+ */
+export function workToast({ key, kind, text, open, onOpen }) {
+  const root = toasts();
+  for (const old of root.querySelectorAll('.pr-toast.is-work')) if (old.dataset.key === key) old.drop?.();
+  const el = document.createElement('button');
+  el.type = 'button';
+  el.className = 'pr-toast is-work';
+  el.dataset.key = key;
+  el.dataset.kind = kind;
+  el.dataset.testid = 'work-toast';
+  el.dataset.level = kind === 'done' ? 'success' : kind === 'failed' ? 'error' : 'attention';
+  el.setAttribute('role', 'status');
+  el.style.setProperty('--toast-life', `${WORK_LIFE}ms`);
+  setHtml(el, html`${icon(WORK_GLYPH[kind] || 'info', 14)}<span class="pr-toast-text">${text}</span><span class="pr-toast-open">${open}${icon('chevron-right', 12)}</span>`);
+  let left = WORK_LIFE;
+  let since = 0;
+  let timer = 0;
+  let hover = false;
+  const clear = () => {
+    clearTimeout(timer);
+    removeEventListener('focus', sync);
+    removeEventListener('blur', sync);
+    document.removeEventListener('visibilitychange', sync);
+  };
+  const close = () => {
+    clear();
+    el.dataset.closing = '1';
+    setTimeout(() => el.remove(), 220);
+  };
+  el.drop = () => {
+    clear();
+    el.remove();
+  };
+  // Running only while it can be read.
+  function sync() {
+    const run = !document.hidden && document.hasFocus() && !hover;
+    el.dataset.paused = String(!run);
+    if (run && !timer) {
+      since = performance.now();
+      timer = setTimeout(close, left);
+    } else if (!run && timer) {
+      clearTimeout(timer);
+      timer = 0;
+      left = Math.max(800, left - (performance.now() - since));
+    }
+  }
+  el.addEventListener('pointerenter', () => {
+    hover = true;
+    sync();
+  });
+  el.addEventListener('pointerleave', () => {
+    hover = false;
+    sync();
+  });
+  el.addEventListener('click', () => {
+    close();
+    onOpen?.();
+  });
+  addEventListener('focus', sync);
+  addEventListener('blur', sync);
+  document.addEventListener('visibilitychange', sync);
+  root.appendChild(el);
+  sync();
 }

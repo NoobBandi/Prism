@@ -1,0 +1,93 @@
+// Word of finished work (GPL-3.0-only).
+//
+// Work keeps going while you look elsewhere; this tells you when it is done.
+// A conversation's turn that ran a while finishes or fails, or it needs you
+// (an approval, an answer), while you are not looking at it:
+//
+//   window in front, something else open   → a toast that opens it;
+//   window behind or hidden (desktop app)  → a native notification; a click
+//                                            brings Prism forward on that
+//                                            conversation (notify.rs);
+//   browser devserver                      → the toast, which waits for the
+//                                            page to come back.
+//
+// "Looking at it" = it is the open conversation, Settings is shut and the
+// window is in front. You stopping a turn yourself tells nothing. Settings ›
+// General › "Notify me when work finishes" (on by default).
+
+import { state, on, getView } from './state.js';
+import { transport } from './transport.js';
+import { t } from './i18n.js';
+import { isFocused } from './power.js';
+import { lsGet, lsSet } from './util.js';
+import { workToast, dropWorkToast } from './dialogs.js';
+
+/** A turn shorter than this was a quick answer, not work to come back to. */
+export const LONG_MS = 5000;
+
+let openThread = () => {};
+/** Conversations already told they need you, until you look at them. */
+const told = new Set();
+
+export const notifyOn = () => lsGet('notifyDone', true) !== false;
+
+export function setNotify(next) {
+  lsSet('notifyDone', !!next);
+  if (next) askPermission();
+}
+
+function askPermission() {
+  if (transport.kind === 'tauri') transport.call('app_notify_permission').catch(() => {});
+}
+
+export function initNotify(actions) {
+  openThread = actions.openThread;
+  on('turn-complete', ({ id, reason }) => {
+    told.delete(id);
+    if (reason === 'interrupted' || !worthTelling(getView(id))) return;
+    tell(id, reason === 'completed' ? 'done' : 'failed');
+  });
+  // kind: 'approve' (an approval) | 'answer' (a question).
+  on('attention', ({ id, kind }) => {
+    if (told.has(id)) return;
+    if (tell(id, kind)) told.add(id);
+  });
+  // Looking at a conversation answers for what it was told.
+  const seen = () => {
+    if (!state.activeId) return;
+    told.delete(state.activeId);
+    dropWorkToast(state.activeId);
+  };
+  on('active', seen);
+  addEventListener('focus', seen);
+  transport.on((p) => {
+    if (!p?.thread_id && p?.event?.type === 'notification_click' && p.event.thread_id) openThread(p.event.thread_id);
+  });
+  if (notifyOn()) askPermission();
+}
+
+function looking(id) {
+  return state.activeId === id && !state.settingsOpen && isFocused();
+}
+
+/** Long enough to have gone and done something else meanwhile. */
+function worthTelling(view) {
+  return !!view && Date.now() - (view.turnStartedAt || 0) >= LONG_MS;
+}
+
+function nameOf(id) {
+  const th = state.threads.find((x) => x.id === id);
+  return state.views.get(id)?.title || th?.title || t('sidebar.untitled');
+}
+
+/** Tells about conversation `id`; false when there was no one to tell. */
+function tell(id, kind) {
+  if (!notifyOn() || looking(id)) return false;
+  const name = nameOf(id);
+  if (transport.kind === 'tauri' && !isFocused()) {
+    transport.call('app_notify', { title: name, body: t(`notify.${kind}`), thread_id: id }).catch(() => {});
+  } else {
+    workToast({ key: id, kind, text: t(`notify.${kind}Line`, { name }), open: t('notify.open'), onOpen: () => openThread(id) });
+  }
+  return true;
+}

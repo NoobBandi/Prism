@@ -171,13 +171,15 @@ export function onChatgptAction(action) {
 export function subscriptionRowsHtml(sel) {
   const st = state.chatgpt;
   const on = st?.signed_in && st?.plan_enabled;
-  const row = (id, logo, name, right) => html`<button type="button" class="pv-row" data-pv="select" data-pid="${id}" data-key="${id}" aria-current="${sel === id ? 'true' : 'false'}">
-    ${logoHtml({ logo }, 16)}
-    <span class="pv-row-name"><span>${name}</span></span>
+  // Same two lines as every provider row: the name, then its state in words.
+  const row = (id, logo, name, sub, right) => html`<button type="button" class="pv-row" data-pv="select" data-pid="${id}" data-key="${id}" aria-current="${sel === id ? 'true' : 'false'}">
+    ${logoHtml({ logo }, 18)}
+    <span class="pv-row-name"><span>${name}</span><small>${sub}</small></span>
     <span class="pv-row-right">${right}</span>
   </button>`;
+  const sub = on ? t('pv.st.ok') : html`<span class="pv-row-st" data-tone="${st?.needs_sign_in ? 'warn' : 'idle'}">${st?.needs_sign_in ? t('cg.expiredShort') : t('cg.notSignedShort')}</span>`;
   return html`<div class="pv-group">${t('cg.group')}</div>
-    ${row(SUB_CHATGPT, 'openai', 'ChatGPT', on ? html`<span class="pv-dot" data-tone="ok"></span>` : ui.busy ? html`<span class="pr-spin is-sm"></span>` : html`<span class="pv-row-st" data-tone="idle">${st?.needs_sign_in ? t('cg.expiredShort') : t('cg.notSignedShort')}</span>`)}`;
+    ${row(SUB_CHATGPT, 'openai', 'ChatGPT', sub, on ? html`<span class="pv-dot" data-tone="ok"></span>` : ui.busy ? html`<span class="pr-spin is-sm"></span>` : html`<span class="pv-dot" data-tone="${st?.needs_sign_in ? 'warn' : 'idle'}"></span>`)}`;
 }
 
 const continueBtn = (label = 'Continue with ChatGPT') => html`<button type="button" class="cg-continue" data-pv="cg-continue" ${ui.busy ? raw('disabled') : ''}>${logoHtml({ logo: 'openai' }, 16)}<span>${label}</span></button>`;

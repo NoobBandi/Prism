@@ -1,7 +1,7 @@
 /* Roaming pixel pets (js/garden/roam.js) — the "到處走" presence.
    The stage is a pointer-transparent strip along the bottom of the main area;
-   only a pet's own body takes the pointer, and never while it is behind a
-   control. */
+   only a pet's own body takes the pointer, and never while it overlaps a
+   control (behind a surface or in front of a flat chip). */
 .pr-roam-stage.pr-roam2 {
   position: absolute;
   left: 0;
