@@ -879,6 +879,7 @@ function updateStatus() {
   const u = updateState();
   if (u.status === 'checking') return { tone: 'busy', text: t('upd.checking') };
   if (u.checkError) return { tone: 'warn', text: t('upd.checkFailed', { e: u.checkError }) };
+  if (u.status === 'error' && u.error) return { tone: 'warn', text: t('upd.installFailed', { e: u.error }) };
   if (u.info) return { tone: 'new', text: t('upd.available', { v: u.info.version }) };
   if (u.status === 'latest') return { tone: 'ok', text: t('upd.latest') };
   return null;

@@ -6,6 +6,8 @@
 
 import { emit, on } from './state.js';
 import { transport } from './transport.js';
+import { t } from './i18n.js';
+import { confirmDialog } from './dialogs.js';
 
 const FIRST_CHECK_MS = 6_000;
 const EVERY_MS = 6 * 3600_000;
@@ -47,13 +49,21 @@ export async function checkForUpdate({ manual = false } = {}) {
 
 export async function installUpdate() {
   if (!st.info || ['downloading', 'installing', 'restarting'].includes(st.status)) return;
+  // A build made on this computer: the release replaces it, local changes and all.
+  if (st.info.local) {
+    const yes = await confirmDialog({ title: t('upd.localTitle', { v: st.info.version }), body: t('upd.localBody', { current: st.info.current || '', v: st.info.version }), confirm: t('upd.localGo') });
+    if (!yes) return;
+  }
   set({ status: 'downloading', got: 0, total: null, error: '' });
   try {
     await transport.call('app_update_install', {});
     // The desktop app restarts on its own; the dev server's page reloads.
     if (transport.kind !== 'tauri') setTimeout(() => location.reload(), 600);
   } catch (e) {
-    set({ status: 'error', error: String(e?.message || e) });
+    const error = String(e?.message || e);
+    set({ status: 'error', error });
+    // Say why, not only that it failed (also kept in ~/.prism/logs/updater.log).
+    emit('toast', { level: 'error', text: t('upd.failedWhy', { e: error }) });
   }
 }
 

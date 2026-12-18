@@ -36,6 +36,11 @@ export const zhTW = {
   'upd.checking': '正在檢查更新…',
   'upd.latest': '已是最新版本',
   'upd.checkFailed': '無法檢查更新：{e}',
+  'upd.failedWhy': '更新失敗：{e}',
+  'upd.installFailed': '更新失敗：{e}',
+  'upd.localTitle': '要換成正式版 {v} 嗎？',
+  'upd.localBody': '這個 Prism（{current}）是在這台電腦上建置的。更新會換成 GitHub 上的正式版 {v}，只有本機版本才有的改動會不見。',
+  'upd.localGo': '換成正式版',
 };
 
 export const en = {
@@ -72,4 +77,9 @@ export const en = {
   'upd.checking': 'Checking for updates…',
   'upd.latest': 'You have the latest version',
   'upd.checkFailed': 'Could not check for updates: {e}',
+  'upd.failedWhy': 'Update failed: {e}',
+  'upd.installFailed': 'Update failed: {e}',
+  'upd.localTitle': 'Switch to the release {v}?',
+  'upd.localBody': 'This Prism ({current}) was built on this computer. Updating replaces it with the release {v} from GitHub, and changes only this build has are gone.',
+  'upd.localGo': 'Switch to the release',
 };
