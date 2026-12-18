@@ -1656,6 +1656,12 @@ async function saveGroup(g) {
   if (!g.lead) g.lead = (g.members.find((m) => m.kind === 'chat') || {}).name || '';
   const saved = await transport.call('save_group', { group: g });
   await loadGroups();
+  // The group's open conversations pick the edit up at once (approvals,
+  // members' permissions and models), also while they run.
+  const gid = saved?.id || g.id;
+  for (const th of (state.threads || []).filter((x) => x.group_id && x.group_id === gid)) {
+    if (state.views.get(th.id)) transport.call('submit', { thread_id: th.id, op: { type: 'reload_group' } }).catch(() => {});
+  }
   return saved;
 }
 
@@ -2006,10 +2012,6 @@ async function onClick(e) {
       slidePanel(() => render(), open);
       break;
     }
-    case 'full':
-      // The steps behind a message: the full conversation view, that message shown.
-      acts.openThread?.(a.dataset.thread, { full: true, reveal: a.dataset.block ? +a.dataset.block : null, member: a.dataset.member || null });
-      break;
     case 'earlier':
       loadEarlier(page.id);
       break;

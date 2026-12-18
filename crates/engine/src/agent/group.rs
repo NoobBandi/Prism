@@ -164,17 +164,27 @@ impl Thread {
     /// definition is read again (it may have been edited).
     pub(super) fn start_group_run(&mut self) {
         let Some(ctx) = self.group.clone() else { return };
+        self.reload_group_definition();
         {
             let mut sh = ctx.lock();
-            if let Some(home) = &ctx.home {
-                if let Some(def) = prism_config::groups::find_group_in(home, &sh.g.group.id) {
-                    sh.g.group = def;
-                }
-            }
             runtime::start_run(&mut sh.g, Utc::now());
             sh.writer = None;
         }
         self.emit_group_update();
+    }
+
+    /// Read the group's definition again (it may have been edited): members,
+    /// their permissions and models from now on, and the group's approval
+    /// level for this conversation (members running now get it too, see
+    /// `run_assigns`). False: not a group's lead, or the group is gone.
+    pub(super) fn reload_group_definition(&mut self) -> bool {
+        let Some(ctx) = self.group.clone().filter(|g| g.root) else { return false };
+        let Some(home) = &ctx.home else { return false };
+        let id = ctx.lock().g.group.id.clone();
+        let Some(def) = prism_config::groups::find_group_in(home, &id) else { return false };
+        self.rec.approval_policy = def.approval_policy;
+        ctx.lock().g.group = def;
+        true
     }
 
     /// One model request of the lead: counts toward the run's budgets.

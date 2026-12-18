@@ -585,7 +585,7 @@ impl Thread {
         }
     }
 
-    /// SetModel / SetEffort / SetMode / SetApprovalPolicy.
+    /// SetModel / SetEffort / SetMode / SetApprovalPolicy / SetHosts / ReloadGroup.
     async fn apply_setting(&mut self, op: Op) {
         match op {
             Op::SetModel { provider, model } => {
@@ -614,6 +614,12 @@ impl Thread {
             Op::SetEffort { effort } => self.rec.effort = effort,
             Op::SetMode { mode } => self.rec.mode = mode,
             Op::SetApprovalPolicy { policy } => self.rec.approval_policy = policy,
+            Op::ReloadGroup => {
+                if !self.reload_group_definition() {
+                    return;
+                }
+                self.emit_group_update();
+            }
             Op::SetHosts { hosts } => {
                 let mut seen = std::collections::HashSet::new();
                 self.rec.ssh_hosts = hosts.into_iter().map(|h| h.trim().to_string()).filter(|h| !h.is_empty() && seen.insert(h.clone())).collect();

@@ -352,10 +352,6 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-typing-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gp-typing[data-wait="true"] .gp-typing-text { color: var(--warning); }
 .gp-typing time { flex: none; font-size: 11px; color: var(--placeholder); font-variant-numeric: tabular-nums; }
-.gp-typing-full { all: unset; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; gap: 2px; height: 24px; margin-left: 2px; padding: 0 6px 0 8px; border-radius: 7px; cursor: pointer;
-  font-size: 11.5px; color: var(--placeholder); transition: background-color 140ms var(--pr-ease-out, ease), color 140ms var(--pr-ease-out, ease); }
-.gp-typing-full:hover { background: var(--hover-wash); color: var(--foreground); }
-.gp-typing-full:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
 .gp-asks { display: flex; flex-direction: column; gap: 10px; padding-left: 40px; }
 
 /* @ in the room: members you call get a soft background, in the box and in
@@ -604,16 +600,12 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-mark::before, .gp-mark::after { content: ""; flex: 1; height: 1px; background: var(--border-etched); }
 .gp-mark span { flex: none; max-width: 80%; text-align: center; }
 
-/* Room beside a bubble for its time and "steps". */
+/* Room beside a bubble for its time. */
 .gp-msg-body { position: relative; max-width: min(86%, calc(100% - 140px)); }
 .gp-bubble-wrap { position: relative; }
 .gp-msg-meta { position: absolute; left: calc(100% + 8px); bottom: 3px; display: flex; align-items: center; gap: 4px; white-space: nowrap; opacity: 0;
   transition: opacity 140ms var(--pr-ease-out, ease); }
 .gp-msg-meta time { font-size: 10.5px; color: var(--placeholder); font-variant-numeric: tabular-nums; }
-.gp-msg-act { all: unset; box-sizing: border-box; height: 20px; padding: 0 6px; border-radius: 6px; cursor: pointer; font-size: 11px; color: var(--placeholder);
-  transition: background-color 140ms ease, color 140ms ease; }
-.gp-msg-act:hover { background: var(--hover-wash); color: var(--foreground); }
-.gp-msg-act:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
 .gp-msg:hover .gp-msg-meta, .gp-msg:focus-within .gp-msg-meta { opacity: 1; }
 .gp-msg-to[data-ask="true"] { color: var(--warning); }
 .gp-me { position: relative; }

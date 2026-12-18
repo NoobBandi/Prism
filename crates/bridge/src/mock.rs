@@ -2148,6 +2148,18 @@ impl MockBridge {
                 drop(threads);
                 self.session_configured(&rec);
             }
+            Op::ReloadGroup => {
+                // Like the engine: the group's approval level applies at once.
+                let Some(gid) = t.record.group.as_ref().map(|g| g.group.id.clone()) else { return Ok(()) };
+                let Some(def) = prism_config::groups::load_groups().into_iter().find(|g| g.id == gid) else { return Ok(()) };
+                t.record.approval_policy = def.approval_policy;
+                if let Some(g) = t.record.group.as_mut() {
+                    g.group = def;
+                }
+                let rec = t.record.clone();
+                drop(threads);
+                self.session_configured(&rec);
+            }
             Op::SetHosts { hosts } => {
                 t.record.ssh_hosts = hosts;
                 let rec = t.record.clone();

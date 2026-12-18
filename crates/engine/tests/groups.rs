@@ -563,6 +563,25 @@ async fn a_reply_that_mentions_a_teammate_brings_them_in() {
 }
 
 #[tokio::test]
+async fn an_edit_in_the_panel_applies_to_the_open_conversation_at_once() {
+    let mut g = start_group(studio(GroupBudgets::default()), vec![("lead", vec![Step::Events(text("Hi"))])]);
+    g.say("hello");
+    g.turn().await;
+    let mut def = studio(GroupBudgets::default());
+    assert_ne!(def.approval_policy, ApprovalPolicy::AlwaysAsk);
+    def.approval_policy = ApprovalPolicy::AlwaysAsk;
+    def.members[1].permission = prism_protocol::MemberPermission::Reviewer;
+    prism_engine::config::groups::save_groups_to(&g.home.path().join("groups.json"), &[def]).unwrap();
+    assert!(g.handle.submit(Op::ReloadGroup));
+    // The thread's own start announces the old level first; the reload, the new one.
+    g.until(|e| matches!(e, Event::SessionConfigured { approval_policy: ApprovalPolicy::AlwaysAsk, .. })).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let rec = g.record();
+    assert_eq!(rec.approval_policy, ApprovalPolicy::AlwaysAsk);
+    assert_eq!(rec.group.unwrap().group.members[1].permission, prism_protocol::MemberPermission::Reviewer);
+}
+
+#[tokio::test]
 async fn naming_a_teammate_mid_sentence_brings_no_one() {
     let mut g = start_group(
         studio(GroupBudgets::default()),

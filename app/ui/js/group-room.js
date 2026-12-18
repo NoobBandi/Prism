@@ -281,7 +281,7 @@ function sayHtml(it, first, g) {
         ${it.finish && it.evidence ? html`<p class="gp-kw-evidence">${icon('check-circle', 12)}<span>${t('kw.evidence', { text: clip(it.evidence, 220) })}</span></p>` : ''}
         ${it.streaming
           ? ''
-          : html`<div class="gp-msg-meta">${it.when ? html`<time>${hhmm(it.when)}</time>` : ''}${it.bell ? html`<span class="gp-kw-bell" title="${t('kw.notified')}" aria-label="${t('kw.notified')}">${icon('bell', 11)}</span>` : ''}<button type="button" class="gp-msg-act" data-gp="full" data-thread="${it.thread}" data-block="${it.block}" data-member="${it.member || ''}" data-testid="group-steps">${t('grp.room.seeWork')}</button></div>`}
+          : html`<div class="gp-msg-meta">${it.when ? html`<time>${hhmm(it.when)}</time>` : ''}${it.bell ? html`<span class="gp-kw-bell" title="${t('kw.notified')}" aria-label="${t('kw.notified')}">${icon('bell', 11)}</span>` : ''}</div>`}
       </div>
     </div>
   </div>`;
@@ -353,7 +353,6 @@ function typingHtml(view, g, quiet = false) {
     <span class="gp-dots" aria-hidden="true"><i></i><i></i><i></i></span>
     <span class="gp-typing-text">${words}</span>
     ${secs >= 2 ? html`<time>${fmtDuration(secs * 1000)}</time>` : ''}
-    <button type="button" class="gp-typing-full" data-gp="full" data-thread="${view.id}" data-testid="group-full">${t('grp.room.seeWork')}${icon('chevron-right', 11)}</button>
   </div>`;
 }
 
@@ -451,7 +450,6 @@ function awayHtml(a, view, g) {
     <div class="gp-kw-away-head"><b>${t('kw.away.title')}</b><span>${t('kw.away.since', { t: when(a.since) })}</span></div>
     <p class="gp-kw-away-sum">${bits.join(' · ')}</p>
     <div class="gp-kw-away-act">
-      <button type="button" class="pp-ghost is-sm" data-gp="full" data-thread="${view.id}" data-testid="kw-away-review">${t('kw.away.review')}</button>
       ${a.checkpoint ? html`<button type="button" class="pp-ghost is-sm" data-gp="kw-undo" data-cp="${a.checkpoint}" data-thread="${view.id}" data-testid="kw-away-undo">${icon('undo', 12)}<span>${t('kw.away.undo')}</span></button>` : ''}
       <span class="gp-grow"></span>
       <button type="button" class="pp-ink is-sm" data-gp="kw-away-ok" data-gid="${g.id}" data-testid="kw-away-ok">${t('kw.away.dismiss')}</button>

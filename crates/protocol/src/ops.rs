@@ -70,6 +70,10 @@ pub enum Op {
     SetEffort { effort: Effort },
     SetMode { mode: AgentMode },
     SetApprovalPolicy { policy: ApprovalPolicy },
+    /// A group conversation: read the group's definition again now (its
+    /// approval level, members' permissions and models), also mid-run, so an
+    /// edit in the group's panel applies at once. Other conversations ignore it.
+    ReloadGroup,
     /// Attach these SSH hosts (ids from `[ssh_hosts]`) to the conversation,
     /// replacing the attached set. The `ssh_*` tools change from the next
     /// model request on.
