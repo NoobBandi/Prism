@@ -485,3 +485,15 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gf-cluster[data-n="2"] > .gf:last-child { grid-column: 2; grid-row: 2; }
 .gf-cluster[data-n="3"] > .gf:last-child { grid-column: 1 / span 2; }
 .gf-cluster .gf { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gfh) 22%, transparent); }
+
+/* ── room (g-room): the groups place has no inspector or workbench ───────────
+   Their title-bar buttons fold away and the panels slide shut while the
+   groups place shows; both come back as they were elsewhere. */
+#stage[data-view="groups"] .pr-tb-panels { max-width: 0; opacity: 0; margin-left: -8px; pointer-events: none; }
+#stage[data-view="groups"] .pr-inspector { width: 0; border-left-color: transparent; }
+#stage[data-view="groups"] .pr-workbench { width: 0; border-left-color: transparent; border-top-color: transparent; }
+#stage[data-view="groups"] .pr-workbench > .pr-wb-head, #stage[data-view="groups"] .pr-workbench > .pr-wb-body { opacity: 0; transition-delay: 0ms; }
+#stage[data-view="groups"][data-wb="max"] > .ag-v2-main { display: flex; }
+#stage[data-view="groups"][data-wb="max"] > #workbench { grid-column: 3; width: 0; border: 0; }
+@media (prefers-reduced-motion: reduce) { .pr-tb-panels { transition: none; } }
+#stage[data-motion="off"] .pr-tb-panels { transition: none; }

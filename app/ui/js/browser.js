@@ -96,8 +96,10 @@ export function mountBrowser(el, tb, { onChange } = {}) {
   function sync() {
     if (dead || !native || !created) return;
     const r = rect();
-    const moving = document.getElementById('stage')?.dataset.wbMoving != null; // workbench sliding
-    const visible = !moving && r.w > 4 && r.h > 4 && host.offsetParent !== null && !document.hidden && !covered(r);
+    const stage = document.getElementById('stage');
+    const moving = stage?.dataset.wbMoving != null; // workbench sliding
+    const away = stage?.dataset.view === 'groups'; // the groups place hides the workbench
+    const visible = !moving && !away && r.w > 4 && r.h > 4 && host.offsetParent !== null && !document.hidden && !covered(r);
     const key = visible ? `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.w)},${Math.round(r.h)}` : 'hidden';
     if (key === lastKey) return;
     lastKey = key;

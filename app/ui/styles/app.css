@@ -776,6 +776,9 @@ html[data-shell="tauri"] .pr-tb-lead { padding-left: 84px; }
 .pr-titlebar .ag-v2-titlebar-left .pr-tb-title { max-width: calc(100% - 400px); }
 .pr-tb-lead { grid-column: 1; grid-row: 1; position: relative; z-index: 1; }
 .pr-titlebar .ag-v2-titlebar-actions { grid-column: 3; grid-row: 1; position: relative; z-index: 1; margin-right: 12px; }
+/* The panel buttons (usage, workbench, inspector) fold away together where there are no panels (groups.css). */
+.pr-tb-panels { display: inline-flex; align-items: center; gap: 6px; max-width: 480px; padding: 2px; margin: -2px; overflow: hidden;
+  transition: max-width 280ms var(--pr-ease-out, ease), opacity 180ms ease, margin-left 280ms var(--pr-ease-out, ease); }
 /* The RUNNING chip hangs off the title's right edge so the title itself stays centred. */
 .pr-tb-title { position: relative; display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
 .pr-tb-title .pr-run-chip { position: absolute; left: calc(100% + 10px); top: 50%; transform: translateY(-50%); white-space: nowrap; }

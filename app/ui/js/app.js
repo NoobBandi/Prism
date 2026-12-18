@@ -2,7 +2,7 @@
 
 import { transport } from './transport.js';
 import { state, on, emit, getView, activeView, applyEvent, addUserBlock, loadRecord } from './state.js';
-import { html, setHtml, morph, $, basename, fmtUsd, debounce } from './util.js';
+import { html, raw, setHtml, morph, $, basename, fmtUsd, debounce } from './util.js';
 import { icon } from './icons.js';
 import { t, setLang, onLang } from './i18n.js';
 import { applyTheme, applyMotion, applySerif } from './theme.js';
@@ -172,6 +172,7 @@ titlebar.addEventListener('click', (e) => {
   if (!act) return;
   if (act === 'sidebar-toggle') emit('sidebar-toggle');
   else if (act === 'tb-search') openSearch({ openThread, openImage });
+  else if (panelsOff() && (act === 'inspector' || act === 'workbench' || act === 'usage')) return;
   else if (act === 'inspector') setInspectorOpen(!state.prefs.inspectorOpen);
   else if (act === 'workbench') toggleWorkbench();
   else if (act === 'usage') {
@@ -180,6 +181,11 @@ titlebar.addEventListener('click', (e) => {
   }
 });
 
+/** The groups place shows neither the inspector nor the workbench (nor opens them). */
+function panelsOff() {
+  return state.view === 'groups';
+}
+
 /** Running processes + subagents of the open conversation (see syncBgCount). */
 let bgRunning = 0;
 
@@ -187,6 +193,8 @@ function renderTitlebar() {
   const v = activeView();
   const title = state.view === 'images' ? currentImageTitle() : state.view === 'garden' ? t('garden.title') : state.view === 'projects' ? projectsTitle() : state.view === 'groups' ? groupsTitle() : v ? v.title || state.threads.find((x) => x.id === v.id)?.title || t('sidebar.untitled') : t('sidebar.new');
   const conn = transport.status;
+  // A group's room has no inspector or workbench: its people and work are in the room.
+  const panels = !panelsOff();
   morph(
     titlebar,
     html`
@@ -203,9 +211,11 @@ function renderTitlebar() {
       <div class="ag-v2-titlebar-actions">
         ${state.mock ? html`<span class="pr-pill is-warn" title="prism-devserver --mock">${t('conn.mock')}</span>` : ''}
         ${conn !== 'open' ? html`<span class="pr-pill is-danger">${conn === 'closed' ? t('conn.closed') : t('conn.connecting')}</span>` : ''}
+        <span class="pr-tb-panels" data-hide="${!panels}" ${panels ? '' : raw('inert')}>
         ${v?.usage ? html`<button type="button" class="ag-v2-icon-btn" data-action="usage">${icon('coins', 12)}<span>${fmtUsd(v.usage.cost_usd)}</span></button>` : ''}
         <button type="button" class="ag-v2-icon-btn pr-tb-wb" data-action="workbench" data-testid="workbench-toggle" data-active="${$('#stage')?.dataset.wb === 'open' || $('#stage')?.dataset.wb === 'max'}" data-tip="${t('wb.toggle')}" data-tip-desc="${t('wb.toggleDesc')}">${icon('panel-split', 12)}<span>${t('wb.title')}</span></button>
         <button type="button" class="ag-v2-icon-btn" data-action="inspector" data-testid="inspector-toggle" data-active="${state.prefs.inspectorOpen}" title="${bgRunning ? t('bg.badgeTip', { n: bgRunning }) : t('inspector.toggle')}">${icon('panel-right', 12)}<span>${t('inspector.toggle')}</span>${bgRunning ? html`<em class="pr-tb-count" data-testid="background-count">${bgRunning}</em>` : ''}</button>
+        </span>
       </div>`,
   );
 }
@@ -620,7 +630,7 @@ document.addEventListener('keydown', (e) => {
     openSettings();
   } else if (e.key === 'i') {
     e.preventDefault();
-    setInspectorOpen(!state.prefs.inspectorOpen);
+    if (!panelsOff()) setInspectorOpen(!state.prefs.inspectorOpen);
   } else if (e.key === '.') {
     e.preventDefault();
     stop();
