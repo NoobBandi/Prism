@@ -9,7 +9,7 @@
 // modified for the Prism desktop app, 2026-11-28 to 2026-12-05.
 
 import { state, activeView, emit, on } from './state.js';
-import { html, setHtml, morph, $, fmtUsd, modelBrand, lsGet, lsSet } from './util.js';
+import { html, setHtml, morph, $, fmtUsd, modelBrand, lsGet, lsSet, settleIn } from './util.js';
 import { icon, modelGlyph, modelLogo } from './icons.js';
 import { t, onLang } from './i18n.js';
 import { current, setMode, setPolicy } from './session.js';
@@ -478,6 +478,8 @@ function watchThumb() {
 }
 document.fonts?.ready.then(() => placeModeThumb(false));
 
+let pillRunning = null; // the send pill's last state: send ⇄ stop cross-fades its content
+
 function renderRight() {
   const view = activeView();
   const running = !!view?.running;
@@ -506,6 +508,9 @@ function renderRight() {
           : html`<span class="pr-sp-label">${planMode ? t('composer.sendPlan') : t('composer.send')}</span><kbd class="pr-sp-key" aria-hidden="true">↵</kbd>`}
       </button>`,
   );
+  // Send ⇄ stop: the label and key swap in place; let the new ones settle in.
+  if (pillRunning !== null && pillRunning !== running) for (const c of els.right.querySelector('.pr-sendpill')?.children || []) settleIn(c, { y: 2, ms: 180 });
+  pillRunning = running;
 }
 
 // Working folder chip under the input box (Claude Desktop style). For a new

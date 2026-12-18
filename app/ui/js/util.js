@@ -141,9 +141,9 @@ export function prefersReducedMotion() {
  * a later morph of the element's class or a display toggle can't cut or
  * replay it. Nothing with reduced motion or motion off.
  */
-export function settleIn(el) {
+export function settleIn(el, { y = 4, ms = 220 } = {}) {
   if (!el?.animate || prefersReducedMotion() || document.getElementById('stage')?.dataset.motion === 'off') return;
-  el.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
+  el.animate([{ opacity: 0, transform: `translateY(${y}px)` }, { opacity: 1, transform: 'none' }], { duration: ms, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
 }
 
 export function lsGet(key, fallback) {
