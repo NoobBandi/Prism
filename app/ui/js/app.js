@@ -488,7 +488,8 @@ function newChat() {
 
 /**
  * Opens a conversation. A group's conversations open in the group's room
- * unless opts.full asks for the ordinary view (every step of the work).
+ * unless opts.full asks for the ordinary view (every step of the work);
+ * opts.reveal (a block id, with opts.member for a hand-off) shows that step.
  */
 async function openThread(id, opts = {}) {
   const th = state.threads.find((x) => x.id === id);
@@ -504,6 +505,14 @@ async function openThread(id, opts = {}) {
   await loadThread(id);
   scrollToBottom();
   focusComposer();
+  if (opts.reveal != null) {
+    const b = view.blocks.find((x) => x.id === opts.reveal);
+    if (b && opts.member) {
+      b.ghOpen = { ...(b.ghOpen || {}), [opts.member]: true };
+      b.rev++;
+    }
+    emit('reveal-block', opts.reveal);
+  }
 }
 
 /** Fetches a conversation's record the first time it is shown. */

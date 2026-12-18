@@ -458,14 +458,22 @@ export function loadRecord(view, rec, opts = {}) {
   const blocks = [];
   const tools = new Map();
   const changes = rec.file_changes || {};
+  // A group's room keeps what a compaction summarized (group.earlier) before
+  // the history, and when the person said each message (group.said_at).
+  const earlier = rec.group?.earlier || [];
+  const said = rec.group?.said_at || [];
+  let prompts = 0;
   // Saved notices (ThreadRecord.notices), each after the first `at` messages.
   const notices = [...(rec.notices || [])].sort((a, b) => a.at - b.at);
   let ni = 0;
   const noticesUpTo = (at) => {
     for (; ni < notices.length && notices[ni].at <= at; ni++) blocks.push(...savedNotice(notices[ni], rec, opts));
   };
-  for (const [mi, msg] of (rec.messages || []).entries()) {
-    noticesUpTo(mi);
+  for (const [i, msg] of [...earlier, ...(rec.messages || [])].entries()) {
+    const mi = i - earlier.length;
+    if (mi >= 0) noticesUpTo(mi);
+    const isPrompt = msg.role === 'user' && (msg.parts || []).some((x) => x.type === 'text') && !(msg.parts || []).some((x) => x.type === 'text' && x.text.startsWith('[Conversation summary]'));
+    const at = isPrompt ? Date.parse(said[prompts++] || '') || undefined : undefined;
     if (msg.role === 'system') continue;
     // A user message keeps its images with its text bubble; a user message that
     // is only images gets a bubble of its own (attachments.js renders chips).
@@ -479,7 +487,7 @@ export function loadRecord(view, rec, opts = {}) {
       } else if (msg.role === 'user' && p.type === 'text') {
         userBubbles++;
         const withImgs = imageBlock && userBubbles === 1;
-        blocks.push(block('user', { text: p.text, images: withImgs ? images : undefined, imageMeta: withImgs ? meta : undefined }));
+        blocks.push(block('user', { text: p.text, images: withImgs ? images : undefined, imageMeta: withImgs ? meta : undefined, at: userBubbles === 1 ? at : undefined }));
       } else if (p.type === 'reasoning' && p.text) {
         blocks.push(block('reasoning', { text: p.text, done: true, open: false, startedAt: 0, endedAt: 0 }));
       } else if (p.type === 'text' && msg.role === 'assistant' && p.text && p.text !== 'Understood. I will continue from this summary.') {

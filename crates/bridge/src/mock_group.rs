@@ -257,13 +257,18 @@ impl MockBridge {
         self.with_thread(tid, |t| t.record.messages.push(Message { role, parts }));
     }
 
-    /// Ask the person; waits for the answer (None: the default).
-    async fn mock_question(&self, tid: &str, call: &str, from: &str, question: &str, category: AskCategory, default: &str) -> Option<Option<String>> {
+    /// Ask the person; waits for the answer (inner None: the default; None: stopped).
+    #[allow(clippy::too_many_arguments)]
+    async fn mock_question(&self, tid: &str, call: &str, from: &str, question: &str, category: AskCategory, default: &str, cancel: &mut watch::Receiver<bool>) -> Option<Option<String>> {
         let request_id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel();
         self.with_thread(tid, |t| t.questions.insert(request_id.clone(), tx))?;
         self.emit(tid, Event::Question { request_id, call_id: call.into(), from: from.into(), question: question.into(), category, default: default.into() });
-        rx.await.ok()
+        // Stop ends the wait (else the turn would never end).
+        tokio::select! {
+            r = rx => r.ok(),
+            _ = async { while !*cancel.borrow() { if cancel.changed().await.is_err() { break; } } } => None,
+        }
     }
 
     pub(super) async fn group_script(&self, tid: &str, prompt: &str, files: &[String], images: usize, cancel: &mut watch::Receiver<bool>) -> Option<TurnEndReason> {
@@ -325,33 +330,37 @@ impl MockBridge {
             return None;
         }
         self.emit(tid, Event::AssistantMessageComplete { text: intro.into() });
+        // Ids are unique in the conversation, which runs many times (as the engine's are).
+        let plan_call = format!("call_plan_r{run}");
         let plan_args = json!({ "action": "write", "base_revision": 0, "text": PLAN });
-        self.emit(tid, Event::ToolCallBegin { call_id: "call_plan".into(), name: "group_plan".into(), arguments: plan_args.clone(), read_only: true });
+        self.emit(tid, Event::ToolCallBegin { call_id: plan_call.clone(), name: "group_plan".into(), arguments: plan_args.clone(), read_only: true });
         Self::write_plan(tid, PLAN, 1, &lead.id);
         if !Self::pause(cancel, 250).await {
             return None;
         }
-        self.emit(tid, Event::ToolCallEnd { call_id: "call_plan".into(), output: "Saved the plan as revision 1.".into(), is_error: false, truncated: false, duration_ms: 12 });
+        self.emit(tid, Event::ToolCallEnd { call_id: plan_call.clone(), output: "Saved the plan as revision 1.".into(), is_error: false, truncated: false, duration_ms: 12 });
         self.group_update(tid, |g| g.plan_revision = 1);
         self.usage(tid, 16_200, 420);
         self.record_parts(tid, Role::Assistant, vec![
             Part::Reasoning { text: REASONING_LEAD.into(), signature: None },
             Part::Text { text: intro.into() },
-            Part::ToolCall { id: "call_plan".into(), name: "group_plan".into(), arguments: plan_args },
+            Part::ToolCall { id: plan_call.clone(), name: "group_plan".into(), arguments: plan_args },
         ]);
-        self.record_parts(tid, Role::Tool, vec![Part::ToolResult { call_id: "call_plan".into(), content: "Saved the plan as revision 1.".into(), is_error: false }]);
+        self.record_parts(tid, Role::Tool, vec![Part::ToolResult { call_id: plan_call.clone(), content: "Saved the plan as revision 1.".into(), is_error: false }]);
 
         // ── Hand-off 1: the writer and the image member at the same time ──
-        const A1: &str = "call_assign_1";
+        let a1_call = format!("call_assign_1_r{run}");
+        let a1: &str = &a1_call;
         let brief_w = "在 src/Hero.tsx 做首頁頂部元件：大標題、副標、一個主要按鈕「開始使用」，右側放主視覺圖。手機上改成上下排列。";
         let brief_i = "首頁主視覺：柔和藍色漸層背景上的一個圓形，中間是白色三稜鏡，簡潔、安靜、留白多。";
         let mut to = vec![];
         let mut subs: BTreeMap<String, SubagentRecord> = BTreeMap::new();
         let mut sessions: Vec<(String, MemberSession)> = vec![];
         let mut ids = 0;
+        let base = gt.assignments.len();
         let mut next_id = || {
             ids += 1;
-            format!("a{ids}")
+            format!("a{}", base + ids)
         };
         let w_id = writer.as_ref().map(|_| next_id());
         let i_id = artist.as_ref().map(|_| next_id());
@@ -365,30 +374,30 @@ impl MockBridge {
         let mut a1_changes = vec![];
         if !to.is_empty() {
             let args = json!({ "to": to, "brief": format!("{brief_w}\n（圖片成員：{brief_i}）"), "done_when": "元件能在桌機與手機正確顯示；主視覺存進 assets/generated/", "files": ["src/App.tsx"] });
-            self.emit(tid, Event::ToolCallBegin { call_id: A1.into(), name: "assign".into(), arguments: args.clone(), read_only: false });
+            self.emit(tid, Event::ToolCallBegin { call_id: a1.into(), name: "assign".into(), arguments: args.clone(), read_only: false });
             let (w, wid, im, iid) = (writer.clone(), w_id.clone(), artist.clone(), i_id.clone());
             self.group_update(tid, |g| {
                 if let (Some(w), Some(id)) = (&w, &wid) {
-                    g.assignments.push(assignment(id, A1, &w.id, &lead.id, run, brief_w, "元件能在桌機與手機正確顯示", &["src/App.tsx"], AssignMode::Work));
+                    g.assignments.push(assignment(id, a1, &w.id, &lead.id, run, brief_w, "元件能在桌機與手機正確顯示", &["src/App.tsx"], AssignMode::Work));
                 }
                 if let (Some(m), Some(id)) = (&im, &iid) {
-                    g.assignments.push(assignment(id, A1, &m.id, &lead.id, run, brief_i, "主視覺存進 assets/generated/", &[], AssignMode::Work));
+                    g.assignments.push(assignment(id, a1, &m.id, &lead.id, run, brief_i, "主視覺存進 assets/generated/", &[], AssignMode::Work));
                 }
                 g.run.assignments += to.len() as u32;
             });
             if let (Some(w), Some(_)) = (&writer, &w_id) {
-                self.mem_start(tid, A1, w, &cwd, false);
+                self.mem_start(tid, a1, w, &cwd, false);
             }
             if let (Some(w), Some(wid)) = (&writer, &w_id) {
-                if !self.mem_text(tid, A1, &w.id, "先看 App.tsx 的結構，決定 Hero 放哪裡。", true, cancel).await {
+                if !self.mem_text(tid, a1, &w.id, "先看 App.tsx 的結構，決定 Hero 放哪裡。", true, cancel).await {
                     return None;
                 }
-                self.mem_tool(tid, A1, &w.id, "w1", "read_file", json!({ "path": "src/App.tsx" }), true);
+                self.mem_tool(tid, a1, &w.id, "w1", "read_file", json!({ "path": "src/App.tsx" }), true);
                 if !Self::pause(cancel, 500).await {
                     return None;
                 }
                 let app = "1\timport { Header } from './Header';\n2\t\n3\texport function App() {\n4\t  return <main><Header /></main>;\n5\t}\n";
-                self.mem_tool_end(tid, A1, &w.id, "w1", app, 4);
+                self.mem_tool_end(tid, a1, &w.id, "w1", app, 4);
                 // Meanwhile the image member finishes.
                 let mut img_path = None;
                 if let (Some(m), Some(iid)) = (&artist, &i_id) {
@@ -409,11 +418,11 @@ impl MockBridge {
                 // The writer asks the person (taste).
                 let q = "主要按鈕要用品牌藍還是暖橘色？";
                 let qargs = json!({ "question": q, "category": "taste", "default": "品牌藍" });
-                self.mem_tool(tid, A1, &w.id, "w2", "ask", qargs.clone(), true);
+                self.mem_tool(tid, a1, &w.id, "w2", "ask", qargs.clone(), true);
                 let wid2 = wid.clone();
                 let wname = w.id.clone();
                 self.set_assignment(tid, &wid2, |a| a.question = Some(GroupQuestion { question: q.into(), category: AskCategory::Taste, default: "品牌藍".into(), from: wname, answer: None }));
-                let answer = self.mock_question(tid, A1, &w.id, q, AskCategory::Taste, "品牌藍").await?;
+                let answer = self.mock_question(tid, a1, &w.id, q, AskCategory::Taste, "品牌藍", cancel).await?;
                 if *cancel.borrow() {
                     return None;
                 }
@@ -422,7 +431,7 @@ impl MockBridge {
                     Some(a) if !a.trim().is_empty() => format!("The user answered: {}", a.trim()),
                     _ => "The user chose your default: 品牌藍".into(),
                 };
-                self.mem_tool_end(tid, A1, &w.id, "w2", &ans_out, 0);
+                self.mem_tool_end(tid, a1, &w.id, "w2", &ans_out, 0);
                 let p2 = picked.clone();
                 self.set_assignment(tid, wid, |a| {
                     if let Some(q) = a.question.as_mut() {
@@ -430,32 +439,32 @@ impl MockBridge {
                     }
                 });
                 let patch = "*** Begin Patch\n*** Add File: src/Hero.tsx\n+export function Hero() {\n+  return (\n+    <section className=\"hero\">\n+      <h1>把想法變成作品</h1>\n+      <p>一個安靜、可靠的 AI 工作室。</p>\n+      <button className=\"primary\">開始使用</button>\n+      <img src=\"/assets/generated/a2-hero.png\" alt=\"\" />\n+    </section>\n+  );\n+}\n*** End Patch";
-                self.mem_tool(tid, A1, &w.id, "w3", "apply_patch", json!({ "patch": patch }), false);
+                self.mem_tool(tid, a1, &w.id, "w3", "apply_patch", json!({ "patch": patch }), false);
                 if !Self::pause(cancel, 600).await {
                     return None;
                 }
                 let changes = vec![fc("src/Hero.tsx", FileChangeKind::Created, 11, 0), fc("src/App.tsx", FileChangeKind::Modified, 2, 1)];
-                self.mem(tid, A1, &w.id, Event::FileChanges { call_id: "w3".into(), changes: changes.clone() });
-                self.mem_tool_end(tid, A1, &w.id, "w3", "Success. Added src/Hero.tsx, updated src/App.tsx", 9);
+                self.mem(tid, a1, &w.id, Event::FileChanges { call_id: "w3".into(), changes: changes.clone() });
+                self.mem_tool_end(tid, a1, &w.id, "w3", "Success. Added src/Hero.tsx, updated src/App.tsx", 9);
                 let report = format!("已完成首頁頂部：\n\n- 新增 `src/Hero.tsx`：標題、副標、主要按鈕（{picked}），右側主視覺。\n- `src/App.tsx` 在 Header 下方加入 `<Hero />`。\n- 手機寬度（<640px）改為上下排列。");
-                if !self.mem_text(tid, A1, &w.id, &report, false, cancel).await {
+                if !self.mem_text(tid, a1, &w.id, &report, false, cancel).await {
                     return None;
                 }
-                let u = self.mem_done(tid, A1, &w.id, 14_800, 620);
+                let u = self.mem_done(tid, a1, &w.id, 14_800, 620);
                 self.set_assignment(tid, wid, |a| {
                     a.status = AssignStatus::Completed;
                     a.result = Some(report.clone());
                     a.duration_ms = 5_200;
                 });
                 a1_changes = changes.clone();
-                let env = envelope(&group, &assignment(wid, A1, &w.id, &lead.id, run, brief_w, "元件能在桌機與手機正確顯示", &["src/App.tsx"], AssignMode::Work), &lead.name, false, 1);
+                let env = envelope(&group, &assignment(wid, a1, &w.id, &lead.id, run, brief_w, "元件能在桌機與手機正確顯示", &["src/App.tsx"], AssignMode::Work), &lead.name, false, 1);
                 let steps: Vec<Step> = vec![
                     ("w1", "read_file", json!({ "path": "src/App.tsx" }), app.into(), false),
                     ("w2", "ask", qargs, ans_out.clone(), false),
                     ("w3", "apply_patch", json!({ "patch": patch }), "Success. Added src/Hero.tsx, updated src/App.tsx".into(), false),
                 ];
                 let msgs = history(env, &steps, &report);
-                subs.insert(format!("{A1}/{}", w.id), SubagentRecord {
+                subs.insert(format!("{a1}/{}", w.id), SubagentRecord {
                     agent: w.id.clone(),
                     description: brief_w.chars().take(80).collect(),
                     provider: w.provider.clone(),
@@ -485,22 +494,23 @@ impl MockBridge {
                 a1_out.push_str(&format!("## {} ({iid}) — completed\nDrew 1 image(s).\nSaved images:\n- {p}\n\n", m.name));
             }
             if !a1_changes.is_empty() {
-                self.file_changes(tid, A1, a1_changes.clone());
+                self.file_changes(tid, a1, a1_changes.clone());
                 a1_out.push_str("Files changed:\n- src/Hero.tsx (created, +11 -0)\n- src/App.tsx (modified, +2 -1)");
             }
-            self.emit(tid, Event::ToolCallEnd { call_id: A1.into(), output: a1_out.clone(), is_error: false, truncated: false, duration_ms: 5_200 });
-            self.record_parts(tid, Role::Assistant, vec![Part::ToolCall { id: A1.into(), name: "assign".into(), arguments: args }]);
-            self.record_parts(tid, Role::Tool, vec![Part::ToolResult { call_id: A1.into(), content: a1_out.clone(), is_error: false }]);
+            self.emit(tid, Event::ToolCallEnd { call_id: a1.into(), output: a1_out.clone(), is_error: false, truncated: false, duration_ms: 5_200 });
+            self.record_parts(tid, Role::Assistant, vec![Part::ToolCall { id: a1.into(), name: "assign".into(), arguments: args }]);
+            self.record_parts(tid, Role::Tool, vec![Part::ToolResult { call_id: a1.into(), content: a1_out.clone(), is_error: false }]);
             self.usage(tid, 21_400, 180);
         }
 
         // ── Hand-off 2: the reviewer (read-only), or a paused run ──
-        const A2: &str = "call_assign_2";
+        let a2_call = format!("call_assign_2_r{run}");
+        let a2: &str = &a2_call;
         if let Some(r) = &reviewer {
             let a2_out;
             let brief_r = "審查 src/Hero.tsx：無障礙（標題層級、按鈕文字、圖片 alt）與手機版排列。只回報問題，不要改檔。";
             let args = json!({ "to": [r.id], "brief": brief_r, "files": ["src/Hero.tsx"] });
-            self.emit(tid, Event::ToolCallBegin { call_id: A2.into(), name: "assign".into(), arguments: args.clone(), read_only: true });
+            self.emit(tid, Event::ToolCallBegin { call_id: a2.into(), name: "assign".into(), arguments: args.clone(), read_only: true });
             if budget_demo {
                 let msg = format!("The group used its assignment budget for this run ({} assignments).", ids);
                 self.group_update(tid, |g| g.run.paused = Some(GroupPause { reason: "assignments".into(), message: msg.clone() }));
@@ -508,46 +518,46 @@ impl MockBridge {
                 if !Self::pause(cancel, 200).await {
                     return None;
                 }
-                self.emit(tid, Event::ToolCallEnd { call_id: A2.into(), output: a2_out.clone(), is_error: true, truncated: false, duration_ms: 0 });
+                self.emit(tid, Event::ToolCallEnd { call_id: a2.into(), output: a2_out.clone(), is_error: true, truncated: false, duration_ms: 0 });
             } else {
                 let rid = next_id();
                 let (rr, rid2) = (r.clone(), rid.clone());
                 self.group_update(tid, |g| {
-                    g.assignments.push(assignment(&rid2, A2, &rr.id, &lead.id, run, brief_r, "", &["src/Hero.tsx"], AssignMode::Work));
+                    g.assignments.push(assignment(&rid2, a2, &rr.id, &lead.id, run, brief_r, "", &["src/Hero.tsx"], AssignMode::Work));
                     g.run.assignments += 1;
                 });
-                self.mem_start(tid, A2, r, &cwd, true);
-                if !self.mem_text(tid, A2, &r.id, "讀 Hero.tsx，逐項對照無障礙清單。", true, cancel).await {
+                self.mem_start(tid, a2, r, &cwd, true);
+                if !self.mem_text(tid, a2, &r.id, "讀 Hero.tsx，逐項對照無障礙清單。", true, cancel).await {
                     return None;
                 }
-                self.mem_tool(tid, A2, &r.id, "r1", "read_file", json!({ "path": "src/Hero.tsx" }), true);
+                self.mem_tool(tid, a2, &r.id, "r1", "read_file", json!({ "path": "src/Hero.tsx" }), true);
                 if !Self::pause(cancel, 500).await {
                     return None;
                 }
                 let hero = "1\texport function Hero() {\n2\t  return (\n3\t    <section className=\"hero\">\n4\t      <h1>把想法變成作品</h1>\n…";
-                self.mem_tool_end(tid, A2, &r.id, "r1", hero, 3);
-                self.mem_tool(tid, A2, &r.id, "r2", "grep", json!({ "pattern": "@media", "path": "src/styles" }), true);
+                self.mem_tool_end(tid, a2, &r.id, "r1", hero, 3);
+                self.mem_tool(tid, a2, &r.id, "r2", "grep", json!({ "pattern": "@media", "path": "src/styles" }), true);
                 if !Self::pause(cancel, 400).await {
                     return None;
                 }
-                self.mem_tool_end(tid, A2, &r.id, "r2", "src/styles/hero.css:18: @media (max-width: 640px) {", 6);
+                self.mem_tool_end(tid, a2, &r.id, "r2", "src/styles/hero.css:18: @media (max-width: 640px) {", 6);
                 let report = "整體可以上線，兩個小問題：\n\n1. 主視覺 `<img alt=\"\">` 是裝飾圖沒問題，但建議加 `aria-hidden`。\n2. 手機版按鈕寬度 100% 時與副標距離只有 4px，建議 12px。\n\n標題層級、按鈕文字都正確。";
-                if !self.mem_text(tid, A2, &r.id, report, false, cancel).await {
+                if !self.mem_text(tid, a2, &r.id, report, false, cancel).await {
                     return None;
                 }
-                let u = self.mem_done(tid, A2, &r.id, 9_800, 240);
+                let u = self.mem_done(tid, a2, &r.id, 9_800, 240);
                 self.set_assignment(tid, &rid, |a| {
                     a.status = AssignStatus::Completed;
                     a.result = Some(report.into());
                     a.duration_ms = 3_100;
                 });
-                let env = envelope(&group, &assignment(&rid, A2, &r.id, &lead.id, run, brief_r, "", &["src/Hero.tsx"], AssignMode::Work), &lead.name, true, 1);
+                let env = envelope(&group, &assignment(&rid, a2, &r.id, &lead.id, run, brief_r, "", &["src/Hero.tsx"], AssignMode::Work), &lead.name, true, 1);
                 let steps: Vec<Step> = vec![
                     ("r1", "read_file", json!({ "path": "src/Hero.tsx" }), hero.into(), false),
                     ("r2", "grep", json!({ "pattern": "@media", "path": "src/styles" }), "src/styles/hero.css:18: @media (max-width: 640px) {".into(), false),
                 ];
                 let msgs = history(env, &steps, report);
-                subs.insert(format!("{A2}/{}", r.id), SubagentRecord {
+                subs.insert(format!("{a2}/{}", r.id), SubagentRecord {
                     agent: r.id.clone(),
                     description: brief_r.chars().take(80).collect(),
                     provider: r.provider.clone(),
@@ -561,10 +571,10 @@ impl MockBridge {
                 });
                 sessions.push((r.id.clone(), MemberSession { provider: r.provider.clone(), model: r.model.clone(), messages: msgs, total_usage: u, cost_usd: 0.01 }));
                 a2_out = format!("## {} ({rid}) — completed\n{report}", r.name);
-                self.emit(tid, Event::ToolCallEnd { call_id: A2.into(), output: a2_out.clone(), is_error: false, truncated: false, duration_ms: 3_100 });
+                self.emit(tid, Event::ToolCallEnd { call_id: a2.into(), output: a2_out.clone(), is_error: false, truncated: false, duration_ms: 3_100 });
             }
-            self.record_parts(tid, Role::Assistant, vec![Part::ToolCall { id: A2.into(), name: "assign".into(), arguments: args }]);
-            self.record_parts(tid, Role::Tool, vec![Part::ToolResult { call_id: A2.into(), content: a2_out.clone(), is_error: budget_demo }]);
+            self.record_parts(tid, Role::Assistant, vec![Part::ToolCall { id: a2.into(), name: "assign".into(), arguments: args }]);
+            self.record_parts(tid, Role::Tool, vec![Part::ToolResult { call_id: a2.into(), content: a2_out.clone(), is_error: budget_demo }]);
         }
 
         let summary = if budget_demo {
