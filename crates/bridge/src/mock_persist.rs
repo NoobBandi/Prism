@@ -1,5 +1,7 @@
 //! The mock's Keep working, on fast fake time: a rest of "a few minutes"
-//! lasts a few seconds. The script: the lead takes the order and rests; it
+//! lasts a few seconds. A group's room and a chat (one agent) run the same
+//! script (a chat's run lives in its record, a group's in the group's
+//! state). The script: the lead (the chat's agent) takes the order and rests; it
 //! wakes, finds failing tests, fixes them, posts (with a notification) and
 //! rests; two quiet checks; then it wants to `git push`, which waits for you
 //! (needs you); your answer wakes it and it finishes. "budget"/"預算" in the
@@ -51,11 +53,21 @@ fn rest(reason: &str, next: &str, secs: Option<u64>, then: WakeWhy) -> Rest {
 
 impl MockBridge {
     fn run_of(&self, tid: &str) -> Option<PersistentRun> {
-        self.with_thread(tid, |t| t.record.group.as_ref().and_then(|g| g.persistent.clone())).flatten()
+        self.with_thread(tid, |t| t.record.run().cloned()).flatten()
     }
 
     fn with_run<R>(&self, tid: &str, f: impl FnOnce(&mut PersistentRun) -> R) -> Option<R> {
-        self.with_thread(tid, |t| t.record.group.as_deref_mut().and_then(|g| g.persistent.as_mut()).map(f)).flatten()
+        self.with_thread(tid, |t| run_mut(&mut t.record).map(f)).flatten()
+    }
+
+    /// The group's name, or the chat's title.
+    fn run_name(&self, tid: &str) -> String {
+        self.with_thread(tid, |t| t.record.group.as_ref().map(|g| g.group.name.clone()).unwrap_or_else(|| t.record.title.clone())).unwrap_or_default()
+    }
+
+    /// Who asks in the script: the group's lead, or '' (a chat's agent).
+    fn asker(&self, tid: &str) -> String {
+        self.with_thread(tid, |t| t.record.group.as_ref().map(|g| g.group.lead.clone())).flatten().unwrap_or_default()
     }
 
     /// The run changed: the conversation's event and the global summary.
@@ -75,8 +87,8 @@ impl MockBridge {
         let mut runs = vec![];
         let (mut working, mut resting, mut needs, mut paused) = (0, 0, 0, 0);
         for (id, t) in threads.iter() {
-            let Some(g) = t.record.group.as_deref() else { continue };
-            let Some(r) = g.persistent.as_ref() else { continue };
+            let Some(r) = t.record.run() else { continue };
+            let name = t.record.group.as_ref().map(|g| g.group.name.clone()).unwrap_or_else(|| t.record.title.clone());
             match r.status {
                 RunStatus::Working => working += 1,
                 RunStatus::Resting => resting += 1,
@@ -85,7 +97,7 @@ impl MockBridge {
                 _ => continue,
             }
             runs.push(json!({
-                "thread_id": id, "group": g.group.name, "status": r.status,
+                "thread_id": id, "group": name, "chat": t.record.group.is_none(), "status": r.status,
                 "next_due": r.rest.as_ref().and_then(|x| x.until.clone()),
                 "deadline_at": r.deadline_at, "pending": r.pending.iter().filter(|p| p.open()).count(),
                 "reason": r.paused.as_ref().map(|p| p.reason.clone()).or_else(|| r.rest.as_ref().map(|x| x.reason.clone())).unwrap_or_default(),
@@ -104,7 +116,7 @@ impl MockBridge {
     }
 
     fn persist_notify(&self, tid: &str, kind: NotifyKind, text: &str) {
-        let group = self.with_thread(tid, |t| t.record.group.as_ref().map(|g| g.group.name.clone())).flatten().unwrap_or_default();
+        let group = self.run_name(tid);
         self.emit(tid, Event::PersistentNotify { kind, group, text: text.into() });
     }
 
@@ -257,9 +269,15 @@ impl MockBridge {
     }
 
     fn persist_start(&self, tid: &str, order: String, done_when: Option<String>) -> Result<(), String> {
-        let def = self.with_thread(tid, |t| t.record.group.as_ref().map(|g| g.group.clone())).flatten().ok_or("not a group conversation")?;
-        let def = prism_config::groups::load_groups().into_iter().find(|g| g.id == def.id).unwrap_or(def);
-        let budget: PersistentBudget = def.persistent.unwrap_or_default().budget();
+        let def = self.with_thread(tid, |t| t.record.group.as_ref().map(|g| g.group.clone())).ok_or("unknown thread")?;
+        let budget: PersistentBudget = match def {
+            Some(def) => {
+                let def = prism_config::groups::load_groups().into_iter().find(|g| g.id == def.id).unwrap_or(def);
+                def.persistent.unwrap_or_default().budget()
+            }
+            // A chat: Settings › Keep working.
+            None => self.inner.config.lock().unwrap().persistent.chat_budget(),
+        };
         let start = chrono::Utc::now();
         let run = PersistentRun {
             id: format!("run-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]),
@@ -289,15 +307,29 @@ impl MockBridge {
             return Err("a turn is running".into());
         }
         self.with_thread(tid, |t| {
+            let sum = |old: PersistentRun| prism_protocol::RunSummary { id: old.id, order: old.order, status: old.status, started_at: old.started_at, ended_at: now(), cost_usd: old.spent.cost_usd, wakes: old.spent.wakes_total };
             if let Some(g) = t.record.group.as_deref_mut() {
                 if let Some(old) = g.persistent.take() {
-                    g.past_runs.push(prism_protocol::RunSummary { id: old.id, order: old.order, status: old.status, started_at: old.started_at, ended_at: now(), cost_usd: old.spent.cost_usd, wakes: old.spent.wakes_total });
+                    g.past_runs.push(sum(old));
                 }
                 g.persistent = Some(run);
                 g.said_at.push(now());
+            } else {
+                if let Some(old) = t.record.persistent.take() {
+                    t.record.past_runs.push(sum(old));
+                }
+                t.record.persistent = Some(run);
+                // A new chat takes its title from the order (as the engine does).
+                if t.record.messages.is_empty() || t.record.title == "新對話" {
+                    t.record.title = order.chars().take(48).collect();
+                }
             }
             t.pstage = 0;
         });
+        let title = self.with_thread(tid, |t| (t.record.group.is_none(), t.record.title.clone()));
+        if let Some((true, title)) = title {
+            self.emit(tid, Event::TitleChanged { title });
+        }
         self.persist_notice(tid, "started");
         self.with_thread(tid, |t| t.record.messages.push(Message { role: Role::User, parts: vec![Part::Text { text: order.clone() }] }));
         self.persist_turn(tid, WakeWhy::Start, None);
@@ -344,7 +376,7 @@ impl MockBridge {
             .with_thread(tid, |t| {
                 t.running = true;
                 t.cancel = Some(tx);
-                let r = t.record.group.as_deref_mut()?.persistent.as_mut()?;
+                let r = run_mut(&mut t.record)?;
                 r.seq.wake += 1;
                 r.spent.wakes_today += 1;
                 r.spent.wakes_total += 1;
@@ -491,7 +523,7 @@ impl MockBridge {
                     let args = json!({ "category": "taste", "question": "PR #12 可以合併了：", "items": items });
                     let call = format!("{k}-ask");
                     self.emit(&tid, Event::ToolCallBegin { call_id: call.clone(), name: "ask".into(), arguments: args.clone(), read_only: true });
-                    let lead = self.with_thread(&tid, |t| t.record.group.as_ref().map(|g| g.group.lead.clone())).flatten().unwrap_or_else(|| "lead".into());
+                    let lead = self.asker(&tid);
                     let rid = self
                         .with_run(&tid, |r| {
                             r.seq.request += 1;
@@ -521,7 +553,7 @@ impl MockBridge {
                     self.emit(&tid, Event::ToolCallEnd { call_id: call.clone(), output: out.clone(), is_error: false, truncated: false, duration_ms: 0 });
                     self.record_assistant(&tid, vec![Part::Text { text: note.into() }]);
                     self.record_tools(&tid, &[(&call, "ask", args, &out)]);
-                    let group = self.with_thread(&tid, |t| t.record.group.as_ref().map(|g| g.group.name.clone())).flatten().unwrap_or_default();
+                    let group = self.run_name(&tid);
                     self.persist_notify(&tid, NotifyKind::NeedsYou, &format!("{group} has a question for you"));
                     self.usage(&tid, 7_000, 140);
                     self.with_thread(&tid, |t| t.pstage = 5);
@@ -534,7 +566,7 @@ impl MockBridge {
                     let args = json!({ "command": "git push origin fix/parser" });
                     let call = format!("{k}-push");
                     self.emit(&tid, Event::ToolCallBegin { call_id: call.clone(), name: "shell".into(), arguments: args.clone(), read_only: false });
-                    let lead = self.with_thread(&tid, |t| t.record.group.as_ref().map(|g| g.group.lead.clone())).flatten().unwrap_or_else(|| "lead".into());
+                    let lead = self.asker(&tid);
                     let rid = self
                         .with_run(&tid, |r| {
                             r.seq.request += 1;
@@ -564,7 +596,7 @@ impl MockBridge {
                     self.emit(&tid, Event::ToolCallEnd { call_id: call.clone(), output: out.clone(), is_error: true, truncated: false, duration_ms: 0 });
                     self.record_assistant(&tid, vec![Part::Text { text: note.into() }]);
                     self.record_tools(&tid, &[(&call, "shell", args, &out)]);
-                    let group = self.with_thread(&tid, |t| t.record.group.as_ref().map(|g| g.group.name.clone())).flatten().unwrap_or_default();
+                    let group = self.run_name(&tid);
                     self.persist_notify(&tid, NotifyKind::NeedsYou, &format!("{group} needs your approval"));
                     self.usage(&tid, 7_000, 140);
                     self.with_thread(&tid, |t| t.pstage = 5);
@@ -666,7 +698,7 @@ impl MockBridge {
     /// Pause all / resume all (the STOP file, in the mock a flag).
     pub(super) fn persist_all(&self, pause: bool) -> Value {
         *self.inner.stopped.lock().unwrap() = pause;
-        let ids: Vec<String> = self.inner.threads.lock().unwrap().iter().filter(|(_, t)| t.record.group.as_ref().and_then(|g| g.persistent.as_ref()).is_some()).map(|(id, _)| id.clone()).collect();
+        let ids: Vec<String> = self.inner.threads.lock().unwrap().iter().filter(|(_, t)| t.record.run().is_some()).map(|(id, _)| id.clone()).collect();
         let mut n = 0;
         for id in ids {
             let st = self.run_of(&id).map(|r| r.status);
@@ -678,5 +710,13 @@ impl MockBridge {
         }
         self.persist_summary();
         json!({ "affected": n })
+    }
+}
+
+/// The conversation's run, to change (a group's or a chat's).
+fn run_mut(rec: &mut prism_protocol::ThreadRecord) -> Option<&mut PersistentRun> {
+    match rec.group.as_deref_mut() {
+        Some(g) => g.persistent.as_mut(),
+        None => rec.persistent.as_mut(),
     }
 }

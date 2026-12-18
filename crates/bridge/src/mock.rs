@@ -2032,7 +2032,7 @@ impl MockBridge {
                     return Ok(());
                 }
                 // Keep working: the person's message is a round of the run.
-                let active = t.record.group.as_ref().and_then(|g| g.persistent.as_ref()).is_some_and(|r| r.status.active());
+                let active = t.record.run().is_some_and(|r| r.status.active());
                 if active {
                     drop(threads);
                     self.persist_person(tid);
@@ -2209,7 +2209,7 @@ fn summary(r: &ThreadRecord) -> ThreadSummary {
         message_count: r.messages.len(),
         group: r.group.as_ref().map(|g| g.group.name.clone()),
         group_id: r.group.as_ref().map(|g| g.group.id.clone()),
-        persistent: r.group.as_ref().and_then(|g| g.persistent.as_ref()).map(|p| p.status),
+        persistent: r.run().map(|p| p.status),
         ssh_hosts: r.ssh_hosts.clone(),
     }
 }
