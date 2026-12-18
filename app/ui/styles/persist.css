@@ -1,5 +1,5 @@
-/* Keep working (持續工作) (GPL-3.0-only): a group keeps working toward a
-   standing order, resting between checks. Calm on purpose, like Codex's
+/* Keep working (持續工作) (GPL-3.0-only): a group or a chat keeps working
+   toward a standing order, resting between checks. Calm on purpose, like Codex's
    "Resting" and a menu-bar agent's status: a small pill in the room's header,
    one quiet row in the box, wake and rest lines in the room that fold away.
    No glow, no gradients, nothing moves while a run rests (the one dot that
@@ -140,3 +140,44 @@
 
 /* New rows enter like messages do; history comes in still (data-quiet). */
 .gp-kw-wake, .gp-kw-rest, .gp-kw-mark, .gp-kw-quietwrap { animation: ppIn var(--pr-t-in, 220ms) var(--pr-ease-out) both; }
+
+/* ── In a chat (one agent) ───────────────────────────────────────────────── */
+/* The same rows as the room, in the conversation's column. History comes in
+   still; a row keeps how it came in. */
+.pr-stream > [data-quiet="true"], .pr-stream > .gp-kw-quietwrap[data-quiet="true"] .gp-kw-wake { animation: none; }
+.pr-stream > .gp-kw-wake, .pr-stream > .gp-kw-quietwrap { margin: 2px 0; }
+.pr-stream > .gp-kw-rest, .pr-stream > .gp-kw-mark { margin: 0 0 2px; }
+/* An opened wake's work: set in from the column, a hairline at its left. */
+.pr-stream > .pr-kw-in { margin-left: 12px; padding-left: 14px; box-shadow: inset 1px 0 0 var(--border-etched); }
+.pr-stream > .pr-kw-in.pr-turn-foot { box-shadow: none; }
+
+/* A post or the finish: the agent's message to you, with what it is. */
+.pr-kw-post { display: flex; flex-direction: column; gap: 6px; }
+.pr-kw-post-kind { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 6px; font: 500 11px/1 var(--ag-v2-font-sans); color: var(--muted-foreground);
+  box-shadow: inset 0 0 0 1px var(--border-etched); }
+.pr-kw-post-kind svg { flex: none; color: var(--placeholder); }
+.pr-kw-post[data-finish="true"] .pr-kw-post-kind svg { color: var(--success); }
+.pr-kw-post-time { font-size: 11px; color: var(--placeholder); font-variant-numeric: tabular-nums; }
+.pr-kw-post-body { margin: 0; }
+.pr-kw-post .gp-kw-evidence { margin: 0; }
+.pr-kw-asks { margin: 6px 0 2px; }
+/* The room sets it in past the faces; a chat has none. */
+.pr-stream > .gp-kw-away { margin: 6px 0 2px; }
+
+/* No editing or rewinding while a run builds on the history. */
+#stream[data-kw="active"] :is(.pr-rewind-btn, .pr-edit-btn) { display: none; }
+
+/* The box: ∞ next to Build / Plan; done-when or the run's row at its top. */
+.ag-v2-toolbar-left .pr-keep { margin-left: 2px; }
+#input-box .pr-kw-slot[hidden] { display: none; }
+#input-box .pr-kw-slot .gp-kw-row { margin: -2px -4px 8px -4px; padding: 0 0 9px 0; }
+#input-box .pr-kw-slot .gp-kw-done { margin: -2px 0 6px; padding: 0 2px 7px; }
+.pr-kw-limits { flex: none; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--placeholder); font-variant-numeric: tabular-nums; }
+@container (max-width: 520px) { .pr-kw-limits { display: none; } }
+
+/* The sidebar: a chat whose run rests, waits for you, is paused or works. */
+.pr-row-kw { position: relative; z-index: 2; flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: 6px; color: var(--placeholder); transition: opacity var(--pr-t-hover, 120ms) ease; }
+.pr-row-kw[data-kw="needs_you"] { color: var(--warning); }
+.pr-row-kw[data-kw="working"] { color: var(--muted-foreground); }
+.ag-v2-stage [data-testid="conversation-row-sidebar"]:hover .pr-row-kw { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .pr-row-kw { transition: none; } }

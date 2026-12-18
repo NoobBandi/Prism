@@ -511,6 +511,9 @@ export function loadRecord(view, rec, opts = {}) {
     view.group = groupStatusOf(rec.group);
     view.assignments = new Map((rec.group.assignments || []).map((a) => [a.id, a]));
     view.persistent = rec.group.persistent || null;
+  } else {
+    // Keep working in a chat: its run is in the record itself.
+    view.persistent = rec.persistent || null;
   }
   view.usage = {
     last: null,
