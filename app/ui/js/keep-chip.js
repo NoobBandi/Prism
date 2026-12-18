@@ -20,7 +20,8 @@ const oneLine = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 /** The chip in the box's toolbar while Keep working is on. `open`: its popover is up. */
 export function keepChipHtml(done, open = false) {
   const d = oneLine(done);
-  return html`<span class="pr-kw-chip" data-key="kw-chip" data-open="${!!open}">
+  // data-reveal: it opens its room in the toolbar as it comes, folds it as it goes.
+  return html`<span class="pr-kw-chip" data-key="kw-chip" data-reveal="x" data-open="${!!open}">
     <button type="button" class="pr-kw-chip-main" data-gp="kw-chip" aria-haspopup="dialog" aria-expanded="${!!open}" title="${chipTitle(d)}" data-testid="kw-chip">
       ${icon('infinity', 15)}<span class="pr-kw-chip-name">${t('kw.toggle')}</span><span class="pr-kw-chip-done" ${d ? '' : 'hidden'}>${d}</span>
     </button>

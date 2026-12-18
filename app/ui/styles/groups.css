@@ -481,6 +481,10 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
   background: color-mix(in srgb, var(--foreground) 3.5%, var(--background)); box-shadow: inset 0 0 0 1px var(--border-etched), 0 10px 28px -18px rgba(0, 0, 0, .6); transition: box-shadow 160ms ease; }
 .gp-composer:focus-within { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 22%, var(--border)), 0 10px 28px -18px rgba(0, 0, 0, .6); }
 .ag-v2-stage[data-theme="light"] .gp-composer { background: #fff; box-shadow: inset 0 0 0 1px var(--border), 0 10px 28px -18px rgba(20, 22, 30, .3); }
+/* While someone works: the same steady, slightly stronger edge as the chat's
+   box, nothing that moves; focus stays the one neutral ring. */
+.gp-composer[data-running="true"]:not(:focus-within) { box-shadow: inset 0 0 0 1px var(--border-strong), 0 10px 28px -18px rgba(0, 0, 0, .6); }
+.ag-v2-stage[data-theme="light"] .gp-composer[data-running="true"]:not(:focus-within) { box-shadow: inset 0 0 0 1px var(--border-strong), 0 10px 28px -18px rgba(20, 22, 30, .3); }
 .gp-composer .pp-start-input { min-height: 24px; max-height: 180px; overflow-y: auto; }
 .gp-composer-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .gp-send { all: unset; box-sizing: border-box; flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; cursor: pointer;
@@ -490,6 +494,7 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-send:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 2px; }
 .gp-composer:not(:has(.pp-start-input:not(:placeholder-shown))) .gp-send:not(.is-stop) { opacity: .35; }
 .gp-stop-sq { width: 10px; height: 10px; border-radius: 2.5px; background: currentColor; }
+.gp-send-ico { display: grid; place-items: center; }
 
 /* The info panel (g-profile): everything about the group, edited where it is
    shown. Rows open a small menu under them (Linear's property rows); the

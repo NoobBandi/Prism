@@ -147,7 +147,9 @@ export function awayHtml(a, view, key) {
 
 // ── The row above the box and its menu ─────────────────────────────────────
 // Calm on purpose: one quiet row in the box, like Codex's Goal row and its
-// "Resting" state; nothing animates while resting.
+// "Resting" state; nothing animates while resting. The row opens its room at
+// the top of the box as a run starts and folds it as the run ends
+// (data-reveal); when the state changes, the new icon and word fade in.
 
 export const KW_ICON = { working: 'infinity', resting: 'moon', needs_you: 'bell', paused: 'pause', done: 'check', stopped: 'circle', expired: 'circle' };
 
@@ -187,17 +189,17 @@ export function keepRowHtml(view, run, pop, opts = {}) {
   // Paused: the state already says why.
   const next = run.status === 'paused' ? '' : run.rest?.next_check ? t('kw.row.next', { text: run.rest.next_check }) : run.done_when ? t('kw.row.doneWhen', { text: run.done_when }) : '';
   const paused = run.status === 'paused';
-  return html`<div class="gp-kw-row" data-state="${st.state}" data-key="kw-row" data-testid="kw-row">
-    <span class="gp-kw-row-ico" aria-hidden="true">${icon(KW_ICON[st.state], 14)}</span>
+  return html`<div class="gp-kw-row" data-state="${st.state}" data-key="kw-row" data-reveal data-testid="kw-row">
+    <span class="gp-kw-row-ico" aria-hidden="true"><span class="gp-kw-row-glyph" data-key="ico-${st.state}" data-reveal="fade">${icon(KW_ICON[st.state], 14)}</span></span>
     <div class="gp-kw-row-main">
       <div class="gp-kw-row-order" title="${run.order}">${run.order.split('\n')[0]}</div>
-      <div class="gp-kw-row-sub"><span class="gp-kw-row-state" data-kw-text>${st.text}</span>${next ? html`<span class="gp-kw-row-next">${next}</span>` : ''}</div>
+      <div class="gp-kw-row-sub"><span class="gp-kw-row-state" data-key="st-${st.state}" data-reveal="fade" data-kw-text>${st.text}</span>${next ? html`<span class="gp-kw-row-next">${next}</span>` : ''}</div>
     </div>
     <div class="gp-kw-row-meter" title="${t('kw.row.spent', { a: money(cost), b: money(cap) })}">
       <span class="gp-kw-bar" aria-hidden="true"><i style="width:${pct.toFixed(1)}%"></i></span>
       <small>${money(cost)} / ${money(cap)} · ${t('kw.row.left', { d: span(Math.max(0, t1 - now)) })}</small>
     </div>
-    <button type="button" class="gp-icon-btn gp-kw-row-btn" data-gp="kw-act" data-act="${paused ? 'resume' : 'pause'}" data-thread="${view.id}" title="${t(paused ? 'kw.act.resume' : 'kw.act.pause')}" aria-label="${t(paused ? 'kw.act.resume' : 'kw.act.pause')}" data-testid="kw-row-${paused ? 'resume' : 'pause'}">${icon(paused ? 'play' : 'pause', 14)}</button>
+    <button type="button" class="gp-icon-btn gp-kw-row-btn" data-gp="kw-act" data-act="${paused ? 'resume' : 'pause'}" data-thread="${view.id}" title="${t(paused ? 'kw.act.resume' : 'kw.act.pause')}" aria-label="${t(paused ? 'kw.act.resume' : 'kw.act.pause')}" data-testid="kw-row-${paused ? 'resume' : 'pause'}"><span class="gp-kw-row-glyph" data-key="${paused ? 'play' : 'pause'}" data-reveal="fade">${icon(paused ? 'play' : 'pause', 14)}</span></button>
     <span class="gp-kw-pillwrap">
       <button type="button" class="gp-icon-btn gp-kw-row-btn" data-gp="kw-pop" data-which="row" aria-haspopup="menu" aria-expanded="${pop === 'row'}" title="${t('kw.act.more')}" aria-label="${t('kw.act.more')}" data-testid="kw-row-more">${icon('more', 14)}</button>
       ${pop === 'row' ? kwMenuHtml(run, view.id, pop, opts) : ''}

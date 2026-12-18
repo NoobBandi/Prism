@@ -13,7 +13,7 @@
 // modified for the Prism desktop app, 2026-11-28 to 2026-12-05.
 
 import { state, activeView, emit, on } from './state.js';
-import { html, setHtml, morph, $, fmtUsd, modelBrand, lsGet, lsSet, settleIn, easeSize, reveal, stopReveal } from './util.js';
+import { html, setHtml, morph, $, fmtUsd, modelBrand, lsGet, lsSet, settleIn, easeSize, reveal, stopReveal, still } from './util.js';
 import { icon, modelGlyph, modelLogo } from './icons.js';
 import { t, onLang } from './i18n.js';
 import { current, setMode, setPolicy } from './session.js';
@@ -55,6 +55,22 @@ let visionNote = null; // { verdict: false|null } while the "model can't see ima
 const keepOn = new Map();
 const keepDone = new Map();
 let kwPop = null;
+// When the box last changed hands (another conversation, or home): the row and
+// the chip of the new one come in with it, still, for a moment (its run may
+// load a beat later); after that they open and fold their room. Sending from
+// home carries the box over to the new conversation: no swap.
+let boxFor = null; // the draft the box last painted
+let swappedAt = 0;
+let carried = false;
+function paint(fn) {
+  const key = state.activeId || 'new';
+  if (key !== boxFor) {
+    if (!(carried && boxFor === 'new')) swappedAt = performance.now();
+    carried = false;
+    boxFor = key;
+  }
+  return performance.now() - swappedAt > 500 ? fn() : still(fn);
+}
 let draftTimer = 0;
 function saveDrafts() {
   clearTimeout(draftTimer);
@@ -172,6 +188,7 @@ export function initComposer(root, { onSend, onStop }) {
       closeKeepPop();
     }
     renderRight();
+    carried = !state.activeId;
     onSend(msg.text, msg.images, meta);
     renderLeft();
     renderKeep();
@@ -540,7 +557,7 @@ function modelChipHtml() {
 
 function renderLeft() {
   const mode = current().mode || 'build';
-  morph(
+  paint(() => morph(
     els.left,
     html`
       <button type="button" class="pr-attach-btn pr-plus-btn" data-action="plus" data-testid="composer-plus" aria-haspopup="menu" aria-expanded="false" aria-label="${t('plus.label')}" title="${t('plus.label')}">${icon('plus', 17)}</button>
@@ -550,7 +567,7 @@ function renderLeft() {
         <button type="button" data-action="mode" data-mode="plan" data-active="${mode === 'plan'}" title="${t('mode.planDesc')}">${icon('compass', 12)}<span>${t('mode.plan')}</span></button>
       </div>
       ${keepWanted() ? keepChipHtml(keepDone.get(draftKey), isKeepPopOpen('chat')) : ''}`,
-  );
+  ));
   placeModeThumb();
   watchThumb();
   syncKeepPop('chat', $('.pr-kw-chip', els.left));
@@ -830,8 +847,7 @@ function renderKeep() {
   const view = activeView();
   const run = runOfView();
   if (!run && kwPop) kwPop = null;
-  morph(els.kw, run && view ? keepRowHtml(view, run, kwPop, { all: state.persist?.stopped ? 'resume' : 'pause' }) : html``);
-  els.kw.hidden = !run;
+  paint(() => morph(els.kw, run && view ? keepRowHtml(view, run, kwPop, { all: state.persist?.stopped ? 'resume' : 'pause' }) : html``));
   els.box.dataset.kw = run ? 'run' : keepWanted() ? 'order' : '';
 }
 
