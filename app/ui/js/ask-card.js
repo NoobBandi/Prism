@@ -1,5 +1,7 @@
-// Structured questions (`ask` with `items`): each decision shows its header
-// chip, its question and its options as rows to pick — radio buttons, or
+// Structured questions (`ask` with `items`): several decisions show one at a
+// time under a row of tabs (their header chips; picking a one-choice option
+// moves on to the next), one decision shows on its own. Each shows its
+// question and its options as rows to pick — radio buttons, or
 // checkboxes when several may be picked. The asker's default starts picked
 // and is marked 建議; "其他…" opens a field for the person's own words. One
 // 回答 sends every choice (with the note field as a comment), 用預設 every
@@ -25,7 +27,8 @@ const sig = (items) => items.map((it) => `${it.header}:${it.options.length}`).jo
 function draftOf(key, items) {
   let d = drafts.get(key);
   if (!d || d.sig !== sig(items)) {
-    d = { sig: sig(items), items: items.map((it) => ({ on: new Set(it.default || []), other: false, text: '' })), note: '' };
+    d = { sig: sig(items), items: items.map((it) => ({ on: new Set(it.default || []), other: false, text: '', seen: false })), note: '', tab: 0 };
+    d.items[0].seen = true;
     drafts.set(key, d);
   }
   return d;
@@ -42,7 +45,7 @@ export function askSummary(q) {
 
 const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
 
-function itemHtml(key, scope, it, i, st) {
+function itemHtml(key, scope, it, i, st, shown = true) {
   const multi = !!it.multi;
   const type = multi ? 'checkbox' : 'radio';
   // One radio group per item and per place it shows (the room and the chat view may both have the card).
@@ -54,7 +57,7 @@ function itemHtml(key, scope, it, i, st) {
   const qid = `${name}-q`;
   // Short options without descriptions sit side by side as chips; the rest are rows.
   const chips = rows.every((o) => !o.description && [...o.label].length <= 18);
-  return html`<div class="pr-ask-item" role="${multi ? 'group' : 'radiogroup'}" aria-labelledby="${qid}" data-ask-item="${i}" data-multi="${multi}" data-key="i${i}">
+  return html`<div class="pr-ask-item" role="${multi ? 'group' : 'radiogroup'}" aria-labelledby="${qid}" data-ask-item="${i}" data-multi="${multi}" data-key="i${i}"${shown ? '' : html` hidden`}>
     <div class="pr-ask-iq" id="${qid}"><span class="pr-ask-chip">${it.header}</span><span class="pr-ask-iqt">${it.question}</span>${multi ? html`<span class="pr-ask-many">${t('ask.many')}</span>` : ''}</div>
     <div class="pr-ask-opts${chips ? ' is-chips' : ''}">
       ${rows.map(
@@ -74,6 +77,21 @@ function itemHtml(key, scope, it, i, st) {
   </div>`;
 }
 
+/** The tabs of a card with several decisions: number, header, and a check
+ *  once the person has looked at it. Arrow keys move between them. */
+function tabsHtml(key, scope, items, d, tab) {
+  return html`<div class="pr-ask-tabs" role="tablist" aria-label="${t('ask.tabs')}" data-key="tabs">
+    ${items.map((it, i) => {
+      const on = i === tab;
+      const st = d.items[i];
+      const done = st.seen && (st.on.size > 0 || (st.other && st.text.trim()));
+      return html`<button type="button" class="pr-ask-tab" role="tab" id="ask-${scope}-${key}-t${i}" aria-selected="${on}" tabindex="${on ? 0 : -1}" data-ask-tab="${i}" data-done="${!!done}" data-key="t${i}" data-testid="ask-tab"><span class="pr-ask-tn">${CIRCLED[i] || i + 1}</span><span class="pr-ask-th">${it.header}</span>${done && !on ? html`<span class="pr-ask-tdone" aria-hidden="true">${icon('check', 11)}</span>` : ''}</button>`;
+    })}
+  </div>`;
+}
+
+const CIRCLED = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
+
 /**
  * The picking part of a card and its buttons. `key`: where the picks are
  * kept; `kind` (live|kw), `request` and `thread`: for the sender; `scope`:
@@ -83,13 +101,18 @@ function itemHtml(key, scope, it, i, st) {
 export function askCardBody(key, q, { kind, request, thread = '', scope = 'room', foot = '' }) {
   const d = draftOf(key, q.items);
   const mod = isMac() ? '⌘' : 'Ctrl';
-  return html`<div class="pr-ask-card" data-ask-card="${key}" data-kind="${kind}" data-request="${request}" data-thread="${thread}" data-testid="ask-card">
-    <div class="pr-ask-items">${q.items.map((it, i) => itemHtml(key, scope, it, i, d.items[i]))}</div>
+  const tabbed = q.items.length > 1;
+  const tab = tabbed ? Math.min(d.tab, q.items.length - 1) : 0;
+  const last = tab >= q.items.length - 1;
+  return html`<div class="pr-ask-card" data-ask-card="${key}" data-kind="${kind}" data-request="${request}" data-thread="${thread}" data-tabbed="${tabbed}" data-testid="ask-card">
+    ${tabbed ? tabsHtml(key, scope, q.items, d, tab) : ''}
+    <div class="pr-ask-items${tabbed ? ' is-tabs' : ''}">${q.items.map((it, i) => itemHtml(key, scope, it, i, d.items[i], !tabbed || i === tab))}</div>
     <div class="pr-ask-foot">
       <input class="pr-ask-input pr-ask-note" type="text" data-ask-note="" data-key="note" value="${d.note}" autocomplete="off" spellcheck="false" placeholder="${t('ask.notePh')}" aria-label="${t('ask.notePh')}" />
       ${foot}
       <div class="pr-ask-actions">
         <button type="button" class="pp-ghost is-sm" data-ask-defaults="" title="${q.default || ''}" data-testid="ask-defaults">${t('ask.useDefaults')}</button>
+        ${tabbed ? html`<button type="button" class="pp-ghost is-sm pr-ask-next" data-ask-next="" data-testid="ask-next"${last ? html` hidden` : ''}>${t('ask.next')}${icon('chevron-right', 12)}</button>` : ''}
         <button type="button" class="pp-ink is-sm pr-ask-send" data-ask-send="" title="${t('ask.sendTip', { k: `${mod}↩` })}" data-testid="ask-send">${t('grp.answer')}</button>
       </div>
     </div>
@@ -144,6 +167,48 @@ function applyDraft(card) {
   }
   const note = card.querySelector('[data-ask-note]');
   if (note && note.value !== d.note) note.value = d.note;
+  showTab(card, d.tab, { focus: false, quiet: true });
+}
+
+/** Show decision `i` of a tabbed card (and remember it): its tab selected,
+ *  the others' panels hidden, the main button "下一題" until the last one. */
+function showTab(card, i, { focus = true, quiet = false } = {}) {
+  if (card.dataset.tabbed !== 'true') return;
+  const d = drafts.get(card.dataset.askCard);
+  const items = itemsOfCard(card);
+  if (!d || !items.length) return;
+  i = Math.max(0, Math.min(items.length - 1, i));
+  const was = d.tab;
+  d.tab = i;
+  d.items[i].seen = true;
+  for (const item of items) {
+    const on = +item.dataset.askItem === i;
+    item.hidden = !on;
+    if (on && was !== i && !quiet) {
+      item.classList.remove('is-entering');
+      void item.offsetWidth;
+      item.classList.add('is-entering');
+    }
+  }
+  for (const tab of card.querySelectorAll('[data-ask-tab]')) {
+    const n = +tab.dataset.askTab;
+    const st = d.items[n];
+    const done = st.seen && (st.on.size > 0 || (st.other && st.text.trim()));
+    tab.setAttribute('aria-selected', String(n === i));
+    tab.tabIndex = n === i ? 0 : -1;
+    tab.dataset.done = String(!!done);
+    let mark = tab.querySelector('.pr-ask-tdone');
+    if (done && n !== i && !mark) {
+      mark = document.createElement('span');
+      mark.className = 'pr-ask-tdone';
+      mark.setAttribute('aria-hidden', 'true');
+      mark.innerHTML = icon('check', 11).s;
+      tab.appendChild(mark);
+    } else if ((!done || n === i) && mark) mark.remove();
+  }
+  const next = card.querySelector('[data-ask-next]');
+  if (next) next.hidden = i >= items.length - 1;
+  if (focus) stopOf(items[i])?.focus();
 }
 
 /** Keep the other places' cards of the same question in step with `card`. */
@@ -166,6 +231,7 @@ function collect(card, items) {
     const st = d.items[i];
     const other = st.other ? st.text.trim() : '';
     if (st.other && !other) {
+      showTab(card, i, { focus: false });
       const el = card.querySelector(`[data-ask-otext="${i}"]`);
       if (el) {
         el.setAttribute('data-invalid', '');
@@ -178,6 +244,19 @@ function collect(card, items) {
     picks.push({ labels: it.multi ? labels : other ? [] : labels.slice(0, 1), ...(other ? { other } : {}) });
   }
   return { picks, note: d.note.trim() || null };
+}
+
+/** After a one-choice pick in a tabbed card: show the next decision (unless
+ *  it was the last, or the person moved elsewhere meanwhile). */
+function advanceFrom(card, item) {
+  if (card.dataset.tabbed !== 'true' || !item) return;
+  const at = +item.dataset.askItem;
+  if (at >= itemsOfCard(card).length - 1) return;
+  setTimeout(() => {
+    if (!card.isConnected || drafts.get(card.dataset.askCard)?.tab !== at) return;
+    showTab(card, at + 1);
+    mirror(card);
+  }, 180);
 }
 
 /** The tab stop of an item (its picked row, else its first). */
@@ -206,9 +285,19 @@ export function bindAskCards(root, itemsOf, send) {
     const opt = e.target.closest('[data-ask-opt]');
     const card = opt?.closest('[data-ask-card]');
     if (!card) return;
-    syncItem(card, opt.closest('[data-ask-item]'), { focusOther: opt.value === OTHER && opt.checked && !opt._arrowed });
+    const item = opt.closest('[data-ask-item]');
+    syncItem(card, item, { focusOther: opt.value === OTHER && opt.checked && !opt._arrowed });
+    // A one-choice pick (a click or Enter, not the arrows) moves on to the next decision.
+    const advance = card.dataset.tabbed === 'true' && opt.type === 'radio' && opt.checked && opt.value !== OTHER && !opt._arrowed;
     opt._arrowed = false;
     mirror(card);
+    if (advance) advanceFrom(card, item);
+  });
+  // Clicking the option that is already picked confirms it: on to the next decision too.
+  root.addEventListener('pointerdown', (e) => {
+    const row = e.target.closest('.pr-ask-opt:not(.is-other)');
+    const input = row?.querySelector('input[type="radio"]');
+    if (input) input._wasOn = input.checked;
   });
   root.addEventListener('input', (e) => {
     const card = e.target.closest('[data-ask-card]');
@@ -225,6 +314,22 @@ export function bindAskCards(root, itemsOf, send) {
   root.addEventListener('click', (e) => {
     const card = e.target.closest('[data-ask-card]');
     if (!card) return;
+    const tabBtn = e.target.closest('[data-ask-tab]');
+    if (tabBtn) {
+      showTab(card, +tabBtn.dataset.askTab, { focus: false });
+      mirror(card);
+      return;
+    }
+    const picked = e.target.closest('.pr-ask-opt:not(.is-other)')?.querySelector('input[type="radio"]');
+    if (picked && picked._wasOn && picked.checked && e.target === picked) {
+      picked._wasOn = false;
+      advanceFrom(card, picked.closest('[data-ask-item]'));
+    }
+    if (e.target.closest('[data-ask-next]')) {
+      showTab(card, (drafts.get(card.dataset.askCard)?.tab ?? 0) + 1);
+      mirror(card);
+      return;
+    }
     if (e.target.closest('[data-ask-send]')) submit(card);
     else if (e.target.closest('[data-ask-defaults]')) fire(card, null);
     else if (e.detail > 0 && e.target.closest('.is-other')?.querySelector('input:checked')) {
@@ -240,6 +345,19 @@ export function bindAskCards(root, itemsOf, send) {
       submit(card);
       return;
     }
+    const tabBtn = e.target.closest('[data-ask-tab]');
+    if (tabBtn) {
+      const n = itemsOfCard(card).length;
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+      const to = step ? (+tabBtn.dataset.askTab + step + n) % n : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : null;
+      if (to != null) {
+        e.preventDefault();
+        showTab(card, to, { focus: false });
+        card.querySelector(`[data-ask-tab="${to}"]`)?.focus();
+        mirror(card);
+      }
+      return;
+    }
     const opt = e.target.closest('[data-ask-opt]');
     const item = e.target.closest('[data-ask-item]');
     if (opt && item) {
@@ -249,6 +367,7 @@ export function bindAskCards(root, itemsOf, send) {
         // Enter picks (it never sends from a row).
         e.preventDefault();
         if (opt.type === 'checkbox' || !opt.checked) opt.click();
+        else if (opt.value !== OTHER) advanceFrom(card, item);
         if (opt.value === OTHER && opt.checked) item.querySelector('[data-ask-otext]')?.focus();
         return;
       }
@@ -259,9 +378,10 @@ export function bindAskCards(root, itemsOf, send) {
         for (const o of opts) o.tabIndex = o === next ? 0 : -1;
         next.focus();
       } else if (step) {
-        // Radios move and pick natively; landing on "其他…" must not pull the focus away.
+        // Radios move and pick natively; an arrow pick neither moves on to the
+        // next decision nor, on "其他…", pulls the focus into its field.
         const next = opts[(i + step + opts.length) % opts.length];
-        if (next.value === OTHER) next._arrowed = true;
+        next._arrowed = true;
       }
       return;
     }
@@ -272,7 +392,10 @@ export function bindAskCards(root, itemsOf, send) {
       const items = itemsOfCard(card);
       const at = items.indexOf(e.target.closest('[data-ask-item]'));
       const next = items[at + 1];
-      (next ? stopOf(next) : card.querySelector('[data-ask-note]'))?.focus();
+      if (next && card.dataset.tabbed === 'true') {
+        showTab(card, at + 1);
+        mirror(card);
+      } else (next ? stopOf(next) : card.querySelector('[data-ask-note]'))?.focus();
     } else if (e.target.matches('[data-ask-note]')) {
       e.preventDefault();
       submit(card);

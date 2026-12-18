@@ -73,6 +73,27 @@
 .pr-ask-n::before { content: "·"; margin-right: 7px; }
 .pr-ask-card { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .pr-ask-items { display: flex; flex-direction: column; min-width: 0; }
+/* Several decisions: one at a time under a row of tabs (their headers). */
+.pr-ask-tabs { display: flex; gap: 4px; min-width: 0; margin: -2px -4px 0; padding: 2px 4px; overflow-x: auto; scrollbar-width: none; }
+.pr-ask-tabs::-webkit-scrollbar { display: none; }
+.pr-ask-tab { all: unset; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 8px; cursor: pointer;
+  font: 500 12px/1 var(--ag-v2-font-sans); color: var(--muted-foreground); transition: background-color 140ms ease, color 140ms ease; }
+.pr-ask-tab:hover { background: var(--hover-wash); color: var(--foreground); }
+.pr-ask-tab[aria-selected="true"] { background: color-mix(in srgb, var(--foreground) 8%, transparent); color: var(--foreground); }
+.pr-ask-tab:focus-visible { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--primary) 55%, transparent); }
+.pr-ask-tn { font-variant-numeric: tabular-nums; color: var(--placeholder); }
+.pr-ask-tab[aria-selected="true"] .pr-ask-tn { color: var(--secondary-foreground); }
+.pr-ask-tdone { display: inline-flex; color: var(--success, var(--muted-foreground)); }
+.pr-ask-items.is-tabs .pr-ask-item { padding-top: 2px; border-top: 0; }
+/* The tab already names the decision. */
+.pr-ask-items.is-tabs .pr-ask-iq > .pr-ask-chip { display: none; }
+.pr-ask-item[hidden] { display: none; }
+.pr-ask-item.is-entering { animation: prAskIn 180ms var(--pr-ease-out, ease) both; }
+@keyframes prAskIn { from { opacity: 0; transform: translateY(3px); } }
+@media (prefers-reduced-motion: reduce) { .pr-ask-item.is-entering { animation: none; } }
+#stage[data-motion="off"] .pr-ask-item.is-entering { animation: none; }
+.pr-ask-next svg { margin-left: 2px; vertical-align: -1px; }
+.pr-ask-next[hidden] { display: none; }
 .pr-ask-item { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px 0; border-top: 1px solid var(--border-etched); }
 .pr-ask-item:first-child { padding-top: 0; border-top: 0; }
 .pr-ask-iq { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; min-width: 0; font: 13.5px/1.5 var(--ag-v2-font-sans); color: var(--foreground); }
