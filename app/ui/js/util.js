@@ -135,6 +135,7 @@ export function prefersReducedMotion() {
   return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+
 export function lsGet(key, fallback) {
   try {
     const v = localStorage.getItem(`prism.${key}`);
@@ -213,24 +214,45 @@ function patchNode(a, b) {
 }
 
 function morphChildren(from, to) {
+  const olds = Array.from(from.childNodes).filter((n) => !leaving(n));
+  const news = Array.from(to.childNodes);
+  // A key that is not unique among the siblings (several buttons carrying the
+  // same data-id) identifies nothing: those nodes match by position, else the
+  // map keeps only the last one and every render re-creates the others.
+  const keys = new Map();
+  const dup = new Set();
+  for (const list of [olds, news]) {
+    const seen = new Set();
+    for (const n of list) {
+      const k = keyOf(n);
+      if (!k) continue;
+      keys.set(n, k);
+      if (seen.has(k)) dup.add(k);
+      seen.add(k);
+    }
+  }
+  const kOf = (n) => {
+    const k = keys.get(n);
+    return k && !dup.has(k) ? k : null;
+  };
   const keyed = new Map();
-  for (const n of Array.from(from.childNodes)) {
-    const k = keyOf(n);
-    if (k && !leaving(n)) keyed.set(k, n);
+  for (const n of olds) {
+    const k = kOf(n);
+    if (k) keyed.set(k, n);
   }
   let cursor = from.firstChild;
   const nextLive = (n) => {
     while (n && leaving(n)) n = n.nextSibling;
     return n;
   };
-  for (const nb of Array.from(to.childNodes)) {
+  for (const nb of news) {
     cursor = nextLive(cursor);
-    const k = keyOf(nb);
+    const k = kOf(nb);
     let match = null;
     if (k) {
       match = keyed.get(k) || null;
       if (match) keyed.delete(k);
-    } else if (cursor && !keyOf(cursor) && cursor.nodeType === nb.nodeType && cursor.nodeName === nb.nodeName) {
+    } else if (cursor && !kOf(cursor) && cursor.nodeType === nb.nodeType && cursor.nodeName === nb.nodeName) {
       match = cursor;
     }
     if (match) {
