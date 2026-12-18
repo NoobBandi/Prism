@@ -97,7 +97,6 @@ export const zhTW = {
   'grp.canEdit': '可以改檔案',
   'grp.readOnly': '只看不改',
   'grp.autoLimits': '交辦次數、步驟和時間會依工作自動調整，花到上限就暫停並告訴你。',
-  'grp.costLimit': '每次最多花費（USD）',
   'grp.costHint': '你每傳一則訊息，群組為它花的錢不會超過這個數字。其他的會依工作自動調整。',
   'grp.f.title': '職位',
   'grp.f.namePh': '例如：小安',
@@ -230,6 +229,17 @@ export const zhTW = {
   'grp.paused.time': '這次執行的時間上限到了，已暫停。再傳一則訊息就會繼續。',
   'grp.paused.repeated': '同一件事派了三次，已停下來。請說明下一步要怎麼做。',
   'grp.paused.failures': '連續失敗五次，已停下來。請看看哪裡卡住了。',
+
+  // panel (g-profile)
+  'grp.p.rename': '改群組名稱',
+  'grp.p.editDesc': '改說明',
+  'grp.p.addDesc': '加上說明',
+  'grp.p.changeModel': '換模型',
+  'grp.p.custom': '自訂',
+  'grp.p.customCost': '自訂花費上限（USD）',
+  'grp.p.set': '設定',
+  'grp.p.costBad': '請輸入大於 0 的金額。',
+  'grp.p.savedAs': '已儲存{what}：{v}',
 };
 
 export const en = {
@@ -328,7 +338,6 @@ export const en = {
   'grp.canEdit': 'Changes files',
   'grp.readOnly': 'Looks only',
   'grp.autoLimits': 'Hand-offs, steps and time follow the work. At the cost limit the run pauses and tells you.',
-  'grp.costLimit': 'Most it may spend per run (USD)',
   'grp.costHint': 'For each message you send, the group spends no more than this. The rest follows the work.',
   'grp.f.title': 'Position',
   'grp.f.namePh': 'e.g. Ann',
@@ -460,4 +469,15 @@ export const en = {
   'grp.paused.time': 'This run reached its time limit and is paused. Send another message to go on.',
   'grp.paused.repeated': 'The same hand-off was made three times, so the run stopped. Say how to go on.',
   'grp.paused.failures': 'Five hand-offs failed in a row, so the run stopped. See what keeps failing.',
+
+  // panel (g-profile)
+  'grp.p.rename': 'Rename group',
+  'grp.p.editDesc': 'Edit description',
+  'grp.p.addDesc': 'Add a description',
+  'grp.p.changeModel': 'Change model',
+  'grp.p.custom': 'Custom',
+  'grp.p.customCost': 'Custom spending limit (USD)',
+  'grp.p.set': 'Set',
+  'grp.p.costBad': 'Enter an amount above 0.',
+  'grp.p.savedAs': '{what} saved: {v}',
 };
