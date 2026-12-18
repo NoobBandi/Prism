@@ -94,7 +94,8 @@
 .pr-ask-opt > input[type="checkbox"] + .pr-ask-tick { border-radius: 4px; }
 .pr-ask-opt > input[type="checkbox"]:checked + .pr-ask-tick { background: var(--primary); }
 .pr-ask-opt > input[type="checkbox"]:checked + .pr-ask-tick::after { content: ""; position: absolute; left: 4.5px; top: 1.5px; width: 4px; height: 8px; border: solid var(--primary-foreground, #fff); border-width: 0 1.75px 1.75px 0; transform: rotate(45deg); }
-.pr-ask-ol { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+/* The label, its tag and its description on one line when they fit. */
+.pr-ask-ol { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 10px; min-width: 0; }
 .pr-ask-lb { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; font: 13.5px/1.45 var(--ag-v2-font-sans); color: var(--foreground); overflow-wrap: anywhere; }
 .pr-ask-lbt { min-width: 0; }
 .pr-ask-rec { flex: none; padding: 2px 6px; border-radius: 5px; font: 500 10.5px/1.2 var(--ag-v2-font-sans); font-style: normal; color: color-mix(in srgb, var(--success) 80%, var(--foreground)); background: var(--success-soft, color-mix(in srgb, var(--success) 12%, transparent)); }
