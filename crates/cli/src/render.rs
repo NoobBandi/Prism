@@ -241,7 +241,7 @@ impl Renderer {
             "{YELLOW}{BOLD}Approval needed{RESET} {YELLOW}for {tool}{RESET}"
         ));
         match kind {
-            ApprovalKind::Command { command, cwd, sandbox_denied } => {
+            ApprovalKind::Command { command, cwd, sandbox_denied, .. } => {
                 if let Some(denied) = sandbox_denied {
                     self.line(&format!("  {YELLOW}The sandbox blocked this command. Run it again without the sandbox?{RESET}"));
                     for l in denied.lines() {
@@ -282,6 +282,19 @@ impl Renderer {
                     self.line(&format!("  {DIM}{l}{RESET}"));
                 }
             }
+            ApprovalKind::RemoteCommand { host_label, target, command, cwd, .. } => {
+                self.line(&format!("  {YELLOW}on {host_label} ({target}), in {cwd} — no sandbox or undo{RESET}"));
+                for l in command.lines() {
+                    self.line(&format!("  {BOLD}$ {l}{RESET}"));
+                }
+            }
+            ApprovalKind::RemoteFileChange { host_label, path, diff, .. } => {
+                self.line(&format!("  {BOLD}{host_label}:{path}{RESET}"));
+                for l in diff.lines().take(120) {
+                    self.line(&format!("  {l}"));
+                }
+            }
+            ApprovalKind::RemoteFileRead { host_label, path, .. } => self.line(&format!("  read {BOLD}{host_label}:{path}{RESET}")),
         }
     }
 

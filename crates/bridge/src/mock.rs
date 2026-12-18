@@ -81,7 +81,7 @@ fn fc(path: &str, kind: FileChangeKind, added: u32, removed: u32) -> FileChange 
     if ctx > 0 {
         diff.push_str(" // unchanged line 3\n");
     }
-    FileChange { path: path.into(), kind, added, removed, diff }
+    FileChange { path: path.into(), kind, added, removed, diff, host: None, backup: None }
 }
 
 fn now() -> String {
@@ -619,6 +619,7 @@ impl MockBridge {
                 mode: rec.mode,
                 approval_policy: rec.approval_policy,
                 context_window: Some(CONTEXT_WINDOW),
+                ssh_hosts: rec.ssh_hosts.clone(),
             },
         );
     }
@@ -1298,6 +1299,7 @@ impl MockBridge {
                     command: "cargo test --quiet".into(),
                     cwd: "~/demo".into(),
                     sandbox_denied: None,
+                    ssh: false,
                 },
             )
             .await;
@@ -1579,6 +1581,7 @@ impl MockBridge {
                 command: command.into(),
                 cwd,
                 sandbox_denied: Some(blocked.lines().filter(|l| l.contains("EPERM")).collect::<Vec<_>>().join("\n")),
+                ssh: false,
             },
             subagent: None,
         });
@@ -1658,6 +1661,7 @@ impl MockBridge {
                 output_bytes: 86,
                 call_id: Some("call_serve".into()),
                 by_subagent: false,
+                host: None,
             });
         })?;
         self.emit(tid, Event::ToolCallEnd {
@@ -1772,6 +1776,7 @@ impl MockBridge {
                 mode: if agent == "explorer" { AgentMode::Plan } else { AgentMode::Build },
                 approval_policy: policy,
                 context_window: Some(CONTEXT_WINDOW),
+                ssh_hosts: vec![],
             });
             self.sub(tid, id, Event::TurnStarted { turn_id: uuid::Uuid::new_v4().to_string() });
         }
@@ -2096,6 +2101,12 @@ impl MockBridge {
                 drop(threads);
                 self.session_configured(&rec);
             }
+            Op::SetHosts { hosts } => {
+                t.record.ssh_hosts = hosts;
+                let rec = t.record.clone();
+                drop(threads);
+                self.session_configured(&rec);
+            }
             Op::Compact => {
                 let before = t.record.context_tokens;
                 t.record.context_tokens = before / 4;
@@ -2132,6 +2143,7 @@ fn summary(r: &ThreadRecord) -> ThreadSummary {
         created_at: r.created_at.clone(),
         updated_at: r.updated_at.clone(),
         message_count: r.messages.len(),
+        ssh_hosts: r.ssh_hosts.clone(),
     }
 }
 
@@ -2608,6 +2620,10 @@ impl Handler for MockBridge {
                     subagents: Default::default(),
                     notices: vec![],
                     repo_map: None,
+                    ssh_hosts: args
+                        .get("ssh_hosts")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_default(),
                 };
                 // The mock never persists last_cwd: it would overwrite the real ~/.prism/app-state.json.
                 self.inner.threads.lock().unwrap().insert(

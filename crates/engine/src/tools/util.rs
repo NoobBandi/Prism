@@ -177,6 +177,8 @@ pub fn file_change(rel: &str, old: Option<&str>, new: Option<&str>) -> prism_pro
         added,
         removed,
         diff,
+        host: None,
+        backup: None,
     }
 }
 

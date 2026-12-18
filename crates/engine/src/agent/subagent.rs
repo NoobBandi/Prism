@@ -774,7 +774,7 @@ mod tests {
 
     #[test]
     fn summary_merges_paths() {
-        let fc = |p: &str, k, a, r| FileChange { path: p.into(), kind: k, added: a, removed: r, diff: String::new() };
+        let fc = |p: &str, k, a, r| FileChange { path: p.into(), kind: k, added: a, removed: r, diff: String::new(), host: None, backup: None };
         let s = changes_summary(&[fc("a.rs", FileChangeKind::Created, 3, 0), fc("b.rs", FileChangeKind::Modified, 1, 1), fc("a.rs", FileChangeKind::Modified, 2, 1)]);
         assert_eq!(s, "- a.rs (created, +5 -1)\n- b.rs (modified, +1 -1)");
     }

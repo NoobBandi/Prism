@@ -302,6 +302,8 @@ fn checkpoint_label(tool: &str, kind: &ApprovalKind) -> String {
         ApprovalKind::FileChange { path, .. } => format!("before {tool} {path}"),
         ApprovalKind::Other { description } => format!("before {tool}: {}", short(description)),
         ApprovalKind::McpTool { server, tool: name, .. } => format!("before {server} › {name}"),
+        ApprovalKind::RemoteCommand { host, command, .. } => format!("before {tool} on {host}: {}", short(command)),
+        ApprovalKind::RemoteFileChange { host, path, .. } | ApprovalKind::RemoteFileRead { host, path, .. } => format!("before {tool} {host}:{path}"),
     }
 }
 
@@ -1002,10 +1004,10 @@ impl Thread {
         denied: String,
         blocked: Result<ToolOutput, ToolError>,
     ) -> Result<Result<ToolOutput, ToolError>, Cancelled> {
-        let ApprovalKind::Command { command, cwd, .. } = kind else {
+        let ApprovalKind::Command { command, cwd, ssh, .. } = kind else {
             return Ok(blocked);
         };
-        let ask = ApprovalKind::Command { command: command.clone(), cwd: cwd.clone(), sandbox_denied: Some(denied) };
+        let ask = ApprovalKind::Command { command: command.clone(), cwd: cwd.clone(), sandbox_denied: Some(denied), ssh: *ssh };
         let request_id = new_id();
         self.emit(Event::ApprovalRequest {
             request_id: request_id.clone(),

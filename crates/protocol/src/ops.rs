@@ -64,6 +64,10 @@ pub enum Op {
     SetEffort { effort: Effort },
     SetMode { mode: AgentMode },
     SetApprovalPolicy { policy: ApprovalPolicy },
+    /// Attach these SSH hosts (ids from `[ssh_hosts]`) to the conversation,
+    /// replacing the attached set. The `ssh_*` tools change from the next
+    /// model request on.
+    SetHosts { hosts: Vec<String> },
     /// Force a context compaction now.
     Compact,
     /// Replace an earlier user prompt and rerun from there; everything after it

@@ -3,7 +3,7 @@ use prism_engine::policy::{command_prefix, denied_reason, evaluate, is_allow_lis
 use prism_protocol::{ApprovalKind, ApprovalPolicy};
 
 fn cmd(c: &str) -> ApprovalKind {
-    ApprovalKind::Command { command: c.into(), cwd: "/ws".into(), sandbox_denied: None }
+    ApprovalKind::Command { command: c.into(), cwd: "/ws".into(), sandbox_denied: None, ssh: false }
 }
 fn file(p: &str) -> ApprovalKind {
     ApprovalKind::FileChange { path: p.into(), diff: String::new() }
@@ -17,6 +17,7 @@ fn tool_of(kind: &ApprovalKind) -> &'static str {
         ApprovalKind::FileChange { .. } => "write_file",
         ApprovalKind::Other { .. } => "other",
         ApprovalKind::McpTool { .. } => "mcp__srv__tool",
+        _ => "ssh_exec",
     }
 }
 const ALL: [ApprovalPolicy; 3] = [ApprovalPolicy::AlwaysAsk, ApprovalPolicy::DangerousOnly, ApprovalPolicy::FullAuto];
@@ -180,7 +181,7 @@ fn leaving_the_sandbox_for_the_chat_is_remembered_apart() {
     s.record("shell", &cmd("npm install left-pad"));
     assert!(!s.allows_unsandboxed("npm install react"));
     // Allowing a blocked command to run without the sandbox does, for its prefix.
-    s.record("shell", &ApprovalKind::Command { command: "cargo install ripgrep".into(), cwd: "/ws".into(), sandbox_denied: Some("Operation not permitted".into()) });
+    s.record("shell", &ApprovalKind::Command { command: "cargo install ripgrep".into(), cwd: "/ws".into(), sandbox_denied: Some("Operation not permitted".into()), ssh: false });
     assert!(s.allows_unsandboxed("cargo install fd-find"));
     assert!(!s.allows_unsandboxed("cargo build"));
     // Never for compound commands.

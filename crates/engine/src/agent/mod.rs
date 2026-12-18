@@ -135,6 +135,7 @@ pub fn new_record(
         subagents: Default::default(),
         notices: vec![],
         repo_map: None,
+        ssh_hosts: vec![],
     }
 }
 
@@ -319,6 +320,7 @@ impl Thread {
             mode: self.rec.mode,
             approval_policy: self.rec.approval_policy,
             context_window: Some(self.context_window()),
+            ssh_hosts: self.rec.ssh_hosts.clone(),
         });
     }
 
