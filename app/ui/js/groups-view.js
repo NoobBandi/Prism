@@ -444,7 +444,7 @@ function rowHtml(g, on) {
 
 /** What the group waits on you for: 'approve' | 'answer', or 'failed' when its last run broke. */
 function needOf(g, last) {
-  for (const th of convsOf(g)) {
+  for (const th of threadsOf(g)) {
     const v = state.views.get(th.id);
     if (v?.approvals?.length) return 'approve';
     if (v?.questions?.length) return 'answer';

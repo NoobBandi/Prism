@@ -272,9 +272,16 @@ impl MockBridge {
     }
 
     pub(super) async fn group_script(&self, tid: &str, prompt: &str, files: &[String], images: usize, cancel: &mut watch::Receiver<bool>) -> Option<TurnEndReason> {
-        let gt = self.group_of(tid)?;
+        let mut gt = self.group_of(tid)?;
         let cwd = self.with_thread(tid, |t| t.record.cwd.clone())?;
+        // Like the engine: each message reads the group's definition again
+        // (members may have been added or edited since the conversation began).
+        if let Some(def) = prism_config::groups::load_groups().into_iter().find(|g| g.id == gt.group.id) {
+            gt.group = def;
+        }
+        let fresh = gt.group.clone();
         self.group_update(tid, |g| {
+            g.group = fresh;
             g.run = GroupRun { index: g.run.index + 1, started_at: now(), ..Default::default() };
         });
         let run = gt.run.index + 1;
