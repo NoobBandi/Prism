@@ -421,10 +421,13 @@ function openProjectsView(next = { mode: 'list' }) {
 }
 
 function openGroupsView(next = { mode: 'list' }) {
+  const was = state.activeId;
   state.activeId = null;
-  emit('active');
   setView('groups');
   showGroups(next);
+  // The room makes its conversation the active one (and says so); 'active'
+  // only once, not first for nothing and then again for the room.
+  if (state.activeId === null && was !== null) emit('active');
 }
 
 /**

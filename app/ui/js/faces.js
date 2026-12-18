@@ -20,12 +20,23 @@ export function memberColor(m) {
   return COLORS[hash(m?.id || m?.name) % COLORS.length];
 }
 
+// One segmenter and a small cache: faces render many times a second while a
+// group works, and building an Intl.Segmenter per face was a hot spot.
+const SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter() : null;
+const initials = new Map();
+
 /** First letter of the name (a whole character for CJK, emoji and surrogates). */
 export function initial(name) {
   const s = String(name || '').trim().replace(/^@/, '');
   if (!s) return '?';
-  const seg = typeof Intl !== 'undefined' && Intl.Segmenter ? [...new Intl.Segmenter().segment(s)][0]?.segment : [...s][0];
-  return (seg || '?').toUpperCase();
+  let v = initials.get(s);
+  if (v === undefined) {
+    const seg = SEG ? SEG.segment(s)[Symbol.iterator]().next().value?.segment : [...s][0];
+    v = (seg || '?').toUpperCase();
+    if (initials.size > 500) initials.clear();
+    initials.set(s, v);
+  }
+  return v;
 }
 
 const IMAGE_MARK = raw('<svg viewBox="0 0 10 10" aria-hidden="true"><rect x="1.3" y="1.8" width="7.4" height="6.4" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M2.4 7.2 4.4 5l1.4 1.4 0.9-0.9 1 1.7" fill="none" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/></svg>');
