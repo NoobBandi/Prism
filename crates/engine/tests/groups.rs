@@ -545,7 +545,7 @@ async fn a_reply_that_mentions_a_teammate_brings_them_in() {
     let mut g = start_group(
         studio(GroupBudgets::default()),
         vec![
-            ("coder", vec![Step::Events(text("Done. @Lead please check, and @Reviewer too"))]),
+            ("coder", vec![Step::Events(text("Done, see the diff.\n@Lead please check the header\n@Reviewer please look at the tests"))]),
             ("lead", vec![Step::Events(text("Checked, all good"))]),
             ("rev", vec![Step::Events(text("No issues"))]),
         ],
@@ -556,9 +556,41 @@ async fn a_reply_that_mentions_a_teammate_brings_them_in() {
     let lead = g.reqs("lead");
     assert_eq!(lead.len(), 1);
     let last = lead[0].messages.last().unwrap();
-    assert!(last.parts.iter().any(|p| matches!(p, Part::ToolResult { content, .. } if content.contains("replied in the room") && content.contains("Coder mentioned you"))), "{last:?}");
+    assert!(last.parts.iter().any(|p| matches!(p, Part::ToolResult { content, .. } if content.contains("replied in the room") && content.contains("Coder asks you: @Lead please check the header"))), "{last:?}");
     let rev = g.reqs("rev")[0].messages[0].text();
-    assert!(rev.contains("Coder mentioned you") && rev.contains("Lead: Checked, all good"), "{rev}");
+    assert!(rev.contains("Coder asked you for something") && rev.contains("Lead: Checked, all good"), "{rev}");
+    assert_history_valid(&g.record().messages);
+}
+
+#[tokio::test]
+async fn naming_a_teammate_mid_sentence_brings_no_one() {
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![("rev", vec![Step::Events(text("The date is 25 December. @Coder can do the edit later, I only review."))])],
+    );
+    g.say("@Reviewer what is the release date?");
+    let (_, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    assert!(g.reqs("coder").is_empty(), "a name mid-sentence only refers to someone");
+    assert!(g.reqs("lead").is_empty(), "the lead was not asked");
+    assert_history_valid(&g.record().messages);
+}
+
+#[tokio::test]
+async fn a_pair_asks_back_once_then_the_round_ends() {
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![
+            ("rev", vec![Step::Events(text("Two typos.\n@Coder please fix line 3")), Step::Events(text("Thanks.\n@Coder also fix line 9"))]),
+            ("coder", vec![Step::Events(text("Fixed line 3.\n@Reviewer can you check it?")), Step::Events(text("should not run"))]),
+        ],
+    );
+    g.say("@Reviewer check README");
+    let (_, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    // Reviewer asks Coder, Coder asks back once; Reviewer's third ask doesn't chain.
+    assert_eq!(g.reqs("rev").len(), 2);
+    assert_eq!(g.reqs("coder").len(), 1);
     assert_history_valid(&g.record().messages);
 }
 

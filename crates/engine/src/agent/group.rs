@@ -334,9 +334,9 @@ impl Thread {
     /// A message from the person in the group's room. Who answers: the
     /// members it @mentions (the lead too), everyone for `@everyone`, else the
     /// group's reply mode (auto: a quick routing call). They answer one after
-    /// another, each hearing the ones before; a reply that @mentions a
-    /// teammate brings them in next (at most [`MAX_HOPS`] links). The whole
-    /// round is one turn.
+    /// another, each hearing the ones before; a reply with a line that starts
+    /// with @Name asks that teammate for something and brings them in next (at
+    /// most [`MAX_HOPS`] links, one ask back per pair). The whole round is one turn.
     pub(super) async fn run_room(&mut self, text: String, images: Vec<prism_protocol::ImageInput>) {
         let Some(ctx) = self.group.clone() else { return };
         let group = ctx.lock().g.group.clone();
@@ -372,6 +372,8 @@ impl Thread {
 
         let mut reason = TurnEndReason::Completed;
         let mut spoke: HashMap<String, u32> = HashMap::new();
+        // Asks between two members this round (either direction).
+        let mut asks: HashMap<(String, String), u32> = HashMap::new();
         let mut first = true;
         let mut total = 0;
         while let Some(turn) = queue.pop_front() {
@@ -416,19 +418,23 @@ impl Thread {
             if turn.hop >= MAX_HOPS || handed_out || grp::is_pass(&reply) {
                 continue;
             }
-            // Teammates this reply brings in (not image members: they get work through assign).
-            if let Some(grp::Addressed::Members(ids)) = grp::addressed(&group, &reply) {
-                let speaker = group.member(&turn.who).map(|m| m.name.clone()).unwrap_or_else(|| turn.who.clone());
-                for id in ids {
-                    let chat = group.member(&id).is_some_and(|m| m.kind == MemberKind::Chat);
-                    if id == turn.who || !chat || queue.iter().any(|t| t.who == id) || spoke.get(&id).copied().unwrap_or(0) >= 2 {
-                        continue;
-                    }
-                    if id == lead {
-                        self.nudge(&format!("[Room] {speaker} mentioned you."));
-                    }
-                    queue.push_back(Turn { who: id, cue: RoomCue::Teammate(speaker.clone()), from: turn.who.clone(), hop: turn.hop + 1 });
+            // Teammates this reply asks for something: a line that starts with
+            // @Name (a name mid-sentence only refers to them). Not image
+            // members (they get work through assign), nobody twice in a row of
+            // the queue, at most two turns each, and one ask back per pair:
+            // A asks B, B may ask A once, then the round moves on.
+            let speaker = group.member(&turn.who).map(|m| m.name.clone()).unwrap_or_else(|| turn.who.clone());
+            for (id, line) in grp::requests(&group, &reply) {
+                let chat = group.member(&id).is_some_and(|m| m.kind == MemberKind::Chat);
+                let pair = if turn.who < id { (turn.who.clone(), id.clone()) } else { (id.clone(), turn.who.clone()) };
+                if id == turn.who || !chat || queue.iter().any(|t| t.who == id) || spoke.get(&id).copied().unwrap_or(0) >= 2 || asks.get(&pair).copied().unwrap_or(0) >= 2 {
+                    continue;
                 }
+                *asks.entry(pair).or_default() += 1;
+                if id == lead {
+                    self.nudge(&format!("[Room] {speaker} asks you: {line}"));
+                }
+                queue.push_back(Turn { who: id, cue: RoomCue::Teammate(speaker.clone()), from: turn.who.clone(), hop: turn.hop + 1 });
             }
         }
         // Lines the person typed while members spoke: the lead takes them.
