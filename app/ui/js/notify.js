@@ -70,14 +70,16 @@ function looking(id) {
   return state.activeId === id && !state.settingsOpen && isFocused();
 }
 
-/** Long enough to have gone and done something else meanwhile. */
+/** A group's run, or a turn long enough to have gone and done something else meanwhile. */
 function worthTelling(view) {
-  return !!view && Date.now() - (view.turnStartedAt || 0) >= LONG_MS;
+  return !!view && (!!view.group || Date.now() - (view.turnStartedAt || 0) >= LONG_MS);
 }
 
+/** A group's conversation goes by the group's name. */
 function nameOf(id) {
   const th = state.threads.find((x) => x.id === id);
-  return state.views.get(id)?.title || th?.title || t('sidebar.untitled');
+  const v = state.views.get(id);
+  return v?.group?.group?.name || th?.group || v?.title || th?.title || t('sidebar.untitled');
 }
 
 /** Tells about conversation `id`; false when there was no one to tell. */

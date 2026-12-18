@@ -24,6 +24,7 @@ import { togglePlusMenu, ATTACH_KEYS } from './plus-menu.js';
 import { syncMirror, updateMenu, closeMenu, menuKey, callable } from './group-mention.js';
 import { bindQuestions } from './groups.js';
 import { syncApproval } from './approval.js';
+import { isFocused } from './power.js';
 
 let root;
 let acts;
@@ -113,6 +114,8 @@ export function initGroupsView(el, actions) {
   on('projects', rerender);
   on('threads', rerender);
   on('turn-complete', rerender);
+  on('attention', rerender);
+  addEventListener('focus', () => state.view === 'groups' && !form && schedule());
   on('group', (id) => state.view === 'groups' && !form && (id === state.activeId ? schedule() : render()));
   // The room's conversation streams in like a chat (one paint per frame).
   on('blocks', (id) => state.view === 'groups' && !form && id === state.activeId && schedule());
@@ -283,6 +286,11 @@ async function pickOtherFolder(id) {
 // ── rendering ───────────────────────────────────────────────────────────────
 
 function schedule() {
+  // Not shown (another place, or the window away): no clock; back here renders anew.
+  if (tick && (state.view !== 'groups' || !isFocused())) {
+    clearInterval(tick);
+    tick = 0;
+  }
   if (rafPending) return;
   rafPending = true;
   requestAnimationFrame(() => {
@@ -357,8 +365,8 @@ function render() {
     }
     syncJump();
   }
-  // The typing line's clock.
-  const live = !!view?.running;
+  // The typing line's clock, while the room can be seen.
+  const live = !!view?.running && isFocused();
   if (live && !tick) tick = setInterval(schedule, 1000);
   else if (!live && tick) {
     clearInterval(tick);
@@ -419,7 +427,9 @@ function rowHtml(g, on) {
   const who = work.ids.size ? g.members.find((m) => work.ids.has(m.id)) : null;
   let preview;
   const said = last ? lastSaid(g, last.id) : null;
-  if (who) preview = html`<span class="gp-row-live">${t('grp.isWorking', { name: who.name })}</span>`;
+  const need = needOf(g, last);
+  if (need) preview = html`<span class="gp-row-live" data-need="${need}">${t(`notify.${need}`)}</span>`;
+  else if (who) preview = html`<span class="gp-row-live">${t('grp.isWorking', { name: who.name })}</span>`;
   else if (said) preview = html`<span class="gp-row-from">${said.name}：</span>${said.text}`;
   else if (last) preview = html`<span class="gp-row-from">${t('grp.you')}：</span>${last.title}`;
   else preview = g.description || t('grp.nMembers', { n: g.members.length });
@@ -430,6 +440,18 @@ function rowHtml(g, on) {
       <span class="gp-row-sub">${preview}</span>
     </span>
   </button>`;
+}
+
+/** What the group waits on you for: 'approve' | 'answer', or 'failed' when its last run broke. */
+function needOf(g, last) {
+  for (const th of convsOf(g)) {
+    const v = state.views.get(th.id);
+    if (v?.approvals?.length) return 'approve';
+    if (v?.questions?.length) return 'answer';
+  }
+  const v = last && state.views.get(last.id);
+  const end = v && !v.running ? v.blocks[v.blocks.length - 1] : null;
+  return end?.kind === 'notice' && (end.key === 'turn.error' || end.key === 'turn.max_steps') ? 'failed' : null;
 }
 
 /** The last thing said in a loaded conversation: {name, text}. */

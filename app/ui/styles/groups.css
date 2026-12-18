@@ -269,6 +269,12 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-row-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; line-height: 1.3; color: var(--muted-foreground); }
 .gp-row-from { color: var(--secondary-foreground); }
 .gp-row-live { color: var(--secondary-foreground); }
+.gp-row-live[data-need] { color: var(--warning); }
+.gp-row-live[data-need="failed"] { color: var(--danger); }
+/* Groups in the sidebar: a dot while a group works and you are elsewhere (sidebar.js). */
+.pr-sb-item[data-live="true"] .ag-v2-new-chat-lead::after { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); animation: prPulse 1.6s ease-in-out infinite; }
+.pr-sb-rail-btn[data-live="true"]::after { content: ""; position: absolute; top: 8px; right: 8px; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 2px var(--sidebar); animation: prPulse 1.6s ease-in-out infinite; }
+#stage:is([data-focus="false"], [data-power="saver"]) :is(.pr-sb-item .ag-v2-new-chat-lead, .pr-sb-rail-btn)::after { animation-play-state: paused; }
 
 /* Nothing picked. */
 .gp-pick { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 40px; text-align: center; --gf-ring: var(--background); }

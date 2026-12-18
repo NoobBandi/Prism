@@ -197,6 +197,11 @@ export function initSidebar(el, acts) {
   on('groups', render);
   on('active', render);
   on('running', renderSessions);
+  // A group at work while you are elsewhere: a dot on Groups (the rows may be out of the list).
+  on('running', () => {
+    const live = String(groupsLive());
+    for (const b of root.querySelectorAll('[data-action="groups-page"]')) b.dataset.live = live;
+  });
   on('cwd', render);
   on('view', render);
   on('settings-open', render);
@@ -230,6 +235,11 @@ const NAV = [
   { id: 'garden', action: 'new-garden', icon: 'sprout', label: 'garden.nav', testid: 'garden-button' },
 ];
 
+/** A group's conversation runs and its room is not the place open. */
+function groupsLive() {
+  return state.view !== 'groups' && state.threads.some((th) => th.group_id && state.views.get(th.id)?.running);
+}
+
 function navHtml() {
   const v = state.view;
   return html`
@@ -238,7 +248,7 @@ function navHtml() {
         <span class="ag-v2-new-chat-lead">${icon('sparkles-pen', 14)}<span>${t('sidebar.new')}</span></span>
         <span class="ag-v2-kbd-hint">⌘N</span>
       </button>
-      ${NAV.map((n) => html`<button type="button" class="ag-v2-new-chat-btn pr-sb-item" data-testid="${n.testid}" data-action="${n.action}" data-active="${v === n.id}" aria-current="${v === n.id ? 'page' : 'false'}">
+      ${NAV.map((n) => html`<button type="button" class="ag-v2-new-chat-btn pr-sb-item" data-testid="${n.testid}" data-action="${n.action}" data-active="${v === n.id}" aria-current="${v === n.id ? 'page' : 'false'}" ${n.id === 'groups' ? html`data-live="${groupsLive()}"` : ''}>
         <span class="ag-v2-new-chat-lead">${icon(n.icon, 14)}<span>${t(n.label)}</span></span>
       </button>`)}
     </nav>`;
@@ -252,7 +262,7 @@ function miniHtml() {
   const btn = (action, ico, label, active, testid, extra = '') => html`<button type="button" class="pr-sb-rail-btn" data-action="${action}" data-testid="${testid}" data-active="${active}" aria-current="${active ? 'page' : 'false'}" aria-label="${label}" data-tip="${label}" data-tip-side="right" ${extra}>${icon(ico, 16)}</button>`;
   return html`
     ${btn('new', 'sparkles-pen', `${t('sidebar.new')} ⌘N`, v === 'home', 'mini-new')}
-    ${NAV.map((n) => btn(n.action, n.icon, t(n.label), v === n.id, `mini-${n.id}`))}
+    ${NAV.map((n) => btn(n.action, n.icon, t(n.label), v === n.id, `mini-${n.id}`, n.id === 'groups' ? html`data-live="${groupsLive()}"` : ''))}
     <span class="pr-sb-rail-gap"></span>
     <button type="button" class="pr-sb-rail-btn" data-action="settings" data-testid="mini-settings" data-active="${!!state.settingsOpen}" data-update="${dot}" aria-label="${t('sidebar.settings')}" data-tip="${dot ? t('upd.available', { v: u.info.version }) : `${t('sidebar.settings')} ⌘,`}" data-tip-side="right">${icon('settings-gear', 16)}</button>`;
 }
