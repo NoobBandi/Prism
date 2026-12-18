@@ -126,6 +126,7 @@ pub fn new_run(id: String, order: &str, done_when: Option<&str>, budget: Persist
         paused: None,
         finished: None,
         working_since: Some(fmt(now)),
+        waking: None,
         seq: RunSeq::default(),
         notified: vec![],
         local: false,
@@ -153,6 +154,7 @@ pub fn pause(run: &mut PersistentRun, reason: &str, message: impl Into<String>, 
     run.status = RunStatus::Paused;
     run.rest = None;
     run.working_since = None;
+    run.waking = None;
 }
 
 /// A limit that stops the run, if one is reached: `(reason, message)`.
@@ -236,8 +238,9 @@ pub fn record_spend(run: &mut PersistentRun, cost: f64, tokens: u64, now: DateTi
 }
 
 /// A wake begins: counters, status. Returns the wake's id (`w3`).
-pub fn begin_wake(run: &mut PersistentRun, now: DateTime<Utc>) -> String {
+pub fn begin_wake(run: &mut PersistentRun, why: &WakeWhy, now: DateTime<Utc>) -> String {
     roll_day(run, now);
+    run.waking = Some(why.clone());
     run.seq.wake += 1;
     run.spent.wakes_today += 1;
     run.spent.wakes_total += 1;
@@ -768,9 +771,9 @@ mod tests {
         let now = local(2026, 12, 19, 10, 0);
         let mut r = run_at(now);
         r.budget.max_wakes_per_day = 2;
-        begin_wake(&mut r, now);
+        begin_wake(&mut r, &WakeWhy::Timer, now);
         assert!(check_wake(&mut r, now, 0.0, 10.0).is_none());
-        begin_wake(&mut r, now);
+        begin_wake(&mut r, &WakeWhy::Timer, now);
         assert_eq!(check_wake(&mut r, now, 0.0, 10.0).unwrap().0, "wakes_day");
         assert!(check_wake(&mut r, now + Duration::hours(15), 0.0, 10.0).is_none(), "a new day");
         assert_eq!(r.seq.wake, 2);

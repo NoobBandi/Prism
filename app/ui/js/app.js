@@ -28,6 +28,7 @@ import { initGlide } from './motion.js';
 import { initUpdater } from './updater.js';
 import { initPower } from './power.js';
 import { initNotify } from './notify.js';
+import { initPersist, cameBackFrom, setAway } from './persist.js';
 import { initContextMenu } from './contextmenu.js';
 import { initTooltips } from './tooltip.js';
 import { initWorkbench, toggleWorkbench } from './workbench.js';
@@ -103,6 +104,7 @@ initMascot($('#mascot-stage'));
 initRipple($('#ripple-backdrop'), main);
 initUpdater();
 initNotify({ openThread: (id) => openThread(id) });
+initPersist();
 
 on('toast', toast);
 on('models', () => normalizeEffort());
@@ -280,6 +282,12 @@ transport.on((payload) => {
     emit('mcp-changed');
     return;
   }
+  // Keep working across groups: the groups list, Pause all.
+  if (payload && !payload.thread_id && payload.event?.type === 'persistent_summary') {
+    state.persist = payload.event.summary || null;
+    emit('persist-summary');
+    return;
+  }
   if (payload && !payload.thread_id && payload.event?.type === 'update_progress') {
     emit('update-progress', payload.event);
     return;
@@ -310,6 +318,8 @@ transport.on((payload) => {
   if (hint.usage) emit('usage', id);
   if (hint.checkpoints) emit('checkpoints', id);
   if (hint.group) emit('group', id);
+  if (hint.persist) emit('persist', id);
+  if (ev.type === 'persistent_notify') emit('persist-notify', { id, kind: ev.kind, group: ev.group, text: ev.text });
   if (hint.running) {
     emit('running', id);
     if (isActive) {
@@ -618,7 +628,11 @@ async function send(text, images = [], meta = {}) {
     addUserBlock(view, text, meta);
     emit('blocks', view.id);
     scrollToBottom();
-    await transport.call('submit', { thread_id: view.id, op: { type: 'user_message', text, images } });
+    // Keep working: the message is the standing order (a run already going hears it as a message).
+    const op = meta.persistent
+      ? { type: 'persistent', action: { action: 'start', order: text, images, ...(meta.persistent.done_when ? { done_when: meta.persistent.done_when } : {}) } }
+      : { type: 'user_message', text, images };
+    await transport.call('submit', { thread_id: view.id, op });
   } catch (e) {
     toast({ level: 'error', text: t('err.generic', { e: e.message }) });
   }
@@ -688,4 +702,4 @@ function selectAllScoped(e) {
 }
 
 // Debug / test hook.
-window.__prismApp = { state, newChat, openThread, openSettings, send, setView };
+window.__prismApp = { state, newChat, openThread, openSettings, send, setView, persist: { cameBackFrom, setAway } };

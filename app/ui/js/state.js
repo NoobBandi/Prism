@@ -40,6 +40,8 @@ export const state = {
   view: 'home', // 'home' | 'chat' | 'images' | 'garden' | 'projects' | 'groups'
   /** Groups from `list_groups` (groups.json). */
   groups: [],
+  /** Keep working across groups (`persistent_summary`): counts, runs, stopped. */
+  persist: null,
   /** The Settings dialog is open (over the view). */
   settingsOpen: false,
   cwd: '',
@@ -91,6 +93,8 @@ export function newView(id) {
     assignments: new Map(),
     /** Open `ask` questions for the person (Event::Question). */
     questions: [],
+    /** Keep working: the conversation's run (PersistentRun), or null. */
+    persistent: null,
   };
 }
 
@@ -309,6 +313,22 @@ export function applyEvent(view, ev) {
       if (!view.questions.some((q) => q.request_id === ev.request_id)) view.questions.push(ev);
       hint.group = true;
       break;
+    case 'persistent': {
+      const old = view.persistent;
+      view.persistent = ev.run || null;
+      if (view.loaded || view.blocks.length) persistRows(view, old, view.persistent);
+      // An approval or question that turned into a pending request (the person went away): its card goes.
+      const live = new Set((view.persistent?.pending || []).map((p) => p.live_request).filter(Boolean));
+      if (live.size) {
+        view.approvals = view.approvals.filter((a) => !live.has(a.request_id));
+        view.questions = view.questions.filter((q) => !live.has(q.request_id));
+        hint.approval = true;
+      }
+      hint.persist = true;
+      hint.group = true;
+      hint.blocks = false;
+      break;
+    }
     case 'background':
       if (ev.job) view.jobs.set(ev.job.id, ev.job);
       break;
@@ -418,6 +438,38 @@ export function applyEvent(view, ev) {
   return hint;
 }
 
+/**
+ * Keep working, live: the room's rows a reopened conversation gets from its
+ * saved notices and wake messages, made from the run's changes as they come.
+ */
+function persistRows(view, old, run) {
+  if (!run) return;
+  const now = Date.now();
+  if (!old || old.id !== run.id) {
+    if (run.status !== 'working' && run.wakes?.length) return; // a run already going (a reconnect)
+    // Before the order (the person's message the UI just added).
+    const b = block('persist', { code: 'started', at: now });
+    let i = view.blocks.length;
+    while (i > 0 && view.blocks[i - 1].kind !== 'user') i--;
+    view.blocks.splice(Math.max(0, i - 1), 0, b);
+    return;
+  }
+  if (old.status !== run.status) {
+    let code = '';
+    if (run.status === 'paused') code = `paused:${run.paused?.reason || ''}`;
+    else if (run.status === 'done' || run.status === 'stopped' || run.status === 'expired') code = run.status;
+    else if (old.status === 'paused') code = 'resumed';
+    if (code) view.blocks.push(block('persist', { code, at: now }));
+  }
+  // A new wake (not the person's own message, which is its own row).
+  const n = run.seq?.wake || 0;
+  const why = run.waking?.kind;
+  if (run.status === 'working' && n > (old.seq?.wake || 0) && why && why !== 'person' && why !== 'start') {
+    closeStreaming(view);
+    view.blocks.push(block('wake', { wake: `w${n}`, at: now }));
+  }
+}
+
 export function addUserBlock(view, text, meta) {
   closeStreaming(view);
   // `meta.imageMeta` = [{name, size}] for the images sent with this message;
@@ -447,6 +499,7 @@ export function loadRecord(view, rec, opts = {}) {
   if (rec.group) {
     view.group = groupStatusOf(rec.group);
     view.assignments = new Map((rec.group.assignments || []).map((a) => [a.id, a]));
+    view.persistent = rec.group.persistent || null;
   }
   view.usage = {
     last: null,
@@ -472,7 +525,8 @@ export function loadRecord(view, rec, opts = {}) {
   for (const [i, msg] of [...earlier, ...(rec.messages || [])].entries()) {
     const mi = i - earlier.length;
     if (mi >= 0) noticesUpTo(mi);
-    const isPrompt = msg.role === 'user' && (msg.parts || []).some((x) => x.type === 'text') && !(msg.parts || []).some((x) => x.type === 'text' && x.text.startsWith('[Conversation summary]'));
+    const wake = msg.role === 'user' && (msg.parts || []).find((x) => x.type === 'text' && isWakeText(x.text));
+    const isPrompt = !wake && msg.role === 'user' && (msg.parts || []).some((x) => x.type === 'text') && !(msg.parts || []).some((x) => x.type === 'text' && x.text.startsWith('[Conversation summary]'));
     const at = isPrompt ? Date.parse(said[prompts++] || '') || undefined : undefined;
     if (msg.role === 'system') continue;
     // A user message keeps its images with its text bubble; a user message that
@@ -481,6 +535,11 @@ export function loadRecord(view, rec, opts = {}) {
     const meta = images.map((im) => ({ name: '', size: Math.round((im.data.length * 3) / 4) }));
     const imageBlock = images.length ? block('user', { text: '', images, imageMeta: meta }) : null;
     let userBubbles = 0;
+    if (wake) {
+      // Keep working: Prism's wake message, not the person's words.
+      blocks.push(block('wake', { wake: wakeIdOf(wake.text), text: wake.text }));
+      continue;
+    }
     for (const p of msg.parts || []) {
       if (msg.role === 'user' && p.type === 'text' && p.text.startsWith('[Conversation summary]')) {
         blocks.push(block('notice', { level: 'info', key: 'msg.summary' }));
@@ -531,6 +590,7 @@ export function loadRecord(view, rec, opts = {}) {
 /** Blocks for a saved notice: an error shows as it did live — the error
  *  (details in its dropdown), then 「這一輪因錯誤結束」. Unknown kinds: nothing. */
 function savedNotice(n, rec, opts) {
+  if (n.kind === 'persistent') return [block('persist', { code: n.message, at: Date.parse(n.created_at || '') || 0 })];
   if (n.kind !== 'error') return [];
   const words = n.error?.code && opts.errorText ? opts.errorText(n.error, rec.provider) : { text: n.message, more: n.error?.detail || '' };
   return [
@@ -538,6 +598,11 @@ function savedNotice(n, rec, opts) {
     block('notice', { level: 'error', key: 'turn.error', vars: {} }),
   ];
 }
+
+/** Keep working: the engine's wake message (`[Wake w3] …`). */
+export const isWakeText = (s) => typeof s === 'string' && s.startsWith('[Wake ');
+/** `w3` from a wake message. */
+export const wakeIdOf = (s) => (/^\[Wake (w\d+)\]/.exec(s || '') || [])[1] || '';
 
 /** Hand each background process to the `shell` row that started it (and back). */
 export function attachJobs(view) {

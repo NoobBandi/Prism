@@ -159,6 +159,29 @@ auto = true          # map in the first message of new conversations (also in Se
 auto_tokens = 1024   # its size (256–4096)
 ```
 
+## Keep working
+
+A group can keep working toward a standing order for hours or days (the ∞
+toggle in the room's box, or "Always on" in the group's panel). These are the
+app-wide settings (also in Settings › General); each group sets its own run
+and daily limits and deadline. Creating `$PRISM_HOME/persistent/STOP` pauses
+every run (Pause all does the same); `persistent/index.json` lists the runs.
+
+```toml
+[persistent]
+enabled = true                    # master switch
+keep_running_when_closed = true   # closing the window hides Prism to the menu bar while a run is active
+launch_at_login = false           # start Prism hidden at login
+keep_awake_while_working = false  # macOS: no idle sleep while a run works (never while it rests)
+on_battery = "local_models_pause" # "run" | "local_models_pause" | "pause_all"
+max_parallel_runs = 2             # runs working at the same time; the rest wait
+global_daily_cap_usd = 10.0       # all runs together per local day (0 = none)
+away_after_secs = 120             # away this long: approvals and questions wait as pending requests
+pending_expiry_hours = 24         # unanswered requests then count as denied
+resume_on_launch = true           # runs left working resume after a quit or crash
+notification_details = true       # false: notifications say only "Group X needs you"
+```
+
 ## Skills
 
 A skill is a folder with a `SKILL.md`. Prism looks for skills in:

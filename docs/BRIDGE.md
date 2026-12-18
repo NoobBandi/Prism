@@ -506,6 +506,54 @@ max_minutes}, created_at, updated_at}`.
 | `create_group_thread` | `{ group_id, cwd?, scratch? }` | `{ thread_id, cwd }`: a conversation on the lead's provider/model and the group's approval policy. Send the first message with `submit` as usual; a message starting with `@Member` goes to that member directly |
 | `group_plan` | `{ thread_id }` | `{ revision, updated_by, text }`: the shared plan (`$PRISM_HOME/groups/<thread id>/plan.md`), revision 0 and empty text before the lead writes one |
 
+### Keep working (持續工作)
+
+A group conversation can keep working toward a standing order: the lead works
+in wakes and rests between them (no model requests while resting). The run is
+`ThreadRecord.group.persistent` (`PersistentRun`: `{id, status:
+"working"|"resting"|"needs_you"|"paused"|"done"|"stopped"|"expired", order,
+done_when?, started_at, deadline_at, budget: {max_cost_usd,
+max_cost_per_day_usd, max_tokens, max_active_minutes, max_wakes_per_day,
+min_rest_secs, max_rest_secs, deadline_hours}, spent: {cost_usd, tokens,
+active_secs, day, cost_today_usd, wakes_today, wakes_total}, rest?: {since,
+until?, reason, next_check, watch_jobs, watch_pattern?, then}, pending:
+[PendingRequest], schedules, wakes: [{id, at, why: {kind, …}, steps, cost_usd,
+secs, outcome, posts, files, note}], guard, paused?: {reason, message, at},
+finished?: {summary, evidence, at}, working_since?, waking?}`), earlier runs in
+`group.past_runs`. `ThreadSummary.persistent` is the run's status. A wake
+starts with a user-role message beginning `[Wake w3] ` (Prism's, not the
+person's); the lead's `rest`, `post`, `finish` and `schedule` calls are
+ordinary tool calls (a `post`'s `text` is a message in the room). Notices of
+kind `persistent` (`started`, `paused:<reason>`, `resumed`, `stopped`, `done`,
+`expired`) mark the room. Group definitions gain `persistent: {always_on,
+max_cost_usd, max_cost_per_day_usd, deadline_hours}`.
+
+Control a run with `submit` and `{type: "persistent", action: {action: …}}`:
+`start {order, done_when?, images?}` (the order shows as the person's message),
+`pause`, `resume {cost_usd?, hours?}`, `stop`, `wake_now`, `extend {cost_usd?,
+hours?}`, `edit {order?, done_when?}`, `answer {request_id, approve? | text?}`
+(a pending request: works whether or not the thread is running),
+`pause_all`, `resume_all`. While a run is active a plain `user_message` is the
+person's word to it (a wake). The scheduler wakes runs with `{type: "wake",
+why}` itself.
+
+Events: thread `{type: "persistent", run: PersistentRun | null}` on every
+change (the newest 60 wakes); thread `{type: "persistent_notify", kind:
+"needs_you"|"report"|"paused"|"done", group, text}` (rate-limited; the desktop
+app shows these natively while the window is away); global (`thread_id: null`)
+`{type: "persistent_summary", summary: {working, resting, needs_you, paused,
+stopped, runs: [{thread_id, group, status, next_due?, deadline_at, pending,
+reason, order}]}}`.
+
+| cmd | args | result |
+| --- | --- | --- |
+| `persistent_list` | – | the summary above |
+| `persistent_pause_all` / `persistent_resume_all` | – | `{ affected }`: creates / removes `$PRISM_HOME/persistent/STOP` and pauses / resumes runs |
+| `set_presence` | `{ present }` | `null`: the person is at the window (approvals and questions queue as pending requests after 2 minutes away) |
+| `set_on_battery` | `{ on }` | `null`: the host's power source (local-model groups pause on battery) |
+| `persistent_settings` | – | `{ config: [persistent], platform: {os, sandbox, tray, notifications, autostart, keep_awake, mock} }` |
+| `app_autostart` | `{ on }` | desktop app only: install or remove the login item (starts Prism hidden with `--background`) |
+
 ### Images
 
 Image generation is a provider **capability** (`image_generation = "dashscope"`

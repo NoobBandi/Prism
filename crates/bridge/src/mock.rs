@@ -26,6 +26,8 @@ use crate::{
 
 #[path = "mock_group.rs"]
 mod group;
+#[path = "mock_persist.rs"]
+mod persist;
 
 const CONTEXT_WINDOW: u64 = 262_144;
 
@@ -40,6 +42,9 @@ struct MockThread {
     questions: HashMap<String, oneshot::Sender<Option<String>>>,
     turn: u32,
     interjections: Vec<String>,
+    /// Keep working: the scheduled wake (cancel it by sending), and where the script is.
+    ptimer: Option<watch::Sender<bool>>,
+    pstage: u32,
 }
 
 #[derive(Clone)]
@@ -56,6 +61,8 @@ struct Inner {
     /// Space the fake checkpoint stores use: (bytes, stores, orphan bytes, orphan stores).
     checkpoints: Mutex<(u64, u64, u64, u64)>,
     sink: EventSink,
+    /// Keep working: Pause all (the engine's STOP file).
+    stopped: Mutex<bool>,
 }
 
 /// Starting checkpoint usage: 343 MB in 6 stores, 4 of them (205 MB) orphans.
@@ -596,6 +603,7 @@ impl MockBridge {
                 generation: std::sync::atomic::AtomicU64::new(1),
                 threads: Mutex::new(HashMap::new()),
                 checkpoints: Mutex::new(MOCK_CHECKPOINTS),
+                stopped: Mutex::new(false),
                 sink,
             }),
         }
@@ -2005,6 +2013,13 @@ impl MockBridge {
                     t.interjections.push(text);
                     return Ok(());
                 }
+                // Keep working: the person's message is a round of the run.
+                let active = t.record.group.as_ref().and_then(|g| g.persistent.as_ref()).is_some_and(|r| r.status.active());
+                if active {
+                    drop(threads);
+                    self.persist_person(tid);
+                    return Ok(());
+                }
                 let (tx, rx) = watch::channel(false);
                 t.running = true;
                 t.cancel = Some(tx);
@@ -2136,7 +2151,11 @@ impl MockBridge {
                 drop(threads);
                 self.emit(tid, Event::ShutdownComplete);
             }
-            Op::Persistent { .. } | Op::Wake { .. } => return Err("Keep working is not in the mock yet".into()),
+            Op::Persistent { action } => {
+                drop(threads);
+                return self.persist_op(tid, action);
+            }
+            Op::Wake { .. } => {}
         }
         Ok(())
     }
@@ -2169,6 +2188,12 @@ impl Handler for MockBridge {
         };
         match cmd {
             "ping" => Ok(crate::ping_payload(true)),
+            // ── Keep working ─────────────────────────────────────────────────
+            "persistent_list" => Ok(self.persist_list()),
+            "persistent_pause_all" => Ok(self.persist_all(true)),
+            "persistent_resume_all" => Ok(self.persist_all(false)),
+            "set_presence" | "set_on_battery" => Ok(Value::Null),
+            "persistent_settings" => Ok(crate::persistent_settings(&self.inner.config.lock().unwrap(), true)),
             "get_config" => Ok(config_for_ui(&self.inner.config.lock().unwrap())),
             "chatgpt_status" | "chatgpt_sign_in_start" | "chatgpt_sign_in_wait" | "chatgpt_sign_in_cancel"
             | "chatgpt_sign_out" | "chatgpt_welcomed" => self.chatgpt_call(cmd).await,
@@ -2645,6 +2670,8 @@ impl Handler for MockBridge {
                         questions: HashMap::new(),
                         turn: 0,
                         interjections: vec![],
+                        ptimer: None,
+                        pstage: 0,
                     },
                 );
                 self.session_configured(&rec);

@@ -392,6 +392,12 @@ async function onChange(e, reloadConfig) {
     case 'max_steps':
       next.max_steps = Math.max(1, Math.min(500, +el.value || 50));
       break;
+    case 'kw_battery':
+      next.persistent = { ...kwCfg(next), on_battery: el.value };
+      break;
+    case 'kw_cap':
+      next.persistent = { ...kwCfg(next), global_daily_cap_usd: Math.max(0, Math.round((+el.value || 0) * 100) / 100) };
+      break;
     case 'language':
       next.language = el.value;
       setLang(el.value);
@@ -528,6 +534,21 @@ async function onClick(e, reloadConfig) {
       setNotify(!notifyOn());
       render();
       break;
+    case 'toggle-kw-closed':
+    case 'toggle-kw-awake':
+    case 'toggle-kw-login': {
+      const key = { 'toggle-kw-closed': 'keep_running_when_closed', 'toggle-kw-awake': 'keep_awake_while_working', 'toggle-kw-login': 'launch_at_login' }[a.dataset.action];
+      const next = structuredClone(cfg());
+      const p = kwCfg(next);
+      p[key] = !p[key];
+      next.persistent = p;
+      state.config = next;
+      render();
+      saveConfig(next, reloadConfig, { quiet: true });
+      // The login item lives with the OS (the desktop app installs or removes it).
+      if (key === 'launch_at_login' && transport.kind === 'tauri') transport.call('app_autostart', { on: p[key] }).catch((e) => emit('toast', { level: 'error', text: String(e?.message || e) }));
+      break;
+    }
     default:
   }
 }
@@ -543,6 +564,24 @@ const repoMapOn = (c) => c?.repo_map?.auto !== false;
 const agentsCfg = (c) => ({ ...(c?.agents || {}), enabled: c?.agents?.enabled !== false });
 
 const checkpointsOn = (c) => c?.checkpoints?.enabled !== false;
+
+/** `[persistent]` with its defaults (left out of the file while default). */
+const KW_DEFAULTS = { enabled: true, keep_running_when_closed: true, launch_at_login: false, keep_awake_while_working: false, on_battery: 'local_models_pause', max_parallel_runs: 2, global_daily_cap_usd: 10, away_after_secs: 120, pending_expiry_hours: 24, resume_on_launch: true, notification_details: true };
+const kwCfg = (c) => ({ ...KW_DEFAULTS, ...(c?.persistent || {}) });
+
+/** Keep working: what happens when the window closes, sleep, login, money for all groups. */
+function keepCardHtml(c) {
+  const p = kwCfg(c);
+  const mac = /Mac/i.test(navigator.platform || navigator.userAgent || '');
+  return html`<section class="pr-set-card" data-card="keep">
+      <div class="pr-set-card-title">${icon('infinity', 14)}<span>${t('kw.set.title')}</span></div>
+      ${row(t('kw.set.closed'), t('kw.set.closedDesc'), switchBtn('toggle-kw-closed', p.keep_running_when_closed))}
+      ${mac ? row(t('kw.set.awake'), t('kw.set.awakeDesc'), switchBtn('toggle-kw-awake', p.keep_awake_while_working)) : ''}
+      ${row(t('kw.set.login'), t('kw.set.loginDesc'), switchBtn('toggle-kw-login', p.launch_at_login))}
+      ${row(t('kw.set.battery'), '', select('kw_battery', p.on_battery, ['local_models_pause', 'run', 'pause_all'].map((v) => ({ value: v, label: t(`kw.set.battery.${v}`) }))))}
+      ${row(t('kw.set.cap'), t('kw.set.capDesc'), html`<span class="pr-money-in">$<input class="pr-input-field is-num" type="number" min="0" step="1" data-field="kw_cap" value="${p.global_daily_cap_usd}" /></span>`)}
+    </section>`;
+}
 
 // Space the checkpoint stores use (checkpoint_usage), measured by the bridge
 // off the UI thread when the card is shown; the card says 「計算中…」 meanwhile.
@@ -769,6 +808,7 @@ function generalHtml() {
       <div class="pr-set-card-title">${icon('bell', 14)}<span>${t('notify.title')}</span></div>
       ${row(t('notify.setting'), t('notify.settingDesc'), switchBtn('toggle-notify', notifyOn()))}
     </section>
+    ${keepCardHtml(c)}
     <section class="pr-set-card">
       <div class="pr-set-card-title">${icon('globe', 14)}<span>${t('gen.web')}</span></div>
       ${row(t('gen.webSearch'), t('gen.webSearchDesc'), switchBtn('toggle-web-search', webSearchOn(c)))}

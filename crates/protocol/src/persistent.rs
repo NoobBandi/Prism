@@ -390,6 +390,9 @@ pub struct PersistentRun {
     /// When the current wake started (RFC 3339; None while not working).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub working_since: Option<String>,
+    /// Why the current wake started (None while not working).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waking: Option<WakeWhy>,
     /// Counters for ids.
     #[serde(default)]
     pub seq: RunSeq,

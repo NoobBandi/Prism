@@ -370,6 +370,23 @@ pub fn sandbox_status() -> Value {
     }
 }
 
+/// `persistent_settings`: the `[persistent]` config and what this platform can do.
+pub fn persistent_settings(config: &Config, mock: bool) -> Value {
+    let os = std::env::consts::OS;
+    json!({
+        "config": config.persistent,
+        "platform": {
+            "os": os,
+            "mock": mock,
+            "sandbox": sandbox_status().get("available").cloned().unwrap_or(Value::Bool(false)),
+            "tray": true,
+            "notifications": true,
+            "autostart": matches!(os, "macos" | "linux" | "windows"),
+            "keep_awake": os == "macos",
+        },
+    })
+}
+
 /// `list_projects` / `save_project` / `delete_project` (shared by real + mock).
 pub fn projects_call(cmd: &str, args: &Value) -> Option<Result<Value, String>> {
     use prism_config::projects::{load_projects, save_projects, Project};
@@ -485,12 +502,78 @@ pub fn default_cwd() -> String {
         .unwrap_or_else(|| ".".into())
 }
 
+#[cfg(feature = "engine")]
+type Threads = Arc<Mutex<HashMap<String, mpsc::UnboundedSender<Submission>>>>;
+
+/// Register a running thread and spawn its event forwarder.
+#[cfg(feature = "engine")]
+fn attach_to(threads: &Threads, sink: &EventSink, handle: ThreadHandle) -> String {
+    let ThreadHandle { id, ops, mut events } = handle;
+    threads.lock().unwrap().insert(id.clone(), ops.clone());
+    let sink = sink.clone();
+    let threads = threads.clone();
+    let tid = id.clone();
+    tokio::spawn(async move {
+        while let Some(ev) = events.recv().await {
+            let done = matches!(ev, Event::ShutdownComplete);
+            sink(event_payload(&tid, &ev));
+            if done {
+                break;
+            }
+        }
+        // Only drop the entry if it still belongs to this run (a resume may have replaced it).
+        let mut map = threads.lock().unwrap();
+        if map.get(&tid).map(|s| s.same_channel(&ops)).unwrap_or(false) {
+            map.remove(&tid);
+        }
+    });
+    id
+}
+
+/// The conversation's op sender, starting it from disk when it isn't running.
+#[cfg(feature = "engine")]
+async fn running(engine: &Engine, threads: &Threads, sink: &EventSink, thread_id: &str) -> Result<mpsc::UnboundedSender<Submission>, String> {
+    let live = threads.lock().unwrap().get(thread_id).filter(|s| !s.is_closed()).cloned();
+    if let Some(s) = live {
+        return Ok(s);
+    }
+    let handle = engine.resume_thread(thread_id).await.map_err(err)?;
+    attach_to(threads, sink, handle);
+    threads.lock().unwrap().get(thread_id).filter(|s| !s.is_closed()).cloned().ok_or_else(|| "thread stopped".to_string())
+}
+
+/// Keep working: the scheduler's wakes reach conversations (started from disk
+/// when needed, e.g. after a restart).
+#[cfg(feature = "engine")]
+struct Waker {
+    engine: Engine,
+    threads: Threads,
+    sink: EventSink,
+}
+
+#[cfg(feature = "engine")]
+impl prism_engine::persistent::WakeSink for Waker {
+    fn send(&self, thread_id: &str, op: Op) {
+        let (engine, threads, sink, id) = (self.engine.clone(), self.threads.clone(), self.sink.clone(), thread_id.to_string());
+        tokio::spawn(async move {
+            match running(&engine, &threads, &sink, &id).await {
+                Ok(tx) => {
+                    let _ = tx.send(Submission { id: uuid::Uuid::new_v4().to_string(), op });
+                }
+                Err(e) => tracing::warn!(thread = %id, "Keep working: could not wake the conversation: {e}"),
+            }
+        });
+    }
+}
+
 /// Real bridge over [`Engine`].
 #[cfg(feature = "engine")]
 pub struct Bridge {
     engine: Engine,
-    threads: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<Submission>>>>,
+    threads: Threads,
     sink: EventSink,
+    /// Keep working: the scheduler (None outside a tokio runtime).
+    waker: Option<Arc<Waker>>,
     /// Sign in with ChatGPT waiting for the browser (start → wait / cancel).
     signin: Arc<Mutex<Option<prism_engine::chatgpt::PendingSignIn>>>,
     signin_cancel: Arc<Mutex<Option<prism_engine::chatgpt::CancellationToken>>>,
@@ -526,13 +609,62 @@ impl Bridge {
                 }
             });
         }
+        let threads: Threads = Arc::new(Mutex::new(HashMap::new()));
+        let mut waker = None;
+        if tokio::runtime::Handle::try_current().is_ok() {
+            // Keep working: the scheduler wakes resting runs (and resumes them after a restart).
+            let w = Arc::new(Waker { engine: engine.clone(), threads: threads.clone(), sink: sink.clone() });
+            engine.start_persistent(w.clone());
+            waker = Some(w);
+            // The tray, the Dock badge and the groups list hear every change.
+            let hub = engine.persistent().clone();
+            let mut changed = hub.subscribe();
+            let summary_sink = sink.clone();
+            tokio::spawn(async move {
+                let mut last = Value::Null;
+                loop {
+                    let summary = hub.summary();
+                    if summary != last {
+                        summary_sink(json!({ "thread_id": Value::Null, "event": { "type": "persistent_summary", "summary": summary } }));
+                        last = summary;
+                    }
+                    if changed.changed().await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
         Self {
             engine,
-            threads: Arc::new(Mutex::new(HashMap::new())),
+            threads,
             sink,
+            waker,
             signin: Arc::new(Mutex::new(None)),
             signin_cancel: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Pause all (creates the STOP file) or resume all (removes it).
+    fn persistent_all(&self, pause: bool) -> Result<Value, String> {
+        use prism_engine::persistent::WakeSink;
+        use prism_protocol::{PersistentAction, RunStatus};
+        let hub = self.engine.persistent();
+        hub.set_stopped(pause).map_err(err)?;
+        let mut n = 0;
+        for e in hub.entries() {
+            let action = if pause && e.status.active() {
+                PersistentAction::PauseAll
+            } else if !pause && e.status == RunStatus::Paused && e.reason == "killed" {
+                PersistentAction::ResumeAll
+            } else {
+                continue;
+            };
+            if let Some(w) = &self.waker {
+                w.send(&e.thread_id, Op::Persistent { action });
+                n += 1;
+            }
+        }
+        Ok(json!({ "affected": n }))
     }
 
     /// Sign in with ChatGPT commands.
@@ -616,48 +748,14 @@ impl Bridge {
 
     /// Register a running thread and spawn its event forwarder.
     fn attach(&self, handle: ThreadHandle) -> String {
-        let ThreadHandle {
-            id,
-            ops,
-            mut events,
-        } = handle;
-        self.threads.lock().unwrap().insert(id.clone(), ops.clone());
-        let sink = self.sink.clone();
-        let threads = self.threads.clone();
-        let tid = id.clone();
-        tokio::spawn(async move {
-            while let Some(ev) = events.recv().await {
-                let done = matches!(ev, Event::ShutdownComplete);
-                sink(event_payload(&tid, &ev));
-                if done {
-                    break;
-                }
-            }
-            // Only drop the entry if it still belongs to this run (a resume may have replaced it).
-            let mut map = threads.lock().unwrap();
-            if map.get(&tid).map(|s| s.same_channel(&ops)).unwrap_or(false) {
-                map.remove(&tid);
-            }
-        });
-        id
-    }
-
-    fn sender(&self, thread_id: &str) -> Option<mpsc::UnboundedSender<Submission>> {
-        let map = self.threads.lock().unwrap();
-        map.get(thread_id).filter(|s| !s.is_closed()).cloned()
+        attach_to(&self.threads, &self.sink, handle)
     }
 
     async fn ensure_running(
         &self,
         thread_id: &str,
     ) -> Result<mpsc::UnboundedSender<Submission>, String> {
-        if let Some(s) = self.sender(thread_id) {
-            return Ok(s);
-        }
-        let handle = self.engine.resume_thread(thread_id).await.map_err(err)?;
-        self.attach(handle);
-        self.sender(thread_id)
-            .ok_or_else(|| "thread stopped".to_string())
+        running(&self.engine, &self.threads, &self.sink, thread_id).await
     }
 }
 
@@ -1108,6 +1206,20 @@ impl Handler for Bridge {
                 Ok(Value::String(p.to_string_lossy().into_owned()))
             }
             "ping" => Ok(ping_payload(false)),
+            // ── Keep working ─────────────────────────────────────────────────
+            "persistent_list" => Ok(self.engine.persistent().summary()),
+            "persistent_pause_all" => self.persistent_all(true),
+            "persistent_resume_all" => self.persistent_all(false),
+            "set_presence" => {
+                let present = args.get("present").and_then(Value::as_bool).unwrap_or(true);
+                self.engine.persistent().set_presence(present);
+                Ok(Value::Null)
+            }
+            "set_on_battery" => {
+                self.engine.persistent().set_on_battery(args.get("on").and_then(Value::as_bool).unwrap_or(false));
+                Ok(Value::Null)
+            }
+            "persistent_settings" => Ok(persistent_settings(&self.engine.config(), false)),
             c if c.starts_with("chatgpt_") => self.chatgpt_call(c, &args).await,
             "extract_document" | "read_attachment" => {
                 documents::call(cmd, &args).await.unwrap_or(Ok(Value::Null))

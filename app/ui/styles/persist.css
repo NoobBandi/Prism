@@ -1,0 +1,142 @@
+/* Keep working (持續工作) (GPL-3.0-only): a group keeps working toward a
+   standing order, resting between checks. Calm on purpose, like Codex's
+   "Resting" and a menu-bar agent's status: a small pill in the room's header,
+   one quiet row in the box, wake and rest lines in the room that fold away.
+   No glow, no gradients, nothing moves while a run rests (the one dot that
+   breathes is for working, and it stands still when the window is away). */
+
+/* ── The ∞ toggle in the box ─────────────────────────────────────────────── */
+.gp-keep { all: unset; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 7px; margin-left: -4px; border-radius: 8px; cursor: pointer;
+  color: var(--placeholder); font: 500 12px/1 var(--ag-v2-font-sans); transition: background-color var(--pr-t-hover, 120ms) ease, color var(--pr-t-hover, 120ms) ease; }
+.gp-keep span { display: none; }
+.gp-keep:hover { background: var(--hover-wash); color: var(--secondary-foreground); }
+.gp-keep[data-on="true"] { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 7%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched); }
+.gp-keep[data-on="true"] span { display: inline; }
+.gp-keep:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
+.gp-composer-foot .gp-keep + .pp-start-hint { margin-right: auto; }
+
+/* Done when: one line above the order, only while ∞ is on. */
+.gp-kw-done { display: flex; align-items: center; gap: 8px; padding: 0 0 7px; margin-bottom: 2px; border-bottom: 1px solid var(--border-etched); animation: ppIn var(--pr-t-in, 220ms) var(--pr-ease-out) both; }
+.gp-kw-done > span { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted-foreground); }
+.gp-kw-done > span svg { color: var(--placeholder); }
+.gp-kw-done-in { flex: 1; min-width: 0; height: 24px; border: 0; outline: none; background: transparent; font: 13px/1.4 var(--ag-v2-font-sans); color: var(--foreground); }
+.gp-kw-done-in::placeholder { color: var(--placeholder); }
+
+/* ── The row above the order while a run goes ────────────────────────────── */
+.gp-kw-row { display: flex; align-items: center; gap: 10px; margin: -4px -2px 6px -6px; padding: 2px 0 9px 4px; border-bottom: 1px solid var(--border-etched); }
+.gp-kw-row-ico { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; color: var(--secondary-foreground); background: color-mix(in srgb, var(--foreground) 5%, transparent); }
+.gp-kw-row[data-state="needs_you"] .gp-kw-row-ico { color: var(--warning); background: var(--warning-soft); }
+.gp-kw-row[data-state="paused"] .gp-kw-row-ico { color: var(--placeholder); }
+.gp-kw-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.gp-kw-row-order { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 13px/1.35 var(--ag-v2-font-sans); color: var(--foreground); }
+.gp-kw-row-sub { display: flex; gap: 6px; min-width: 0; font-size: 11.5px; line-height: 1.3; color: var(--muted-foreground); white-space: nowrap; }
+.gp-kw-row-state { flex: none; }
+.gp-kw-row[data-state="needs_you"] .gp-kw-row-state { color: var(--warning); }
+.gp-kw-row-next { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--placeholder); }
+.gp-kw-row-next::before { content: "·"; margin-right: 6px; }
+.gp-kw-row-meter { flex: none; width: 132px; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+.gp-kw-row-meter small { font-size: 11px; color: var(--placeholder); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gp-kw-bar { display: block; width: 100%; height: 3px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, var(--foreground) 8%, transparent); }
+.gp-kw-bar i { display: block; height: 100%; border-radius: inherit; background: color-mix(in srgb, var(--foreground) 38%, transparent); }
+.gp-kw-row-btn { flex: none; width: 28px; height: 28px; }
+@media (max-width: 720px) { .gp-kw-row-meter { display: none; } }
+
+/* ── The pill in the room's header ───────────────────────────────────────── */
+.gp-kw-pillwrap { position: relative; flex: none; display: inline-flex; }
+.gp-kw-pill { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; height: 24px; max-width: 220px; padding: 0 10px 0 8px; margin-left: 6px; border-radius: 999px; cursor: pointer;
+  font: 500 11.5px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); box-shadow: inset 0 0 0 1px var(--border-etched); background: color-mix(in srgb, var(--foreground) 3%, transparent);
+  transition: background-color var(--pr-t-hover, 120ms) ease; }
+.gp-kw-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.gp-kw-pill svg { flex: none; color: var(--placeholder); }
+.gp-kw-pill:hover, .gp-kw-pill[aria-expanded="true"] { background: var(--hover-wash); }
+.gp-kw-pill:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
+.gp-kw-pill[data-state="working"] svg { color: var(--foreground); }
+.gp-kw-pill[data-state="needs_you"] { color: var(--warning); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 40%, transparent); background: var(--warning-soft); }
+.gp-kw-pill[data-state="needs_you"] svg { color: var(--warning); }
+.gp-kw-pill[data-state="paused"], .gp-kw-pill[data-state="stopped"], .gp-kw-pill[data-state="expired"] { color: var(--muted-foreground); }
+.gp-kw-pill[data-state="done"] svg { color: var(--success); }
+
+/* The status menu (the pill's, the row's): the panel's menu look. */
+.gp-kw-menu { position: absolute; z-index: 40; top: calc(100% + 6px); left: 6px; width: 210px; }
+.gp-kw-menu[data-at="row"] { top: auto; bottom: calc(100% + 6px); left: auto; right: 0; }
+
+/* ── The room ────────────────────────────────────────────────────────────── */
+/* A wake: a quiet line that opens to the lead's work notes. */
+.gp-kw-wake, .gp-kw-quietwrap { align-self: center; display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: min(560px, 92%); }
+.gp-kw-wake-line, .gp-kw-quiet { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-height: 24px; padding: 2px 10px; border-radius: 999px; cursor: pointer;
+  font-size: 11.5px; line-height: 1.3; color: var(--placeholder); transition: background-color var(--pr-t-hover, 120ms) ease, color var(--pr-t-hover, 120ms) ease; }
+.gp-kw-wake-line:hover, .gp-kw-quiet:hover, .gp-kw-wake[data-open="true"] .gp-kw-wake-line, .gp-kw-quiet[aria-expanded="true"] { background: color-mix(in srgb, var(--foreground) 4%, transparent); color: var(--muted-foreground); }
+.gp-kw-wake-line:focus-visible, .gp-kw-quiet:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
+.gp-kw-wake-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gp-kw-wake-meta { flex: none; font-variant-numeric: tabular-nums; }
+.gp-kw-wake-meta::before { content: "·"; margin-right: 7px; }
+.gp-kw-wake-line > svg:last-child, .gp-kw-quiet > svg:last-child { flex: none; opacity: .6; transition: transform var(--pr-t-hover, 120ms) var(--pr-ease-out); }
+.gp-kw-wake[data-open="true"] .gp-kw-wake-line > svg:last-child, .gp-kw-quiet[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
+.gp-kw-tick { flex: none; width: 5px; height: 5px; border-radius: 50%; background: color-mix(in srgb, var(--foreground) 28%, transparent); }
+/* The wake that is running: its dot breathes (only while the window is in front). */
+.gp-kw-wake[data-live="true"] .gp-kw-tick { background: var(--foreground); animation: kwBreathe 1.8s ease-in-out infinite; }
+#stage[data-focus="false"] .gp-kw-wake[data-live="true"] .gp-kw-tick, #stage[data-power="saver"] .gp-kw-wake[data-live="true"] .gp-kw-tick { animation: none; }
+@keyframes kwBreathe { 50% { opacity: .35; } }
+.gp-kw-notes { align-self: stretch; display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; border-radius: 12px; background: color-mix(in srgb, var(--foreground) 3%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched);
+  animation: ppIn var(--pr-t-in, 220ms) var(--pr-ease-out) both; }
+.gp-kw-notes p { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--muted-foreground); white-space: pre-wrap; overflow-wrap: anywhere; }
+.gp-kw-notes p.is-empty { color: var(--placeholder); }
+.gp-kw-quietrows { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+
+/* A rest: the moon and when it ends. */
+.gp-kw-rest { align-self: center; display: inline-flex; align-items: center; gap: 6px; max-width: 90%; font-size: 11.5px; line-height: 1.4; color: var(--placeholder); }
+.gp-kw-rest svg { flex: none; }
+.gp-kw-rest span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Where the run started, paused, resumed, ended. */
+.gp-kw-mark { align-self: center; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 11.5px; color: var(--muted-foreground); background: color-mix(in srgb, var(--foreground) 4%, transparent); }
+.gp-kw-mark svg { flex: none; color: var(--placeholder); }
+.gp-kw-mark[data-code="done"] svg { color: var(--success); }
+.gp-kw-mark[data-code="paused"] { color: var(--placeholder); }
+
+/* Posts and the finish: the lead's messages, with what they did. */
+.gp-kw-bell { display: inline-flex; color: var(--placeholder); }
+.gp-kw-evidence { display: flex; align-items: flex-start; gap: 6px; margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
+.gp-kw-evidence svg { flex: none; margin-top: 3px; color: var(--success); }
+.gp-msg[data-finish="true"] .gp-bubble { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--success) 30%, var(--border-etched)); }
+
+/* Requests that wait for you. */
+.gp-kw-req-cmd { margin: 0; padding: 8px 10px; border-radius: 9px; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--foreground); background: var(--code-bg); }
+.gp-kw-req-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.gp-kw-req-foot { flex: 1 1 200px; min-width: 0; font-size: 11.5px; line-height: 1.4; color: var(--placeholder); }
+
+/* While you were away. */
+.gp-kw-away { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 4px 40px; padding: 14px 14px 12px 16px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--border-etched); background: color-mix(in srgb, var(--foreground) 2.5%, var(--background));
+  animation: ppIn var(--pr-t-in, 220ms) var(--pr-ease-out) both; }
+.ag-v2-stage[data-theme="light"] .gp-kw-away { background: #fff; box-shadow: inset 0 0 0 1px var(--border); }
+.gp-kw-away-head { display: flex; align-items: baseline; gap: 8px; }
+.gp-kw-away-head b { font: 600 13px/1.3 var(--ag-v2-font-sans); color: var(--foreground); }
+.gp-kw-away-head span { font-size: 11.5px; color: var(--placeholder); }
+.gp-kw-away-sum { margin: 0; font-size: 13px; line-height: 1.55; color: var(--secondary-foreground); }
+.gp-kw-away-act { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.gp-kw-away-act .pp-ghost svg { margin-right: 4px; }
+
+/* ── The groups list and the panel ───────────────────────────────────────── */
+.gp-kw-rowst { display: inline-flex; align-items: center; gap: 5px; }
+.gp-kw-rowst svg { flex: none; color: var(--placeholder); }
+.gp-kw-rowst[data-kw="needs_you"] { color: var(--warning); }
+.gp-kw-rowst[data-kw="needs_you"] svg { color: var(--warning); }
+.gp-kw-all[data-stopped="true"] { color: var(--warning); }
+
+/* Limits in the panel's menu: a row of choices each. */
+.gp-kw-seg { display: flex; align-items: center; gap: 8px; padding: 5px 8px; }
+.gp-kw-seg-l { flex: none; width: 64px; font-size: 12px; color: var(--muted-foreground); }
+.gp-kw-seg-opts { display: flex; flex-wrap: wrap; gap: 3px; }
+.gp-kw-seg-b { all: unset; box-sizing: border-box; min-width: 34px; height: 24px; padding: 0 7px; border-radius: 7px; cursor: pointer; text-align: center; font: 500 11.5px/24px var(--ag-v2-font-sans); color: var(--secondary-foreground);
+  font-variant-numeric: tabular-nums; transition: background-color var(--pr-t-hover, 120ms) ease; }
+.gp-kw-seg-b:hover { background: var(--hover-wash); }
+.gp-kw-seg-b[aria-checked="true"] { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 9%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched); }
+.gp-kw-seg-b:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .gp-kw-wake[data-live="true"] .gp-kw-tick { animation: none; }
+  .gp-kw-done, .gp-kw-notes, .gp-kw-away { animation: none; }
+}
+
+/* New rows enter like messages do; history comes in still (data-quiet). */
+.gp-kw-wake, .gp-kw-rest, .gp-kw-mark, .gp-kw-quietwrap { animation: ppIn var(--pr-t-in, 220ms) var(--pr-ease-out) both; }

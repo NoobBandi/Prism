@@ -44,8 +44,19 @@ export function initNotify(actions) {
   openThread = actions.openThread;
   on('turn-complete', ({ id, reason }) => {
     told.delete(id);
+    // A Keep-working run says itself what is worth telling (persist-notify).
+    if (inRun(getView(id))) return;
     if (reason === 'interrupted' || !worthTelling(getView(id))) return;
     tell(id, reason === 'completed' ? 'done' : 'failed');
+  });
+  // Keep working: needs you, a report, paused, done (rate-limited by the engine).
+  // The desktop app shows these natively while the window is away (lib.rs).
+  on('persist-notify', ({ id, kind, group, text }) => {
+    if (!notifyOn() || looking(id)) return;
+    if (transport.kind === 'tauri' && !isFocused()) return;
+    const glyph = { needs_you: 'approve', report: 'answer', paused: 'failed', done: 'done' }[kind] || 'done';
+    const line = t(`kw.n.${kind}`, { group: group || nameOf(id) });
+    workToast({ key: id, kind: glyph, text: text && kind === 'report' ? t('kw.n.reportLine', { group: group || nameOf(id), text: text.slice(0, 90) }) : line, open: t('notify.open'), onOpen: () => openThread(id) });
   });
   // kind: 'approve' (an approval) | 'answer' (a question).
   on('attention', ({ id, kind }) => {
@@ -64,6 +75,12 @@ export function initNotify(actions) {
     if (!p?.thread_id && p?.event?.type === 'notification_click' && p.event.thread_id) openThread(p.event.thread_id);
   });
   if (notifyOn()) askPermission();
+}
+
+/** The turn belonged to a Keep-working run (its own notifications cover it). */
+function inRun(view) {
+  const s = view?.persistent?.status;
+  return !!s && s !== 'stopped' && s !== 'expired';
 }
 
 function looking(id) {

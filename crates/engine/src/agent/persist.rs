@@ -372,7 +372,7 @@ impl Thread {
         }
         self.persist_notice("started");
         self.start_group_run();
-        let id = self.with_run(|r| ps::begin_wake(r, now)).unwrap_or_default();
+        let id = self.with_run(|r| ps::begin_wake(r, &WakeWhy::Start, now)).unwrap_or_default();
         self.wake = Some(self.new_wake(id, WakeWhy::Start, now));
         let turn_id = self.begin_turn(user_message(text, images)).await;
         self.emit_persistent();
@@ -405,7 +405,7 @@ impl Thread {
             self.run_room(text, images).await;
             return;
         }
-        let id = self.with_run(|r| ps::begin_wake(r, now)).unwrap_or_default();
+        let id = self.with_run(|r| ps::begin_wake(r, &WakeWhy::Person, now)).unwrap_or_default();
         self.wake = Some(self.new_wake(id, WakeWhy::Person, now));
         self.emit_persistent();
         self.run_room(text, images).await;
@@ -484,7 +484,7 @@ impl Thread {
                 if matches!(why, WakeWhy::Schedule { .. } | WakeWhy::CatchUp { .. }) {
                     ps::advance_schedules(r, now);
                 }
-                let id = ps::begin_wake(r, now);
+                let id = ps::begin_wake(r, &why, now);
                 let packet = pp::wake_packet(&id, &why, r, now, plan.clone());
                 for p in r.pending.iter_mut() {
                     if let Some(a) = p.answer.as_mut() {
@@ -548,6 +548,7 @@ impl Thread {
         self.with_run(|r| {
             r.spent.active_secs += secs;
             r.working_since = None;
+            r.waking = None;
             let cost = r.spent.cost_usd - w.cost_before;
             let mut log = WakeLog { id: w.id.clone(), at: ps::fmt(w.started), why: w.why.clone(), steps: w.steps, cost_usd: cost, secs: secs as u32, outcome: WakeOutcome::Progress, posts: w.posts, files: w.files, note: String::new() };
             if r.status.ended() {
