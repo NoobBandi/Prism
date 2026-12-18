@@ -423,6 +423,8 @@ pub(super) struct ChildSpec {
     pub tools: ToolRegistry,
     pub role: SubagentRole,
     pub prompt: String,
+    /// Pictures sent with the prompt.
+    pub images: Vec<prism_protocol::ImageInput>,
     /// Sent once more when the first turn ends without a report.
     pub follow_up: Option<String>,
     pub group: Option<crate::agent::group::GroupCtx>,
@@ -590,6 +592,7 @@ impl Thread {
             tools: child_tools(&self.tools, &job.def),
             role: SubagentRole { agent: job.def.name.clone(), instructions: job.def.instructions.clone() },
             prompt: job.prompt.clone(),
+            images: vec![],
             follow_up: None,
             group: None,
         }
@@ -759,10 +762,11 @@ impl Thread {
         child.session = self.session.clone();
         child.native_search_refused = self.native_search_refused;
         let prompt = spec.prompt;
+        let images = spec.images;
         let follow_up = spec.follow_up;
         let task = tokio::spawn(async move {
             child.prepare().await;
-            let turn: Pin<Box<dyn Future<Output = ()> + Send + '_>> = Box::pin(child.run_turn(user_message(prompt, vec![])));
+            let turn: Pin<Box<dyn Future<Output = ()> + Send + '_>> = Box::pin(child.run_turn(user_message(prompt, images)));
             turn.await;
             // Finished without a word: ask once for the short report.
             if let Some(f) = follow_up {

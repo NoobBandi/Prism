@@ -225,6 +225,8 @@ pub(crate) struct Thread {
     conversation: String,
     /// Set in a group conversation (the lead) and in its members' sessions.
     group: Option<group::GroupCtx>,
+    /// What the person sent with the room message being answered (attachments for members).
+    room_inputs: group::RoomInputs,
     /// Answers to `Event::Question`s (None: take the default), by request id.
     answers: HashMap<String, Option<String>>,
 
@@ -280,6 +282,7 @@ impl Thread {
             background: env.background,
             conversation: rec.id.clone(),
             group: None,
+            room_inputs: group::RoomInputs::default(),
             answers: HashMap::new(),
             rec,
             cwd,

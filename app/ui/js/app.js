@@ -2,7 +2,7 @@
 
 import { transport } from './transport.js';
 import { state, on, emit, getView, activeView, applyEvent, addUserBlock, loadRecord } from './state.js';
-import { html, setHtml, morph, $, basename, fmtUsd, debounce } from './util.js';
+import { html, raw, setHtml, morph, $, basename, fmtUsd, debounce } from './util.js';
 import { icon } from './icons.js';
 import { t, setLang, onLang } from './i18n.js';
 import { applyTheme, applyMotion, applySerif } from './theme.js';
@@ -95,7 +95,7 @@ initSidebar($('#sidebar'), { newChat, openThread, deleteThread, openSettings, ne
 initImages($('#view-images'));
 initGarden($('#view-garden'));
 initProjectsView($('#view-projects'), { openThread, startChat: startChatIn });
-initGroupsView($('#view-groups'), { startGroup, openThread, send: (text) => send(text), stop: () => stop(), loadThread });
+initGroupsView($('#view-groups'), { startGroup, openThread, send: (text, images, meta) => send(text, images, meta), stop: () => stop(), loadThread });
 initSettings($('#settings-layer'), { reloadConfig });
 initInspector($('#inspector'));
 initApproval(stage);
@@ -174,6 +174,7 @@ titlebar.addEventListener('click', (e) => {
   if (!act) return;
   if (act === 'sidebar-toggle') emit('sidebar-toggle');
   else if (act === 'tb-search') openSearch({ openThread, openImage });
+  else if (panelsOff() && (act === 'inspector' || act === 'workbench' || act === 'usage')) return;
   else if (act === 'inspector') setInspectorOpen(!state.prefs.inspectorOpen);
   else if (act === 'workbench') toggleWorkbench();
   else if (act === 'usage') {
@@ -182,6 +183,11 @@ titlebar.addEventListener('click', (e) => {
   }
 });
 
+/** The groups place shows neither the inspector nor the workbench (nor opens them). */
+function panelsOff() {
+  return state.view === 'groups';
+}
+
 /** Running processes + subagents of the open conversation (see syncBgCount). */
 let bgRunning = 0;
 
@@ -189,6 +195,8 @@ function renderTitlebar() {
   const v = activeView();
   const title = state.view === 'images' ? currentImageTitle() : state.view === 'garden' ? t('garden.title') : state.view === 'projects' ? projectsTitle() : state.view === 'groups' ? groupsTitle() : v ? v.title || state.threads.find((x) => x.id === v.id)?.title || t('sidebar.untitled') : t('sidebar.new');
   const conn = transport.status;
+  // A group's room has no inspector or workbench: its people and work are in the room.
+  const panels = !panelsOff();
   morph(
     titlebar,
     html`
@@ -205,9 +213,11 @@ function renderTitlebar() {
       <div class="ag-v2-titlebar-actions">
         ${state.mock ? html`<span class="pr-pill is-warn" title="prism-devserver --mock">${t('conn.mock')}</span>` : ''}
         ${conn !== 'open' ? html`<span class="pr-pill is-danger">${conn === 'closed' ? t('conn.closed') : t('conn.connecting')}</span>` : ''}
+        <span class="pr-tb-panels" data-hide="${!panels}" ${panels ? '' : raw('inert')}>
         ${v?.usage ? html`<button type="button" class="ag-v2-icon-btn" data-action="usage">${icon('coins', 12)}<span>${fmtUsd(v.usage.cost_usd)}</span></button>` : ''}
         <button type="button" class="ag-v2-icon-btn pr-tb-wb" data-action="workbench" data-testid="workbench-toggle" data-active="${$('#stage')?.dataset.wb === 'open' || $('#stage')?.dataset.wb === 'max'}" data-tip="${t('wb.toggle')}" data-tip-desc="${t('wb.toggleDesc')}">${icon('panel-split', 12)}<span>${t('wb.title')}</span></button>
         <button type="button" class="ag-v2-icon-btn" data-action="inspector" data-testid="inspector-toggle" data-active="${state.prefs.inspectorOpen}" title="${bgRunning ? t('bg.badgeTip', { n: bgRunning }) : t('inspector.toggle')}">${icon('panel-right', 12)}<span>${t('inspector.toggle')}</span>${bgRunning ? html`<em class="pr-tb-count" data-testid="background-count">${bgRunning}</em>` : ''}</button>
+        </span>
       </div>`,
   );
 }
@@ -415,7 +425,8 @@ function openGroupsView(next = { mode: 'list' }) {
 
 /**
  * A new conversation handed to a group (its lead answers), starting with
- * `text`. opts.stay keeps it in the group's room (opts.created(id) first).
+ * `text` (and opts.images / opts.meta, as for send). opts.stay keeps it in
+ * the group's room (opts.created(id) first).
  */
 async function startGroup(group, text, opts = {}) {
   try {
@@ -426,7 +437,7 @@ async function startGroup(group, text, opts = {}) {
     const id = res.thread_id;
     const view = getView(id);
     view.loaded = true;
-    view.title = text.slice(0, 48);
+    view.title = (opts.meta?.title || text).slice(0, 48);
     view.group = groupStatusOf({ group, assignments: [], run: { index: 0 }, plan_revision: 0 });
     const lead = group.members.find((m) => m.id === group.lead) || group.members[0];
     opts.created?.(id);
@@ -436,7 +447,7 @@ async function startGroup(group, text, opts = {}) {
     state.threads.unshift({ id, title: view.title, cwd: res.cwd || (noFolder ? '' : folder), provider: lead?.provider, model: lead?.model, group: group.name, group_id: group.id, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), message_count: 0 });
     emit('active');
     emit('threads');
-    await send(text);
+    await send(text, opts.images || [], opts.meta || {});
     return id;
   } catch (e) {
     toast({ level: 'error', text: t('err.generic', { e: e.message }) });
@@ -482,7 +493,8 @@ function newChat() {
 
 /**
  * Opens a conversation. A group's conversations open in the group's room
- * unless opts.full asks for the ordinary view (every step of the work).
+ * unless opts.full asks for the ordinary view (every step of the work);
+ * opts.reveal (a block id, with opts.member for a hand-off) shows that step.
  */
 async function openThread(id, opts = {}) {
   const th = state.threads.find((x) => x.id === id);
@@ -498,6 +510,14 @@ async function openThread(id, opts = {}) {
   await loadThread(id);
   scrollToBottom();
   focusComposer();
+  if (opts.reveal != null) {
+    const b = view.blocks.find((x) => x.id === opts.reveal);
+    if (b && opts.member) {
+      b.ghOpen = { ...(b.ghOpen || {}), [opts.member]: true };
+      b.rev++;
+    }
+    emit('reveal-block', opts.reveal);
+  }
 }
 
 /** Fetches a conversation's record the first time it is shown. */
@@ -624,7 +644,7 @@ document.addEventListener('keydown', (e) => {
     openSettings();
   } else if (e.key === 'i') {
     e.preventDefault();
-    setInspectorOpen(!state.prefs.inspectorOpen);
+    if (!panelsOff()) setInspectorOpen(!state.prefs.inspectorOpen);
   } else if (e.key === '.') {
     e.preventDefault();
     stop();

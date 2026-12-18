@@ -1019,7 +1019,8 @@ export function initWorkbench(el, stageEl) {
     const mod = e.metaKey || e.ctrlKey;
     if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'p') {
       e.preventDefault();
-      quickOpen();
+      // A group's room has no workbench to open files in.
+      if (stage.dataset.view !== 'groups') quickOpen();
     } else if (mod && e.key.toLowerCase() === 'w' && root.contains(document.activeElement) && activeId) {
       e.preventDefault();
       closeTab(activeId);

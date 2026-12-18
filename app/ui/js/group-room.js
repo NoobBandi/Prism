@@ -1,12 +1,18 @@
-// A group conversation as a chat in the group's room: what you said (right),
-// what the lead and the members say (left, each with its face) — their
-// replies in the room and the reports of work handed to them — and the
-// hand-offs as quiet lines between them. A reply that answers a teammate
-// says so ("→ Lead"); a "(pass)" is no message. The work itself (reading
-// files, commands, edits, thinking) is not shown: while the group works, one
-// line under the last message says who is at it and roughly what they are
-// doing, like a chat app's typing line. The full trace stays one click away
-// in the ordinary conversation view.
+// A group's room: one continuous conversation, like a group chat. What you
+// said is on the right; what the lead and the members say is on the left,
+// each with its face — their replies in the room and the reports of work
+// handed to them, labelled with whom they answer ("小寫 · 回覆 組長"). The work
+// itself (hand-offs, reading files, commands, edits, thinking) is not shown:
+// while the group works, one line under the last message says who is at it,
+// like a chat app's typing line. Questions for you are cards at the end;
+// failures and a paused run are quiet notes. Every message can open its
+// steps in the full conversation view.
+//
+// A group may have several saved threads (older Prism versions started a new
+// one per conversation, and a new work folder starts a new one): the room
+// shows them as one timeline, oldest first, with a day line where each
+// starts. Only the newest rows are on the page; scrolling up adds earlier
+// ones (groups-view.js keeps the window and loads older threads).
 
 import { html, fmtDuration } from './util.js';
 import { icon } from './icons.js';
@@ -15,13 +21,19 @@ import { renderMarkdown } from './markdown.js';
 import { faceHtml, facesHtml } from './faces.js';
 import { rowsOf, stateOf, lastText, isAssign, memberOf, questionsHtml, fillThumbs, whyNot } from './groups.js';
 import { mentionsHtml, markMentions } from './group-mention.js';
+import { parseMessage, fileChipHtml, imageChipHtml } from './attachments.js';
+import { folderLabel, isScratch } from './projects.js';
+
+/** Rows on the page when a room opens; scrolling up adds this many more
+ *  (`prism.roomWindow` in localStorage overrides it, for tests). */
+export const WINDOW = Math.max(4, +localStorage.getItem('prism.roomWindow') || 60);
+/** A quiet quarter hour starts a new run of bubbles and gets a time line. */
+const GAP = 15 * 60 * 1000;
 
 const clip = (s, n) => {
   const one = String(s || '').replace(/\s+/g, ' ').trim();
   return one.length > n ? `${one.slice(0, n)}…` : one;
 };
-
-const LIVE = new Set(['queued', 'working', 'waiting']);
 
 /** The text a member is writing right now (its newest step is text). */
 function liveText(sub) {
@@ -32,7 +44,13 @@ function liveText(sub) {
 /** "(pass)" or nothing: a member with nothing to add. */
 const isPass = (s) => /^\s*[(（]?\s*(pass)?\s*[)）]?[.。]?\s*$/i.test(s || '');
 
-/** A member's report, or why there is none. */
+/** When an assignment's answer came (ms), if known. */
+function doneAt(a) {
+  const t0 = Date.parse(a?.started_at || '');
+  return t0 ? t0 + (a.duration_ms || 0) : 0;
+}
+
+/** A member's answer, or why there is none. */
 function reportOf(r, st, view) {
   const a = r.a;
   if (st === 'failed') return { note: t('grp.room.failed', { name: r.m?.name || r.key, e: clip(a?.error || '', 140) }) };
@@ -45,43 +63,48 @@ function reportOf(r, st, view) {
 }
 
 /**
- * The conversation as chat items: {me}, {say: speaker, text}, {hand}, {note}.
- * Tool calls, thinking and checkpoints are left out.
+ * One thread as chat items: {me}, {say: speaker, to, text}, {note}, {mark}.
+ * Keys carry the thread id (one room shows several threads).
  */
 function itemsOf(view, g) {
   const lead = memberOf(view, g.lead) || g.members.find((m) => m.id === g.lead) || null;
+  const id = view.id;
   const out = [];
   for (const b of view.blocks) {
-    if (b.kind === 'user') out.push({ key: `u${b.id}`, me: true, b });
-    else if (b.kind === 'text' && b.text?.trim() && !(b.done && isPass(b.text))) out.push({ key: `t${b.id}`, say: lead, text: b.text, streaming: !b.done, mdKey: `t${b.id}` });
+    if (b.kind === 'user') out.push({ key: `${id}:u${b.id}`, me: true, b, t: b.at || 0 });
+    else if (b.kind === 'text' && b.text?.trim() && !(b.done && isPass(b.text))) out.push({ key: `${id}:t${b.id}`, say: lead, text: b.text, streaming: !b.done, mdKey: `${id}:t${b.id}`, thread: id, block: b.id });
     else if (isAssign(b)) {
-      const rows = rowsOf(b, view);
-      const fromOf = (r) => (r.a?.requester === 'user' ? { id: 'user', name: t('grp.you') } : memberOf(view, r.a?.requester) || lead);
-      // Turns in the room are messages, not hand-offs: no line for them.
-      for (const r of rows) if (!r.a?.room) out.push({ key: `h${b.id}-${r.key}`, hand: true, b, r, st: stateOf(r, b), from: fromOf(r) });
-      for (const r of rows) {
+      const fromOf = (r) => (r.a?.requester === 'user' ? null : memberOf(view, r.a?.requester) || lead);
+      for (const r of rowsOf(b, view)) {
         const st = stateOf(r, b);
         const say = r.m || { id: r.key, name: r.key };
-        const to = r.a?.room && r.a.requester !== 'user' ? fromOf(r) : null;
-        // A room reply shows while it is being written.
-        if (r.a?.room && st === 'working') {
-          const live = liveText(r.sub);
-          if (live?.text?.trim() && !isPass(live.text)) out.push({ key: `r${b.id}-${r.key}`, say, to, text: live.text, streaming: true, mdKey: `r${b.id}-${r.key}`, a: r.a });
+        const to = fromOf(r);
+        const key = `${id}:r${b.id}-${r.key}`;
+        const base = { key, say, to, mdKey: key, thread: id, block: b.id, member: r.key, t: doneAt(r.a) };
+        // A reply in the room shows while it is written; a report when it is done.
+        if (st === 'working') {
+          const live = r.a?.room ? liveText(r.sub) : null;
+          if (live?.text?.trim() && !isPass(live.text)) out.push({ ...base, text: live.text, streaming: true, t: 0 });
           continue;
         }
         const rep = reportOf(r, st, view);
         if (!rep) continue;
-        if (rep.note) out.push({ key: `n${b.id}-${r.key}`, note: rep.note, level: 'warning' });
-        else if (rep.images?.length || !isPass(rep.text)) out.push({ key: `r${b.id}-${r.key}`, say, to, text: rep.text, images: rep.images, mdKey: `r${b.id}-${r.key}`, a: r.a });
+        if (rep.note) out.push({ key: `${id}:n${b.id}-${r.key}`, note: rep.note, level: 'warning' });
+        else if (rep.images?.length || !isPass(rep.text)) out.push({ ...base, ask: st === 'asking', text: rep.text, images: rep.images });
       }
+    } else if (b.kind === 'notice' && (b.key === 'msg.summary' || b.key === 'notice.compacted')) {
+      // Where the lead's memory was summarized: everything stays in the room.
+      if (!out.length || !out[out.length - 1].mark) out.push({ key: `${id}:m${b.id}`, mark: true });
     } else if (b.kind === 'notice' && (b.level === 'error' || b.level === 'warning')) {
-      out.push({ key: `n${b.id}`, note: b.key ? t(b.key, b.vars) : b.text, level: b.level });
+      out.push({ key: `${id}:n${b.id}`, note: b.key ? t(b.key, b.vars) : b.text, level: b.level });
     }
   }
   return out;
 }
 
-function timeOf(ms) {
+const dayOf = (ms) => new Date(ms).toDateString();
+
+function hhmm(ms) {
   if (!ms) return '';
   try {
     return new Date(ms).toLocaleTimeString(getLang(), { hour: '2-digit', minute: '2-digit' });
@@ -90,40 +113,100 @@ function timeOf(ms) {
   }
 }
 
+/** "今天" / "昨天" / "12月14日 週日". */
+function dayLabel(ms) {
+  const d = new Date(ms);
+  if (Number.isNaN(+d)) return '';
+  const now = new Date();
+  if (now.toDateString() === d.toDateString()) return t('sidebar.today');
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  if (y.toDateString() === d.toDateString()) return t('grp.room.yesterday');
+  try {
+    return d.toLocaleDateString(getLang(), { month: 'long', day: 'numeric', weekday: 'short', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
+  } catch {
+    return '';
+  }
+}
+
+const sameFolder = (a, b) => (isScratch(a || '') && isScratch(b || '')) || String(a || '').replace(/\/+$/, '') === String(b || '').replace(/\/+$/, '');
+
+/**
+ * The rows of one thread: a day line where it starts, then its items with a
+ * day line where the day changes and a time line after a quiet quarter hour.
+ * Items without a time of their own take the one before (else after) them.
+ */
+function threadRows(seg, prev, g) {
+  const { th, view } = seg;
+  const items = view?.loaded ? itemsOf(view, g) : [];
+  const start = Date.parse(th.created_at || '') || 0;
+  const firstKnown = items.find((it) => it.t)?.t || start;
+  let last = 0;
+  for (const it of items) {
+    if (it.t) last = it.t;
+    it.when = it.t || last || firstKnown;
+  }
+  const t0 = items[0]?.when || start;
+  const moved = prev && !sameFolder(prev.th.cwd, th.cwd);
+  const rows = [{ key: `${th.id}:day`, day: true, t: t0, folder: moved ? th.cwd || '' : null, seg: th.id }];
+  let prevWhen = t0;
+  let prevKnown = items[0]?.t || 0;
+  for (const it of items) {
+    it.seg = th.id;
+    if (it !== items[0] && dayOf(it.when) !== dayOf(prevWhen)) rows.push({ key: `${th.id}:day:${it.key}`, day: true, t: it.when, seg: th.id });
+    else if (it.t && prevKnown && it.t - prevKnown >= GAP) rows.push({ key: `${th.id}:gap:${it.key}`, gap: true, t: it.t, seg: th.id });
+    rows.push(it);
+    prevWhen = it.when;
+    if (it.t) prevKnown = it.t;
+  }
+  return rows;
+}
+
+/** Every row of the room's loaded threads, oldest first. */
+export function roomRows(segs, g) {
+  return segs.flatMap((seg, i) => threadRows(seg, segs[i - 1], g));
+}
+
+// ── Rows ────────────────────────────────────────────────────────────────────
+
+function dayHtml(r) {
+  const words = r.gap ? hhmm(r.t) : `${dayLabel(r.t)} · ${hhmm(r.t)}`;
+  const where = r.folder == null ? '' : t('grp.room.folderNow', { name: !r.folder || isScratch(r.folder) ? t('grp.scratch') : folderLabel(r.folder) });
+  return html`<div class="gp-day" data-key="${r.key}" data-gap="${!!r.gap}" data-quiet="${r.quiet}" data-testid="group-day"><span>${words}${where ? html`<em>${where}</em>` : ''}</span></div>`;
+}
+
+/** Your message: its words, and the files and pictures sent with it. */
 function meHtml(it, g) {
   const b = it.b;
-  const pics = b.imageMeta?.length || b.images?.length || 0;
-  return html`<div class="gp-me" data-key="${it.key}" data-testid="group-me">
-    <div class="gp-me-bubble pr-selectable">${mentionsHtml(b.text, g)}${pics ? html`<span class="gp-me-pics">${icon('image', 12)}${t('grp.room.pics', { n: pics })}</span>` : ''}</div>
-    ${b.at ? html`<time class="gp-me-time">${timeOf(b.at)}</time>` : ''}
+  const parsed = parseMessage(b.text || '');
+  const marks = parsed.files.filter((f) => f.type === 'image');
+  const pics = (b.images || []).map((im, i) => imageChipHtml({ name: b.imageMeta?.[i]?.name || marks[i]?.name || '', size: b.imageMeta?.[i]?.size ?? marks[i]?.size ?? null, mime: im.mime, data: im.data, status: 'ready' }));
+  const docs = parsed.files.filter((f) => f.type !== 'image').map((f) => fileChipHtml(f));
+  const chips = [...pics, ...docs];
+  return html`<div class="gp-me" data-key="${it.key}" data-quiet="${it.quiet}" data-testid="group-me">
+    ${chips.length ? html`<div class="gp-me-files pr-att-row">${chips}</div>` : ''}
+    ${parsed.prompt ? html`<div class="gp-me-bubble pr-selectable">${mentionsHtml(parsed.prompt, g)}</div>` : ''}
+    ${it.when ? html`<time class="gp-me-time">${hhmm(it.when)}</time>` : ''}
   </div>`;
 }
 
 function sayHtml(it, first, g) {
   const m = it.say || {};
-  return html`<div class="gp-msg is-member" data-key="${it.key}" data-first="${first}" data-testid="group-say" data-who="${m.id || ''}">
+  const to = it.to ? t(it.ask ? 'grp.room.asks' : 'grp.room.answers', { name: it.to.name }) : '';
+  return html`<div class="gp-msg is-member" data-key="${it.key}" data-first="${first}" data-quiet="${it.quiet}" data-testid="group-say" data-who="${m.id || ''}" data-to="${it.to?.id || ''}">
     ${first ? faceHtml(m, { size: 30, lead: m.id === g.lead }) : html`<span class="gp-msg-gap" aria-hidden="true"></span>`}
     <div class="gp-msg-body">
-      ${first ? html`<div class="gp-msg-who"><b>${m.name || ''}</b>${m.title ? html`<span>${m.title}</span>` : ''}${it.to ? html`<span class="gp-msg-to">${t('grp.room.answers', { name: it.to.name })}</span>` : ''}</div>` : ''}
+      ${first ? html`<div class="gp-msg-who"><b>${m.name || ''}</b>${m.title ? html`<span>${m.title}</span>` : ''}${to ? html`<span class="gp-msg-to" data-ask="${!!it.ask}">${to}</span>` : ''}</div>` : ''}
       <div class="gp-bubble-wrap">
         ${it.text ? html`<article class="gp-bubble pr-md pr-selectable" data-md="${it.mdKey}" data-morph="skip"></article>` : ''}
         ${it.images?.length
           ? html`<div class="gp-bubble is-pics"><div class="pr-gh-thumbs">${it.images.map((p) => html`<span class="pr-gh-thumb" data-thumb="${p}" data-morph="skip" title="${p}"><span class="pr-spin is-xs" aria-hidden="true"></span></span>`)}</div></div>`
           : ''}
+        ${it.streaming
+          ? ''
+          : html`<div class="gp-msg-meta">${it.when ? html`<time>${hhmm(it.when)}</time>` : ''}<button type="button" class="gp-msg-act" data-gp="full" data-thread="${it.thread}" data-block="${it.block}" data-member="${it.member || ''}" data-testid="group-steps">${t('grp.room.seeWork')}</button></div>`}
       </div>
     </div>
-  </div>`;
-}
-
-function handHtml(it) {
-  const { r, st, from } = it;
-  const brief = r.a?.brief || it.b.args?.brief || '';
-  return html`<div class="gp-hand" data-key="${it.key}" data-state="${st}" data-testid="group-hand" title="${brief}">
-    ${from && from.id !== 'user' ? faceHtml(from, { size: 16 }) : ''}<b>${from?.name || ''}</b>
-    <span class="gp-hand-verb">${t('grp.room.handTo')}</span>
-    ${r.m ? faceHtml(r.m, { size: 16, state: st === 'working' ? 'working' : '' }) : ''}<b>${r.m?.name || r.key}</b>
-    ${brief ? html`<span class="gp-hand-brief">${clip(brief, 72)}</span>` : html`<span class="gp-hand-brief"></span>`}
-    <span class="gp-hand-st" data-live="${LIVE.has(st)}">${t(`grp.st.${st}`)}</span>
   </div>`;
 }
 
@@ -142,6 +225,12 @@ function doing(b) {
     return t('grp.room.doing.work');
   }
   return t('grp.room.doing.work');
+}
+
+/** "A、B" or "A 和另外 2 位". */
+function namesOf(busy) {
+  if (busy.length <= 2) return busy.map((m) => m.name).join(t('grp.listSep'));
+  return t('grp.room.andOthers', { name: busy[0].name, n: busy.length - 1 });
 }
 
 /** The typing line while the group works; '' when nothing needs saying. */
@@ -163,7 +252,7 @@ function typingHtml(view, g) {
         writing = true;
         continue;
       }
-      busy.push(r.m);
+      if (!busy.includes(r.m)) busy.push(r.m);
       if (!r.a?.room) talking = false;
     }
   }
@@ -176,8 +265,7 @@ function typingHtml(view, g) {
     words = t('grp.room.waitApprove', { name: lead?.name || '' });
   } else if (busy.length) {
     faces = facesHtml(busy, { max: 3, size: 22 });
-    const names = busy.map((m) => m.name).join(t('grp.listSep'));
-    words = t(talking ? 'grp.room.membersReply' : 'grp.room.membersWork', { names });
+    words = t(talking ? 'grp.room.membersReply' : 'grp.room.membersWork', { names: namesOf(busy) });
   } else {
     faces = faceHtml(lead, { size: 22 });
     words = t('grp.room.leadDoing', { name: lead?.name || '', what: doing(last) });
@@ -192,37 +280,52 @@ function typingHtml(view, g) {
   </div>`;
 }
 
-/** The conversation's messages, the typing line and any questions for you. */
-export function roomConvHtml(view, g) {
-  const items = itemsOf(view, g);
+const noteHtml = (it) => html`<div class="gp-note" data-key="${it.key}" data-level="${it.level}" data-quiet="${it.quiet}">${icon(it.level === 'error' ? 'x-circle' : 'info', 12)}<span>${it.note}</span></div>`;
+const markHtml = (it) => html`<div class="gp-mark" data-key="${it.key}" data-quiet="${it.quiet}" data-testid="group-compacted"><span>${t('grp.room.compacted')}</span></div>`;
+
+/**
+ * The room's timeline: `rows` from `from` on (the window), grouped by thread;
+ * the active thread ends with the typing line and the questions for you.
+ * `earlier`: there is more above (a sentinel loads it).
+ */
+export function roomFeedHtml(rows, from, { g, active, earlier }) {
+  const shown = rows.slice(from);
+  const segs = [];
+  for (const r of shown) {
+    if (segs[segs.length - 1]?.id !== r.seg) segs.push({ id: r.seg, rows: [] });
+    segs[segs.length - 1].rows.push(r);
+  }
+  // The active thread is at the end even before it has rows of its own.
+  if (active && segs[segs.length - 1]?.id !== active.id) segs.push({ id: active.id, rows: [] });
   let prev = null;
-  const parts = items.map((it) => {
-    let out;
-    if (it.me) out = meHtml(it, g);
-    else if (it.say) out = sayHtml(it, prev?.say?.id !== it.say.id || !!prev?.hand || !!prev?.note || prev?.to?.id !== it.to?.id, g);
-    else if (it.hand) out = handHtml(it);
-    else out = html`<div class="gp-note" data-key="${it.key}" data-level="${it.level}">${icon(it.level === 'error' ? 'x-circle' : 'info', 12)}<span>${it.note}</span></div>`;
-    prev = it;
-    return out;
+  const body = segs.map((s) => {
+    const parts = s.rows.map((it) => {
+      let out;
+      if (it.day || it.gap) out = dayHtml(it);
+      else if (it.me) out = meHtml(it, g);
+      else if (it.say) {
+        const first = !prev?.say || prev.say.id !== it.say.id || prev.to?.id !== it.to?.id || !!prev.ask !== !!it.ask || (it.t && prev.t && it.t - prev.t >= GAP);
+        out = sayHtml(it, first, g);
+      } else if (it.mark) out = markHtml(it);
+      else out = noteHtml(it);
+      prev = it;
+      return out;
+    });
+    const live = active?.id === s.id;
+    return html`<div class="gp-thread" data-key="th-${s.id}" data-thread="${s.id}">
+      ${parts}
+      ${live ? typingHtml(active, g) : ''}
+      ${live && active.questions?.length ? html`<div class="gp-asks" data-key="asks">${questionsHtml(active)}</div>` : ''}
+    </div>`;
   });
-  return html`<div class="gp-thread" data-key="th-${view.id}">
-    ${parts}
-    ${typingHtml(view, g)}
-    ${view.questions?.length ? html`<div class="gp-asks" data-key="asks">${questionsHtml(view)}</div>` : ''}
-  </div>`;
+  return html`${earlier ? html`<button type="button" class="pr-earlier gp-earlier" data-gp="earlier" data-key="earlier" data-testid="group-earlier">${t('chat.earlier')}</button>` : ''}${body}`;
 }
 
-/** Sources of the Markdown bubbles, by data-md key. */
-function sources(view, g) {
-  const map = new Map();
-  for (const it of itemsOf(view, g)) if (it.mdKey && it.text) map.set(it.mdKey, { text: it.text, streaming: !!it.streaming });
-  return map;
-}
-
-/** After a morph: Markdown into the bubbles (skipped by it) and pictures. */
-export function fillRoom(node, view, g) {
+/** After a morph: Markdown into the bubbles (skipped by it) and pictures, per thread. */
+export function fillRoom(node, rows, g, viewOf) {
   if (!node) return;
-  const src = sources(view, g);
+  const src = new Map();
+  for (const it of rows) if (it.mdKey && it.text) src.set(it.mdKey, { text: it.text, streaming: !!it.streaming });
   for (const el of node.querySelectorAll('[data-md]')) {
     const s = src.get(el.dataset.md);
     if (!s) continue;
@@ -233,5 +336,8 @@ export function fillRoom(node, view, g) {
       el._src = key;
     }
   }
-  fillThumbs(node, view);
+  for (const th of node.querySelectorAll('.gp-thread[data-thread]')) {
+    const v = viewOf(th.dataset.thread);
+    if (v) fillThumbs(th, v);
+  }
 }

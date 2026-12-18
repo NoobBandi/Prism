@@ -40,6 +40,8 @@ impl Services for GroupServices {
             max_output_tokens: Some(10_000),
             input_price_per_mtok: Some(1000.0),
             output_price_per_mtok: Some(1000.0),
+            // The reviewer's and the helper's models can't see pictures.
+            supports_images: Some(!matches!(provider_id, "rev" | "helper")),
             ..Default::default()
         })
     }
@@ -133,6 +135,9 @@ fn start_group(group: Group, scripts: Vec<(&'static str, Vec<Step>)>) -> G {
 impl G {
     fn say(&self, t: &str) {
         assert!(self.handle.submit(Op::UserMessage { text: t.into(), images: vec![] }));
+    }
+    fn say_with(&self, t: &str, images: Vec<ImageInput>) {
+        assert!(self.handle.submit(Op::UserMessage { text: t.into(), images }));
     }
     fn send(&self, op: Op) {
         assert!(self.handle.submit(op));
@@ -575,3 +580,149 @@ async fn only_one_writer_runs_at_a_time() {
     assert!(done("coder") < first("helper"), "the second writer waits for the first");
     assert!(first("reviewer") < done("coder"), "read-only members don't wait");
 }
+
+// ── Attachments in the room ─────────────────────────────────────────────────
+
+fn png(bytes: &[u8]) -> ImageInput {
+    use base64::Engine as _;
+    ImageInput { mime: "image/png".into(), data: base64::engine::general_purpose::STANDARD.encode(bytes) }
+}
+
+const DOC: &str = "<attachment name=\"brief.pdf\" type=\"pdf\" size=\"20\" pages=\"1\">\nThe launch is on Friday. Budget: 300.\n</attachment>";
+const PIC: &str = "<attachment name=\"mock.png\" type=\"image\" size=\"7\" />";
+
+fn images_of(req: &ModelRequest) -> usize {
+    req.messages.iter().flat_map(|m| m.parts.iter()).filter(|p| matches!(p, Part::Image { .. })).count()
+}
+
+#[tokio::test]
+async fn room_members_get_the_persons_files_and_pictures() {
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![("coder", vec![Step::Events(text("Friday it is"))]), ("rev", vec![Step::Events(text("Seen the brief"))])],
+    );
+    g.say_with(&format!("{DOC}\n\n{PIC}\n\n@Coder @Reviewer when is the launch?"), vec![png(b"PNGDATA")]);
+    let (_, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    // Saved into the work folder; the person's message names the paths.
+    let dir = g.dir.path().join(".prism/uploads").join(&date);
+    assert_eq!(std::fs::read_to_string(dir.join("brief.pdf.txt")).unwrap(), "The launch is on Friday. Budget: 300.");
+    assert_eq!(std::fs::read(dir.join("mock.png")).unwrap(), b"PNGDATA");
+    let rec = g.record();
+    let said = rec.messages.iter().find(|m| m.role == Role::User).unwrap();
+    assert!(said.text().contains(&format!("path=\".prism/uploads/{date}/brief.pdf.txt\"")), "{}", said.text());
+    assert!(said.parts.iter().any(|p| matches!(p, Part::Image { .. })), "the room keeps the picture");
+    // A member that can see pictures gets the document in full and the picture.
+    let coder = &g.reqs("coder")[0];
+    let env = coder.messages[0].text();
+    assert!(env.contains("## Files the person attached") && env.contains("The launch is on Friday. Budget: 300.") && env.contains("The pictures are attached"), "{env}");
+    assert!(env.contains(&format!("[attached file brief.pdf: .prism/uploads/{date}/brief.pdf.txt]")), "the conversation line is short: {env}");
+    assert_eq!(images_of(coder), 1);
+    // One that can't gets the document and the picture's path.
+    let rev = &g.reqs("rev")[0];
+    let env = rev.messages[0].text();
+    assert!(env.contains("Budget: 300") && env.contains(&format!("saved as .prism/uploads/{date}/mock.png")) && env.contains("can't see pictures"), "{env}");
+    assert_eq!(images_of(rev), 0);
+    // The brief stays short (no document text).
+    let grp = rec.group.unwrap();
+    assert!(grp.assignments.iter().all(|a| !a.brief.contains("Budget: 300")), "{:?}", grp.assignments.iter().map(|a| &a.brief).collect::<Vec<_>>());
+    assert_eq!(grp.said_at.len(), 1, "the person's message has its time");
+    assert_history_valid(&rec.messages);
+}
+
+#[tokio::test]
+async fn the_lead_passes_attached_pictures_on_with_files() {
+    let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let path = format!(".prism/uploads/{date}/mock.png");
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![
+            ("lead", vec![Step::Events(assign("c1", json!({"to": ["coder", "designer"], "brief": "Match this mock-up", "files": [path]}))), Step::Events(text("Done"))]),
+            ("coder", vec![Step::Events(text("Matched"))]),
+        ],
+    );
+    g.say_with(&format!("{PIC}\n\nbuild this"), vec![png(b"PNGDATA")]);
+    let (_, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    // The lead saw the picture and its path.
+    let lead = &g.reqs("lead")[0];
+    assert_eq!(images_of(lead), 1);
+    assert!(all_text(lead).contains(&path) && all_text(lead).contains(".prism/uploads"));
+    // The coder got it with the hand-off; the image member drew from it.
+    let coder = &g.reqs("coder")[0];
+    assert_eq!(images_of(coder), 1);
+    assert!(coder.messages[0].text().contains("pictures among these files are attached"));
+    let jobs = g.services.images.lock().unwrap();
+    assert_eq!(jobs[0].reference.as_deref(), Some(g.dir.path().join(&path).as_path()));
+}
+
+#[tokio::test]
+async fn a_lead_that_cannot_see_pictures_gets_their_paths() {
+    let mut group = studio(GroupBudgets::default());
+    // The lead runs on the reviewer's provider, whose model can't see pictures.
+    group.members[0].provider = "rev".into();
+    let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let p = MockProvider::new(vec![]);
+    p.push(Step::Events(text("I can't see it, but it's saved")));
+    let services = Arc::new(GroupServices { providers: [("rev".to_string(), p.clone())].into_iter().collect(), images: Mutex::new(vec![]) });
+    let env = ThreadEnv {
+        config: Config::default(),
+        services,
+        tools: registry(Arc::new(Writer::default())),
+        store: Some(prism_engine::store::ThreadStore::new(dir.path())),
+        checkpoints: None,
+        skills_home: Some(home.path().to_path_buf()),
+        background: None,
+    };
+    let mut rec = agent::new_record("t1".into(), dir.path(), "rev".into(), "rev-model".into(), Effort::Medium, AgentMode::Build, group.approval_policy);
+    rec.group = Some(Box::new(GroupThread::new(group)));
+    let mut handle = agent::spawn_thread(env, rec);
+    assert!(handle.submit(Op::UserMessage { text: format!("{PIC}\n\nwhat do you think?"), images: vec![png(b"PNGDATA")] }));
+    loop {
+        let e = tokio::time::timeout(Duration::from_secs(5), handle.events.recv()).await.unwrap().unwrap();
+        if matches!(e, Event::TurnComplete { .. }) {
+            break;
+        }
+    }
+    let req = &p.requests()[0];
+    assert_eq!(images_of(req), 0, "no pictures for a model that can't see them");
+    assert!(all_text(req).contains("path=\".prism/uploads/"), "{}", all_text(req));
+    let saved = prism_engine::store::ThreadStore::new(dir.path()).load("t1").unwrap();
+    assert!(saved.messages[0].parts.iter().any(|p| matches!(p, Part::Image { .. })), "the room still has it");
+}
+
+// ── One long conversation: compaction keeps the room ───────────────────────
+
+#[tokio::test]
+async fn compaction_keeps_the_rooms_earlier_messages() {
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![
+            ("lead", vec![Step::Events(text("first answer")), Step::Events(text("second answer")), Step::Events(text("third answer")), Step::Events(text("SUMMARY OF THE ROOM"))]),
+            ("coder", vec![Step::Events(text("hi"))]),
+        ],
+    );
+    for t in ["one", "two", "three"] {
+        g.say(t);
+        g.turn().await;
+    }
+    g.send(Op::Compact);
+    g.until(|e| matches!(e, Event::Compacted { .. })).await;
+    g.say("@Coder hello");
+    g.turn().await;
+    let rec = g.record();
+    assert!(prism_engine::context::compact::is_summary(&rec.messages[0]), "the model's history starts with the summary");
+    let grp = rec.group.as_ref().unwrap();
+    let earlier: Vec<String> = grp.earlier.iter().map(|m| m.text()).collect();
+    assert!(earlier.contains(&"one".to_string()) && earlier.contains(&"first answer".to_string()), "{earlier:?}");
+    assert!(!grp.earlier.iter().any(prism_engine::context::compact::is_summary));
+    assert_eq!(grp.said_at.len(), 4, "every message the person sent keeps its time: {:?}", grp.said_at);
+    // The summary is no line in the room.
+    let env = g.reqs("coder")[0].messages[0].text();
+    assert!(!env.contains("Conversation summary") && !env.contains("I will continue from this summary"), "{env}");
+    assert!(env.contains("The person: @Coder hello"), "{env}");
+    assert_history_valid(&rec.messages);
+}
+

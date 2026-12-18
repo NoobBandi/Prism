@@ -22,7 +22,7 @@ use super::turn::Call;
 use super::{collect_text, new_id, new_record, user_message, Cancelled, Thread};
 use crate::group::plan::{PlanError, PlanStore};
 use crate::group::runtime::{self, Admit, AssignRequest, Outcome, USER};
-use crate::group::{self as grp, ImageJob, RoomCue};
+use crate::group::{self as grp, uploads, ImageJob, RoomCue};
 use crate::tools::{Tool, ToolOutput};
 
 /// The group state of one conversation, shared by the lead and its members' sessions.
@@ -100,11 +100,42 @@ impl Thread {
         self.group.as_ref().is_some_and(|g| g.root)
     }
 
-    /// Copy the shared group state into the record (the lead saves it).
+    /// Copy the shared group state into the record (the lead saves it). The
+    /// person's new messages get their time here (saves follow them at once);
+    /// a rewind that took some away takes their times too.
     pub(super) fn sync_group(&mut self) {
         if let Some(ctx) = self.group.as_ref().filter(|g| g.root) {
-            let g = ctx.lock().g.clone();
+            let mut sh = ctx.lock();
+            let said = sh.g.earlier.iter().chain(self.rec.messages.iter()).filter(|m| is_prompt(m)).count();
+            let now = Utc::now().to_rfc3339();
+            sh.g.said_at.truncate(said);
+            while sh.g.said_at.len() < said {
+                sh.g.said_at.push(now.clone());
+            }
+            let g = sh.g.clone();
+            drop(sh);
             self.rec.group = Some(Box::new(g));
+        }
+    }
+
+    /// A compaction replaced `old` with a summary: the room keeps showing it.
+    pub(super) fn archive_room(&mut self, old: &[Message]) {
+        let Some(ctx) = self.group.as_ref().filter(|g| g.root) else { return };
+        let keep = old.iter().filter(|m| !crate::context::compact::is_summary(m) && !is_summary_ack(m)).cloned();
+        ctx.lock().g.earlier.extend(keep);
+    }
+
+    /// The lead's model can't see pictures: they stay in the room (and the
+    /// record) but its requests carry only their markers with the saved paths.
+    pub(super) fn strip_unseen_images(&self, messages: &mut [Message]) {
+        if !self.is_group_root() || self.model_info.as_ref().and_then(|m| m.supports_images) != Some(false) {
+            return;
+        }
+        for m in messages.iter_mut().filter(|m| m.role == Role::User) {
+            m.parts.retain(|p| !matches!(p, Part::Image { .. }));
+            if m.parts.is_empty() {
+                m.parts.push(Part::Text { text: "(pictures you can't see)".into() });
+            }
         }
     }
 
@@ -286,7 +317,10 @@ impl Thread {
         let Some(ctx) = self.group.clone() else { return };
         let group = ctx.lock().g.group.clone();
         let lead = group.lead.clone();
-        let picked = grp::addressed(&group, &text);
+        // Attachments are saved into the work folder: anyone can open them, the lead can pass them on.
+        let text = uploads::save(&self.cwd, &text, &images, &Utc::now().format("%Y-%m-%d").to_string());
+        let picked = grp::addressed(&group, &uploads::prompt_of(&text));
+        self.room_inputs = RoomInputs { text: text.clone(), images: images.clone(), ..Default::default() };
         let msg = user_message(text.clone(), images);
         let turn_id = self.begin_turn(msg).await;
         let picked = match picked {
@@ -294,7 +328,7 @@ impl Thread {
             None => match group.reply {
                 ReplyMode::Lead => None,
                 ReplyMode::Everyone => Some((grp::Addressed::Everyone, false)),
-                ReplyMode::Auto => self.route(&group, &text).await.map(|a| (a, true)),
+                ReplyMode::Auto => self.route(&group, &uploads::shorten(&text)).await.map(|a| (a, true)),
             },
         };
         let mut queue: VecDeque<Turn> = VecDeque::new();
@@ -377,6 +411,7 @@ impl Thread {
         if reason == TurnEndReason::Completed && !self.pending_user.is_empty() && !self.cancel.is_cancelled() {
             reason = self.turn_loop().await;
         }
+        self.room_inputs = RoomInputs::default();
         self.end_turn(turn_id, reason);
     }
 
@@ -440,6 +475,7 @@ impl Thread {
             RoomCue::Teammate(_) => self.room_lines().last().map(|(_, t)| t.clone()).unwrap_or_default(),
             _ => self.rec.messages.iter().rev().find(|m| m.role == Role::User).map(|m| m.text()).unwrap_or_default(),
         };
+        let trigger = uploads::shorten(&trigger);
         let brief: String = {
             let ctx = self.group.as_ref()?;
             let g = ctx.lock().g.group.clone();
@@ -484,8 +520,9 @@ impl Thread {
         let mut out = vec![];
         for m in &self.rec.messages {
             match m.role {
+                Role::User if crate::context::compact::is_summary(m) => {}
                 Role::User => {
-                    let t = m.text();
+                    let t = uploads::shorten(&m.text());
                     if !t.trim().is_empty() {
                         out.push(("The person".to_string(), t));
                     }
@@ -493,7 +530,7 @@ impl Thread {
                 Role::Assistant => {
                     for p in &m.parts {
                         match p {
-                            Part::Text { text } if !grp::is_pass(text) => out.push((lead.clone(), text.clone())),
+                            Part::Text { text } if !grp::is_pass(text) && text != crate::context::compact::SUMMARY_ACK => out.push((lead.clone(), text.clone())),
                             Part::ToolCall { id, name: tool, .. } if tool == grp::ASSIGN_TOOL => {
                                 for a in g.assignments.iter().filter(|a| &a.call_id == id) {
                                     let who = name(&a.member);
@@ -595,6 +632,22 @@ impl Thread {
             }
         }
 
+        // Whose model takes pictures (unknown counts as yes, like the chat's "send anyway").
+        let mut sees: HashMap<String, bool> = HashMap::new();
+        for (_, entries) in &per_call {
+            for e in entries {
+                let Entry::Run { member, .. } = e else { continue };
+                if sees.contains_key(member) {
+                    continue;
+                }
+                let def = ctx.lock().g.group.member(member).cloned();
+                if let Some(d) = def {
+                    let ok = self.services.model_info(&d.provider, &d.model).await.and_then(|m| m.supports_images) != Some(false);
+                    sees.insert(member.clone(), ok);
+                }
+            }
+        }
+
         // Children: one per admitted target.
         let mut jobs = vec![];
         let mut keys: HashMap<usize, (usize, String, usize)> = HashMap::new(); // key → (call idx, assignment id, session length before)
@@ -603,7 +656,8 @@ impl Thread {
         for (idx, entries) in &per_call {
             for e in entries {
                 let Entry::Run { member, id } = e else { continue };
-                let (job, before, writer) = self.member_job(&ctx, key, &calls[*idx].id, member, id, &requester, room.as_ref());
+                let sees_pictures = sees.get(member).copied().unwrap_or(false);
+                let (job, before, writer) = self.member_job(&ctx, key, &calls[*idx].id, member, id, &requester, room.as_ref(), sees_pictures);
                 keys.insert(key, (*idx, id.clone(), before));
                 if writer {
                     writer_keys.insert(key, id.clone());
@@ -706,7 +760,7 @@ impl Thread {
     /// The child for assignment `id` of `member`: a session (chat) or a drawing task (image).
     /// Returns the job, the session's length before it, and whether it writes.
     #[allow(clippy::too_many_arguments)]
-    fn member_job(&self, ctx: &GroupCtx, key: usize, call_id: &str, member: &str, id: &str, requester: &str, room: Option<&RoomCue>) -> (ChildJob, usize, bool) {
+    fn member_job(&self, ctx: &GroupCtx, key: usize, call_id: &str, member: &str, id: &str, requester: &str, room: Option<&RoomCue>, sees_pictures: bool) -> (ChildJob, usize, bool) {
         let requester_name = self.member_name(requester);
         let lines = if room.is_some() { self.room_lines() } else { vec![] };
         let (plan_rev, plan_text) = self.plan_store().map(|p| p.read()).unwrap_or((0, String::new()));
@@ -717,7 +771,9 @@ impl Thread {
         let wrap = Wrap::Member { call_id: call_id.to_string(), member: def.id.clone() };
         let label = format!("{} · {}", def.name, a.brief.chars().take(40).collect::<String>());
         if def.kind == MemberKind::Image {
-            let reference = a.files.iter().map(|f| self.cwd.join(f)).find(|p| is_image(p) && inside(&self.cwd, p));
+            // A picture handed over, else (in the room) one the person attached.
+            let attached: Vec<String> = if room.is_some() { uploads::parse(&self.room_inputs.text).into_iter().filter(|u| u.is_image()).filter_map(|u| u.path).collect() } else { vec![] };
+            let reference = a.files.iter().chain(attached.iter()).map(|f| self.cwd.join(f)).find(|p| is_image(p) && inside(&self.cwd, p));
             let dir = def.output_dir.clone().filter(|d| !d.trim().is_empty() && !d.contains("..")).unwrap_or_else(|| grp::DEFAULT_IMAGE_DIR.into());
             let job = ImageJob {
                 provider: def.provider.clone(),
@@ -746,14 +802,37 @@ impl Thread {
         let mut rec = new_record(new_id(), &self.cwd, def.provider.clone(), def.model.clone(), self.rec.effort, mode, self.rec.approval_policy);
         rec.messages = session.messages.clone();
         rec.title = a.brief.chars().take(60).collect();
+        let mut images = vec![];
         let envelope = match room {
             Some(cue) => {
                 // The lines since this member last spoke (its session holds the rest).
                 let since = lines.iter().rposition(|(who, _)| who == &def.name).map(|i| i + 1).filter(|_| before > 0).unwrap_or(0);
                 let recent = grp::room_window(&lines[since..], 30, 8000);
-                grp::room_envelope(&sh.g.group, &def, &recent, cue, read_only, plan_rev, &plan_text)
+                let mut env = grp::room_envelope(&sh.g.group, &def, &recent, cue, read_only, plan_rev, &plan_text);
+                // The person's attachments, in full, the first time this round.
+                let first = self.room_inputs.given.lock().unwrap_or_else(|e| e.into_inner()).insert(def.id.clone());
+                if first {
+                    let (sec, pics) = attached_section(&self.room_inputs, sees_pictures);
+                    if let Some(i) = env.find("\n## Your turn") {
+                        env.insert_str(i, &sec);
+                    }
+                    images = pics;
+                }
+                env
             }
-            None => grp::envelope(&sh.g.group, &a, &requester_name, read_only, plan_rev, &plan_text),
+            None => {
+                let mut env = grp::envelope(&sh.g.group, &a, &requester_name, read_only, plan_rev, &plan_text);
+                // Pictures among the files: given to a model that can see them.
+                if sees_pictures {
+                    images = a.files.iter().filter_map(|f| uploads::image_input(&self.cwd, f)).take(MAX_PICTURES).collect();
+                    if !images.is_empty() {
+                        if let Some(i) = env.find("\n## Rules") {
+                            env.insert_str(i, "\nThe pictures among these files are attached to this message.\n");
+                        }
+                    }
+                }
+                env
+            }
         };
         let instructions = grp::member_instructions(&sh.g.group, &def);
         drop(sh);
@@ -768,6 +847,7 @@ impl Thread {
             tools,
             role: SubagentRole { agent: def.name.clone(), instructions },
             prompt: envelope,
+            images,
             follow_up: Some(SUMMARY_PROMPT.into()),
             group: Some(GroupCtx { shared: ctx.shared.clone(), me: def.id.clone(), assignment: Some(id.to_string()), root: false, home: ctx.home.clone(), conversation: ctx.conversation.clone() }),
         };
@@ -874,6 +954,68 @@ impl Thread {
         }
         outcome
     }
+}
+
+/// What the person sent with the message the room is answering now: its
+/// text (attachment blocks with their saved paths) and pictures.
+#[derive(Default)]
+pub(crate) struct RoomInputs {
+    pub text: String,
+    pub images: Vec<prism_protocol::ImageInput>,
+    /// Members that already got them this round.
+    pub given: Mutex<std::collections::HashSet<String>>,
+}
+
+/// Most characters of attached documents put into one envelope.
+const ATTACH_CHARS: usize = 200_000;
+/// Most pictures given to a member with one turn.
+const MAX_PICTURES: usize = 5;
+
+/// The room envelope's section with the person's attachments: documents in
+/// full (with where they are saved), pictures attached when the member's model
+/// can see them, else named by path.
+fn attached_section(inputs: &RoomInputs, sees_pictures: bool) -> (String, Vec<prism_protocol::ImageInput>) {
+    let ups = uploads::parse(&inputs.text);
+    if ups.is_empty() {
+        return (String::new(), vec![]);
+    }
+    let mut s = String::from("\n## Files the person attached\n");
+    let mut used = 0;
+    for u in ups.iter().filter(|u| !u.is_image()) {
+        let left = ATTACH_CHARS.saturating_sub(used);
+        if u.raw.chars().count() <= left {
+            s.push_str(&format!("{}\n\n", u.raw));
+            used += u.raw.chars().count();
+        } else {
+            let cut: String = u.text.chars().take(left.saturating_sub(200)).collect();
+            used = ATTACH_CHARS;
+            let full = u.path.as_deref().map(|p| format!(" The whole text is in {p}.")).unwrap_or_default();
+            s.push_str(&format!("<attachment name=\"{}\" type=\"{}\">\n{cut}\n</attachment>\n(Cut here.{full})\n\n", u.name, u.kind));
+        }
+    }
+    let pics: Vec<&uploads::Upload> = ups.iter().filter(|u| u.is_image()).collect();
+    let mut images = vec![];
+    if !pics.is_empty() {
+        for u in &pics {
+            s.push_str(&format!("- Picture {}{}\n", u.name, u.path.as_deref().map(|p| format!(" (saved as {p})")).unwrap_or_default()));
+        }
+        if sees_pictures && !inputs.images.is_empty() {
+            images = inputs.images.iter().take(MAX_PICTURES).cloned().collect();
+            s.push_str("The pictures are attached to this message.\n");
+        } else {
+            s.push_str("Your model can't see pictures: say so if you need them described.\n");
+        }
+    }
+    (s, images)
+}
+
+/// A message the person typed (not a compaction summary).
+fn is_prompt(m: &Message) -> bool {
+    m.role == Role::User && m.parts.iter().any(|p| matches!(p, Part::Text { .. })) && !crate::context::compact::is_summary(m)
+}
+
+fn is_summary_ack(m: &Message) -> bool {
+    m.role == Role::Assistant && m.text() == crate::context::compact::SUMMARY_ACK
 }
 
 trait MemberExt {

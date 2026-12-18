@@ -3,7 +3,8 @@
 // writers change files, reviewers and advisors only look, image members draw.
 // Pages: list → create (step 1: a name and where to start from) → detail(id)
 // (step 2 the first time: set up the members, each in its own dialog; then
-// start group conversations) → edit(id) (name, approvals, limits).
+// the group's room: one continuous conversation) → edit(id) (name, approvals,
+// limits).
 // With no groups yet the page is the create form.
 // Same building blocks as the Projects page (pp-* styles in projects.css).
 
@@ -17,7 +18,9 @@ import { confirmDialog } from './dialogs.js';
 import { enabledOf, providerLabel } from './providers/core.js';
 import { modelLabel } from './picker.js';
 import { folderLabel, projectFor, recentFolders, shortPath, isScratch } from './projects.js';
-import { roomConvHtml, fillRoom } from './group-room.js';
+import { roomRows, roomFeedHtml, fillRoom, WINDOW } from './group-room.js';
+import { pending, readFile, readPath, compose, fileChipHtml, imageChipHtml, openLightbox, clipIcon, MAX_FILES } from './attachments.js';
+import { togglePlusMenu, ATTACH_KEYS } from './plus-menu.js';
 import { syncMirror, updateMenu, closeMenu, menuKey, callable } from './group-mention.js';
 import { bindQuestions } from './groups.js';
 import { syncApproval } from './approval.js';
@@ -28,21 +31,13 @@ let page = { mode: 'list', id: null };
 let form = null; // { group, error, busy, from }
 let imageModels = null;
 let folderOpen = false; // the work-folder menu on a group's page
-let historyOpen = false; // the conversations menu in a room's header
 let tick = 0; // a second's timer while the room's conversation runs
 let rafPending = false;
 const drafts = {}; // what is typed in each room's box, kept across renders
-
-// The conversation each room shows: a thread id, or 'new' for a fresh one;
-// none picked = the group's latest.
-const convPick = (() => {
-  try {
-    return JSON.parse(localStorage.getItem('prism.groupConv') || '{}') || {};
-  } catch {
-    return {};
-  }
-})();
-const saveConvPick = () => localStorage.setItem('prism.groupConv', JSON.stringify(convPick));
+const roomFiles = new Map(); // group id → files attached in its box (in memory only)
+// Each room's timeline: the oldest thread loaded, the first row on the page
+// and which rows came in as history (no entrance for those).
+const rooms = new Map(); // group id → { from, startKey, seen: Map<key, quiet>, missed }
 
 const byId = (id) => (state.groups || []).find((g) => g.id === id) || null;
 const POLICIES = ['always_ask', 'dangerous_only', 'full_auto'];
@@ -98,25 +93,12 @@ export function initGroupsView(el, actions) {
     }
   });
   document.addEventListener('pointerdown', (e) => {
-    if (historyOpen && !e.target.closest('.gp-hm, [data-gp="history"]')) {
-      historyOpen = false;
-      render();
-    }
-  });
-  document.addEventListener('pointerdown', (e) => {
     if (folderOpen && !e.target.closest('.gp-fm, [data-gp="folder"]')) {
       folderOpen = false;
       render();
     }
   });
   root.addEventListener('keydown', (e) => {
-    if (historyOpen && e.key === 'Escape') {
-      e.stopPropagation();
-      historyOpen = false;
-      render();
-      $('[data-gp="history"]', root)?.focus();
-      return;
-    }
     if (folderOpen && e.key === 'Escape') {
       e.stopPropagation();
       folderOpen = false;
@@ -124,6 +106,7 @@ export function initGroupsView(el, actions) {
       $('[data-gp="folder"]', root)?.focus();
     }
   });
+  initRoomInput();
   const rerender = () => state.view === 'groups' && !form && render();
   on('groups', rerender);
   on('cwd', rerender);
@@ -143,11 +126,6 @@ export function initGroupsView(el, actions) {
 export async function showGroups(next = { mode: 'list' }) {
   page = { mode: next.mode || 'list', id: next.id || null, fresh: !!next.fresh };
   form = null;
-  historyOpen = false;
-  if (next.conv && next.id) {
-    convPick[next.id] = next.conv;
-    saveConvPick();
-  }
   if (!state.groups?.length) await loadGroups();
   if (!imageModels) {
     imageModels = [];
@@ -239,17 +217,6 @@ export function groupFolder(g) {
   return { path: state.noFolder ? '' : state.cwd || '', own: false };
 }
 
-function folderChipHtml(g) {
-  const { path } = groupFolder(g);
-  const none = !path || isScratch(path);
-  return html`<span class="gp-fwrap">
-    <button type="button" class="gp-fchip" data-gp="folder" data-id="${g.id}" aria-haspopup="menu" aria-expanded="${folderOpen}" title="${none ? t('folder.noneSub') : path}" data-testid="group-folder">
-      ${icon(none ? 'message' : 'folder', 12)}<span>${none ? t('grp.scratch') : folderLabel(path)}</span>${icon('chevron-down', 11)}
-    </button>
-    ${folderOpen ? folderMenuHtml(g) : ''}
-  </span>`;
-}
-
 /** Projects, recent folders, a scratch folder or another folder. */
 function folderMenuHtml(g) {
   const { path } = groupFolder(g);
@@ -320,13 +287,20 @@ function schedule() {
   });
 }
 
-/** The thread the room of `g` shows (null: a fresh conversation). */
-function curConvOf(g) {
-  const want = convPick[g.id];
-  if (want === 'new') return null;
-  const convs = convsOf(g);
-  if (want && convs.some((c) => c.id === want)) return want;
-  return convs[convs.length - 1]?.id || null;
+/** The thread the room's conversation goes on in: the group's newest (null: none yet). */
+const latestOf = (g) => threadsOf(g).at(-1) || null;
+
+/** Load a thread's record the first time it is needed. */
+function ensureLoaded(id) {
+  const v = getView(id);
+  if (!v.loaded && !v.loading) {
+    v.loading = true;
+    Promise.resolve(acts.loadThread?.(id)).finally(() => {
+      v.loading = false;
+      schedule();
+    });
+  }
+  return v;
 }
 
 /**
@@ -341,15 +315,7 @@ function syncActive(id) {
     emit('active');
     syncApproval();
   }
-  if (!id) return;
-  const v = getView(id);
-  if (!v.loaded && !v.loading) {
-    v.loading = true;
-    Promise.resolve(acts.loadThread?.(id)).finally(() => {
-      v.loading = false;
-      schedule();
-    });
-  }
+  if (id) ensureLoaded(id);
 }
 
 function render() {
@@ -357,14 +323,15 @@ function render() {
   const groups = state.groups || [];
   const sel = page.mode === 'detail' || page.mode === 'edit' ? byId(page.id) : null;
   const room = !form && sel && page.mode === 'detail' ? sel : null;
-  const convId = room ? curConvOf(room) : null;
-  syncActive(convId);
-  const view = convId ? getView(convId) : null;
+  const latest = room ? latestOf(room) : null;
+  syncActive(latest?.id || null);
+  const view = latest ? getView(latest.id) : null;
+  const tl = room ? timeline(room, view) : null;
   const sc0 = $('.gp-feed', root);
-  const stick = !sc0 || sc0.scrollHeight - sc0.scrollTop - sc0.clientHeight < 90;
+  const stick = !sc0 || sc0.dataset.room !== room?.id || gapOf(sc0) < 90;
   let main;
   if (form) main = html`<div class="pp-scroll ag-v2-scroll gp-formscroll"><div class="pp-page gp-page" data-mode="${form.group.id ? 'edit' : 'create'}">${form.group.id ? settingsHtml() : createHtml()}</div></div>`;
-  else if (sel) main = roomHtml(sel, view);
+  else if (sel) main = roomHtml(sel, view, tl, stick);
   else main = pickHtml(groups);
   // No groups yet: the create form alone, without an empty list beside it.
   const lone = !groups.length;
@@ -375,14 +342,16 @@ function render() {
   emit('groups-title');
   if (room) {
     const sc = $('.gp-feed', root);
-    if (view) fillRoom(sc, view, room);
+    fillRoom(sc, tl.rows.slice(tl.from), room, (id) => state.views.get(id));
+    watchEarlier(room);
     const ta = $('.gp-composer .pp-start-input', root);
     if (ta) syncMirror(ta, room);
-    const key = `${room.id}|${convId || 'new'}`;
-    if (sc && (sc.dataset.conv !== key || stick)) {
-      sc.dataset.conv = key;
+    if (sc && (sc.dataset.room !== room.id || stick)) {
+      sc.dataset.room = room.id;
       sc.scrollTop = sc.scrollHeight;
+      rooms.get(room.id).missed = null;
     }
+    syncJump();
   }
   // The typing line's clock.
   const live = !!view?.running;
@@ -395,16 +364,16 @@ function render() {
 
 // ── data for the list and the room ──────────────────────────────────────────
 
-/** The group's conversations, oldest first. */
-function convsOf(g) {
+/** The group's saved threads, oldest first: together they are its one conversation. */
+function threadsOf(g) {
   return (state.threads || [])
     .filter((th) => (th.group_id ? th.group_id === g.id : th.group === g.name))
-    .sort((a, b) => Date.parse(a.updated_at || a.created_at) - Date.parse(b.updated_at || b.created_at));
+    .sort((a, b) => Date.parse(a.created_at || a.updated_at) - Date.parse(b.created_at || b.updated_at));
 }
 
 /** Ids of the group's members at work in a running conversation, and that conversation. */
 function workingOf(g) {
-  for (const th of convsOf(g)) {
+  for (const th of threadsOf(g)) {
     const v = state.views.get(th.id);
     if (!v?.running || !v.group) continue;
     const ids = new Set((v.group.members || []).filter((m) => m.state === 'working' || m.state === 'running').map((m) => m.id));
@@ -441,8 +410,7 @@ function listHtml(groups, selId) {
 }
 
 function rowHtml(g, on) {
-  const convs = convsOf(g);
-  const last = convs[convs.length - 1];
+  const last = latestOf(g);
   const work = workingOf(g);
   const who = work.ids.size ? g.members.find((m) => work.ids.has(m.id)) : null;
   let preview;
@@ -491,7 +459,7 @@ function pickHtml(groups) {
 
 // ── the room (a group's page) ───────────────────────────────────────────────
 
-function roomHtml(g, view) {
+function roomHtml(g, view, tl, stick) {
   const work = workingOf(g);
   const who = work.ids.size ? g.members.find((m) => work.ids.has(m.id)) : null;
   const panel = panelOpen();
@@ -506,21 +474,16 @@ function roomHtml(g, view) {
         <button type="button" class="gp-rfaces" data-gp="panel" aria-expanded="${panel}" aria-label="${t('grp.nMembers', { n: g.members.length })}" title="${t('grp.info')}" data-testid="group-faces">
           ${facesHtml(g.members, { max: 4, size: 24, lead: g.lead, working: work.ids })}
         </button>
-        <button type="button" class="gp-icon-btn" data-gp="new-conv" data-id="${g.id}" title="${t('grp.room.newConv')}" aria-label="${t('grp.room.newConv')}" data-testid="group-new-conv" ${view ? '' : 'disabled'}>${icon('edit', 15)}</button>
-        <span class="gp-hwrap">
-          <button type="button" class="gp-icon-btn" data-gp="history" data-id="${g.id}" aria-expanded="${historyOpen}" title="${t('grp.room.history')}" aria-label="${t('grp.room.history')}" data-testid="group-history" ${convsOf(g).length ? '' : 'disabled'}>${icon('clock-history', 15)}</button>
-          ${historyOpen ? historyHtml(g, view) : ''}
-        </span>
         <button type="button" class="gp-icon-btn" data-gp="edit" data-id="${g.id}" title="${t('grp.settings')}" aria-label="${t('grp.settings')}" data-testid="group-edit">${icon('settings-gear', 15)}</button>
       </header>
       <div class="gp-feed ag-v2-scroll" data-testid="group-feed">
         <div class="gp-feed-in">
-          ${introHtml(g)}
+          ${tl.earlier ? '' : introHtml(g)}
           ${page.fresh ? step2Html() : ''}
-          ${view ? html`${startLineHtml(view, g)}${roomConvHtml(view, g)}` : ''}
+          ${roomFeedHtml(tl.rows, tl.from, { g, active: view?.loaded || view?.blocks.length ? view : null, earlier: tl.earlier })}
         </div>
       </div>
-      ${page.fresh ? '' : composerHtml(g, view)}
+      ${page.fresh ? '' : composerHtml(g, view, tl, stick)}
     </div>
     ${panel ? panelHtml(g, work) : ''}
   </div>`;
@@ -560,59 +523,261 @@ function step2Html() {
   </div>`;
 }
 
-/** The conversations menu: a fresh one, the earlier ones, the full trace. */
-function historyHtml(g, view) {
-  const convs = convsOf(g).slice().reverse();
-  return html`<div class="pr-fm gp-hm" role="menu" data-testid="group-history-menu">
-    <button type="button" class="pr-fm-item is-action" role="menuitem" data-gp="new-conv" data-id="${g.id}"><span class="pr-fm-ico">${icon('edit', 14)}</span><span class="pr-fm-name">${t('grp.room.newConv')}</span></button>
-    <div class="pr-fm-sep"></div>
-    <div class="pr-fm-label">${t('grp.room.earlier')}</div>
-    ${convs.map((th) => html`<button type="button" class="pr-fm-item" role="menuitemradio" aria-checked="${th.id === view?.id}" data-current="${th.id === view?.id}" data-gp="pick-conv" data-id="${g.id}" data-thread="${th.id}" data-testid="group-conv">
-      <span class="pr-fm-ico">${icon('message', 14)}</span>
-      <span class="pr-fm-text"><span class="pr-fm-name">${th.title || t('sidebar.untitled')}</span><span class="pr-fm-path gp-hm-when">${dayLabel(th.updated_at || th.created_at)} · ${when(th.updated_at || th.created_at)}</span></span>
-      ${th.id === view?.id ? html`<span class="pr-fm-check">${icon('check', 13)}</span>` : ''}
-    </button>`)}
-    ${view ? html`<div class="pr-fm-sep"></div>
-      <button type="button" class="pr-fm-item" role="menuitem" data-gp="full" data-thread="${view.id}" data-testid="group-full-menu"><span class="pr-fm-ico">${icon('list', 14)}</span><span class="pr-fm-text"><span class="pr-fm-name">${t('grp.room.fullTrace')}</span><span class="pr-fm-path gp-hm-when">${t('grp.room.fullTraceSub')}</span></span></button>` : ''}
-  </div>`;
-}
-
-/** "Today · 14:05": where the conversation starts, under the lead's hello. */
-function startLineHtml(view, g) {
-  const th = (state.threads || []).find((x) => x.id === view.id);
-  const first = view.blocks.find((b) => b.kind === 'user');
-  const iso = first?.at ? new Date(first.at).toISOString() : th?.created_at;
-  if (!iso) return '';
-  return html`<div class="gp-day" data-key="day-${view.id}"><span>${dayLabel(iso)} · ${when(iso) || ''}</span></div>`;
-}
-
-function dayLabel(iso) {
-  const d = new Date(iso || '');
-  if (Number.isNaN(+d)) return '';
-  const now = new Date();
-  if (now.toDateString() === d.toDateString()) return t('sidebar.today');
-  try {
-    return d.toLocaleDateString(getLang(), { month: 'long', day: 'numeric', weekday: 'short' });
-  } catch {
-    return '';
-  }
-}
-
-function composerHtml(g, view) {
+function composerHtml(g, view, tl, stick) {
   const running = !!view?.running;
   const ph = t(view ? 'grp.room.replyPh' : 'grp.startPh', { name: g.name });
-  return html`<form class="gp-composer" data-gp-start data-id="${g.id}" data-running="${running}">
+  const files = roomFiles.get(g.id) || [];
+  const st = rooms.get(g.id);
+  const missed = st?.missed != null ? Math.max(0, countSaid(tl.rows) - st.missed) : 0;
+  return html`<form class="gp-composer" data-gp-start data-id="${g.id}" data-running="${running}" data-files="${files.some((f) => f.status === 'ready')}" data-testid="group-composer">
+    <button type="button" class="pr-jump gp-jump" data-gp="jump" data-key="jump" data-show="${!stick}" data-fresh="${missed > 0}" data-testid="group-jump" aria-label="${t('chat.jump')}">${icon('chevron-down', 13)}<span>${t('chat.jump')}</span>${missed ? html`<span class="pr-jump-n">${missed}</span>` : ''}</button>
+    <div class="pr-drop-veil gp-drop-veil" aria-hidden="true"><span>${clipIcon(15)}${t('att.drop')}</span></div>
+    ${files.length
+      ? html`<div class="pr-attach-row gp-attach-row" data-testid="group-attach-row">${files.map((f) => (f.cat === 'image' ? imageChipHtml(f, { removable: true }) : fileChipHtml(f, { removable: true })))}</div>`
+      : ''}
     <div class="gp-inwrap">
       <div class="gp-mirror" data-morph="skip" aria-hidden="true"></div>
       <textarea class="pp-start-input pr-selectable" rows="1" placeholder="${ph}" spellcheck="false" data-testid="group-start-input">${drafts[g.id] || ''}</textarea>
     </div>
     <div class="gp-composer-foot">
-      <span class="pp-start-hint">${folderChipHtml(g)}<span class="pp-dot">·</span><span>${running ? t('grp.room.interjectHint') : t(`grp.reply.hint.${g.reply || 'auto'}`)}</span>${callable(g).length > 1 ? html`<span class="pp-dot">·</span><span>${t('grp.room.atHint')}</span>` : ''}</span>
+      <button type="button" class="gp-plus" data-gp="plus" data-testid="group-plus" aria-haspopup="menu" aria-expanded="false" aria-label="${t('plus.label')}" title="${t('plus.label')} · ${ATTACH_KEYS}">${icon('plus', 16)}</button>
+      <span class="pp-start-hint"><span>${running ? t('grp.room.interjectHint') : t(`grp.reply.hint.${g.reply || 'auto'}`)}</span>${callable(g).length > 1 ? html`<span class="pp-dot">·</span><span>${t('grp.room.atHint')}</span>` : ''}</span>
       ${running
         ? html`<button type="button" class="gp-send is-stop" data-gp="stop" data-testid="group-stop" title="${t('composer.stop')}" aria-label="${t('composer.stop')}"><span class="gp-stop-sq" aria-hidden="true"></span></button>`
         : html`<button type="submit" class="gp-send" data-testid="group-start" title="${t('composer.send')}" aria-label="${t('composer.send')}">${icon('arrow-up', 15)}</button>`}
     </div>
+    <input type="file" class="gp-file" multiple hidden tabindex="-1" aria-hidden="true" data-morph="skip" />
   </form>`;
+}
+
+// ── the room's timeline: one conversation, the newest part on the page ─────
+
+/** Messages said in the room so far (for the "new" count on the jump pill). */
+const countSaid = (rows) => rows.reduce((n, r) => n + (r.me || r.say ? 1 : 0), 0);
+const gapOf = (sc) => sc.scrollHeight - sc.scrollTop - sc.clientHeight;
+
+/**
+ * The rows of the room's conversation and the window on the page. The
+ * newest thread is always loaded; older ones load as the view scrolls up.
+ */
+function timeline(g, view) {
+  const threads = threadsOf(g);
+  let st = rooms.get(g.id);
+  if (!st) {
+    st = { from: Math.max(0, threads.length - 1), startKey: null, seen: new Map(), missed: null, shown: false, quietNext: false };
+    rooms.set(g.id, st);
+  }
+  // A new thread comes after the ones on the page; the first one of all starts the timeline.
+  if (st.from >= threads.length) st.from = Math.max(0, threads.length - 1);
+  const segs = threads.slice(st.from).map((th) => ({ th, view: th.id === view?.id ? view : ensureLoaded(th.id) }));
+  const rows = roomRows(segs, g);
+  // History (the first paint, earlier rows) comes in still; new messages enter.
+  for (const r of rows) {
+    if (!st.seen.has(r.key)) st.seen.set(r.key, !st.shown || st.quietNext);
+    r.quiet = st.seen.get(r.key);
+  }
+  st.quietNext = false;
+  st.said = countSaid(rows);
+  if (rows.length && segs.every((x) => x.view.loaded)) st.shown = true;
+  const at = st.startKey == null ? -1 : rows.findIndex((r) => r.key === st.startKey);
+  const from = at >= 0 ? at : Math.max(0, rows.length - WINDOW);
+  st.startKey = rows[from]?.key ?? null;
+  return { rows, from, earlier: from > 0 || st.from > 0 };
+}
+
+let earlierIO = null;
+let earlierBusy = false;
+
+/** The "earlier" line at the top loads more when it comes near the view. */
+function watchEarlier(g) {
+  const el = $('[data-gp="earlier"]', root);
+  const sc = $('.gp-feed', root);
+  if (!el || !sc || el._watched) return;
+  el._watched = true;
+  earlierIO?.disconnect();
+  earlierIO = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && requestAnimationFrame(() => loadEarlier(g.id)), { root: sc, rootMargin: '600px 0px 0px 0px' });
+  earlierIO.observe(el);
+}
+
+/** Older rows above the window: from the threads loaded, else the next older thread. */
+async function loadEarlier(id) {
+  const g = byId(id);
+  const st = rooms.get(id);
+  const sc = $('.gp-feed', root);
+  if (!g || !st || !sc || earlierBusy || state.view !== 'groups' || page.id !== id) return;
+  earlierBusy = true;
+  try {
+    const latest = latestOf(g);
+    let tl = timeline(g, latest ? getView(latest.id) : null);
+    if (tl.from === 0 && st.from > 0) {
+      st.from--;
+      const th = threadsOf(g)[st.from];
+      ensureLoaded(th.id);
+      await waitLoaded(th.id);
+      st.quietNext = true;
+      tl = timeline(g, latest ? getView(latest.id) : null);
+    }
+    if (tl.from > 0) st.startKey = tl.rows[Math.max(0, tl.from - WINDOW)].key;
+    st.quietNext = true;
+    // WebKit has no scroll anchoring: keep the view where it was by hand.
+    const before = sc.scrollHeight;
+    const top = sc.scrollTop;
+    render();
+    sc.scrollTop = top + (sc.scrollHeight - before);
+  } finally {
+    earlierBusy = false;
+  }
+  // Still near the top (short rows): keep going.
+  requestAnimationFrame(() => {
+    const el = $('[data-gp="earlier"]', root);
+    if (el && el.getBoundingClientRect().bottom > sc.getBoundingClientRect().top - 600) loadEarlier(id);
+  });
+}
+
+function waitLoaded(id) {
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const check = () => (getView(id).loaded || Date.now() - t0 > 8000 ? resolve() : setTimeout(check, 40));
+    check();
+  });
+}
+
+/** The jump pill shows once the view has left the newest message. */
+function syncJump() {
+  const sc = $('.gp-feed', root);
+  const pill = $('[data-gp="jump"]', root);
+  if (!sc || !pill) return;
+  const away = gapOf(sc) > 32;
+  pill.dataset.show = String(away);
+  const st = rooms.get(page.id);
+  if (st && !away) st.missed = null;
+  else if (st && st.missed == null) st.missed = st.said || 0;
+}
+
+// ── the room's box: text, @, files and pictures ─────────────────────────────
+
+const filesOf = (g) => {
+  if (!roomFiles.has(g.id)) roomFiles.set(g.id, []);
+  return roomFiles.get(g.id);
+};
+
+/** Attach DOM files (picker, drop, paste) to the room's box. */
+function addFiles(g, list) {
+  const files = filesOf(g);
+  const room = MAX_FILES - files.length;
+  if (room <= 0 || list.length > room) emit('toast', { level: 'warning', text: t('att.tooMany', { n: MAX_FILES }) });
+  for (const file of list.slice(0, Math.max(0, room))) attachWith(g, pending(file.name, file.size, file.type), () => readFile(file));
+}
+
+/** Attach files by path (the Tauri window's drag-drop). */
+function addPaths(g, paths) {
+  const files = filesOf(g);
+  const room = MAX_FILES - files.length;
+  if (paths.length > room) emit('toast', { level: 'warning', text: t('att.tooMany', { n: MAX_FILES }) });
+  for (const p of paths.slice(0, Math.max(0, room))) attachWith(g, pending(String(p).split(/[\\/]/).pop(), null), () => readPath(p));
+}
+
+function attachWith(g, item, read) {
+  const files = filesOf(g);
+  // The same file again is read again in place.
+  const same = files.find((f) => f.name === item.name && (item.size == null || f.size == null || f.size === item.size));
+  if (same) {
+    Object.assign(same, { status: 'loading', error: null });
+    item = same;
+  } else files.push(item);
+  render();
+  read()
+    .then((res) => Object.assign(item, res, { status: 'ready' }))
+    .catch((e) => Object.assign(item, { status: 'error', error: e?.code || 'read_failed' }))
+    .finally(() => state.view === 'groups' && render());
+}
+
+/** The room shown now (its box takes drops and pastes). */
+const shownRoom = () => (state.view === 'groups' && !form && page.mode === 'detail' && !page.fresh ? byId(page.id) : null);
+
+function initRoomInput() {
+  root.addEventListener('paste', (e) => {
+    const g = shownRoom();
+    if (!g || !e.target.closest?.('.gp-composer')) return;
+    const list = [...(e.clipboardData?.files || [])];
+    if (!list.length) return;
+    e.preventDefault();
+    addFiles(g, list);
+  });
+  root.addEventListener('change', (e) => {
+    if (!e.target.matches?.('.gp-file')) return;
+    const g = byId(e.target.closest('form')?.dataset.id);
+    const list = [...e.target.files];
+    e.target.value = '';
+    if (g && list.length) addFiles(g, list);
+    $('.gp-composer .pp-start-input', root)?.focus();
+  });
+  root.addEventListener('scroll', (e) => {
+    if (e.target.matches?.('.gp-feed')) syncJump();
+  }, true);
+  root.addEventListener('click', (e) => {
+    const img = e.target.closest('[data-att="view"]');
+    if (img) return openLightbox(img.getAttribute('src'), img.getAttribute('alt') || '');
+    const x = e.target.closest('.gp-composer [data-att="remove"]');
+    if (x) {
+      const g = byId(x.closest('form')?.dataset.id);
+      if (!g) return;
+      roomFiles.set(g.id, filesOf(g).filter((f) => f.id !== x.dataset.id));
+      render();
+      $('.gp-composer .pp-start-input', root)?.focus();
+    }
+  });
+  // ⌘U attaches here too.
+  document.addEventListener('keydown', (e) => {
+    if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || (e.key !== 'u' && e.key !== 'U') || !shownRoom()) return;
+    e.preventDefault();
+    $('.gp-composer .gp-file', root)?.click();
+  }, true);
+  // Drop anywhere on the room: the box shows it takes files.
+  const veil = (on) => {
+    const f = $('.gp-composer', root);
+    if (f) f.dataset.drop = String(!!on);
+  };
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  let depth = 0;
+  root.addEventListener('dragenter', (e) => {
+    if (!hasFiles(e) || !shownRoom()) return;
+    e.preventDefault();
+    depth++;
+    veil(true);
+  });
+  root.addEventListener('dragover', (e) => {
+    if (!hasFiles(e) || !shownRoom()) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  });
+  root.addEventListener('dragleave', (e) => {
+    if (!hasFiles(e)) return;
+    depth = Math.max(0, depth - 1);
+    if (!depth || !e.relatedTarget) {
+      depth = 0;
+      veil(false);
+    }
+  });
+  root.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    depth = 0;
+    veil(false);
+    const g = shownRoom();
+    if (g) addFiles(g, [...e.dataTransfer.files]);
+  });
+  const ev = window.__TAURI__?.event;
+  if (ev?.listen) {
+    ev.listen('tauri://drag-enter', () => shownRoom() && veil(true)).catch(() => {});
+    ev.listen('tauri://drag-leave', () => veil(false)).catch(() => {});
+    ev.listen('tauri://drag-drop', (e) => {
+      veil(false);
+      const g = shownRoom();
+      const paths = e.payload?.paths || [];
+      if (g && paths.length) addPaths(g, paths);
+    }).catch(() => {});
+  }
 }
 
 // ── the info panel (right): who is in the group and how it works ────────────
@@ -1080,29 +1245,40 @@ function memberDialog(g, i, opts = {}) {
   focusFirst();
 }
 
-/** Sends what was typed into the room's conversation (a new one when there is none). */
+/** The group's own folder differs from where its conversation runs: a new thread there. */
+function folderMoved(g, th) {
+  if (typeof g.folder !== 'string') return false;
+  if (!g.folder) return !isScratch(th.cwd || '');
+  return g.folder.replace(/\/+$/, '') !== String(th.cwd || '').replace(/\/+$/, '');
+}
+
+/** Sends what was typed (and attached) into the room's conversation. */
 async function start(f) {
   const g = byId(f?.dataset.id);
   const ta = $('.pp-start-input', f);
-  const text = ta?.value.trim();
-  if (!g || !text) return;
+  if (!g || !ta) return;
+  const prompt = ta.value.trim();
+  const files = filesOf(g);
+  if (files.some((x) => x.status === 'loading')) return;
+  const ready = files.filter((x) => x.status === 'ready');
+  if (!prompt && !ready.length) return;
+  const msg = compose(prompt, files);
+  const meta = { title: prompt || ready[0]?.name || '', images: msg.images, imageMeta: msg.imageMeta };
   ta.value = '';
   ta.style.height = '';
   drafts[g.id] = '';
+  roomFiles.set(g.id, []);
   closeMenu();
   syncMirror(ta, g);
-  const id = curConvOf(g);
-  if (id) {
-    syncActive(id);
-    await acts.send(text);
+  // Sending brings the view back to the newest message.
+  const sc = $('.gp-feed', root);
+  if (sc) sc.dataset.room = '';
+  const latest = latestOf(g);
+  if (latest && !folderMoved(g, latest)) {
+    syncActive(latest.id);
+    await acts.send(msg.text, msg.images, meta);
   } else {
-    await acts.startGroup(g, text, {
-      stay: true,
-      created: (nid) => {
-        convPick[g.id] = nid;
-        saveConvPick();
-      },
-    });
+    await acts.startGroup(g, msg.text, { stay: true, images: msg.images, meta });
   }
   schedule();
   $('.pp-start-input', root)?.focus();
@@ -1148,27 +1324,24 @@ async function onClick(e) {
       render();
       break;
     }
-    case 'new-conv':
-      convPick[id] = 'new';
-      saveConvPick();
-      historyOpen = false;
-      render();
-      $('.pp-start-input', root)?.focus();
-      break;
-    case 'history':
-      historyOpen = !historyOpen;
-      render();
-      if (historyOpen) $('.gp-hm .pr-fm-item', root)?.focus();
-      break;
-    case 'pick-conv':
-      convPick[id] = a.dataset.thread;
-      saveConvPick();
-      historyOpen = false;
-      render();
-      break;
     case 'full':
-      historyOpen = false;
-      acts.openThread?.(a.dataset.thread, { full: true });
+      // The steps behind a message: the full conversation view, that message shown.
+      acts.openThread?.(a.dataset.thread, { full: true, reveal: a.dataset.block ? +a.dataset.block : null, member: a.dataset.member || null });
+      break;
+    case 'earlier':
+      loadEarlier(page.id);
+      break;
+    case 'jump': {
+      const sc = $('.gp-feed', root);
+      if (!sc) break;
+      const top = sc.scrollHeight - sc.clientHeight;
+      const still = matchMedia('(prefers-reduced-motion: reduce)').matches || document.getElementById('stage')?.dataset.motion === 'off';
+      if (still) sc.scrollTop = top;
+      else sc.scrollTo({ top, behavior: 'smooth' });
+      break;
+    }
+    case 'plus':
+      togglePlusMenu(a, { onAttach: () => $('.gp-composer .gp-file', root)?.click() });
       break;
     case 'stop':
       acts.stop?.();

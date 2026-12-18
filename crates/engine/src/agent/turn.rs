@@ -381,6 +381,7 @@ impl Thread {
             prompt::push_project_instructions(&mut system, &name, &ins);
         }
         let mut messages = self.rec.messages.clone();
+        self.strip_unseen_images(&mut messages);
         if let Some(home) = &self.skills_home {
             let set = crate::skills::discover(&self.cwd, home, dirs::home_dir().as_deref(), &self.config.skills.disabled);
             if let Some(sec) = crate::skills::prompt_section(&set, &messages) {

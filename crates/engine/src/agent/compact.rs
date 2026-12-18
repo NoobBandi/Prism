@@ -32,6 +32,8 @@ impl Thread {
                 }
                 Some(boundary) => match self.summarize(&msgs[..boundary], window).await? {
                     Ok(summary) if !summary.trim().is_empty() => {
+                        // A group's room still shows what the summary replaces.
+                        self.archive_room(&msgs[..boundary]);
                         let old_len = msgs.len();
                         msgs = cc::apply_summary(&msgs, boundary, &summary);
                         changed = true;

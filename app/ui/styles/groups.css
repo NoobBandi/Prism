@@ -99,9 +99,6 @@
 .pr-gt-plan > :first-child { margin-top: 0; }
 .pr-gt-empty { margin: 0; font-size: 12.5px; color: var(--placeholder); }
 
-/* Sidebar: a group conversation's row. */
-.pr-row-group { flex: none; display: inline-flex; margin-right: 7px; color: var(--placeholder); }
-
 /* ── Groups page ─────────────────────────────────────────────────────────── */
 .gp-intro { max-width: 620px; margin: -8px 0 22px; }
 .gp-faces { display: flex; flex-wrap: wrap; gap: 4px; pointer-events: none; }
@@ -231,8 +228,6 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 
 @media (prefers-reduced-motion: reduce) { .gp-say, .gp-reply, .gp-step2 { animation: none; } }
 #stage[data-motion="off"] .gp-say, #stage[data-motion="off"] .gp-reply, #stage[data-motion="off"] .gp-step2 { animation: none; }
-.pp-start-hint .gp-fwrap { overflow: visible; }
-.pp-start-hint .gp-fchip { font-size: 11.5px; }
 
 /* ── Member faces (faces.js): an initial on a quiet tint of the member's colour ── */
 .gf { --gfh: #9aa3b2; position: relative; flex: none; display: inline-grid; place-items: center; width: var(--gf, 28px); height: var(--gf, 28px); border-radius: 50%;
@@ -333,7 +328,7 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-team-chip:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
 
 /* The conversation in the room: you on the right, the group on the left,
-   hand-offs as quiet lines, the work itself only as a typing line. */
+   the work itself only as a typing line. */
 .gp-day { display: flex; justify-content: center; }
 .gp-day span { padding: 3px 10px; border-radius: 999px; font-size: 11.5px; color: var(--placeholder); background: color-mix(in srgb, var(--foreground) 4%, transparent); }
 .gp-thread { display: flex; flex-direction: column; gap: 12px; }
@@ -349,17 +344,6 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-bubble.pr-md > :last-child { margin-bottom: 0; }
 .gp-bubble.pr-md { max-width: 100%; box-sizing: border-box; }
 .gp-bubble.is-pics { padding: 8px; }
-
-.gp-hand { align-self: center; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; box-sizing: border-box; height: 28px; padding: 0 12px 0 6px;
-  border-radius: 999px; font-size: 12px; color: var(--muted-foreground); box-shadow: inset 0 0 0 1px var(--border-etched); animation: ppIn 220ms var(--pr-ease-out) both; }
-.gp-hand b { flex: none; font-weight: 600; color: var(--secondary-foreground); }
-.gp-hand-verb { flex: none; color: var(--placeholder); }
-.gp-hand-brief { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--placeholder); }
-.gp-hand-brief:not(:empty)::before { content: "·"; margin-right: 6px; }
-.gp-hand-st { flex: none; font-size: 11px; color: var(--placeholder); }
-.gp-hand-st::before { content: "·"; margin-right: 6px; }
-.gp-hand-st[data-live="true"] { color: var(--secondary-foreground); }
-.gp-hand[data-state="failed"] .gp-hand-st, .gp-hand[data-state="refused"] .gp-hand-st { color: var(--warning); }
 
 .gp-note { align-self: center; display: inline-flex; align-items: center; gap: 6px; max-width: 90%; font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
 .gp-note svg { flex: none; color: var(--warning); }
@@ -405,10 +389,6 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-atmenu-model { flex: none; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--placeholder); }
 .gp-atmenu kbd { flex: none; font: 11px var(--ag-v2-font-sans); color: var(--placeholder); }
 
-/* The conversations menu in the room's header. */
-.gp-hwrap { position: relative; display: inline-flex; }
-.pr-fm.gp-hm { top: calc(100% + 6px); bottom: auto; left: auto; right: 0; width: 320px; max-height: min(440px, 64vh); transform-origin: top right; animation-name: gpDropIn; }
-.gp-hm-when { font-family: inherit; }
 .gp-icon-btn:disabled { opacity: .35; cursor: default; background: none; }
 
 /* The composer, like the conversation's. */
@@ -457,8 +437,8 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 
 @media (max-width: 1180px) { .gp-room[data-panel="true"] { grid-template-columns: minmax(0, 1fr) 260px; } }
 @media (max-width: 980px) { .gp-shell { grid-template-columns: 220px minmax(0, 1fr); } .gp-room[data-panel="true"] { grid-template-columns: minmax(0, 1fr); } .gp-room[data-panel="true"] .gp-panel { display: none; } }
-@media (prefers-reduced-motion: reduce) { .gp-msg, .gp-me, .gp-hand, .gp-typing, .gp-panel, .gp-dots i { animation: none; } }
-#stage[data-motion="off"] .gp-msg, #stage[data-motion="off"] .gp-me, #stage[data-motion="off"] .gp-hand, #stage[data-motion="off"] .gp-typing, #stage[data-motion="off"] .gp-panel, #stage[data-motion="off"] .gp-dots i { animation: none; }
+@media (prefers-reduced-motion: reduce) { .gp-msg, .gp-me, .gp-typing, .gp-panel, .gp-dots i { animation: none; } }
+#stage[data-motion="off"] .gp-msg, #stage[data-motion="off"] .gp-me, #stage[data-motion="off"] .gp-typing, #stage[data-motion="off"] .gp-panel, #stage[data-motion="off"] .gp-dots i { animation: none; }
 
 /* Member dialog: the colour, as the face it will have. */
 .gp-colors { display: flex; flex-wrap: wrap; gap: 8px; --gf-ring: var(--surface-1); }
@@ -485,3 +465,62 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gf-cluster[data-n="2"] > .gf:last-child { grid-column: 2; grid-row: 2; }
 .gf-cluster[data-n="3"] > .gf:last-child { grid-column: 1 / span 2; }
 .gf-cluster .gf { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gfh) 22%, transparent); }
+
+/* ── room (g-room): the groups place has no inspector or workbench ───────────
+   Their title-bar buttons fold away and the panels slide shut while the
+   groups place shows; both come back as they were elsewhere. */
+#stage[data-view="groups"] .pr-tb-panels { max-width: 0; opacity: 0; margin-left: -8px; pointer-events: none; }
+#stage[data-view="groups"] .pr-inspector { width: 0; border-left-color: transparent; }
+#stage[data-view="groups"] .pr-workbench { width: 0; border-left-color: transparent; border-top-color: transparent; }
+#stage[data-view="groups"] .pr-workbench > .pr-wb-head, #stage[data-view="groups"] .pr-workbench > .pr-wb-body { opacity: 0; transition-delay: 0ms; }
+#stage[data-view="groups"][data-wb="max"] > .ag-v2-main { display: flex; }
+#stage[data-view="groups"][data-wb="max"] > #workbench { grid-column: 3; width: 0; border: 0; }
+@media (prefers-reduced-motion: reduce) { .pr-tb-panels { transition: none; } }
+#stage[data-motion="off"] .pr-tb-panels { transition: none; }
+
+/* ── room (g-room): one conversation, scrolled like a group chat ─────────────
+   Day lines where a day (or an older thread) starts, a time line after a
+   quiet quarter hour; times and "steps" show beside a message on hover.
+   History comes in still (data-quiet); only new messages enter. */
+.gp-feed [data-quiet="true"] { animation: none; }
+.gp-day span { display: inline-flex; align-items: baseline; gap: 6px; }
+.gp-day em { font-style: normal; color: var(--muted-foreground); }
+.gp-day em::before { content: "·"; margin-right: 6px; color: var(--placeholder); }
+.gp-day[data-gap="true"] span { padding: 0 6px; background: none; font-size: 11px; }
+.gp-thread + .gp-thread { margin-top: 2px; }
+.gp-earlier { margin: -6px 0 -4px; }
+.gp-mark { display: flex; align-items: center; gap: 10px; font-size: 11.5px; color: var(--placeholder); }
+.gp-mark::before, .gp-mark::after { content: ""; flex: 1; height: 1px; background: var(--border-etched); }
+.gp-mark span { flex: none; max-width: 80%; text-align: center; }
+
+/* Room beside a bubble for its time and "steps". */
+.gp-msg-body { position: relative; max-width: min(86%, calc(100% - 140px)); }
+.gp-bubble-wrap { position: relative; }
+.gp-msg-meta { position: absolute; left: calc(100% + 8px); bottom: 3px; display: flex; align-items: center; gap: 4px; white-space: nowrap; opacity: 0;
+  transition: opacity 140ms var(--pr-ease-out, ease); }
+.gp-msg-meta time { font-size: 10.5px; color: var(--placeholder); font-variant-numeric: tabular-nums; }
+.gp-msg-act { all: unset; box-sizing: border-box; height: 20px; padding: 0 6px; border-radius: 6px; cursor: pointer; font-size: 11px; color: var(--placeholder);
+  transition: background-color 140ms ease, color 140ms ease; }
+.gp-msg-act:hover { background: var(--hover-wash); color: var(--foreground); }
+.gp-msg-act:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
+.gp-msg:hover .gp-msg-meta, .gp-msg:focus-within .gp-msg-meta { opacity: 1; }
+.gp-msg-to[data-ask="true"] { color: var(--warning); }
+.gp-me { position: relative; }
+.gp-me-time { position: absolute; right: calc(100% + 8px); bottom: 4px; padding: 0; white-space: nowrap; opacity: 0; transition: opacity 140ms var(--pr-ease-out, ease); }
+.gp-me:hover .gp-me-time { opacity: 1; }
+.gp-me-files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 100%; }
+.gp-me-files .pr-file-chip { animation: none; background: color-mix(in srgb, var(--foreground) 5%, transparent); }
+.gp-me-files .pr-img-chip { width: 72px; height: 72px; animation: none; }
+
+/* The box: files above the text, + on the left, the jump pill above it. */
+.gp-attach-row { padding: 0 0 6px; margin-left: -4px; }
+.gp-composer-foot { justify-content: flex-start; }
+.gp-composer-foot .pp-start-hint { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gp-plus { all: unset; box-sizing: border-box; flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-left: -6px; border-radius: 8px; cursor: pointer;
+  color: var(--muted-foreground); transition: background-color 140ms var(--pr-ease-out, ease), color 140ms var(--pr-ease-out, ease); }
+.gp-plus:hover, .gp-plus[aria-expanded="true"] { background: var(--hover-wash); color: var(--foreground); }
+.gp-plus:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
+.gp-composer[data-files="true"] .gp-send:not(.is-stop) { opacity: 1 !important; }
+.gp-composer[data-drop="true"] { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--primary) 55%, transparent); }
+.gp-composer[data-drop="true"] .gp-drop-veil { display: flex; animation: prFade 140ms ease both; }
+

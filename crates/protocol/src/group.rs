@@ -314,11 +314,19 @@ pub struct GroupThread {
     /// Revision of the shared plan (0 = none yet).
     #[serde(default)]
     pub plan_revision: u64,
+    /// The room's history from before a compaction: the messages the summary
+    /// replaced, kept so the room can still show them (never sent to a model).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<Message>,
+    /// When the person said each of their messages (RFC3339), in order across
+    /// `earlier` and the history (compaction summaries don't count).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub said_at: Vec<String>,
 }
 
 impl GroupThread {
     pub fn new(group: Group) -> Self {
-        Self { group, sessions: BTreeMap::new(), assignments: vec![], run: GroupRun::default(), plan_revision: 0 }
+        Self { group, sessions: BTreeMap::new(), assignments: vec![], run: GroupRun::default(), plan_revision: 0, earlier: vec![], said_at: vec![] }
     }
 }
 
