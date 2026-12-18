@@ -288,6 +288,14 @@ fn invalid_args_reason(args: &serde_json::Value) -> Option<String> {
     }
 }
 
+/// The host of a call on an SSH host.
+fn remote_host(kind: &ApprovalKind) -> Option<&str> {
+    match kind {
+        ApprovalKind::RemoteCommand { host, .. } | ApprovalKind::RemoteFileChange { host, .. } | ApprovalKind::RemoteFileRead { host, .. } => Some(host),
+        _ => None,
+    }
+}
+
 fn checkpoint_label(tool: &str, kind: &ApprovalKind) -> String {
     let short = |s: &str| {
         let s = s.lines().next().unwrap_or("");
@@ -919,16 +927,26 @@ impl Thread {
             }
         };
 
-        let decision = policy::evaluate(
-            &call.name,
-            &kind,
-            self.rec.approval_policy,
-            &self.session,
-            &self.config.shell,
-        );
+        // Calls on SSH hosts follow the host's rules (policy::remote).
+        let remote_host = remote_host(&kind).map(str::to_string);
+        let decision = match &remote_host {
+            Some(host) => match self.config.ssh_hosts.get(host) {
+                Some(h) => policy::evaluate_remote(
+                    &call.name,
+                    &kind,
+                    self.rec.approval_policy,
+                    &self.session,
+                    &policy::RemoteRules { global: &self.config.shell, ssh: &self.config.ssh, host_id: host, host: h },
+                ),
+                None => Decision::Reject(format!("the host '{host}' was removed in Settings › Hosts")),
+            },
+            None => policy::evaluate(&call.name, &kind, self.rec.approval_policy, &self.session, &self.config.shell),
+        };
+        let mut verdict = "auto";
         match decision {
             Decision::Allow => {}
             Decision::Reject(reason) => {
+                self.audit_remote(call, &kind, "refused", None, Some(&reason));
                 return Ok(self.finish_call(
                     call,
                     Ok(ToolOutput::err(format!("Rejected by policy: {reason}"))),
@@ -945,18 +963,22 @@ impl Thread {
                     subagent: None,
                 });
                 match self.wait_approval(&request_id).await? {
-                    ApprovalDecision::Approve => {}
-                    ApprovalDecision::ApproveForSession => self.session.record(&call.name, &kind),
+                    ApprovalDecision::Approve => verdict = "approved",
+                    ApprovalDecision::ApproveForSession => {
+                        verdict = "approved_session";
+                        self.session.record(&call.name, &kind)
+                    }
                     ApprovalDecision::Deny => {
+                        self.audit_remote(call, &kind, "denied", None, None);
                         return Ok(self.finish_call(call, Ok(ToolOutput::err(DENIED_RESULT)), 0));
                     }
                 }
             }
         }
 
-        // Tools that can't change files (web_fetch) and allow-listed shell
-        // commands (ls, git status ...) need no snapshot.
-        let harmless = !tool.changes_files()
+        // Tools that can't change files here (web_fetch, the ssh_* tools)
+        // and allow-listed shell commands (ls, git status ...) need no snapshot.
+        let harmless = !tool.local_checkpoint()
             || matches!(&kind, ApprovalKind::Command { command, .. } if policy::is_allow_listed(command, &self.config.shell));
         if !harmless {
             self.checkpoint(&checkpoint_label(&call.name, &kind))
@@ -987,7 +1009,46 @@ impl Thread {
         if let Some((policy, denied)) = denied {
             out = self.offer_unsandboxed(call, tool, ctx, &kind, &policy, denied, out).await?;
         }
-        Ok(self.finish_call(call, out, start.elapsed().as_millis() as u64))
+        let ms = start.elapsed().as_millis() as u64;
+        if remote_host.is_some() {
+            let (extra, err) = match &out {
+                Ok(o) => (o.audit.clone(), None),
+                Err(e) => (None, Some(e.to_string())),
+            };
+            let mut extra = extra.unwrap_or_else(|| serde_json::json!({}));
+            extra["ms"] = serde_json::json!(ms);
+            self.audit_remote(call, &kind, verdict, Some(&extra), err.as_deref());
+        }
+        Ok(self.finish_call(call, out, ms))
+    }
+
+    /// One line in the SSH audit log for a call on a host.
+    fn audit_remote(&self, call: &Call, kind: &ApprovalKind, decision: &str, extra: Option<&serde_json::Value>, error: Option<&str>) {
+        let (Some(ssh), Some(host)) = (&self.ssh, remote_host(kind)) else { return };
+        let mut e = crate::ssh::AuditEntry {
+            ts: super::now_rfc3339(),
+            thread: Some(self.conversation.clone()),
+            subagent: self.subagent.as_ref().map(|_| self.rec.title.clone()),
+            host: host.to_string(),
+            target: self.config.ssh_hosts.get(host).map(|h| h.target()).unwrap_or_default(),
+            tool: call.name.clone(),
+            decision: decision.to_string(),
+            error: error.map(|s| s.chars().take(300).collect()),
+            ..Default::default()
+        };
+        match kind {
+            ApprovalKind::RemoteCommand { command, cwd, .. } => {
+                e.command = Some(command.clone());
+                e.cwd = Some(cwd.clone());
+            }
+            ApprovalKind::RemoteFileChange { path, .. } | ApprovalKind::RemoteFileRead { path, .. } => e.path = Some(path.clone()),
+            _ => {}
+        }
+        if let Some(x) = extra {
+            e.merge(x);
+            e.ms = x.get("ms").and_then(|v| v.as_u64());
+        }
+        ssh.record(e);
     }
 
     /// The sandbox stopped a command: ask (at every approval level) whether

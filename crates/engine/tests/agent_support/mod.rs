@@ -336,11 +336,14 @@ pub struct Opts {
     pub repo_map: bool,
     /// Files written into the working folder before the thread starts.
     pub files: Vec<(&'static str, &'static str)>,
+    /// SSH hosts (a manager, usually over the fake transport) and the ones attached.
+    pub ssh: Option<std::sync::Arc<prism_engine::ssh::SshManager>>,
+    pub ssh_hosts: Vec<String>,
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Self { policy: ApprovalPolicy::AlwaysAsk, mode: AgentMode::Build, window: 100_000, config: Config::default(), messages: vec![], live_config: None, extra_tools: None, background: None, notices: vec![], repo_map: false, files: vec![] }
+        Self { policy: ApprovalPolicy::AlwaysAsk, mode: AgentMode::Build, window: 100_000, config: Config::default(), messages: vec![], live_config: None, extra_tools: None, background: None, notices: vec![], repo_map: false, files: vec![], ssh: None, ssh_hosts: vec![] }
     }
 }
 
@@ -378,10 +381,12 @@ pub fn start(steps: Vec<Step>, o: Opts) -> Harness {
         checkpoints: Some(Arc::new(move |_p: &Path| Ok(cps.clone() as Arc<dyn Checkpointer>))),
         skills_home: None,
         background: o.background.clone(),
+        ssh: o.ssh.clone(),
     };
     let mut rec = agent::new_record("t1".into(), dir.path(), "mock".into(), "mock-model".into(), Effort::Medium, o.mode, o.policy);
     rec.messages = o.messages;
     rec.notices = o.notices;
+    rec.ssh_hosts = o.ssh_hosts;
     let handle = agent::spawn_thread(env, rec);
     Harness { provider, writer, checkpoints, handle, dir }
 }

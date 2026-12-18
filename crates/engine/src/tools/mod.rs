@@ -47,6 +47,9 @@ pub struct ToolOutput {
     /// output lines that show it. The agent loop then offers to run it again
     /// without the sandbox.
     pub sandbox_denied: Option<String>,
+    /// Facts about a call on an SSH host for the audit log (exit code,
+    /// bytes, hashes …; never output or file contents).
+    pub audit: Option<serde_json::Value>,
 }
 
 impl ToolOutput {
@@ -56,6 +59,7 @@ impl ToolOutput {
             is_error: false,
             changes: Vec::new(),
             sandbox_denied: None,
+            audit: None,
         }
     }
     pub fn err(content: impl Into<String>) -> Self {
@@ -64,6 +68,7 @@ impl ToolOutput {
             is_error: true,
             changes: Vec::new(),
             sandbox_denied: None,
+            audit: None,
         }
     }
     pub fn with_changes(mut self, changes: Vec<prism_protocol::FileChange>) -> Self {
@@ -88,6 +93,11 @@ pub trait Tool: Send + Sync {
     /// checkpoint before them.
     fn changes_files(&self) -> bool {
         !self.is_read_only()
+    }
+    /// Whether a local checkpoint is worth taking before a call (the tools
+    /// for SSH hosts change nothing locally: no snapshot for them).
+    fn local_checkpoint(&self) -> bool {
+        self.changes_files()
     }
     /// Describe the effect of this call for an approval dialog (diff preview,
     /// command line ...). Called only for non-read-only tools.
@@ -121,6 +131,7 @@ pub mod read_file;
 pub mod registry;
 pub mod repo_map;
 pub mod shell;
+pub mod ssh;
 pub mod update_plan;
 pub mod util;
 pub mod web_fetch;

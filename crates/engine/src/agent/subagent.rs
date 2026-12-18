@@ -558,6 +558,7 @@ impl Thread {
             self.rec.approval_policy,
         );
         rec.title = job.description.clone();
+        rec.ssh_hosts = self.rec.ssh_hosts.clone();
         let env = ThreadEnv {
             config: self.config.clone(),
             services: self.services.clone(),
@@ -566,6 +567,7 @@ impl Thread {
             checkpoints: None,
             skills_home: self.skills_home.clone(),
             background: self.background.clone(),
+            ssh: self.ssh.clone(),
         };
         let owner = rec.id.clone();
         let mut child = Thread::new(env, rec, op_rx, ev_tx);
@@ -694,7 +696,7 @@ impl Thread {
                 notices: rec.notices,
             },
         );
-        self.finish_call(call, Ok(ToolOutput { content, is_error, changes: r.changes, sandbox_denied: None }), ms)
+        self.finish_call(call, Ok(ToolOutput { content, is_error, changes: r.changes, sandbox_denied: None, audit: None }), ms)
     }
 }
 
