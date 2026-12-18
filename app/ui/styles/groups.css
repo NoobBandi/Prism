@@ -65,6 +65,80 @@
 .pr-ask-actions .pp-ghost { height: 34px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .pr-ask-actions .pp-ink.is-sm { height: 34px; padding: 0 14px; }
 
+/* A structured question: each decision with its header chip, its question
+   and its options as rows (radio, or checkboxes when several may be picked).
+   The default starts picked and carries a quiet 建議 tag. */
+.pr-ask.is-items { gap: 12px; }
+.pr-ask-n { font-weight: 400; color: var(--placeholder); }
+.pr-ask-n::before { content: "·"; margin-right: 7px; }
+.pr-ask-card { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.pr-ask-items { display: flex; flex-direction: column; min-width: 0; }
+.pr-ask-item { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px 0; border-top: 1px solid var(--border-etched); }
+.pr-ask-item:first-child { padding-top: 0; border-top: 0; }
+.pr-ask-iq { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; min-width: 0; font: 13.5px/1.5 var(--ag-v2-font-sans); color: var(--foreground); }
+.pr-ask-iqt { min-width: 0; overflow-wrap: anywhere; }
+.pr-ask-chip { flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 6px; font: 500 11.5px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); background: color-mix(in srgb, var(--foreground) 6%, transparent); white-space: nowrap; }
+.pr-ask-many { font-size: 11.5px; color: var(--muted-foreground); }
+.pr-ask-opts { display: flex; flex-direction: column; gap: 2px; margin: 0 -8px; }
+.pr-ask-opt { position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: start; gap: 10px; padding: 6px 8px; border-radius: 9px; cursor: pointer;
+  transition: background var(--ag-dur-1, 120ms) ease, box-shadow var(--ag-dur-1, 120ms) ease; }
+.pr-ask-opt:hover { background: var(--hover-wash); }
+.pr-ask-opt:has(> input:checked) { background: color-mix(in srgb, var(--foreground) 4.5%, transparent); }
+.pr-ask-opt:has(> input:focus-visible) { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--primary) 55%, transparent); }
+.pr-ask-opt > input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+.pr-ask-tick { position: relative; width: 16px; height: 16px; margin-top: 1.5px; box-sizing: border-box; border: 1.5px solid var(--border-strong); border-radius: 50%; background: transparent;
+  transition: border-color var(--ag-dur-1, 120ms) ease, background var(--ag-dur-1, 120ms) ease; }
+.pr-ask-opt:hover > .pr-ask-tick { border-color: color-mix(in srgb, var(--primary) 60%, var(--border-strong)); }
+.pr-ask-opt > input:checked + .pr-ask-tick { border-color: var(--primary); }
+.pr-ask-opt > input[type="radio"]:checked + .pr-ask-tick::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--primary); }
+.pr-ask-opt > input[type="checkbox"] + .pr-ask-tick { border-radius: 4px; }
+.pr-ask-opt > input[type="checkbox"]:checked + .pr-ask-tick { background: var(--primary); }
+.pr-ask-opt > input[type="checkbox"]:checked + .pr-ask-tick::after { content: ""; position: absolute; left: 4.5px; top: 1.5px; width: 4px; height: 8px; border: solid var(--primary-foreground, #fff); border-width: 0 1.75px 1.75px 0; transform: rotate(45deg); }
+.pr-ask-ol { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.pr-ask-lb { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; font: 13.5px/1.45 var(--ag-v2-font-sans); color: var(--foreground); overflow-wrap: anywhere; }
+.pr-ask-lbt { min-width: 0; }
+.pr-ask-rec { flex: none; padding: 2px 6px; border-radius: 5px; font: 500 10.5px/1.2 var(--ag-v2-font-sans); font-style: normal; color: color-mix(in srgb, var(--success) 80%, var(--foreground)); background: var(--success-soft, color-mix(in srgb, var(--success) 12%, transparent)); }
+.pr-ask-od { font-size: 12px; line-height: 1.4; color: var(--muted-foreground); overflow-wrap: anywhere; }
+/* Chips: short options side by side. */
+.pr-ask-opts.is-chips { flex-direction: row; flex-wrap: wrap; gap: 6px; margin: 2px 0 0; }
+.pr-ask-opts.is-chips .pr-ask-opt { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px 5px 8px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--border-etched); }
+.pr-ask-opts.is-chips .pr-ask-opt:has(> input:checked) { background: color-mix(in srgb, var(--primary) 9%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 40%, var(--border-etched)); }
+.pr-ask-opts.is-chips .pr-ask-opt:has(> input:focus-visible) { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--primary) 60%, transparent); }
+.pr-ask-opts.is-chips .pr-ask-tick { width: 14px; height: 14px; margin-top: 0; }
+.pr-ask-opts.is-chips input[type="radio"]:checked + .pr-ask-tick::after { inset: 2.5px; }
+.pr-ask-opts.is-chips input[type="checkbox"]:checked + .pr-ask-tick::after { left: 3.75px; top: 1px; width: 3.5px; height: 7px; }
+.pr-ask-opts.is-chips .pr-ask-lb { font-size: 13px; line-height: 1.3; flex-wrap: nowrap; }
+.pr-ask-opts.is-chips .pr-ask-otext { flex: 1 0 100%; width: 100%; margin: 2px 0 0; }
+.pr-ask-opt.is-other .pr-ask-lb { color: var(--secondary-foreground); }
+.pr-ask-otext { box-sizing: border-box; width: calc(100% - 34px); height: 32px; margin: 2px 0 4px 34px; padding: 0 11px; border: 0; border-radius: 9px; outline: none;
+  font: 13.5px/1 var(--ag-v2-font-sans); color: var(--foreground); background: color-mix(in srgb, var(--foreground) 4%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched); }
+.pr-ask-otext:focus { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 28%, var(--border)); }
+.pr-ask-otext::placeholder { color: var(--placeholder); }
+.pr-ask-otext[data-invalid] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 70%, var(--border)); }
+.pr-ask-otext[data-invalid]::placeholder { color: color-mix(in srgb, var(--warning) 80%, var(--muted-foreground)); }
+.pr-ask-otext[hidden] { display: none; }
+.pr-ask-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border-etched); }
+.pr-ask-foot .pr-ask-note { flex: 1 1 220px; }
+.pr-ask-foot .pr-ask-actions .pp-ghost.is-sm, .pr-ask-foot .pr-ask-actions .pp-ink.is-sm { height: 34px; padding: 0 14px; }
+.pr-ask-foot .gp-kw-req-foot { flex: 1 0 100%; order: 9; }
+.pr-ask-card[data-sent] { opacity: .55; pointer-events: none; transition: opacity 120ms ease; }
+
+/* An answered structured question: a short summary where the card was. */
+.gp-answered { display: flex; flex-direction: column; gap: 7px; align-self: flex-start; box-sizing: border-box; width: min(520px, calc(100% - 40px)); margin: 2px 0 2px 40px; padding: 10px 12px 11px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--border-etched); animation: prAskIn 220ms var(--pr-ease-out, ease) both; }
+.gp-answered-head { display: flex; align-items: center; gap: 6px; font: 500 12px/1 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.gp-answered-head svg { color: var(--success); }
+.gp-answered-head time { margin-left: auto; font-weight: 400; font-size: 11px; color: var(--placeholder); }
+.gp-answered-rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; gap: 5px 10px; }
+.gp-answered-row { display: contents; }
+.gp-answered-val { min-width: 0; font-size: 13px; line-height: 1.5; color: var(--foreground); overflow-wrap: anywhere; }
+.gp-answered-val em { margin-left: 6px; font-style: normal; font-size: 11px; color: var(--placeholder); }
+.gp-answered-note { color: var(--secondary-foreground); }
+
+/* A member's structured question in the hand-off card (read-only). */
+.pr-gh-items { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
+.pr-gh-items li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 8px; font-size: 13px; line-height: 1.5; color: var(--secondary-foreground); }
+.pr-gh-opts { flex: 1 0 100%; font-size: 12px; color: var(--muted-foreground); }
+
 /* ── Inspector: Group tab ────────────────────────────────────────────────── */
 .pr-gt-head { gap: 6px; }
 .pr-gt-name { display: flex; align-items: center; gap: 8px; color: var(--muted-foreground); }

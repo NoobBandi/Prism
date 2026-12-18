@@ -30,7 +30,7 @@ fn merge_question() -> Vec<prism_protocol::AskItem> {
     vec![
         item("合併方式", "PR #12 要怎麼合併？", &[("Squash and merge", "歷史乾淨，合成一個 commit"), ("Merge commit", "保留每個 commit"), ("Rebase and merge", "")], false, &["Squash and merge"]),
         item("版本號", "要發哪個版本？", &[("v1.4.1", "修補版"), ("v1.5.0", "小版本"), ("先不發版", "")], false, &["v1.4.1"]),
-        item("通知", "要通知誰？可以複選。", &[("#dev 頻道", ""), ("寄信給 QA", ""), ("不用通知", "")], true, &["#dev 頻道"]),
+        item("通知", "要通知誰？", &[("#dev 頻道", ""), ("寄信給 QA", ""), ("不用通知", "")], true, &["#dev 頻道"]),
     ]
 }
 

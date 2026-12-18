@@ -68,7 +68,7 @@ export async function loadGroups() {
 export function initGroupsView(el, actions) {
   root = el;
   acts = actions;
-  bindQuestions(root);
+  bindQuestions(root, (card, a) => answerReq(card.dataset.thread, card.dataset.request, a ? { text: a.note, picks: a.picks } : {}));
   root.addEventListener('click', onClick);
   root.addEventListener('change', onChange);
   root.addEventListener('submit', (e) => {
@@ -834,7 +834,7 @@ async function kwAct(threadId, act) {
 }
 
 /** Answer a pending request (approve, deny, or a question's answer). */
-async function answerReq(threadId, requestId, { approve = null, text = null } = {}) {
+async function answerReq(threadId, requestId, { approve = null, text = null, picks = null } = {}) {
   const v = threadId ? getView(threadId) : null;
   // The card goes at once; the run's next event confirms it.
   if (v?.persistent) {
@@ -842,7 +842,7 @@ async function answerReq(threadId, requestId, { approve = null, text = null } = 
     schedule();
   }
   try {
-    await control(threadId, 'answer', { request_id: requestId, ...(approve != null ? { approve } : {}), ...(text != null ? { text } : {}) });
+    await control(threadId, 'answer', { request_id: requestId, ...(approve != null ? { approve } : {}), ...(text != null ? { text } : {}), ...(picks ? { picks } : {}) });
   } catch (err) {
     emit('toast', { level: 'error', text: t('err.generic', { e: err.message }) });
   }

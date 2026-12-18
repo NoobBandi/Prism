@@ -13,7 +13,8 @@ import { toolCardHtml, toolVerb, argsSummary } from './tools.js';
 import { modelLabel } from './picker.js';
 import { faceHtml } from './faces.js';
 import { transport } from './transport.js';
-import { state, emit, activeView, ASSIGN_TOOL } from './state.js';
+import { state, emit, activeView, getView, ASSIGN_TOOL } from './state.js';
+import { isStructured, askSummary, askCardBody, bindAskCards, askRevision } from './ask-card.js';
 
 export const isAssign = (b) => b?.kind === 'tool' && b.name === ASSIGN_TOOL;
 
@@ -92,10 +93,10 @@ export function lastText(sub) {
 
 /** What a working member is doing now ("Read src/App.tsx"). */
 function nowLine(r, st) {
-  if (st === 'waiting') return { text: clip(r.a.question.question, 90) };
+  if (st === 'waiting') return { text: clip(askSummary(r.a.question), 90) };
   if (st === 'refused') return { text: clip(r.refused, 110), bad: true };
   if (st === 'failed') return { text: clip(r.a?.error || '', 110), bad: true };
-  if (st === 'asking') return { text: clip(r.a.question?.question || '', 90) };
+  if (st === 'asking') return { text: clip(askSummary(r.a.question), 90) };
   if (st !== 'working') return null;
   if (r.m?.kind === 'image') return { text: t('grp.drawing') };
   const last = r.sub?.blocks[r.sub.blocks.length - 1];
@@ -186,7 +187,7 @@ function rowHtml(b, r, view) {
             </div>
             ${a?.question ? html`<div class="pr-agent-sec">
               <div class="pr-tool-sec-label">${t('grp.question')}</div>
-              <div class="pr-gh-qa"><p>${a.question.question}</p>${a.question.answer != null ? html`<p class="pr-gh-answer">${icon('check', 12)}<span>${a.question.answer}</span></p>` : ''}</div>
+              <div class="pr-gh-qa">${a.question.question?.trim() ? html`<p>${a.question.question}</p>` : ''}${isStructured(a.question) ? html`<ol class="pr-gh-items">${a.question.items.map((it) => html`<li><span class="pr-ask-chip">${it.header}</span><span>${it.question}</span><span class="pr-gh-opts">${it.options.map((o) => o.label).join(' · ')}</span></li>`)}</ol>` : ''}${a.question.answer != null ? html`<p class="pr-gh-answer">${icon('check', 12)}<span>${a.question.answer}</span></p>` : ''}</div>
             </div>` : ''}
             ${stepsHtml(r, report)}
             ${a?.images?.length ? html`<div class="pr-agent-sec"><div class="pr-tool-sec-label">${t('grp.images')}</div>${thumbsHtml(a)}</div>` : ''}
@@ -282,11 +283,21 @@ export function handoffRunning(view) {
 
 // ── Questions for the person ────────────────────────────────────────────────
 
-export function questionsHtml(view) {
+/** The questions for the person; `scope`: where they show (chat | room). */
+export function questionsHtml(view, scope = 'chat') {
   return html`${view.questions.map((q) => {
     const who = nameOf(view, q.from);
-    return html`<section class="pr-ask" data-request="${q.request_id}" data-testid="group-question">
-      <div class="pr-ask-head">${icon('message', 13)}<span>${t('grp.asks', { who })}</span><span class="pr-ask-cat">${t(`grp.cat.${q.category}`)}</span></div>
+    const head = html`<div class="pr-ask-head">${icon('message', 13)}<span>${t('grp.asks', { who })}</span>${isStructured(q) ? html`<span class="pr-ask-n">${t('ask.count', { n: q.items.length })}</span>` : ''}<span class="pr-ask-cat">${t(`grp.cat.${q.category}`)}</span></div>`;
+    // Decisions to pick from: one row per option, the default picked.
+    if (isStructured(q)) {
+      return html`<section class="pr-ask is-items" data-request="${q.request_id}" data-key="q-${q.request_id}" data-testid="group-question">
+        ${head}
+        ${q.question?.trim() ? html`<p class="pr-ask-q">${q.question}</p>` : ''}
+        ${askCardBody(q.request_id, q, { kind: 'live', request: q.request_id, thread: view.id, scope })}
+      </section>`;
+    }
+    return html`<section class="pr-ask" data-request="${q.request_id}" data-key="q-${q.request_id}" data-testid="group-question">
+      ${head}
       <p class="pr-ask-q">${q.question}</p>
       <form class="pr-ask-form" data-ask-form="${q.request_id}">
         <input class="pr-ask-input" name="answer" type="text" autocomplete="off" spellcheck="false" placeholder="${t('grp.answerPh')}" />
@@ -299,23 +310,28 @@ export function questionsHtml(view) {
   })}`;
 }
 
-export const questionsKey = (view) => view.questions.map((q) => q.request_id).join(',');
+export const questionsKey = (view) => `${view.questions.map((q) => q.request_id).join(',')}#${askRevision()}`;
 
-async function answer(requestId, text) {
-  const v = activeView();
+/** Send an answer: `text` (None: the default), or for a structured question its `picks` with `text` as the note. */
+async function answer(requestId, text, picks = null, threadId = null) {
+  const v = (threadId && getView(threadId)) || activeView();
   if (!v) return;
   v.questions = v.questions.filter((q) => q.request_id !== requestId);
   emit('blocks', v.id);
   emit('group', v.id);
   try {
-    await transport.call('submit', { thread_id: v.id, op: { type: 'answer', request_id: requestId, answer: text ?? null } });
+    await transport.call('submit', { thread_id: v.id, op: { type: 'answer', request_id: requestId, answer: text ?? null, ...(picks ? { picks } : {}) } });
   } catch (e) {
     emit('toast', { level: 'error', text: t('err.generic', { e: e.message }) });
   }
 }
 
-/** Question cards: answer (Enter or the button) or take the asker's default. */
-export function bindQuestions(stream) {
+/**
+ * Question cards: answer (Enter or the button) or take the asker's default.
+ * Structured cards pick and send through ask-card.js; Keep working's
+ * request cards (kind kw) go to `kwSend(card, answer)`.
+ */
+export function bindQuestions(stream, kwSend = null) {
   stream.addEventListener('submit', (e) => {
     const f = e.target.closest('[data-ask-form]');
     if (!f) return;
@@ -326,6 +342,15 @@ export function bindQuestions(stream) {
   stream.addEventListener('click', (e) => {
     const d = e.target.closest('[data-ask-default]');
     if (d) answer(d.dataset.askDefault, null);
+  });
+  const itemsOf = (card) => {
+    const v = getView(card.dataset.thread) || activeView();
+    if (card.dataset.kind === 'kw') return (v?.persistent?.pending || []).find((p) => p.id === card.dataset.request)?.items || null;
+    return (v?.questions || []).find((q) => q.request_id === card.dataset.request)?.items || null;
+  };
+  bindAskCards(stream, itemsOf, (card, a) => {
+    if (card.dataset.kind === 'kw') kwSend?.(card, a);
+    else answer(card.dataset.request, a?.note ?? null, a?.picks || null, card.dataset.thread);
   });
 }
 

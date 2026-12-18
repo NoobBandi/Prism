@@ -134,8 +134,11 @@ export function argsSummary(name, args) {
       return str(a.url).replace(/^https?:\/\//i, '');
     case 'group_plan':
       return `${str(a.action || 'read')}${a.base_revision != null ? ` · r${a.base_revision}` : ''}`;
-    case 'ask':
-      return str(a.question);
+    case 'ask': {
+      // A structured question: its lead-in, else the decisions' headers.
+      const items = Array.isArray(a.items) ? a.items : Array.isArray(a.questions) ? a.questions : [];
+      return str(a.question).trim() || items.map((it) => str(it?.header || it?.question)).filter(Boolean).join(' · ');
+    }
     case 'update_plan': {
       const n = Array.isArray(a.plan) ? a.plan.length : Array.isArray(a.items) ? a.items.length : 0;
       return n ? `${n} steps` : '';

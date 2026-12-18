@@ -24,10 +24,24 @@ import { mentionsHtml, markMentions } from './group-mention.js';
 import { parseMessage, fileChipHtml, imageChipHtml } from './attachments.js';
 import { folderLabel, isScratch } from './projects.js';
 import { money, when, whyWord, openPending } from './persist.js';
+import { isStructured, askCardBody, parseAnswer, answerRows, answeredHtml } from './ask-card.js';
 
 /** Rows on the page when a room opens; scrolling up adds this many more
  *  (`prism.roomWindow` in localStorage overrides it, for tests). */
 export const WINDOW = Math.max(4, +localStorage.getItem('prism.roomWindow') || 60);
+/** An `ask` call that offered decisions to pick from. */
+const askedItems = (b) => ['items', 'questions'].some((k) => Array.isArray(b.args?.[k]) && b.args[k].length > 0);
+
+/** The answer to a structured question: in its result, or (asked while you
+ *  were away) in the Keep-working request it waited as. */
+function answeredOf(b, view) {
+  const direct = parseAnswer(b.output);
+  if (direct) return direct;
+  const req = /waits as request (r\d+)/.exec(b.output || '')?.[1];
+  const p = req && (view.persistent?.pending || []).find((x) => x.id === req);
+  return p?.answer?.text && !p.answer.expired ? answerRows(p.answer.text) : null;
+}
+
 /** A quiet quarter hour starts a new run of bubbles and gets a time line. */
 const GAP = 15 * 60 * 1000;
 
@@ -110,6 +124,11 @@ function itemsOf(view, g) {
     } else if (b.kind === 'tool' && b.name === 'rest') {
       if (b.status !== 'error' && b.status !== 'running') out.push({ key: `${id}:r${b.id}`, rest: true, reason: b.args?.reason || '', until: restUntil(b) });
       wake = null;
+    } else if (b.kind === 'tool' && b.name === 'ask' && askedItems(b)) {
+      // The lead's structured question, once answered: a short summary of the choices.
+      const ans = answeredOf(b, view);
+      if (ans) out.push({ key: `${id}:q${b.id}`, answered: true, who: lead, ...ans, t: 0 });
+      else if (wake) wake.tools++;
     } else if (b.kind === 'tool' && wake && !isAssign(b)) {
       wake.tools++;
     } else if (b.kind === 'text' && b.text?.trim() && !(b.done && isPass(b.text))) out.push({ key: `${id}:t${b.id}`, say: lead, text: b.text, streaming: !b.done, mdKey: `${id}:t${b.id}`, thread: id, block: b.id });
@@ -118,6 +137,11 @@ function itemsOf(view, g) {
       for (const r of rowsOf(b, view)) {
         const st = stateOf(r, b);
         const say = r.m || { id: r.key, name: r.key };
+        // A member's structured questions it has the answers to, before its reply.
+        for (const x of r.sub?.blocks || []) {
+          const ans = x.kind === 'tool' && x.name === 'ask' && askedItems(x) ? parseAnswer(x.output) : null;
+          if (ans) out.push({ key: `${id}:q${b.id}-${r.key}-${x.id}`, answered: true, who: say, ...ans, t: 0 });
+        }
         const to = fromOf(r);
         const key = `${id}:r${b.id}-${r.key}`;
         const base = { key, say, to, mdKey: key, thread: id, block: b.id, member: r.key, t: doneAt(r.a) };
@@ -423,8 +447,18 @@ function pendingHtml(view, g) {
         </div>
       </section>`;
     }
+    const head = html`<div class="pr-ask-head">${icon('message', 13)}<span>${t('kw.req.question', { name: nameOf(p.from) })}</span>${isStructured(p) ? html`<span class="pr-ask-n">${t('ask.count', { n: p.items.length })}</span>` : ''}${p.category ? html`<span class="pr-ask-cat">${t(`grp.cat.${p.category}`)}</span>` : ''}</div>`;
+    // Decisions to pick from, as in the live card; the queued line sits by the buttons.
+    if (isStructured(p)) {
+      const lead = p.items.map((it) => it.header).join(' · ') === p.summary ? '' : p.summary;
+      return html`<section class="pr-ask gp-kw-req is-items" data-req="${p.id}" data-key="req-${p.id}" data-testid="kw-request">
+        ${head}
+        ${lead ? html`<p class="pr-ask-q">${lead}</p>` : ''}
+        ${askCardBody(`kw:${view.id}:${p.id}`, p, { kind: 'kw', request: p.id, thread: view.id, scope: 'room', foot })}
+      </section>`;
+    }
     return html`<section class="pr-ask gp-kw-req" data-req="${p.id}" data-key="req-${p.id}" data-testid="kw-request">
-      <div class="pr-ask-head">${icon('message', 13)}<span>${t('kw.req.question', { name: nameOf(p.from) })}</span>${p.category ? html`<span class="pr-ask-cat">${t(`grp.cat.${p.category}`)}</span>` : ''}</div>
+      ${head}
       <p class="pr-ask-q">${p.summary}</p>
       <form class="pr-ask-form" data-kw-answer="${p.id}" data-thread="${view.id}">
         <input class="pr-ask-input" name="answer" type="text" autocomplete="off" spellcheck="false" placeholder="${t('kw.req.answerPh')}" />
@@ -494,6 +528,7 @@ export function roomFeedHtml(rows, from, { g, active, earlier, only = null, quie
       else if (it.rest) out = restHtml(it);
       else if (it.quietN) out = quietHtml(it, active);
       else if (it.persist) out = persistMarkHtml(it);
+      else if (it.answered) out = answeredHtml({ key: it.key, who: it.who?.name || '', rows: it.rows, note: it.note });
       else out = noteHtml(it);
       prev = it;
       return out;
@@ -503,7 +538,7 @@ export function roomFeedHtml(rows, from, { g, active, earlier, only = null, quie
       ${parts}
       ${live && away ? awayHtml(away, active, g) : ''}
       ${live ? typingHtml(active, g, quietTyping) : ''}
-      ${live && active.questions?.length ? html`<div class="gp-asks" data-key="asks">${questionsHtml(active)}</div>` : ''}
+      ${live && active.questions?.length ? html`<div class="gp-asks" data-key="asks">${questionsHtml(active, 'room')}</div>` : ''}
       ${live && openPending(active.persistent).length ? html`<div class="gp-asks" data-key="kw-asks">${pendingHtml(active, g)}</div>` : ''}
     </div>`;
   });
