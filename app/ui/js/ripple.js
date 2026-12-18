@@ -77,16 +77,16 @@ export function initRipple(backdropEl, listenEl) {
 
   // Power: the field draws only while waves / the pointer aura are live, and
   // goes still (keeping its last frame) whenever the page is hidden, the
-  // window is not focused, or nobody has touched the app for IDLE_MS (its
-  // ambient drift would otherwise redraw ~60 times a second for as long as
-  // the home screen stays open). Any input wakes it.
+  // window is not focused, or nobody has touched the app for IDLE_MS: a
+  // pointer merely resting over Home keeps the aura live, which redrew ~60
+  // times a second for as long as it stayed there. Any input wakes it.
   const IDLE_MS = 20000;
   let lastInput = performance.now();
   let blurred = typeof document.hasFocus === 'function' ? !document.hasFocus() : false;
   const sleeping = (now) => {
     if (!waves || !field || dormant()) return true;
     if (prefersReducedMotion() || state.prefs.motion === 'off' || state.prefs.powerSaver || document.hidden || blurred) return drawnStatic;
-    if (now - lastInput > IDLE_MS && !aura.active) return drawnStatic;
+    if (now - lastInput > IDLE_MS) return drawnStatic;
     if (!drawnStatic || now - mountedAt < 1600 || aura.active) return false;
     return typeof field.busy === 'function' ? !field.busy() : !waves.active();
   };
