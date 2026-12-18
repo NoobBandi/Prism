@@ -25,6 +25,9 @@ pub struct ThreadSummary {
     /// The group's id, for a group conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_id: Option<String>,
+    /// SSH hosts attached to the conversation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ssh_hosts: Vec<String>,
     /// Keep working: where the conversation's run stands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persistent: Option<crate::persistent::RunStatus>,
@@ -72,6 +75,11 @@ pub struct ThreadRecord {
     /// and never changed afterwards so the prompt cache stays valid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo_map: Option<String>,
+    /// SSH hosts attached to the conversation (ids from `[ssh_hosts]`): the
+    /// agent gets the `ssh_*` tools for them. A host deleted since stays
+    /// listed, without tools.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ssh_hosts: Vec<String>,
 }
 
 /// A notice kept with the conversation so it is still there after reopening it.

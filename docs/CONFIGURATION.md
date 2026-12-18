@@ -66,6 +66,58 @@ bearer_token_env_var = "CORP_MCP_TOKEN"
 
 In the app, **Settings › MCP** can also import an `mcpServers` block pasted from Claude Desktop, Cursor or VS Code.
 
+## SSH hosts
+
+Hosts the agent can work on over SSH live next to the MCP servers. Prism runs
+your system `ssh`, so `~/.ssh/config` (aliases, `ProxyJump`, `Include`),
+ssh-agent and `known_hosts` work as in a terminal. Nothing secret is stored:
+passwords and key passphrases are typed into Prism's dialog when ssh asks.
+
+```toml
+[ssh]
+idle_close_mins = 15     # close a connection nothing used for this long (0: never)
+audit = true             # one line per remote action in ~/.prism/ssh/audit.jsonl
+
+[ssh_hosts.staging]
+label = "Staging web"
+alias = "staging"        # a Host from ~/.ssh/config (preferred)
+access = "ask"           # read_only | ask (default) | trusted
+default_dir = "/srv/app"
+
+[ssh_hosts.db1]
+hostname = "203.0.113.10" # without an alias: the explicit fields
+user = "deploy"
+port = 2222
+tint = "red"             # production: every change asks, each time
+sudo = true              # allow `sudo -n` (it always asks)
+```
+
+A host does nothing until it is attached to a conversation (the composer's
+**+** menu › Hosts, or a project's default hosts). The agent then gets
+`ssh_exec`, `ssh_read_file`, `ssh_write_file` and `ssh_apply_patch` for the
+attached hosts only.
+
+- **Access.** `read_only`: reads and read commands only, everything else is
+  refused. `ask`: reads run, every other command and every write asks.
+  `trusted`: follows the conversation's approval level; Full auto runs remote
+  commands without asking only on trusted hosts, and never on production
+  (tinted) ones.
+- **Rules.** `[ssh] read_allow` lists the commands that run without asking
+  (`ls`, `cat`, `grep`, `git status`, `systemctl status` …; forms that write,
+  such as `find -delete` or `git branch -D`, always ask), `[ssh] deny` the
+  ones always refused (`reboot`, `mkfs`, `passwd` …). Each host can add
+  `allow` and `deny` entries. The global `[shell] deny` applies too.
+- **Host keys** are checked against your `~/.ssh/known_hosts`. A new key is
+  shown with its fingerprint and needs **Trust and connect**; a changed key is
+  refused (fix it in a terminal with `ssh-keygen -R <host>`).
+- **Forwarding** of the agent, X11 and ports is always off, and the config's
+  `RemoteCommand` / `LocalCommand` are ignored.
+- **Writes** keep the old content in `~/.prism/ssh/backups/` (the changes card
+  can restore it) and are refused if the file changed on the host since it was
+  read.
+- Local `ssh`, `scp`, `rsync host:` … through the `shell` tool always ask, even
+  in Full auto, so the hosts' rules can't be bypassed.
+
 ## Background processes
 
 `shell` with `background: true` leaves a command running (a dev server, a

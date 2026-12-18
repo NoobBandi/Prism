@@ -24,6 +24,7 @@ import { openAddPalette } from './providers/palette.js';
 import './providers/onboard.js';
 import { closeVial } from './vial.js';
 import { loadProjects } from './projects.js';
+import { loadHosts, draftHosts, onSshEvent } from './hosts.js';
 import { initGlide } from './motion.js';
 import { initUpdater } from './updater.js';
 import { initPower } from './power.js';
@@ -288,6 +289,10 @@ transport.on((payload) => {
     emit('persist-summary');
     return;
   }
+  if (payload && !payload.thread_id && String(payload.event?.type || '').startsWith('ssh_')) {
+    onSshEvent(payload.event);
+    return;
+  }
   if (payload && !payload.thread_id && payload.event?.type === 'update_progress') {
     emit('update-progress', payload.event);
     return;
@@ -384,7 +389,7 @@ async function boot() {
       emit('session');
       setView(state.activeId ? 'chat' : 'home');
     }
-    await Promise.all([loadThreads(), loadProjects(), loadImageSessions(), loadChatgpt(), loadAllJobs(), loadGroups()]);
+    await Promise.all([loadThreads(), loadProjects(), loadImageSessions(), loadChatgpt(), loadAllJobs(), loadGroups(), loadHosts()]);
     booted = true;
     maybeWelcome();
     renderTitlebar();
@@ -605,6 +610,7 @@ async function send(text, images = [], meta = {}) {
         return;
       }
       const noFolder = state.noFolder;
+      const hosts = draftHosts();
       const res = await transport.call('create_thread', {
         ...(noFolder ? { scratch: true } : { cwd: state.cwd }),
         provider: d.provider,
@@ -612,7 +618,10 @@ async function send(text, images = [], meta = {}) {
         effort: d.effort,
         mode: d.mode,
         approval_policy: d.approval_policy,
+        ssh_hosts: hosts,
       });
+      // Hosts are per conversation: the next new one starts from its project's again.
+      d.ssh_hosts = null;
       const id = res.thread_id;
       const view = getView(id);
       view.loaded = true;
@@ -621,7 +630,8 @@ async function send(text, images = [], meta = {}) {
       stage.dataset.running = 'false';
       setView('chat');
       emit('active');
-      state.threads.unshift({ id, title: view.title, cwd: res.cwd || (noFolder ? '' : state.cwd), provider: d.provider, model: d.model, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), message_count: 0 });
+      state.threads.unshift({ id, title: view.title, cwd: res.cwd || (noFolder ? '' : state.cwd), provider: d.provider, model: d.model, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), message_count: 0, ssh_hosts: hosts });
+      view.session = view.session || { provider: d.provider, model: d.model, cwd: res.cwd || state.cwd, effort: d.effort, mode: d.mode, approval_policy: d.approval_policy, ssh_hosts: hosts };
       emit('threads');
     }
     const view = activeView();

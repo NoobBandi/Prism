@@ -114,6 +114,8 @@ pub struct ThreadEnv {
     pub skills_home: Option<PathBuf>,
     /// Background processes (`shell` with `background: true`). None: not available.
     pub background: Option<Arc<crate::tools::Background>>,
+    /// SSH hosts. None: hosts can't be attached (the `ssh_*` tools are never offered).
+    pub ssh: Option<Arc<crate::ssh::SshManager>>,
 }
 
 /// A fresh, empty thread record.
@@ -148,6 +150,7 @@ pub fn new_record(
         notices: vec![],
         group: None,
         repo_map: None,
+        ssh_hosts: vec![],
     }
 }
 
@@ -227,6 +230,8 @@ pub(crate) struct Thread {
     /// Set when this thread is a subagent of another one.
     subagent: Option<subagent::SubagentRole>,
     background: Option<Arc<crate::tools::Background>>,
+    /// SSH hosts (see [`ThreadEnv::ssh`]).
+    ssh: Option<Arc<crate::ssh::SshManager>>,
     /// The conversation shown to the user (a subagent's is its parent's).
     conversation: String,
     /// Set in a group conversation (the lead) and in its members' sessions.
@@ -288,6 +293,7 @@ impl Thread {
             native_search_refused: false,
             subagent: None,
             background: env.background,
+            ssh: env.ssh,
             conversation: rec.id.clone(),
             group: None,
             room_inputs: group::RoomInputs::default(),
@@ -345,6 +351,7 @@ impl Thread {
             mode: self.rec.mode,
             approval_policy: self.rec.approval_policy,
             context_window: Some(self.context_window()),
+            ssh_hosts: self.rec.ssh_hosts.clone(),
         });
     }
 
@@ -428,8 +435,23 @@ impl Thread {
         self.emit(Event::Error { message, error: Some(info) });
     }
 
+    /// Offer the `ssh_*` tools for the attached hosts (none: take them out).
+    /// A subagent keeps the tools it got from its conversation.
+    fn sync_ssh_tools(&mut self) {
+        if self.subagent.is_some() {
+            return;
+        }
+        self.tools.remove_where(|n| n.starts_with("ssh_"));
+        if let Some(m) = &self.ssh {
+            for t in crate::tools::ssh::tools(m, &self.rec.ssh_hosts, &self.conversation) {
+                self.tools.register(t);
+            }
+        }
+    }
+
     /// Model info, cost so far and the provider adapter; announces the session.
     async fn prepare(&mut self) {
+        self.sync_ssh_tools();
         self.model_info = self
             .services
             .model_info(&self.rec.provider, &self.rec.model)
@@ -592,6 +614,11 @@ impl Thread {
             Op::SetEffort { effort } => self.rec.effort = effort,
             Op::SetMode { mode } => self.rec.mode = mode,
             Op::SetApprovalPolicy { policy } => self.rec.approval_policy = policy,
+            Op::SetHosts { hosts } => {
+                let mut seen = std::collections::HashSet::new();
+                self.rec.ssh_hosts = hosts.into_iter().map(|h| h.trim().to_string()).filter(|h| !h.is_empty() && seen.insert(h.clone())).collect();
+                self.sync_ssh_tools();
+            }
             _ => return,
         }
         self.emit_session_configured();

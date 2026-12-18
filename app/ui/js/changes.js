@@ -4,6 +4,10 @@
 import { html, raw } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
+import { labelOf } from './hosts.js';
+
+/** Backups of remote files already put back (their Restore button turns into "restored"). */
+export const restoredBackups = new Set();
 
 /** `+12 −3` (either side omitted when zero; nothing when both are zero). */
 export function statHtml(added, removed, cls = '') {
@@ -22,14 +26,17 @@ export function totals(changes) {
   return { added, removed };
 }
 
-/** Merge the changes of several tool calls into one entry per path, in first-touch order. */
+/** Merge the changes of several tool calls into one entry per path (per
+ *  host and path for files on SSH hosts), in first-touch order. A remote
+ *  file keeps its first backup: the content before this turn changed it. */
 export function aggregate(toolBlocks) {
   const byPath = new Map();
   for (const b of toolBlocks) {
     for (const c of b.changes || []) {
-      const cur = byPath.get(c.path);
+      const key = c.host ? `${c.host}\u0000${c.path}` : c.path;
+      const cur = byPath.get(key);
       if (!cur) {
-        byPath.set(c.path, { ...c, diffs: c.diff ? [c.diff] : [] });
+        byPath.set(key, { ...c, diffs: c.diff ? [c.diff] : [] });
         continue;
       }
       if (c.diff) cur.diffs.push(c.diff);
@@ -74,13 +81,19 @@ export function changesCardHtml(files, open) {
     <header class="pr-chg-head">${headline(files)}</header>
     <ul class="pr-chg-list">
       ${shown.map(
-        (f) => html`<li>
-          <button type="button" class="pr-chg-row" data-action="${f.diffs?.length ? 'open-diff' : 'open-file'}" data-path="${f.path}" title="${f.diffs?.length ? t('chg.openDiff', { p: f.path }) : t('chg.open', { p: f.path })}" ${f.kind === 'deleted' && !f.diffs?.length ? raw('disabled') : ''}>
-            ${icon('code', 13, 'pr-chg-ico')}
+        (f) => html`<li class="${f.host ? 'is-remote' : ''}">
+          <button type="button" class="pr-chg-row" data-action="${f.diffs?.length ? 'open-diff' : f.host ? '' : 'open-file'}" data-path="${f.path}" data-host="${f.host || ''}" title="${f.diffs?.length ? t('chg.openDiff', { p: f.path }) : t('chg.open', { p: f.path })}" ${(f.kind === 'deleted' || f.host) && !f.diffs?.length ? raw('disabled') : ''}>
+            ${icon(f.host ? 'server' : 'code', 13, 'pr-chg-ico')}
             <span class="pr-chg-name"><span class="pr-chg-dir">${dirName(f.path)}</span><span class="pr-chg-base ${f.kind === 'deleted' ? 'is-gone' : ''}">${baseName(f.path)}</span></span>
+            ${f.host ? html`<span class="pr-host-badge is-sm">${labelOf(f.host)}</span>` : ''}
             ${f.kind === 'created' ? html`<span class="pr-chg-tag">${t('chg.kind.created')}</span>` : f.kind === 'deleted' ? html`<span class="pr-chg-tag is-del">${t('chg.kind.deleted')}</span>` : ''}
             ${statHtml(f.added, f.removed, 'pr-chg-stat')}
           </button>
+          ${f.host && f.backup
+            ? restoredBackups.has(f.backup)
+              ? html`<span class="pr-chg-restored">${icon('check', 12)}<span>${t('chg.restored', { f: '' }).trim()}</span></span>`
+              : html`<button type="button" class="pr-chg-restore" data-action="restore-remote" data-backup="${f.backup}" data-host="${f.host}" data-path="${f.path}" data-testid="restore-remote">${icon('undo', 12)}<span>${t('chg.restore')}</span></button>`
+            : ''}
         </li>`,
       )}
     </ul>

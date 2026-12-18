@@ -192,6 +192,7 @@ export function applyEvent(view, ev) {
         mode: ev.mode,
         approval_policy: ev.approval_policy,
         context_window: ev.context_window,
+        ssh_hosts: ev.ssh_hosts || [],
       };
       if (ev.context_window && view.usage) view.usage.context_window ??= ev.context_window;
       hint.session = true;
@@ -493,6 +494,7 @@ export function loadRecord(view, rec, opts = {}) {
     mode: rec.mode,
     approval_policy: rec.approval_policy,
     context_window: view.session?.context_window ?? null,
+    ssh_hosts: rec.ssh_hosts || [],
   };
   view.plan = rec.plan || [];
   view.checkpoints = rec.checkpoints || [];

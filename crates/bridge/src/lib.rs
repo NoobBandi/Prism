@@ -16,7 +16,9 @@
 
 pub mod documents;
 pub mod files;
+pub mod hosts;
 pub mod mock;
+pub mod mock_hosts;
 pub mod preview;
 pub mod scratch;
 
@@ -47,6 +49,19 @@ pub trait Handler: Send + Sync {
     async fn call(&self, cmd: &str, args: Value) -> Result<Value, String>;
     /// The app is quitting: stop child processes (MCP servers).
     async fn shutdown(&self) {}
+}
+
+/// Askpass helper mode: when ssh started this process as `SSH_ASKPASS`,
+/// answer it and return the exit code. Call first thing in `main`.
+pub fn askpass_helper() -> Option<i32> {
+    #[cfg(feature = "engine")]
+    {
+        prism_engine::ssh::askpass::helper_if_requested()
+    }
+    #[cfg(not(feature = "engine"))]
+    {
+        None
+    }
 }
 
 /// Wrap an event in the bridge payload shape.
@@ -205,6 +220,10 @@ pub fn merge_config_from_ui(current: &Config, args: &Value) -> Result<Config, St
     }
     let mut next: Config =
         serde_json::from_value(raw).map_err(|e| format!("invalid config: {e}"))?;
+    // SSH hosts and `[ssh]` change only through their own commands
+    // (Settings › Hosts): a config the UI loaded earlier can't drop a host.
+    next.ssh = current.ssh.clone();
+    next.ssh_hosts = current.ssh_hosts.clone();
     for (id, p) in next.providers.iter_mut() {
         let blank = p.api_key.as_deref().map(str::is_empty).unwrap_or(true);
         if blank {
@@ -600,6 +619,18 @@ impl Bridge {
                     mcp_sink(json!({ "thread_id": Value::Null, "event": { "type": "mcp_changed" } }));
                 }
             });
+            // SSH hosts: connection state and login prompts (no conversation).
+            let mut ssh = engine.ssh().subscribe();
+            let ssh_sink = sink.clone();
+            tokio::spawn(async move {
+                loop {
+                    match ssh.recv().await {
+                        Ok(ev) => ssh_sink(json!({ "thread_id": Value::Null, "event": ev })),
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(_) => break,
+                    }
+                }
+            });
             // Background processes: every change goes to its conversation's UI.
             let mut jobs = engine.background().subscribe();
             let job_sink = sink.clone();
@@ -771,9 +802,14 @@ impl Handler for Bridge {
         )
         .await;
         let _ = tokio::time::timeout(std::time::Duration::from_secs(3), self.engine.mcp_shutdown()).await;
+        let ssh = self.engine.ssh().clone();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), async move { ssh.shutdown().await }).await;
     }
 
     async fn call(&self, cmd: &str, args: Value) -> Result<Value, String> {
+        if let Some(r) = hosts::call(&self.engine, &self.sink, cmd, &args).await {
+            return r;
+        }
         match cmd {
             "get_config" => Ok(config_for_ui_with(
                 &self.engine.config(),

@@ -15,6 +15,8 @@
 //!   Every state change is broadcast ([`Background::subscribe`]) so the UI
 //!   can show it; the UI reads the output on demand.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -217,16 +219,29 @@ struct Job {
     stop: CancellationToken,
     url_sent: bool,
     by_subagent: bool,
+    /// SSH host id of a remote job (its `pid` is then on the host, learned
+    /// once the command reports it, and never signalled locally).
+    host: Option<String>,
+    remote_pid: Option<Arc<OnceLock<u32>>>,
 }
 
 impl Job {
+    /// The process Prism may signal itself (a local job's group leader).
+    fn local_pid(&self) -> Option<u32> {
+        if self.host.is_some() {
+            None
+        } else {
+            self.pid
+        }
+    }
+
     fn info(&self) -> BackgroundJob {
         let out = self.out.lock().unwrap();
         BackgroundJob {
             id: self.id.clone(),
             command: self.command.clone(),
             cwd: self.cwd.clone(),
-            pid: self.pid,
+            pid: self.remote_pid.as_ref().and_then(|p| p.get().copied()).or(self.pid),
             status: self.status,
             exit_code: self.exit_code,
             started_at: self.started_at.clone(),
@@ -236,6 +251,7 @@ impl Job {
             output_bytes: out.total(),
             call_id: self.call_id.clone(),
             by_subagent: self.by_subagent,
+            host: self.host.clone(),
         }
     }
 }
@@ -249,6 +265,25 @@ pub struct OutputChunk {
     /// Bytes no longer kept (or over the limit) before `text`.
     pub skipped: u64,
     pub job: BackgroundJob,
+}
+
+/// How a background job ends: resolves with its final state once it ended
+/// by itself or (after its stop token fired) was stopped.
+pub type Watch = Pin<Box<dyn Future<Output = (BackgroundStatus, Option<i32>)> + Send>>;
+
+/// What a new background job starts with (see [`Background::adopt_with`]).
+pub struct JobStart<'a> {
+    pub command: &'a str,
+    pub cwd: &'a str,
+    pub out: Arc<Mutex<Output>>,
+    /// Output the agent has already seen (a foreground command moved here).
+    pub model_read: u64,
+    /// The local process (its group is signalled on stop / at quit).
+    pub pid: Option<u32>,
+    /// SSH host id of a remote job.
+    pub host: Option<String>,
+    /// A remote job's pid on the host, once known.
+    pub remote_pid: Option<Arc<OnceLock<u32>>>,
 }
 
 /// Every background process of the app.
@@ -336,40 +371,12 @@ impl Background {
 
     /// Take over a started process: watch it until it ends or is stopped.
     pub(crate) fn adopt(self: &Arc<Self>, scope: &BackgroundScope, command: &str, cwd: &str, mut child: tokio::process::Child, out: Arc<Mutex<Output>>, model_read: u64) -> String {
-        let n = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
-        let id = format!("bg{n}");
-        let stop = CancellationToken::new();
         let pid = child.id();
-        {
-            let job = Job {
-                id: id.clone(),
-                conversation: scope.conversation.clone(),
-                owner: scope.owner.clone(),
-                call_id: scope.call_id.clone(),
-                command: command.to_string(),
-                cwd: cwd.to_string(),
-                pid,
-                started_at: now(),
-                started: Instant::now(),
-                status: BackgroundStatus::Running,
-                exit_code: None,
-                ended_at: None,
-                out: out.clone(),
-                model_read,
-                stop: stop.clone(),
-                url_sent: false,
-                by_subagent: scope.by_subagent(),
-            };
-            self.send(&job);
-            self.jobs.lock().unwrap().push(job);
-        }
-        let me = Arc::clone(self);
-        let jid = id.clone();
-        tokio::spawn(async move {
-            let mut tick = tokio::time::interval(Duration::from_millis(500));
-            let (status, code) = loop {
+        let start = JobStart { command, cwd, out, model_read, pid, host: None, remote_pid: None };
+        self.adopt_with(scope, start, move |stop| {
+            Box::pin(async move {
                 tokio::select! {
-                    st = child.wait() => break match st {
+                    st = child.wait() => match st {
                         Ok(s) => (BackgroundStatus::Exited, s.code()),
                         Err(_) => (BackgroundStatus::Failed, None),
                     },
@@ -388,8 +395,56 @@ impl Background {
                             let _ = child.start_kill();
                             let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
                         }
-                        break (BackgroundStatus::Stopped, None);
+                        (BackgroundStatus::Stopped, None)
                     }
+                }
+            })
+        })
+    }
+
+    /// Take over a job whose end `watch` reports: it gets the job's stop
+    /// token, and resolves when the process ended or was stopped. Remote
+    /// jobs (`ssh_exec`) come in this way.
+    pub(crate) fn adopt_with<F>(self: &Arc<Self>, scope: &BackgroundScope, start: JobStart<'_>, watch: F) -> String
+    where
+        F: FnOnce(CancellationToken) -> Watch,
+    {
+        let n = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let id = format!("bg{n}");
+        let stop = CancellationToken::new();
+        {
+            let job = Job {
+                id: id.clone(),
+                conversation: scope.conversation.clone(),
+                owner: scope.owner.clone(),
+                call_id: scope.call_id.clone(),
+                command: start.command.to_string(),
+                cwd: start.cwd.to_string(),
+                pid: start.pid,
+                started_at: now(),
+                started: Instant::now(),
+                status: BackgroundStatus::Running,
+                exit_code: None,
+                ended_at: None,
+                out: start.out.clone(),
+                model_read: start.model_read,
+                stop: stop.clone(),
+                url_sent: false,
+                by_subagent: scope.by_subagent(),
+                host: start.host,
+                remote_pid: start.remote_pid,
+            };
+            self.send(&job);
+            self.jobs.lock().unwrap().push(job);
+        }
+        let me = Arc::clone(self);
+        let jid = id.clone();
+        let mut ended = watch(stop);
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_millis(500));
+            let (status, code) = loop {
+                tokio::select! {
+                    r = &mut ended => break r,
                     _ = tick.tick() => me.url_check(&jid),
                 }
             };
@@ -477,7 +532,7 @@ impl Background {
         self.wait_ended(&ids, grace).await;
         #[cfg(unix)]
         for j in self.jobs.lock().unwrap().iter().filter(|j| j.status == BackgroundStatus::Running) {
-            if let Some(p) = j.pid {
+            if let Some(p) = j.local_pid() {
                 signal_group(p, libc::SIGKILL);
             }
         }

@@ -18,6 +18,7 @@ pub mod mcp;
 pub mod message;
 pub mod ops;
 pub mod persistent;
+pub mod ssh;
 pub mod thread;
 
 pub use errors::*;
@@ -27,4 +28,5 @@ pub use mcp::*;
 pub use message::*;
 pub use ops::*;
 pub use persistent::*;
+pub use ssh::*;
 pub use thread::*;

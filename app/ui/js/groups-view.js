@@ -2023,7 +2023,8 @@ async function onClick(e) {
       break;
     }
     case 'plus':
-      togglePlusMenu(a, { onAttach: () => $('.gp-composer .gp-file', root)?.click() });
+      // A group's room has no SSH hosts (yet): files, Skills and MCP only.
+      togglePlusMenu(a, { onAttach: () => $('.gp-composer .gp-file', root)?.click(), hosts: false });
       break;
     case 'stop':
       acts.stop?.();

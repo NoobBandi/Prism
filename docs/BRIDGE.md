@@ -145,6 +145,28 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
     "turn ended with an error" line. Other kinds may come later: skip what you
     don't know. Notices are never sent to a model; compaction drops those of
     the summarized turns and rewinding drops those after the cut.
+  - Calls on SSH hosts ask with their own kinds, so an older renderer can't
+    show them as local: `approval.kind == "remote_command"` (`{host,
+    host_label, target, command, cwd, session_ok}`), `"remote_file_change"`
+    (`{host, host_label, target, path, diff, session_ok}`; `path` may be a
+    comma-joined list) and `"remote_file_read"` (`{host, host_label, target,
+    path}`, a sensitive file). Hide "allow for this chat" when `session_ok`
+    is false (production hosts, `sudo`, commands that reach another host).
+    `approval.kind == "command"` with `"ssh": true` is a local `ssh`/`scp`/
+    `rsync` to a host: always asked, never remembered.
+  - `session_configured` has `ssh_hosts` (left out when empty): the hosts
+    attached to the conversation (`Op::SetHosts {hosts}` changes them).
+    `file_changes` entries of remote files have `host` and `backup` (restore
+    with `ssh_restore`); background jobs on a host have `host`.
+- **SSH events** (`thread_id: null`; they belong to a connection):
+  `{"type":"ssh_status","host":"staging","state":"idle"|"connecting"|"connected"|"failed","latency_ms"?,"error"?}`,
+  `{"type":"ssh_prompt","request_id","host","host_label","target","kind":"host_key"|"passphrase"|"password"|"otp"|"other","text","fingerprint"?,"key_type"?,"key_path"?}`
+  (answer with `ssh_prompt_answer`; nothing typed is stored or logged) and
+  `{"type":"ssh_prompt_closed","request_id"}` (answered, cancelled or timed
+  out after two minutes). `error`: `{code, message, detail?, known_hosts_line?}`
+  with `code` one of `ssh_not_found`, `dns`, `refused`, `timeout`,
+  `auth_failed`, `host_key_unknown`, `host_key_changed`, `prompt_cancelled`,
+  `connection_lost`, `unsupported_os`, `other`.
 - **Config events** (`thread_id: null`; older UI code ignores them):
 
   ```json
@@ -407,7 +429,7 @@ show as `supports_tools` + `verified: true` in `ModelInfo`.
 
 | cmd | args | result |
 | --- | --- | --- |
-| `create_thread` | `ThreadOptions` (`cwd`, optional `provider`, `model`, `effort`, `mode`, `approval_policy`) | `{ thread_id }` (events start flowing). Without provider/model: the default model, else the provider's first enabled model |
+| `create_thread` | `ThreadOptions` (`cwd`, optional `provider`, `model`, `effort`, `mode`, `approval_policy`, `ssh_hosts`) | `{ thread_id }` (events start flowing). Without provider/model: the default model, else the provider's first enabled model |
 | `resume_thread` | `{ thread_id }` | `{ thread_id }` |
 | `submit` | `{ thread_id, op }` (`op` = `prism_protocol::Op` JSON) | `null`. `set_model` always rebuilds the provider connection |
 | `list_threads` | – | `ThreadSummary[]` |
@@ -477,7 +499,7 @@ only); when support is unknown it also offers "send anyway".
 
 | cmd | args | result |
 | --- | --- | --- |
-| `list_projects` | – | `Project[]` (`{id, name, cwd, instructions, created_at}`) |
+| `list_projects` | – | `Project[]` (`{id, name, cwd, instructions, created_at, ssh_hosts?}`; `ssh_hosts`: attached to new conversations in the project) |
 | `save_project` | `{ project }` (or the project itself; empty `id` = create) | `Project`. Errors: missing name/folder, folder does not exist, folder used by another project |
 | `delete_project` | `{ id }` | `null` |
 
@@ -586,6 +608,26 @@ from the preset — currently Qwen — or set in config); hosts are not sniffed.
 | `sandbox_status` | – | `{ available, backend, platform }` — whether agent commands can be sandboxed here (`backend: "seatbelt"` on macOS; `available: false` on Linux and Windows for now). The mock answers `available: false` with `PRISM_MOCK_SANDBOX=unavailable` |
 | `list_agents` | `{cwd?}` | `{ agents: [{name, description, instructions, read_only, tools?, model?, path?}], user_dir, project_dir }` — subagent types (built-ins have no `path`) |
 
+### SSH hosts
+
+Hosts live in `config.toml` (`[ssh]`, `[ssh_hosts.<id>]`) and change only
+through these commands (a whole-config `save_config` keeps them).
+
+| cmd | args | result |
+| --- | --- | --- |
+| `ssh_hosts` | – | `[{id, label, host: SshHost, target, access, production, status, facts?, used_by}]` |
+| `save_ssh_host` | `{id?, old_id?, host}` | `{id, host}`; a new host without `id` gets one from its label. Validation errors are `{code, message, field}` JSON |
+| `delete_ssh_host` | `{id}` | `null` (its connection closes) |
+| `save_ssh_settings` | `{ssh}` | `null` (`[ssh]`: `idle_close_mins`, `audit`, `read_allow`, `deny`, `ssh_path`) |
+| `ssh_import_candidates` | – | `[{alias, hostname, user, port, proxy_jump, already, file}]` from `~/.ssh/config` (or `$PRISM_SSH_CONFIG`) and `ssh -G` |
+| `ssh_test` | `{id}` or `{host}` (unsaved) | `{ok, latency_ms?, facts?, effective, error?}`; never rejects on an ssh failure. A saved host stays connected |
+| `ssh_connect` / `ssh_disconnect` | `{id}` | host status (`error` on failure) |
+| `ssh_status` | – | host statuses |
+| `ssh_prompt_answer` | `{request_id, answer: string \| null}` | `bool` (false: it no longer waits); `null` cancels |
+| `ssh_audit` / `ssh_audit_clear` | `{host?, limit?}` / – | audit entries, newest first / `null` |
+| `ssh_restore_preview` | `{thread_id, backup}` | `{host, host_label, path, diff, expect}`: the diff from the file now back to the backup |
+| `ssh_restore` | `{thread_id, backup, expect}` | `FileChange` (with a new `backup`, so it can be undone); refused if the file changed since the preview |
+
 Tauri-only extras: `pick_folder` → `string|null` (native dialog).
 
 ## Mock data
@@ -624,9 +666,18 @@ the first reviewer looks read-only and the lead sums up. A prompt with
 `@Member …` goes to that member directly.
 `read_attachment` and `extract_document` are real in the mock too: they read
 the file you give them (no engine needed).
+Two fake SSH hosts: `staging` (asks to trust its host key the first time,
+then connects) and `old-box` (read only; fails with `host_key_changed`); a
+host with a key file asks for its passphrase. `PRISM_MOCK_SSH=offline` makes
+every host refuse. A prompt with `ssh`, `遠端`, `主機`, `staging`, `remote` or
+`nginx` works on the conversation's attached host: two reads, a config
+write with diff approval (and a backup for `ssh_restore`), and a reload
+that asks.
 
 ## Environment
 
 - `PRISM_HOME` — data dir (default `~/.prism`).
 - `PRISM_NO_KEYRING` — keep keys as plaintext `api_key` in `config.toml` (dev / CI).
 - `PRISM_OFFLINE_CATALOG` — never download models.dev data (cache / built-in snapshot only).
+- `PRISM_SSH_CONFIG` — an ssh config file to import from and to pass to every `ssh` (`-F`) instead of `~/.ssh/config` (tests, dev servers).
+- `PRISM_MOCK_SSH=offline` — the mock's hosts all refuse the connection.

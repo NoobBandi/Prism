@@ -368,3 +368,66 @@ async fn real_bridge_errors_and_events() {
     assert!(changes.starts_with(&["upserted", "default"]), "{changes:?}");
     assert!(changes.contains(&"deleted"));
 }
+
+/// Settings › Hosts on the real bridge: save (with validation and a fresh
+/// id), list, a whole-config save from an older UI keeps the hosts, delete.
+/// No connection is made.
+#[tokio::test]
+async fn ssh_host_commands_on_the_real_bridge() {
+    setup();
+    let home = tempfile::tempdir().unwrap();
+    let (sink, log) = sink();
+    let engine = prism_engine::Engine::with_home(Config::default(), home.path().to_path_buf());
+    let b = prism_bridge::Bridge::new(engine, sink);
+    let bad = b.call("save_ssh_host", json!({ "host": { "hostname": "-oProxyCommand=touch /tmp/x" } })).await.unwrap_err();
+    let e: Value = serde_json::from_str(&bad).unwrap();
+    assert_eq!(e["field"], "hostname");
+    let r = b.call("save_ssh_host", json!({ "host": { "label": "Staging Web", "alias": "staging", "default_dir": "/srv/app" } })).await.unwrap();
+    assert_eq!(r["id"], "staging-web");
+    assert_eq!(r["host"]["access"], "ask", "new hosts ask");
+    let list = b.call("ssh_hosts", json!({})).await.unwrap();
+    assert_eq!(list[0]["id"], "staging-web");
+    assert_eq!(list[0]["status"]["state"], "idle");
+    assert_eq!(list[0]["used_by"], 0);
+    assert!(log.lock().unwrap().iter().any(|v| v["event"]["type"] == "config_changed"));
+    // A UI that loaded the config before the host existed saves it whole.
+    let stale = config_for_ui(&Config::default());
+    b.call("save_config", stale).await.unwrap();
+    let cfg = b.call("get_config", json!({})).await.unwrap();
+    assert!(cfg["ssh_hosts"]["staging-web"].is_object(), "{cfg}");
+    let text = std::fs::read_to_string(home.path().join("config.toml")).unwrap();
+    assert!(text.contains("[ssh_hosts.staging-web]"), "{text}");
+    // Settings for every host.
+    b.call("save_ssh_settings", json!({ "ssh": { "idle_close_mins": 5, "audit": false } })).await.unwrap();
+    assert_eq!(b.call("get_config", json!({})).await.unwrap()["ssh"]["idle_close_mins"], 5);
+    assert_eq!(b.call("ssh_audit", json!({})).await.unwrap(), json!([]));
+    assert_eq!(b.call("ssh_prompt_answer", json!({ "request_id": "gone", "answer": "x" })).await.unwrap(), json!(false));
+    b.call("delete_ssh_host", json!({ "id": "staging-web" })).await.unwrap();
+    assert_eq!(b.call("ssh_hosts", json!({})).await.unwrap(), json!([]));
+}
+
+/// The mock's fake hosts: the sample hosts, a host-key prompt answered
+/// through `ssh_prompt_answer`, the changed-key host, offline mode.
+#[tokio::test]
+async fn mock_hosts_connect_with_a_prompt() {
+    setup();
+    let (sink, log) = sink();
+    let m = Arc::new(MockBridge::new(sink));
+    let list = m.call("ssh_hosts", json!({})).await.unwrap();
+    let ids: Vec<&str> = list.as_array().unwrap().iter().map(|h| h["id"].as_str().unwrap()).collect();
+    assert!(ids.contains(&"staging") && ids.contains(&"old-box"), "{ids:?}");
+    let m2 = m.clone();
+    let connect = tokio::spawn(async move { m2.call("ssh_connect", json!({ "id": "staging" })).await });
+    let rid = loop {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let found = log.lock().unwrap().iter().find(|v| v["event"]["type"] == "ssh_prompt").map(|v| v["event"]["request_id"].as_str().unwrap().to_string());
+        if let Some(r) = found {
+            break r;
+        }
+    };
+    assert_eq!(m.call("ssh_prompt_answer", json!({ "request_id": rid, "answer": "yes" })).await.unwrap(), json!(true));
+    let st = connect.await.unwrap().unwrap();
+    assert_eq!(st["state"], "connected");
+    let old = m.call("ssh_test", json!({ "id": "old-box" })).await.unwrap();
+    assert_eq!(old["error"]["code"], "host_key_changed");
+}

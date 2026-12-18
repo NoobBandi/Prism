@@ -62,6 +62,9 @@ pub struct ThreadOptions {
     pub mode: Option<AgentMode>,
     #[serde(default)]
     pub approval_policy: Option<ApprovalPolicy>,
+    /// SSH hosts attached from the start (ids from `[ssh_hosts]`).
+    #[serde(default)]
+    pub ssh_hosts: Vec<String>,
 }
 
 /// Handle to a running thread task. Destructure to move `events` into a forwarding task.
@@ -229,6 +232,8 @@ struct Inner {
     background: Arc<crate::tools::Background>,
     /// Keep working: the clock, the run index, the kill file, presence.
     persistent: Arc<crate::persistent::Hub>,
+    /// SSH hosts: connections, prompts, audit log.
+    ssh: Arc<crate::ssh::SshManager>,
 }
 
 fn probe_key(provider: &str, model: &str) -> String {
@@ -642,6 +647,7 @@ impl Engine {
         let generations: HashMap<String, u64> =
             config.providers.keys().map(|k| (k.clone(), 1)).collect();
         let persistent = crate::persistent::Hub::new(Some(&home), config.persistent.clone());
+        let config_ssh = (config.ssh.clone(), config.ssh_hosts.clone());
         let engine = Self {
             inner: Arc::new(Inner {
                 config: RwLock::new(config),
@@ -662,6 +668,7 @@ impl Engine {
                 mcp: crate::mcp::McpManager::new(),
                 background: crate::tools::Background::new(),
                 persistent,
+                ssh: crate::ssh::SshManager::with_openssh(&home, &config_ssh.0, &config_ssh.1),
             }),
         };
         engine.inner.load_probes();
@@ -707,6 +714,9 @@ impl Engine {
         }
         if old.persistent != config.persistent {
             self.inner.persistent.set_config(config.persistent.clone());
+        }
+        if old.ssh != config.ssh || old.ssh_hosts != config.ssh_hosts {
+            self.inner.ssh.set_config(&config.ssh, &config.ssh_hosts);
         }
         Ok(changed)
     }
@@ -769,7 +779,13 @@ impl Engine {
             checkpoints: self.inner.checkpoints.clone(),
             skills_home,
             background: Some(self.inner.background.clone()),
+            ssh: Some(self.inner.ssh.clone()),
         }
+    }
+
+    /// SSH hosts: connections, prompts, the audit log and backups.
+    pub fn ssh(&self) -> &Arc<crate::ssh::SshManager> {
+        &self.inner.ssh
     }
 
     /// Background processes (`shell` with `background: true`) of every conversation.
@@ -929,7 +945,7 @@ impl Engine {
         }
         let (provider, model) =
             self.resolve_model(opts.provider.as_deref(), opts.model.as_deref())?;
-        let record = agent::new_record(
+        let mut record = agent::new_record(
             agent::new_id(),
             &cwd,
             provider,
@@ -938,6 +954,8 @@ impl Engine {
             opts.mode.unwrap_or(cfg.mode),
             opts.approval_policy.unwrap_or(cfg.approval_policy),
         );
+        let mut seen = HashSet::new();
+        record.ssh_hosts = opts.ssh_hosts.into_iter().filter(|h| !h.is_empty() && seen.insert(h.clone())).collect();
         Ok(agent::spawn_thread(self.thread_env(), record))
     }
 
@@ -952,6 +970,8 @@ impl Engine {
             effort: None,
             mode: Some(AgentMode::Build),
             approval_policy: Some(group.approval_policy),
+            // Groups don't reach SSH hosts (yet).
+            ssh_hosts: vec![],
         };
         let cfg = self.config();
         let cwd = if opts.cwd.as_os_str().is_empty() { std::env::current_dir()? } else { opts.cwd.clone() };
@@ -1027,6 +1047,7 @@ impl Engine {
 
     pub fn delete_thread(&self, thread_id: &str) -> anyhow::Result<()> {
         self.inner.background.forget_conversation(thread_id);
+        self.inner.ssh.forget_conversation(thread_id);
         self.inner.store.delete(thread_id)
     }
 

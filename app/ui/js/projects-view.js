@@ -11,6 +11,7 @@ import { html, morph, $, basename, lsGet, lsSet } from './util.js';
 import { icon } from './icons.js';
 import { t, onLang, getLang } from './i18n.js';
 import { loadProjects, chatsOf, shortPath, recentFolders, removeProject, projectFor } from './projects.js';
+import { hostState, loadHosts, toneOf } from './hosts.js';
 
 let root;
 let acts;
@@ -71,6 +72,7 @@ export function initProjectsView(el, actions) {
   on('projects', rerender);
   on('threads', rerender);
   on('running', rerender);
+  on('hosts', rerender);
   onLang(() => state.view === 'projects' && render());
 }
 
@@ -217,6 +219,7 @@ function detailHtml(p) {
           <div class="pp-box-head"><h2 class="pp-h2">${t('proj.instructions')}</h2><button type="button" class="pp-link" data-pp="edit" data-pid="${p.id}">${instr ? t('pp.editShort') : t('pp.add')}</button></div>
           ${instr ? html`<p class="pp-instr pr-selectable">${instr}</p>` : html`<p class="pp-muted">${t('pp.instrEmpty')}</p>`}
         </section>
+        ${hostsBoxHtml(p)}
         <section class="pp-box">
           <div class="pp-box-head"><h2 class="pp-h2">${t('proj.folder')}</h2></div>
           <div class="pp-folder"><span class="pp-folder-ico">${icon('folder', 14)}</span><span class="pp-folder-text"><b>${basename(p.cwd)}</b><small class="pr-selectable">${p.cwd}</small></span></div>
@@ -229,6 +232,39 @@ function detailHtml(p) {
         </section>
       </aside>
     </div>`;
+}
+
+/** Hosts new conversations in this project attach (ticked here, saved at once). */
+function hostsBoxHtml(p) {
+  const list = hostState.list;
+  if (list == null) loadHosts();
+  const on = new Set(p.ssh_hosts || []);
+  return html`<section class="pp-box pp-hosts" data-testid="project-hosts">
+    <div class="pp-box-head"><h2 class="pp-h2">${t('pp.hosts')}</h2><button type="button" class="pp-link" data-pp="manage-hosts">${t('pp.manageHosts')}</button></div>
+    ${list && list.length
+      ? html`<div class="pp-host-list">${list.map(
+          (h) => html`<button type="button" class="pp-host" role="checkbox" aria-checked="${on.has(h.id)}" data-pp="host" data-pid="${p.id}" data-host="${h.id}">
+            <span class="pp-host-check">${on.has(h.id) ? icon('check', 11) : ''}</span>
+            <span class="pp-host-text"><b>${h.label}</b><small class="pr-mono">${h.target}</small></span>
+            <span class="pr-mcp-dot" data-tone="${toneOf(h.id)}" aria-hidden="true"></span>
+          </button>`,
+        )}</div>
+        <p class="pp-muted">${t('pp.hostsHint')}</p>`
+      : html`<p class="pp-muted">${list ? t('pp.hostsNone') : t('wb.loading')}</p>`}
+  </section>`;
+}
+
+async function toggleProjectHost(p, host) {
+  const cur = new Set(p.ssh_hosts || []);
+  if (cur.has(host)) cur.delete(host);
+  else cur.add(host);
+  const next = { ...p, ssh_hosts: [...cur] };
+  try {
+    await transport.call('save_project', { project: next });
+    await loadProjects();
+  } catch (err) {
+    emit('toast', { level: 'error', text: t('err.generic', { e: err?.message || err }) });
+  }
 }
 
 function folderBlock() {
@@ -330,7 +366,8 @@ async function pickFolder() {
 async function submitForm() {
   if (!form || form.busy) return;
   captureForm();
-  const next = { id: form.id, name: form.name.trim(), cwd: form.cwd.trim(), instructions: form.instructions.trim(), created_at: form.created_at || '' };
+  // Default hosts are set on the project page, not in this form: keep them.
+  const next = { id: form.id, name: form.name.trim(), cwd: form.cwd.trim(), instructions: form.instructions.trim(), created_at: form.created_at || '', ssh_hosts: byId(form.id)?.ssh_hosts || [] };
   if (!next.cwd || !next.name) {
     form.error = t('proj.required');
     render();
@@ -394,6 +431,12 @@ async function onClick(e) {
       break;
     case 'thread':
       acts.openThread(a.dataset.id);
+      break;
+    case 'host':
+      if (p) toggleProjectHost(p, a.dataset.host);
+      break;
+    case 'manage-hosts':
+      emit('open-settings', 'hosts');
       break;
     case 'sort':
       sort = a.dataset.v;
