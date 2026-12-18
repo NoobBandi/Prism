@@ -195,24 +195,6 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-check b { font: 500 13px/1.3 var(--ag-v2-font-sans); color: var(--foreground); }
 .gp-check small { font-size: 12px; line-height: 1.45; color: var(--muted-foreground); }
 
-/* The new member's questions: a short chat. */
-.gp-mdlg[data-stage="talk"] .gp-mdlg-body { gap: 12px; max-height: min(460px, calc(100vh - 220px)); }
-.gp-talk { display: flex; flex-direction: column; gap: 10px; }
-.gp-say { max-width: 86%; animation: prAskIn 240ms var(--pr-ease-out, ease) both; }
-.gp-say p { margin: 0; padding: 9px 12px; border-radius: 12px; font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; }
-.gp-say.is-member { align-self: flex-start; }
-.gp-say.is-member p { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 5%, transparent); border-top-left-radius: 4px; }
-.gp-say-who { display: block; margin: 0 0 4px 2px; font: 500 11.5px/1 var(--ag-v2-font-sans); color: var(--placeholder); }
-.gp-say.is-you { align-self: flex-end; }
-.gp-say.is-you p { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 10%, transparent); border-top-right-radius: 4px; }
-.gp-say.is-you p[data-empty="true"] { color: var(--placeholder); background: transparent; box-shadow: inset 0 0 0 1px var(--border-etched); }
-.gp-reply { display: flex; flex-direction: column; gap: 8px; animation: prAskIn 240ms var(--pr-ease-out, ease) 60ms both; }
-.gp-reply-acts { display: flex; justify-content: flex-end; gap: 6px; }
-.gp-reply-acts .pp-ghost { height: 30px; }
-.gp-answer { min-height: 56px !important; resize: none; }
-.gp-choices { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; }
-.gp-choice { height: 32px !important; box-shadow: inset 0 0 0 1px var(--border-etched); }
-
 /* The work folder on a group's page: a chip with a menu that opens downwards. */
 .gp-fwrap { position: relative; display: inline-flex; min-width: 0; }
 .gp-fchip { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; max-width: 240px; height: 26px; margin-left: -6px; padding: 0 8px; border-radius: 8px; cursor: pointer;
@@ -229,8 +211,8 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 @keyframes gpDropIn { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
 .gp-mdlg-intro { margin: -4px 0 0; font-size: 13px; }
 
-@media (prefers-reduced-motion: reduce) { .gp-say, .gp-reply, .gp-step2 { animation: none; } }
-#stage[data-motion="off"] .gp-say, #stage[data-motion="off"] .gp-reply, #stage[data-motion="off"] .gp-step2 { animation: none; }
+@media (prefers-reduced-motion: reduce) { .gp-step2 { animation: none; } }
+#stage[data-motion="off"] .gp-step2 { animation: none; }
 .pp-start-hint .gp-fwrap { overflow: visible; }
 .pp-start-hint .gp-fchip { font-size: 11.5px; }
 
@@ -561,6 +543,28 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-color[data-on="true"] { box-shadow: 0 0 0 2px var(--surface-1), 0 0 0 3.5px color-mix(in srgb, var(--foreground) 60%, transparent); }
 .gp-color:has(input:focus-visible) { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 4px; }
 .gp-mdlg-head > .gf { margin-right: 2px; }
+
+/* The member form (g-profile): face and name, role starters, then the rest. */
+.gp-mdlg[data-stage] .gp-mdlg-body { gap: 14px; max-height: min(640px, calc(100vh - 190px)); }
+.gp-mdlg[data-stage] .pp-field { gap: 7px; }
+.gp-mdlg[data-stage] .gp-persona { min-height: 72px !important; }
+.gp-mf-who { display: flex; align-items: flex-start; gap: 14px; }
+.gp-mf-face { flex: none; padding-top: 22px; --gf-ring: var(--surface-1); }
+.gp-mf-namecol { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.gp-colors.is-dots { gap: 6px; }
+.gp-colors.is-dots .gf { background: color-mix(in srgb, var(--gfh) 78%, var(--surface-1, #17181c)); box-shadow: none; }
+.gp-colors.is-dots .gp-color[data-on="true"] { box-shadow: 0 0 0 2px var(--surface-1), 0 0 0 3.5px color-mix(in srgb, var(--foreground) 55%, transparent); }
+.gp-roles { display: flex; flex-wrap: wrap; gap: 6px; }
+.gp-role { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px 0 9px; border-radius: 9px; cursor: pointer;
+  font: 500 12.5px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); box-shadow: inset 0 0 0 1px var(--border-etched); transition: background-color 140ms ease, box-shadow 140ms ease, color 140ms ease; }
+.gp-role svg { color: var(--placeholder); }
+.gp-role:hover { background: var(--hover-wash); color: var(--foreground); }
+.gp-role[data-on="true"] { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 4%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--foreground) 50%, transparent); }
+.gp-role[data-on="true"] svg { color: var(--foreground); }
+.gp-role:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 2px; }
+.gp-mf-model { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.gp-mf-model .gp-model { flex: 1; min-width: 0; }
+.gp-mdlg .pp-field > .gp-seg + .pp-hint { margin-top: -2px; }
 
 /* In the conversation: faces beside the names of hand-offs and on the lead's answers. */
 .pr-gh-who .gf { align-self: center; }

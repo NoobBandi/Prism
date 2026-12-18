@@ -2,8 +2,8 @@
 // and up to eleven members, each on its own model with its own persona;
 // writers change files, reviewers and advisors only look, image members draw.
 // Pages: list → create (step 1: a name, the work folder and where to start
-// from) → detail(id) (step 2 the first time: set up the members, each in its
-// own dialog; then talk in the room). The info panel beside the room edits the
+// from) → detail(id) (step 2 the first time: set up the members, each in one
+// form; then talk in the room). The info panel beside the room edits the
 // group in place; edit(id) just opens it.
 // With no groups yet the page is the create form.
 // Same building blocks as the Projects page (pp-* styles in projects.css).
@@ -559,7 +559,7 @@ function step2Html() {
     <div class="gp-step2-text">
       <span class="gp-step">${t('grp.step', { n: 2 })}</span>
       <b>${t('grp.step2Title')}</b>
-      <p>${t('grp.step2Sub')}</p>
+      <p>${t('grp.c.step2Sub')}</p>
     </div>
     <button type="button" class="pp-ink is-sm gp-step2-done" data-gp="fresh-done" data-testid="group-step2-done">${t('grp.done')}</button>
   </div>`;
@@ -1144,8 +1144,8 @@ async function save() {
     return;
   }
   if (form.from === 'lead') {
-    // The lead is set up first (name, model, then its questions); the group
-    // is made when that dialog is finished.
+    // The lead is set up first (everything about it in one form); the group
+    // is made when that form is saved.
     g.members = [];
     memberDialog(g, null, { lead: true, onSaved: (saved) => { form = null; showGroups({ mode: 'detail', id: saved.id, fresh: true }); } });
     return;
@@ -1166,12 +1166,22 @@ async function save() {
   }
 }
 
-// ── member dialog ───────────────────────────────────────────────────────────
+// ── member form ─────────────────────────────────────────────────────────────
 
-/** Member dialog. A new member is made first (name, kind, model) and then
- *  asks, in a short chat, what its position is, what to keep in mind and
- *  whether it may change files: the answers are its title, persona and
- *  permission. An existing member opens as a plain form. Saves the group. */
+/** Role starters in the member form: one click fills in the rest. */
+const ROLES = [
+  { key: 'dev', icon: 'code', kind: 'chat', permission: 'writer' },
+  { key: 'rev', icon: 'shield-check', kind: 'chat', permission: 'reviewer' },
+  { key: 'res', icon: 'search', kind: 'chat', permission: 'reviewer' },
+  { key: 'art', icon: 'palette', kind: 'image', permission: 'writer' },
+];
+const roleFill = (key) => ({ name: t(`grp.tpl.${key}Name`), title: t(`grp.tpl.${key}Title`), persona: t(`grp.tpl.${key}Persona`) });
+
+/** The member form: everything about a member at once (name and colour,
+ *  position, model, way of working, expertise) and saved with one button.
+ *  A new member gets role starters; an existing one can be removed or made
+ *  the lead; `opts.lead` sets up a new group's lead, and saving it makes
+ *  the group. Saves the group. */
 function memberDialog(g, i, opts = {}) {
   const isNew = i == null;
   const asLead = !!opts.lead; // setting up a new group's lead
@@ -1179,112 +1189,82 @@ function memberDialog(g, i, opts = {}) {
   // A new member gets a colour nobody in the group has yet.
   if (isNew && !d.color) {
     const used = new Set(g.members.map(memberColor));
-    d.color = COLORS.find((c) => !used.has(c)) || COLORS[g.members.length % COLORS.length];
+    d.color = asLead ? 'violet' : COLORS.find((c) => !used.has(c)) || COLORS[g.members.length % COLORS.length];
   }
+  if (asLead) Object.assign(d, { title: t('grp.tpl.leadTitle'), persona: t('grp.tpl.leadPersona') });
   const wasLead = !isNew && d.id === g.lead;
   let makeLead = wasLead || asLead;
-  let stage = isNew ? 'setup' : 'form'; // setup → talk → (saved) | form
-  let step = 0; // talk: index of the question being asked
-  const said = []; // talk: the person's answers, shown as bubbles
+  let role = ''; // the role starter picked last
   let error = '';
   let busy = false;
   const el = document.createElement('div');
   el.className = 'pr-modal-layer';
   document.getElementById('stage').appendChild(el);
 
-  // The questions, in order. `key` is what the answer becomes.
-  const questions = () => {
-    const q = [{ key: 'title', text: t(asLead ? 'grp.ask.titleLead' : d.kind === 'image' ? 'grp.ask.titleImage' : 'grp.ask.title', { name: d.name, group: g.name }), ph: t(d.kind === 'image' ? 'grp.ask.titleImagePh' : 'grp.ask.titlePh'), need: true }];
-    if (d.kind === 'image') q.push({ key: 'persona', text: t('grp.ask.style'), ph: t('grp.f.stylePh'), skip: true });
-    else {
-      q.push({ key: 'persona', text: t('grp.ask.persona', { title: d.title }), ph: t('grp.f.personaPh'), skip: true });
-      q.push({ key: 'permission', text: t('grp.ask.permission'), choices: [['writer', t('grp.ask.canEdit')], ['reviewer', t('grp.ask.readOnly')]] });
-    }
-    return q;
-  };
-
-  const seg = (name, value, opts) => html`<div class="gp-seg" role="radiogroup">${opts.map(([v, label]) => html`<label class="gp-seg-opt" data-on="${value === v}"><input type="radio" name="${name}" value="${v}" ${value === v ? 'checked' : ''} /><span>${label}</span></label>`)}</div>`;
-  const kindField = () => html`<div class="pp-field"><span class="pp-label">${t('grp.f.kind')}</span>${seg('kind', d.kind, [['chat', t('grp.kind.chat')], ['image', t('grp.kind.image')]])}</div>`;
-  const modelField = () => html`<label class="pp-field"><span class="pp-label">${t('grp.f.model')}</span><select class="pp-input gp-select gp-model" data-f="model">${modelOptions(d)}</select></label>`;
-  const nameField = () => html`<label class="pp-field"><span class="pp-label">${t('grp.f.name')}</span><input class="pp-input" data-f="name" type="text" value="${d.name}" maxlength="40" placeholder="${t('grp.f.namePh')}" spellcheck="false" autocomplete="off" /></label>`;
-  const colorField = () => html`<div class="pp-field"><span class="pp-label">${t('grp.color')}</span><div class="gp-colors" role="radiogroup" aria-label="${t('grp.color')}">${COLORS.map((c) => html`<label class="gp-color" data-on="${memberColor(d) === c}"><input type="radio" name="color" value="${c}" ${memberColor(d) === c ? 'checked' : ''} aria-label="${c}" /><span class="gf" data-c="${c}" style="--gf:28px" aria-hidden="true"><span class="gf-i">${d.name.trim() ? initial(d.name) : ''}</span></span></label>`)}</div></div>`;
+  const seg = (name, value, options, label) => html`<div class="gp-seg" role="radiogroup" aria-label="${label}">${options.map(([v, text]) => html`<label class="gp-seg-opt" data-on="${value === v}"><input type="radio" name="${name}" value="${v}" ${value === v ? 'checked' : ''} /><span>${text}</span></label>`)}</div>`;
   const errorLine = () => (error ? html`<div class="pp-error">${icon('info', 13)}<span>${error}</span></div>` : '');
 
-  const setupBody = () => html`${asLead ? html`<p class="pp-sub gp-mdlg-intro">${t('grp.leadIntro', { group: g.name })}</p>` : ''}${nameField()}${colorField()}${asLead ? '' : kindField()}${modelField()}<p class="pp-hint">${t('grp.setupHint')}</p>${errorLine()}`;
-
-  const talkBody = () => {
-    const qs = questions();
-    const bubbles = [];
-    for (let k = 0; k <= Math.min(step, qs.length - 1); k++) {
-      bubbles.push(html`<div class="gp-say is-member"><span class="gp-say-who">${d.name}</span><p>${qs[k].text}</p></div>`);
-      if (k < step) bubbles.push(html`<div class="gp-say is-you"><p data-empty="${!said[k]}">${said[k] || t('grp.ask.skipped')}</p></div>`);
-    }
-    if (step >= qs.length) bubbles.push(html`<div class="gp-say is-member"><span class="gp-say-who">${d.name}</span><p>${t('grp.ask.ready')}</p></div>`);
-    const q = qs[step];
-    const reply = !q
-      ? ''
-      : q.choices
-        ? html`<div class="gp-reply gp-choices">${q.choices.map(([v, label]) => html`<button type="button" class="pp-ghost gp-choice" data-choice="${v}">${label}</button>`)}</div>`
-        : html`<div class="gp-reply">
-            <textarea class="pp-input pp-area gp-answer" data-f="answer" rows="2" placeholder="${q.ph}" spellcheck="false"></textarea>
-            <div class="gp-reply-acts">
-              ${q.skip ? html`<button type="button" class="pp-ghost" data-skip>${t('grp.ask.skip')}</button>` : ''}
-              <button type="submit" class="pp-ink is-sm" data-testid="group-member-answer">${t('grp.ask.send')}<kbd class="pr-sp-key">↵</kbd></button>
-            </div>
-          </div>`;
-    return html`<div class="gp-talk" data-testid="group-member-talk">${bubbles}</div>${reply}${errorLine()}`;
-  };
-
-  const formBody = () => {
+  const body = () => {
     const chat = d.kind === 'chat';
+    const perm = d.permission === 'writer' ? 'writer' : 'reviewer';
     return html`
-      ${nameField()}
-      ${colorField()}
-      <label class="pp-field"><span class="pp-label">${t('grp.f.title')}</span><input class="pp-input" data-f="title" type="text" value="${d.title || ''}" maxlength="60" placeholder="${chat ? t('grp.ask.titlePh') : t('grp.ask.titleImagePh')}" spellcheck="false" autocomplete="off" /></label>
-      <label class="pp-field"><span class="pp-label">${chat ? t('grp.f.persona') : t('grp.f.style')} <em>${t('proj.optional')}</em></span><textarea class="pp-input pp-area gp-persona" data-f="persona" rows="3" placeholder="${chat ? t('grp.f.personaPh') : t('grp.f.stylePh')}">${d.persona}</textarea></label>
-      ${kindField()}
-      ${modelField()}
+      ${asLead ? html`<p class="pp-sub gp-mdlg-intro">${t('grp.m.leadIntro', { group: g.name })}</p>` : ''}
+      <div class="gp-mf-who">
+        <span class="gp-mf-face">${faceHtml(d, { size: 44, lead: makeLead && chat })}</span>
+        <div class="gp-mf-namecol">
+          <label class="pp-field"><span class="pp-label">${t('grp.f.name')}</span><input class="pp-input" data-f="name" type="text" value="${d.name}" maxlength="40" placeholder="${t('grp.f.namePh')}" spellcheck="false" autocomplete="off" data-testid="group-member-name" /></label>
+          <div class="gp-colors is-dots" role="radiogroup" aria-label="${t('grp.color')}">${COLORS.map((c) => html`<label class="gp-color" data-on="${memberColor(d) === c}"><input type="radio" name="color" value="${c}" ${memberColor(d) === c ? 'checked' : ''} aria-label="${c}" /><span class="gf" data-c="${c}" style="--gf:18px" aria-hidden="true"></span></label>`)}</div>
+        </div>
+      </div>
+      ${isNew && !asLead
+        ? html`<div class="pp-field"><span class="pp-label">${t('grp.m.starter')} <em>${t('proj.optional')}</em></span>
+            <div class="gp-roles">${ROLES.map((r) => html`<button type="button" class="gp-role" data-role="${r.key}" data-on="${role === r.key}" aria-pressed="${role === r.key}" data-testid="group-role-${r.key}">${icon(r.icon, 13)}<span>${t(`grp.tpl.${r.key}Name`)}</span></button>`)}</div></div>`
+        : ''}
+      <label class="pp-field"><span class="pp-label">${t('grp.f.title')}</span><input class="pp-input" data-f="title" type="text" value="${d.title || ''}" maxlength="60" placeholder="${chat ? t('grp.ask.titlePh') : t('grp.ask.titleImagePh')}" spellcheck="false" autocomplete="off" data-testid="group-member-title" />
+        ${chat ? html`<span class="pp-hint">${t('grp.m.titleHint')}</span>` : ''}</label>
+      <div class="pp-field"><span class="pp-label">${t('grp.f.model')}</span>
+        <div class="gp-mf-model">${asLead ? '' : seg('kind', d.kind, [['chat', t('grp.kind.chat')], ['image', t('grp.kind.image')]], t('grp.f.kind'))}<select class="pp-input gp-select gp-model" data-f="model" aria-label="${t('grp.f.model')}" data-testid="group-member-modelsel">${modelOptions(d)}</select></div>
+      </div>
       ${chat
-        ? html`<label class="gp-check"><input type="checkbox" data-f="write" ${d.permission === 'writer' ? 'checked' : ''} /><span><b>${t('grp.canWrite')}</b><small>${t('grp.canWriteDesc')}</small></span></label>
-          ${wasLead
-            ? html`<p class="gp-mdlg-note">${icon('info', 13)}<span>${t('grp.isLead')}</span></p>`
-            : html`<label class="gp-check"><input type="checkbox" data-f="lead" ${makeLead ? 'checked' : ''} /><span><b>${t('grp.makeLead')}</b><small>${t('grp.makeLeadDesc')}</small></span></label>`}`
-        : html`<p class="pp-hint">${t('grp.role.image')}</p>`}
+        ? html`<div class="pp-field"><span class="pp-label">${t('grp.m.work')}</span>
+            ${seg('perm', perm, [['writer', t('grp.canEdit')], ['reviewer', t('grp.readOnly')]], t('grp.m.work'))}
+            <span class="pp-hint">${t(perm === 'writer' ? 'grp.m.canEditDesc' : 'grp.m.readOnlyDesc')}</span></div>`
+        : ''}
+      <label class="pp-field"><span class="pp-label">${chat ? t('grp.m.expertise') : t('grp.f.style')} <em>${t('proj.optional')}</em></span><textarea class="pp-input pp-area gp-persona" data-f="persona" rows="3" placeholder="${chat ? t('grp.f.personaPh') : t('grp.f.stylePh')}" data-testid="group-member-persona">${d.persona}</textarea>
+        ${chat ? '' : html`<span class="pp-hint">${t('grp.role.image')}</span>`}</label>
+      ${chat && !asLead
+        ? wasLead
+          ? html`<p class="gp-mdlg-note">${icon('info', 13)}<span>${t('grp.isLead')}</span></p>`
+          : html`<label class="gp-check"><input type="checkbox" data-f="lead" ${makeLead ? 'checked' : ''} /><span><b>${t('grp.makeLead')}</b><small>${t('grp.makeLeadDesc')}</small></span></label>`
+        : ''}
       ${errorLine()}`;
   };
 
   const paint = () => {
-    const title = stage === 'form' ? t('grp.editMember') : stage === 'talk' ? d.name : asLead ? t('grp.setupLead') : t('grp.addMember');
-    const foot = stage === 'setup'
-      ? html`<span class="gp-grow"></span><button type="button" class="pp-ghost" data-close>${t('common.cancel')}</button><button type="submit" class="pp-ink" data-testid="group-member-next"><span>${t('grp.next')}</span>${icon('chevron-right', 14)}</button>`
-      : stage === 'talk'
-        ? html`<button type="button" class="pp-ghost" data-back>${icon('arrow-left', 13)}<span>${t('grp.ask.back')}</span></button><span class="gp-grow"></span>
-            ${step >= questions().length ? html`<button type="button" class="pp-ink" data-finish data-testid="group-member-save" ${busy ? 'disabled' : ''}>${t('grp.ask.finish')}</button>` : ''}`
-        : html`<button type="button" class="pp-ghost gp-delete" data-remove ${g.members.length < 2 ? 'disabled' : ''}>${icon('trash', 13)}<span>${t('grp.removeMember')}</span></button>
-            <span class="gp-grow"></span><button type="button" class="pp-ghost" data-close>${t('common.cancel')}</button>
-            <button type="submit" class="pp-ink" data-testid="group-member-save" ${busy ? 'disabled' : ''}>${t('proj.save')}</button>`;
+    const title = asLead ? t('grp.setupLead') : isNew ? t('grp.addMember') : t('grp.editMember');
     morph(el, html`<div class="pr-modal-scrim" data-close></div>
-      <form class="pr-modal gp-mdlg" role="dialog" aria-modal="true" aria-labelledby="gp-mdlg-title" novalidate data-stage="${stage}" data-testid="group-member-dialog">
+      <form class="pr-modal gp-mdlg" role="dialog" aria-modal="true" aria-labelledby="gp-mdlg-title" novalidate data-stage="${isNew ? 'new' : 'form'}" data-testid="group-member-dialog">
         <header class="gp-mdlg-head">
-          ${stage === 'talk' ? faceHtml(d, { size: 26 }) : ''}
           <h2 id="gp-mdlg-title">${title}</h2>
-          ${stage === 'talk' ? html`<span class="gp-mdlg-sub">${modelLabel(d.provider, d.model)}</span>` : ''}
           <button type="button" class="pp-ghost is-icon gp-mdlg-x" data-close aria-label="${t('common.close')}">${icon('x', 14)}</button>
         </header>
-        <div class="gp-mdlg-body">${stage === 'setup' ? setupBody() : stage === 'talk' ? talkBody() : formBody()}</div>
-        <footer class="gp-mdlg-foot">${foot}</footer>
+        <div class="gp-mdlg-body">${body()}</div>
+        <footer class="gp-mdlg-foot">
+          ${isNew ? '' : html`<button type="button" class="pp-ghost gp-delete" data-remove ${g.members.length < 2 ? 'disabled' : ''}>${icon('trash', 13)}<span>${t('grp.removeMember')}</span></button>`}
+          <span class="gp-grow"></span><button type="button" class="pp-ghost" data-close>${t('common.cancel')}</button>
+          <button type="submit" class="pp-ink" data-testid="group-member-save" ${busy ? 'disabled' : ''}>${asLead ? t('grp.create') : isNew ? t('grp.m.add') : t('proj.save')}</button>
+        </footer>
       </form>`);
-    const body = $('.gp-mdlg-body', el);
-    if (stage === 'talk' && body) body.scrollTop = body.scrollHeight;
+    // No name yet: an empty face, not a question mark.
+    const f = $('.gp-mf-face .gf-i', el);
+    if (f && !d.name.trim()) f.textContent = '';
   };
-  const focusFirst = () => requestAnimationFrame(() => ($('[data-f="answer"]', el) || $('[data-f="name"]', el) || $('.gp-choice', el) || $('[data-finish]', el))?.focus());
   const read = () => {
     const v = (f) => $(`[data-f="${f}"]`, el);
     if (v('name')) d.name = v('name').value;
     if (v('title')) d.title = v('title').value;
     if (v('persona')) d.persona = v('persona').value;
     if (v('lead')) makeLead = v('lead').checked;
-    if (v('write')) d.permission = v('write').checked ? 'writer' : d.permission === 'writer' ? 'reviewer' : d.permission;
   };
   const close = () => {
     document.removeEventListener('keydown', onKey, true);
@@ -1292,9 +1272,13 @@ function memberDialog(g, i, opts = {}) {
     setTimeout(() => el.remove(), 150);
   };
   const onKey = (e) => {
-    if (e.key === 'Escape') { e.stopPropagation(); close(); }
-    // Enter sends an answer (Shift+Enter is a new line; not while composing).
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && e.target.matches?.('[data-f="answer"]')) {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      close();
+    }
+    // ⌘↩ saves from the expertise box too.
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && el.contains(e.target)) {
       e.preventDefault();
       el.querySelector('form').requestSubmit();
     }
@@ -1314,73 +1298,55 @@ function memberDialog(g, i, opts = {}) {
       paint();
     }
   };
-  const answer = (value) => {
-    const q = questions()[step];
-    if (!q) return;
-    const text = String(value ?? '').trim();
-    if (q.need && !text) {
-      error = t('grp.ask.need');
-      paint();
-      focusFirst();
-      return;
+  /** A role starter fills what is empty or still the last starter's. */
+  const applyRole = (key) => {
+    const r = ROLES.find((x) => x.key === key);
+    if (!r) return;
+    read();
+    const prev = role ? roleFill(role) : null;
+    const fill = roleFill(key);
+    const free = (f) => !String(d[f] || '').trim() || (prev && d[f] === prev[f]);
+    if (free('name') && !g.members.some((m, k) => k !== i && m.name.trim() === fill.name)) d.name = fill.name;
+    if (free('title')) d.title = fill.title;
+    if (free('persona')) d.persona = fill.persona;
+    d.permission = r.permission;
+    if (d.kind !== r.kind) {
+      const fresh = newMember('', '', '', r.permission, r.kind);
+      Object.assign(d, { kind: fresh.kind, provider: fresh.provider, model: fresh.model });
     }
-    error = '';
-    if (q.key === 'permission') {
-      d.permission = text;
-      said[step] = q.choices.find(([v]) => v === text)?.[1] || text;
-    } else {
-      d[q.key] = text;
-      said[step] = text;
-    }
-    step++;
+    role = key;
     paint();
-    focusFirst();
-  };
-  const finish = () => {
-    const next = structuredClone(g);
-    if (isNew) next.members.push(d);
-    else next.members[i] = d;
-    // A new lead is named by its name; the backend turns names into ids.
-    if (makeLead && d.kind === 'chat' && !wasLead) next.lead = d.id || d.name;
-    else if (wasLead && d.kind !== 'chat') next.lead = '';
-    commit(next);
+    $('[data-f="title"]', el)?.focus();
   };
 
-  // The colour swatches show the initial as the name is typed.
+  // The face shows the initial as the name is typed.
   el.addEventListener('input', (e) => {
     if (e.target.dataset.f !== 'name') return;
-    const v = e.target.value.trim();
-    for (const i of el.querySelectorAll('.gp-color .gf-i')) i.textContent = v ? initial(v) : '';
+    const f = $('.gp-mf-face .gf-i', el);
+    if (f) f.textContent = e.target.value.trim() ? initial(e.target.value) : '';
   });
   el.addEventListener('change', (e) => {
     const f = e.target.name || e.target.dataset.f;
-    if (f !== 'kind' && f !== 'model' && f !== 'color') return;
+    if (!['kind', 'model', 'color', 'perm', 'lead'].includes(f)) return;
     read();
     if (f === 'color') d.color = e.target.value;
+    else if (f === 'perm') d.permission = e.target.value === 'writer' ? 'writer' : d.permission === 'advisor' ? 'advisor' : 'reviewer';
     else if (f === 'kind') {
       const fresh = newMember(d.name, d.title, d.persona, d.permission, e.target.value);
       Object.assign(d, { kind: fresh.kind, provider: fresh.provider, model: fresh.model });
       if (d.kind === 'image') d.permission = 'writer';
-    } else if (e.target.value) [d.provider, d.model] = JSON.parse(e.target.value);
+    } else if (f === 'model' && e.target.value) [d.provider, d.model] = JSON.parse(e.target.value);
     paint();
   });
   el.addEventListener('click', (e) => {
     if (e.target.closest('[data-close]')) return close();
-    const choice = e.target.closest('[data-choice]');
-    if (choice) return answer(choice.dataset.choice);
-    if (e.target.closest('[data-skip]')) return answer('');
-    if (e.target.closest('[data-finish]')) return finish();
-    if (e.target.closest('[data-back]')) {
-      // One question back (or to the first page from the first question).
-      error = '';
-      if (step === 0) stage = 'setup';
-      else step--;
-      paint();
-      focusFirst();
-      return;
-    }
+    const r = e.target.closest('[data-role]');
+    if (r) return applyRole(r.dataset.role);
     if (e.target.closest('[data-remove]')) {
-      if (wasLead) { error = t('grp.leadCantGo'); return paint(); }
+      if (wasLead) {
+        error = t('grp.leadCantGo');
+        return paint();
+      }
       const next = structuredClone(g);
       next.members.splice(i, 1);
       commit(next);
@@ -1389,9 +1355,9 @@ function memberDialog(g, i, opts = {}) {
   el.addEventListener('submit', (e) => {
     e.preventDefault();
     if (busy) return;
-    if (stage === 'talk') return answer($('[data-f="answer"]', el)?.value);
     read();
     d.name = d.name.trim();
+    d.title = (d.title || '').trim();
     if (!d.name) {
       error = t('grp.memberNameNeeded');
       paint();
@@ -1401,20 +1367,26 @@ function memberDialog(g, i, opts = {}) {
     if (g.members.some((m, k) => k !== i && m.name.trim() === d.name)) {
       error = t('grp.nameTaken', { name: d.name });
       paint();
+      $('[data-f="name"]', el)?.focus();
+      return;
+    }
+    if (!d.model) {
+      error = t('grp.pickModel');
+      paint();
       return;
     }
     error = '';
-    if (stage === 'setup') {
-      stage = 'talk';
-      paint();
-      focusFirst();
-      return;
-    }
-    finish();
+    const next = structuredClone(g);
+    if (isNew) next.members.push(d);
+    else next.members[i] = d;
+    // A new lead is named by its name; the backend turns names into ids.
+    if (makeLead && d.kind === 'chat' && !wasLead) next.lead = d.id || d.name;
+    else if (wasLead && d.kind !== 'chat') next.lead = '';
+    commit(next);
   });
   document.addEventListener('keydown', onKey, true);
   paint();
-  focusFirst();
+  requestAnimationFrame(() => $('[data-f="name"]', el)?.focus());
 }
 
 /** Sends what was typed into the room's conversation (a new one when there is none). */
