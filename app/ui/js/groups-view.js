@@ -1,10 +1,10 @@
 // Groups page: the teams a conversation can be handed to. A group is a lead
 // and up to eleven members, each on its own model with its own persona;
 // writers change files, reviewers and advisors only look, image members draw.
-// Pages: list → create (step 1: a name and where to start from) → detail(id)
-// (step 2 the first time: set up the members, each in its own dialog; then
-// the group's room: one continuous conversation) → edit(id) (name, approvals,
-// limits).
+// Pages: list → create (step 1: a name, the work folder and where to start
+// from) → detail(id) (step 2 the first time: set up the members, each in one
+// form; then the group's room: one continuous conversation). The info panel
+// beside the room edits the group in place; edit(id) just opens it.
 // With no groups yet the page is the create form.
 // Same building blocks as the Projects page (pp-* styles in projects.css).
 
@@ -120,10 +120,14 @@ export function initGroupsView(el, actions) {
   on('config', rerender);
   on('models', () => state.view === 'groups' && render());
   onLang(() => state.view === 'groups' && render());
+  initPanel();
 }
 
 /** Shows a page: {mode:'list'} | {mode:'create'} | {mode:'detail'|'edit', id, fresh?}. */
 export async function showGroups(next = { mode: 'list' }) {
+  // The group's settings live in its info panel now.
+  if (next.mode === 'edit') return showSettings(next.id);
+  resetPanel();
   page = { mode: next.mode || 'list', id: next.id || null, fresh: !!next.fresh };
   form = null;
   if (!state.groups?.length) await loadGroups();
@@ -141,8 +145,7 @@ export async function showGroups(next = { mode: 'list' }) {
     page = { mode: 'detail', id: last.id, fresh: false };
   }
   if (page.mode === 'detail') localStorage.setItem('prism.groupLast', page.id);
-  if (page.mode === 'create' || (page.mode === 'list' && !state.groups.length)) form = { group: blank(), error: '', busy: false, from: 'team' };
-  if (page.mode === 'edit') form = { group: structuredClone(byId(page.id)), error: '', busy: false };
+  if (page.mode === 'create' || (page.mode === 'list' && !state.groups.length)) form = { group: blank(), error: '', busy: false, from: 'team', folder: startFolder() };
   render();
   if (form && !form.group.id) $('[name="name"]', root)?.focus();
   else if (page.mode === 'detail' && !page.fresh) $('.pp-start-input', root)?.focus();
@@ -217,14 +220,15 @@ export function groupFolder(g) {
   return { path: state.noFolder ? '' : state.cwd || '', own: false };
 }
 
-/** Projects, recent folders, a scratch folder or another folder. */
-function folderMenuHtml(g) {
+/** Projects, recent folders, a scratch folder or another folder. `ns`
+ *  'pp': the same menu under a row of the info panel or the create form. */
+function folderMenuHtml(g, ns = 'gp') {
   const { path } = groupFolder(g);
   const cur = path && !isScratch(path) ? path : null;
   const seen = new Set();
   const item = (p, name, sub, ico) => {
     seen.add(p);
-    return html`<button type="button" class="pr-fm-item" role="menuitem" data-gp="fm-pick" data-id="${g.id}" data-path="${p}" data-current="${p === cur}" title="${p}">
+    return html`<button type="button" class="pr-fm-item" role="menuitem" data-${ns}="fm-pick" data-id="${g.id}" data-path="${p}" data-current="${p === cur}" title="${p}">
       <span class="pr-fm-ico">${icon(ico, 14)}</span>
       <span class="pr-fm-text"><span class="pr-fm-name">${name}</span><span class="pr-fm-path">${sub}</span></span>
       ${p === cur ? html`<span class="pr-fm-check">${icon('check', 13)}</span>` : ''}
@@ -233,8 +237,8 @@ function folderMenuHtml(g) {
   const projects = (state.projects || []).map((pr) => item(pr.cwd, pr.name, `${shortPath(pr.cwd)}/${basename(pr.cwd)}`, 'folder'));
   const recent = recentFolders().filter((r) => !seen.has(r.path)).map((r) => item(r.path, basename(r.path) || r.path, shortPath(r.path), 'history'));
   const extra = cur && !seen.has(cur) ? item(cur, basename(cur) || cur, shortPath(cur), 'folder') : '';
-  return html`<div class="pr-fm gp-fm" role="menu">
-    <button type="button" class="pr-fm-item" role="menuitem" data-gp="fm-none" data-id="${g.id}" data-current="${!cur}">
+  return html`<div class="pr-fm ${ns === 'pp' ? 'gp-pop' : 'gp-fm'}" role="menu" ${ns === 'pp' ? html`data-exit data-key="pop-folder" data-up="${popUp}"` : ''}>
+    <button type="button" class="pr-fm-item" role="menuitem" data-${ns}="fm-none" data-id="${g.id}" data-current="${!cur}">
       <span class="pr-fm-ico">${icon('message', 14)}</span>
       <span class="pr-fm-text"><span class="pr-fm-name">${t('grp.scratch')}</span><span class="pr-fm-path">${t('grp.scratchSub')}</span></span>
       ${!cur ? html`<span class="pr-fm-check">${icon('check', 13)}</span>` : ''}
@@ -244,7 +248,7 @@ function folderMenuHtml(g) {
     ${projects.length ? html`<div class="pr-fm-label">${t('folder.projects')}</div>${projects}` : ''}
     ${recent.length ? html`<div class="pr-fm-label">${t('folder.recent')}</div>${recent}` : ''}
     <div class="pr-fm-sep"></div>
-    <button type="button" class="pr-fm-item is-action" role="menuitem" data-gp="fm-open" data-id="${g.id}"><span class="pr-fm-ico">${icon('folder-plus', 14)}</span><span class="pr-fm-name">${t('folder.open')}</span></button>
+    <button type="button" class="pr-fm-item is-action" role="menuitem" data-${ns}="fm-open" data-id="${g.id}"><span class="pr-fm-ico">${icon('folder-plus', 14)}</span><span class="pr-fm-name">${t('folder.open')}</span></button>
   </div>`;
 }
 
@@ -330,7 +334,7 @@ function render() {
   const sc0 = $('.gp-feed', root);
   const stick = !sc0 || sc0.dataset.room !== room?.id || gapOf(sc0) < 90;
   let main;
-  if (form) main = html`<div class="pp-scroll ag-v2-scroll gp-formscroll"><div class="pp-page gp-page" data-mode="${form.group.id ? 'edit' : 'create'}">${form.group.id ? settingsHtml() : createHtml()}</div></div>`;
+  if (form) main = html`<div class="pp-scroll ag-v2-scroll gp-formscroll"><div class="pp-page gp-page" data-mode="create">${createHtml()}</div></div>`;
   else if (sel) main = roomHtml(sel, view, tl, stick);
   else main = pickHtml(groups);
   // No groups yet: the create form alone, without an empty list beside it.
@@ -517,7 +521,7 @@ function step2Html() {
     <div class="gp-step2-text">
       <span class="gp-step">${t('grp.step', { n: 2 })}</span>
       <b>${t('grp.step2Title')}</b>
-      <p>${t('grp.step2Sub')}</p>
+      <p>${t('grp.c.step2Sub')}</p>
     </div>
     <button type="button" class="pp-ink is-sm gp-step2-done" data-gp="fresh-done" data-testid="group-step2-done">${t('grp.done')}</button>
   </div>`;
@@ -781,43 +785,402 @@ function initRoomInput() {
 }
 
 // ── the info panel (right): who is in the group and how it works ────────────
+// (g-profile) Everything about the group is edited here, where it is shown:
+// the name and the line under it turn into fields, each "how it works" row
+// opens a small menu under it, a member's model is a menu of its own, and a
+// pick saves at once (a check fades in where the chevron was). Delete is at
+// the foot. Like Linear's property rows and WhatsApp's group info; notes in
+// v03-work/research/group-panel-design.md.
+
+let pop = null; // the open menu: 'folder' | 'cost' | 'reply' | 'approval' | 'model:<i>' | 'create-folder'
+let popUp = false; // it opens above its row (no room below)
+let editing = null; // 'name' | 'desc': a field at the top of the panel
+let saved = null; // the row that just saved: its check shows for a moment
+let savedTimer = 0;
+let announce = ''; // what a screen reader hears after a save
+let peek = false; // narrow windows: the panel over the room (the header's gear)
+
+const POLICY_ICON = { always_ask: 'shield-check', dangerous_only: 'shield', full_auto: 'bolt' };
+const COST_PRESETS = [1, 2, 5, 10, 20];
+const money = (n) => `$${+(+n || 0).toFixed(2)}`;
 
 function panelOpen() {
   return localStorage.getItem('prism.groupPanel') !== 'false';
 }
 
+function resetPanel() {
+  pop = null;
+  popUp = false;
+  editing = null;
+  peek = false;
+}
+
+/** The header's gear: a group's settings are its info panel. */
+async function showSettings(id) {
+  localStorage.setItem('prism.groupPanel', 'true');
+  await showGroups(byId(id) ? { mode: 'detail', id } : { mode: 'list' });
+  // Only a narrow window hides the panel; there it opens over the room.
+  peek = !!window.matchMedia?.('(max-width: 980px)').matches;
+  render();
+  $('.gp-panel .gp-p-name', root)?.focus();
+}
+
 function panelHtml(g, work) {
   const b = g.budgets || {};
   const { path } = groupFolder(g);
-  return html`<aside class="gp-panel ag-v2-scroll" data-testid="group-panel" aria-label="${t('grp.info')}">
+  const none = !path || isScratch(path);
+  const reply = g.reply || 'auto';
+  const row = (which, ico, label, value, menu, title = '') => html`<div class="gp-p-rwrap" data-key="pr-${which}">
+      <button type="button" class="gp-p-row" data-pp="pop" data-which="${which}" aria-haspopup="menu" aria-expanded="${pop === which}" data-saved="${saved === which}" title="${title}" data-testid="group-row-${which}">
+        ${icon(ico, 13)}<span class="gp-p-label">${label}</span><b class="gp-p-val">${value}</b><span class="gp-p-end" aria-hidden="true">${icon('chevron-down', 12)}${icon('check', 12)}</span>
+      </button>
+      ${pop === which ? menu() : ''}
+    </div>`;
+  return html`<aside class="gp-panel ag-v2-scroll" data-peek="${peek}" data-testid="group-panel" aria-label="${t('grp.info')}">
+    <button type="button" class="gp-icon-btn gp-p-x" data-pp="peek-close" aria-label="${t('common.close')}" title="${t('common.close')}">${icon('x', 14)}</button>
     <div class="gp-p-top">
       ${facesHtml(g.members, { max: 5, size: 40, lead: g.lead, working: work.ids })}
-      <h2>${g.name}</h2>
-      ${g.description ? html`<p>${g.description}</p>` : ''}
+      ${editing === 'name'
+        ? html`<input class="gp-p-edit is-name" data-pp-edit="name" type="text" value="${g.name}" maxlength="60" aria-label="${t('grp.f.groupName')}" spellcheck="false" autocomplete="off" data-testid="group-name-edit" />`
+        : html`<button type="button" class="gp-p-name" data-pp="edit" data-which="name" data-saved="${saved === 'name'}" title="${t('grp.p.rename')}" data-testid="group-name-btn"><h2>${g.name}</h2><span class="gp-p-pen" aria-hidden="true">${icon('pencil', 12)}${icon('check', 12)}</span></button>`}
+      ${editing === 'desc'
+        ? html`<input class="gp-p-edit is-desc" data-pp-edit="desc" type="text" value="${g.description || ''}" maxlength="140" placeholder="${t('grp.descPh')}" aria-label="${t('grp.f.desc')}" spellcheck="false" autocomplete="off" data-testid="group-desc-edit" />`
+        : html`<button type="button" class="gp-p-desc" data-pp="edit" data-which="desc" data-empty="${!g.description}" data-saved="${saved === 'desc'}" title="${t('grp.p.editDesc')}" data-testid="group-desc-btn"><span>${g.description || t('grp.p.addDesc')}</span><span class="gp-p-pen" aria-hidden="true">${icon('pencil', 11)}${icon('check', 11)}</span></button>`}
       <span class="gp-p-count">${t('grp.nMembers', { n: g.members.length })}</span>
     </div>
     <div class="gp-p-sec" data-testid="group-members">
       <div class="gp-p-head"><span>${t('grp.members')}</span>
         <button type="button" class="gp-p-add" data-gp="add-member" data-id="${g.id}" data-testid="group-add-member" ${g.members.length >= 12 ? 'disabled' : ''}>${icon('plus', 12)}<span>${t('grp.addMember')}</span></button>
       </div>
-      ${g.members.map((m, i) => html`<button type="button" class="gp-p-member" data-gp="member" data-id="${g.id}" data-i="${i}" data-key="pm-${m.id}" data-testid="group-member-row">
-        ${faceHtml(m, { size: 32, lead: m.id === g.lead, state: work.ids.has(m.id) ? 'working' : '' })}
-        <span class="gp-p-mtext">
-          <b>${m.name}${m.id === g.lead ? html`<em>${t('grp.lead')}</em>` : ''}</b>
-          <small>${kindLabel(m)}</small>
-        </span>
-        <span class="gp-p-model pr-mono" title="${m.provider} · ${m.model}">${modelLabel(m.provider, m.model)}</span>
-      </button>`)}
+      ${g.members.map((m, i) => html`<div class="gp-p-member" data-key="pm-${m.id}" data-pop="${pop === `model:${i}`}" data-testid="group-member-row">
+        <button type="button" class="gp-p-mmain" data-gp="member" data-id="${g.id}" data-i="${i}" title="${t('grp.editMember')}">
+          ${faceHtml(m, { size: 32, lead: m.id === g.lead, state: work.ids.has(m.id) ? 'working' : '' })}
+          <span class="gp-p-mtext">
+            <b>${m.name}${m.id === g.lead ? html`<em>${t('grp.lead')}</em>` : ''}</b>
+            <small>${kindLabel(m)}</small>
+          </span>
+        </button>
+        <button type="button" class="gp-p-model pr-mono" data-pp="pop" data-which="model:${i}" aria-haspopup="menu" aria-expanded="${pop === `model:${i}`}" data-saved="${saved === `model:${i}`}" title="${t('grp.p.changeModel')} · ${m.provider} · ${m.model}" data-testid="group-member-model">
+          <span>${modelLabel(m.provider, m.model)}</span><span class="gp-p-end" aria-hidden="true">${icon('chevron-down', 11)}${icon('check', 11)}</span>
+        </button>
+        ${pop === `model:${i}` ? modelMenuHtml(g, i) : ''}
+      </div>`)}
     </div>
     <div class="gp-p-sec">
       <div class="gp-p-head"><span>${t('grp.howItWorks')}</span></div>
-      <div class="gp-p-fact">${icon('folder', 13)}<span>${t('grp.folderRow')}</span><b title="${path || ''}">${!path || isScratch(path) ? t('grp.scratch') : folderLabel(path)}</b></div>
-      <div class="gp-p-fact">${icon('coins', 13)}<span>${t('grp.costRow')}</span><b>$${b.max_cost_usd}</b></div>
-      <div class="gp-p-fact">${icon('message', 13)}<span>${t('grp.reply.label')}</span><b>${t(`grp.reply.${g.reply || 'auto'}`)}</b></div>
-      <div class="gp-p-fact">${icon('shield', 13)}<span>${t('grp.approvals')}</span><b>${t(`policy.${g.approval_policy}`)}</b></div>
+      ${row('folder', 'folder', t('grp.folderRow'), none ? t('grp.scratch') : folderLabel(path), () => folderMenuHtml(g, 'pp'), none ? t('grp.scratchSub') : path)}
+      ${row('cost', 'coins', t('grp.costRow'), money(b.max_cost_usd), () => costMenuHtml(g))}
+      ${row('reply', 'message', t('grp.reply.label'), t(`grp.reply.${reply}`), () => replyMenuHtml(g))}
+      ${row('approval', 'shield', t('grp.approvals'), t(`policy.${g.approval_policy}`), () => approvalMenuHtml(g))}
       <p class="gp-p-note">${t('grp.autoLimits')}</p>
     </div>
+    <div class="gp-p-foot">
+      <button type="button" class="gp-p-delete" data-gp="delete" data-id="${g.id}" data-testid="group-delete">${icon('trash', 13)}<span>${t('grp.delete')}</span></button>
+    </div>
+    <span class="gp-sr" role="status" aria-live="polite">${announce}</span>
   </aside>`;
+}
+
+/** A menu under a row: the rows' choices, a line about them at the foot. */
+function popHtml(which, label, items, foot = '') {
+  return html`<div class="pr-fm gp-pop" role="menu" aria-label="${label}" data-exit data-key="pop-${which}" data-up="${popUp}" data-testid="group-pop">
+    ${items}${foot ? html`<p class="gp-pop-foot">${foot}</p>` : ''}
+  </div>`;
+}
+
+function choiceHtml(which, v, on, ico, name, sub = '') {
+  return html`<button type="button" class="pr-fm-item${sub ? '' : ' is-action'}" role="menuitemradio" aria-checked="${on}" data-current="${on}" data-pp="pick" data-which="${which}" data-v="${v}">
+    ${ico ? html`<span class="pr-fm-ico">${icon(ico, 14)}</span>` : ''}
+    <span class="pr-fm-text"><span class="pr-fm-name">${name}</span>${sub ? html`<span class="gp-pop-sub">${sub}</span>` : ''}</span>
+    <span class="pr-fm-check">${on ? icon('check', 13) : ''}</span>
+  </button>`;
+}
+
+function replyMenuHtml(g) {
+  const cur = g.reply || 'auto';
+  return popHtml('reply', t('grp.reply.label'), REPLY_MODES.map((v) => choiceHtml('reply', v, cur === v, REPLY_ICON[v], t(`grp.reply.${v}`), t(`grp.reply.${v}Desc`))), t('grp.reply.atAlways'));
+}
+
+function approvalMenuHtml(g) {
+  return popHtml('approval', t('grp.approvals'), POLICIES.map((p) => choiceHtml('approval', p, g.approval_policy === p, POLICY_ICON[p], t(`policy.${p}`), t(`policy.${p}Desc`))), t('grp.approvalsHint'));
+}
+
+/** Amounts to pick, or one of your own. */
+function costMenuHtml(g) {
+  const cur = +g.budgets?.max_cost_usd || 5;
+  const own = !COST_PRESETS.includes(cur);
+  return popHtml('cost', t('grp.costRow'), html`
+    ${COST_PRESETS.map((n) => choiceHtml('cost', n, cur === n, '', money(n)))}
+    <div class="pr-fm-sep"></div>
+    <div class="gp-pop-own" data-current="${own}">
+      <span class="gp-pop-own-l">${t('grp.p.custom')}</span>
+      <span class="gp-pop-money"><span>$</span><input type="number" min="0.01" step="0.5" inputmode="decimal" value="${cur}" data-pp-cost aria-label="${t('grp.p.customCost')}" data-testid="group-cost-in" /></span>
+      <button type="button" class="pp-ghost is-sm gp-pop-set" data-pp="cost-set" data-testid="group-cost-set">${t('grp.p.set')}</button>
+    </div>`, t('grp.costHint'));
+}
+
+/** A member's model, by provider (image models for an image member). */
+function modelMenuHtml(g, i) {
+  const m = g.members[i];
+  const which = `model:${i}`;
+  const list = m.kind === 'image' ? (imageModels || []).map((x) => [x.provider, x.id, x.name]) : chatModels();
+  const byProvider = new Map();
+  for (const [pid, id, name] of list) {
+    if (!byProvider.has(pid)) byProvider.set(pid, []);
+    byProvider.get(pid).push([id, name]);
+  }
+  const known = list.some(([pid, id]) => pid === m.provider && id === m.model);
+  return popHtml(which, t('grp.p.changeModel'), html`
+    ${!known && m.model ? choiceHtml(which, JSON.stringify([m.provider, m.model]), true, '', `${providerLabel(m.provider)} · ${m.model}`) : ''}
+    ${[...byProvider].map(([pid, ids]) => html`<div class="pr-fm-label">${providerLabel(pid)}</div>${ids.map(([id, name]) => choiceHtml(which, JSON.stringify([pid, id]), pid === m.provider && id === m.model, '', name || modelLabel(pid, id)))}`)}`);
+}
+
+// ── panel behaviour ──
+
+function initPanel() {
+  root.addEventListener('click', onPanelClick);
+  root.addEventListener('keydown', onPanelKey);
+  root.addEventListener('focusout', (e) => {
+    if (e.target.matches?.('[data-pp-edit]') && editing) commitEdit();
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (pop && !e.target.closest('.gp-pop, [data-pp="pop"]')) {
+      pop = null;
+      render();
+    }
+    if (peek && !e.target.closest('.gp-panel, [data-gp="edit"], .pr-modal-layer')) {
+      peek = false;
+      render();
+    }
+  });
+}
+
+const rowOf = (which) => $(`[data-pp="pop"][data-which="${which}"]`, root);
+
+function openPop(which) {
+  capture(); // the create form: keep what is typed across the re-render
+  pop = which;
+  popUp = false;
+  render();
+  const menu = $('.gp-pop', root);
+  if (!menu) return;
+  // No room below: open above the row, else scroll the menu into view.
+  const host = menu.closest('.gp-panel, .gp-formscroll');
+  if (host) {
+    const r = menu.getBoundingClientRect();
+    const hr = host.getBoundingClientRect();
+    const ar = menu.parentElement.getBoundingClientRect();
+    if (r.bottom > hr.bottom - 8) {
+      if (ar.top - hr.top > r.height + 12) {
+        popUp = true;
+        render();
+      } else menu.scrollIntoView({ block: 'nearest' });
+    }
+  }
+  ($('[aria-checked="true"], [data-current="true"]', menu) || $('[role^="menuitem"]', menu))?.focus({ preventScroll: true });
+}
+
+function closePop(refocus = true) {
+  capture();
+  const which = pop;
+  pop = null;
+  popUp = false;
+  render();
+  if (refocus && which) rowOf(which)?.focus();
+}
+
+/** Saves a change to the group; the row shows a check for a moment. */
+async function patch(id, key, change, what = '', value = '') {
+  const g = byId(id);
+  if (!g) return;
+  const next = structuredClone(g);
+  change(next);
+  try {
+    await saveGroup(next);
+    saved = key;
+    announce = t('grp.p.savedAs', { what, v: value });
+    clearTimeout(savedTimer);
+    savedTimer = setTimeout(() => {
+      saved = null;
+      announce = '';
+      if (state.view === 'groups' && !form) render();
+    }, 1600);
+  } catch (err) {
+    emit('toast', { level: 'error', text: t('err.generic', { e: err.message || String(err) }) });
+  }
+  if (state.view === 'groups' && !form) render();
+}
+
+function pick(which, v) {
+  const g = byId(page.id);
+  closePop();
+  if (!g) return;
+  if (which === 'reply' && v !== (g.reply || 'auto')) patch(g.id, which, (n) => (n.reply = v), t('grp.reply.label'), t(`grp.reply.${v}`));
+  else if (which === 'approval' && v !== g.approval_policy) patch(g.id, which, (n) => (n.approval_policy = v), t('grp.approvals'), t(`policy.${v}`));
+  else if (which === 'cost' && +v !== +g.budgets.max_cost_usd) patch(g.id, which, (n) => (n.budgets.max_cost_usd = +v), t('grp.costRow'), money(v));
+  else if (which.startsWith('model:')) {
+    const i = +which.slice(6);
+    const [p, m] = JSON.parse(v);
+    const cur = g.members[i];
+    if (cur && (cur.provider !== p || cur.model !== m)) {
+      patch(g.id, which, (n) => Object.assign(n.members[i], { provider: p, model: m }), cur.name, modelLabel(p, m));
+    }
+  }
+}
+
+function setCost() {
+  const g = byId(page.id);
+  const v = parseFloat($('[data-pp-cost]', root)?.value);
+  if (!g) return;
+  if (!(v > 0)) {
+    emit('toast', { level: 'error', text: t('grp.p.costBad') });
+    $('[data-pp-cost]', root)?.focus();
+    return;
+  }
+  const n = Math.round(v * 100) / 100;
+  closePop();
+  if (n !== +g.budgets.max_cost_usd) patch(g.id, 'cost', (x) => (x.budgets.max_cost_usd = n), t('grp.costRow'), money(n));
+}
+
+/** A folder from the menu: the group's (saved), or the new group's in the create form. */
+function folderPicked(path, creating = pop === 'create-folder') {
+  if (creating) {
+    if (form) form.folder = path;
+    closePop();
+    return;
+  }
+  closePop();
+  const g = byId(page.id);
+  if (g && g.folder !== path) patch(g.id, 'folder', (n) => (n.folder = path), t('grp.folderRow'), path ? folderLabel(path) : t('grp.scratch'));
+}
+
+async function folderOther() {
+  const creating = pop === 'create-folder';
+  const cur = creating ? form?.folder : groupFolder(byId(page.id)).path;
+  closePop(false);
+  let path = null;
+  if (transport.pickFolder) path = await transport.pickFolder().catch(() => null);
+  else {
+    const { promptDialog } = await import('./dialogs.js');
+    path = await promptDialog({ title: t('folder.title'), body: t('folder.browserHint'), value: cur || '', placeholder: t('folder.placeholder'), confirm: t('folder.apply') });
+  }
+  if (path) folderPicked(path, creating);
+  rowOf(creating ? 'create-folder' : 'folder')?.focus();
+}
+
+function startEdit(which) {
+  editing = which;
+  pop = null;
+  render();
+  const inp = $(`[data-pp-edit="${which}"]`, root);
+  inp?.focus();
+  inp?.select();
+}
+
+/** Enter or leaving the field saves it; Esc puts it back. An empty name is not saved. */
+function commitEdit(keep = true) {
+  const inp = $('[data-pp-edit]', root);
+  const which = editing;
+  editing = null;
+  const g = byId(page.id);
+  const v = inp?.value.trim() ?? '';
+  const old = which === 'name' ? g?.name : g?.description || '';
+  render();
+  $(`.gp-panel [data-pp="edit"][data-which="${which}"]`, root)?.focus();
+  if (!g || !keep || v === old || (which === 'name' && !v)) return;
+  if (which === 'name') patch(g.id, 'name', (n) => (n.name = v), t('grp.f.groupName'), v);
+  else patch(g.id, 'desc', (n) => (n.description = v), t('grp.f.desc'), v);
+}
+
+function onPanelClick(e) {
+  const a = e.target.closest('[data-pp]');
+  if (!a) return;
+  switch (a.dataset.pp) {
+    case 'pop':
+      if (pop === a.dataset.which) closePop();
+      else openPop(a.dataset.which);
+      break;
+    case 'pick':
+      pick(a.dataset.which, a.dataset.v);
+      break;
+    case 'cost-set':
+      setCost();
+      break;
+    case 'fm-pick':
+      folderPicked(a.dataset.path);
+      break;
+    case 'fm-none':
+      folderPicked('');
+      break;
+    case 'fm-open':
+      folderOther();
+      break;
+    case 'edit':
+      startEdit(a.dataset.which);
+      break;
+    case 'peek-close':
+      peek = false;
+      render();
+      break;
+  }
+}
+
+function onPanelKey(e) {
+  if (e.isComposing || e.keyCode === 229) return;
+  // The name and description fields.
+  if (e.target.matches?.('[data-pp-edit]')) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      commitEdit();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      commitEdit(false);
+    }
+    return;
+  }
+  const menu = e.target.closest?.('.gp-pop');
+  if (!menu) {
+    // Down on a row opens its menu, like a pop-up button.
+    const row = e.target.closest?.('[data-pp="pop"]');
+    if (row && !pop && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      openPop(row.dataset.which);
+    } else if (e.key === 'Escape' && pop) {
+      e.stopPropagation();
+      closePop();
+    } else if (e.key === 'Escape' && peek && e.target.closest?.('.gp-panel')) {
+      e.stopPropagation();
+      peek = false;
+      render();
+    }
+    return;
+  }
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    closePop();
+    return;
+  }
+  if (e.key === 'Tab') return closePop(false);
+  if (e.target.matches('[data-pp-cost]')) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      setCost();
+    }
+    return;
+  }
+  const items = [...menu.querySelectorAll('[role^="menuitem"]')];
+  const k = items.indexOf(document.activeElement);
+  let next = null;
+  if (e.key === 'ArrowDown') next = items[(k + 1) % items.length];
+  else if (e.key === 'ArrowUp') next = items[(k - 1 + items.length) % items.length];
+  else if (e.key === 'Home') next = items[0];
+  else if (e.key === 'End') next = items[items.length - 1];
+  if (next) {
+    e.preventDefault();
+    next.focus();
+  }
 }
 
 function modelOptions(m) {
@@ -837,7 +1200,33 @@ function modelOptions(m) {
     )}</optgroup>`)}`;
 }
 
-/** Step 1: a name, a line about it and what to start from. Members are step 2. */
+/** Where a new group works at first: the folder the app has open, unless
+ *  that is none, a scratch folder or just the home folder. */
+function startFolder() {
+  const c = state.noFolder ? '' : state.cwd || '';
+  if (!c || isScratch(c) || /^(\/(Users|home)\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)[\\/]?$/.test(c)) return '';
+  return c;
+}
+
+/** The create form's work folder: a button with the folder menu under it. */
+function createFolderHtml() {
+  const path = form.folder || '';
+  const none = !path || isScratch(path);
+  return html`<div class="pp-field">
+    <span class="pp-label">${t('grp.folderRow')}</span>
+    <div class="gp-p-rwrap gp-cfolder" data-key="pr-create-folder">
+      <button type="button" class="gp-cfolder-btn" data-pp="pop" data-which="create-folder" aria-haspopup="menu" aria-expanded="${pop === 'create-folder'}" title="${none ? '' : path}" data-testid="group-create-folder">
+        <span class="gp-cfolder-ico">${icon(none ? 'message' : 'folder', 15)}</span>
+        <span class="gp-cfolder-text"><b>${none ? t('grp.scratch') : folderLabel(path)}</b><small>${none ? t('grp.scratchSub') : `${shortPath(path)}/${basename(path)}`}</small></span>
+        ${icon('chevron-down', 13)}
+      </button>
+      ${pop === 'create-folder' ? folderMenuHtml({ id: '', folder: path }, 'pp') : ''}
+    </div>
+    <span class="pp-hint">${t('grp.c.folderHint')}</span>
+  </div>`;
+}
+
+/** Step 1: a name, a line about it, its work folder and what to start from. Members are step 2. */
 function createHtml() {
   const g = form.group;
   const first = !(state.groups || []).length;
@@ -851,7 +1240,7 @@ function createHtml() {
       <header class="pp-form-head">
         <span class="gp-step">${t('grp.step', { n: 1 })}</span>
         <h1 class="pp-title">${first ? t('grp.firstTitle') : t('grp.createTitle')}</h1>
-        <p class="pp-sub">${t('grp.step1Sub')}</p>
+        <p class="pp-sub">${t('grp.c.step1Sub')}</p>
       </header>
       <label class="pp-field">
         <span class="pp-label">${t('grp.f.groupName')}</span>
@@ -861,6 +1250,7 @@ function createHtml() {
         <span class="pp-label">${t('grp.f.desc')} <em>${t('proj.optional')}</em></span>
         <input class="pp-input" name="description" type="text" value="${g.description}" maxlength="140" placeholder="${t('grp.descPh')}" spellcheck="false" autocomplete="off" />
       </label>
+      ${createFolderHtml()}
       <div class="pp-field" role="radiogroup" aria-label="${t('grp.startFrom')}">
         <span class="pp-label">${t('grp.startFrom')}</span>
         <div class="gp-froms">${opt('team')}${opt('lead')}</div>
@@ -877,52 +1267,6 @@ function createHtml() {
 const REPLY_MODES = ['auto', 'lead', 'everyone'];
 const REPLY_ICON = { auto: 'sparkle', lead: 'star', everyone: 'agents' };
 
-/** Group settings: name, description, who answers, approvals and limits (members are on the group's page). */
-function settingsHtml() {
-  const g = form.group;
-  const b = g.budgets;
-  return html`
-    <button type="button" class="pp-back" data-gp="back-detail" data-id="${g.id}">${icon('arrow-left', 14)}<span>${g.name}</span></button>
-    <form class="pp-form gp-form" novalidate>
-      <header class="pp-form-head">
-        <h1 class="pp-title">${t('grp.settings')}</h1>
-      </header>
-      <label class="pp-field">
-        <span class="pp-label">${t('grp.f.groupName')}</span>
-        <input class="pp-input" name="name" type="text" value="${g.name}" maxlength="60" spellcheck="false" autocomplete="off" />
-      </label>
-      <label class="pp-field">
-        <span class="pp-label">${t('grp.f.desc')} <em>${t('proj.optional')}</em></span>
-        <input class="pp-input" name="description" type="text" value="${g.description}" maxlength="140" placeholder="${t('grp.descPh')}" spellcheck="false" autocomplete="off" />
-      </label>
-      <div class="pp-field" role="radiogroup" aria-label="${t('grp.reply.label')}">
-        <span class="pp-label">${t('grp.reply.label')}</span>
-        <div class="gp-froms is-3">${REPLY_MODES.map((v) => html`<label class="gp-from" data-on="${(g.reply || 'auto') === v}" data-testid="group-reply-${v}">
-          <input type="radio" name="reply" value="${v}" ${(g.reply || 'auto') === v ? 'checked' : ''} />
-          <span class="gp-from-ico">${icon(REPLY_ICON[v], 14)}</span>
-          <span class="gp-from-text"><b>${t(`grp.reply.${v}`)}</b><small>${t(`grp.reply.${v}Desc`)}</small></span>
-        </label>`)}</div>
-        <span class="pp-hint">${t('grp.reply.atAlways')}</span>
-      </div>
-      <div class="pp-field">
-        <span class="pp-label">${t('grp.approvals')}</span>
-        <select class="pp-input gp-select" name="approval_policy">${POLICIES.map((p) => html`<option value="${p}" ${g.approval_policy === p ? 'selected' : ''}>${t(`policy.${p}`)}</option>`)}</select>
-        <span class="pp-hint">${t('grp.approvalsHint')}</span>
-      </div>
-      <div class="pp-field">
-        <span class="pp-label">${t('grp.costLimit')}</span>
-        <div class="gp-cost"><span>$</span><input class="pp-input" name="max_cost_usd" type="number" min="0.01" step="0.5" value="${b.max_cost_usd}" data-testid="group-cost" /></div>
-        <span class="pp-hint">${t('grp.costHint')}</span>
-      </div>
-      ${form.error ? html`<div class="pp-error">${icon('info', 13)}<span>${form.error}</span></div>` : ''}
-      <div class="pp-form-foot">
-        <button type="button" class="pp-ghost gp-delete" data-gp="delete" data-id="${g.id}">${icon('trash', 13)}<span>${t('grp.delete')}</span></button><span class="gp-grow"></span>
-        <button type="button" class="pp-ghost" data-gp="back-detail" data-id="${g.id}">${t('common.cancel')}</button>
-        <button type="submit" class="pp-ink" data-testid="group-save" ${form.busy ? 'disabled' : ''}>${t('proj.save')}</button>
-      </div>
-    </form>`;
-}
-
 // ── behaviour ───────────────────────────────────────────────────────────────
 
 /** Copies typed values into `form` before a re-render replaces the inputs. */
@@ -932,17 +1276,11 @@ function capture() {
   const val = (n) => root.querySelector(`[name="${n}"]`)?.value;
   g.name = val('name') ?? g.name;
   g.description = val('description') ?? g.description;
-  if (g.id) {
-    g.approval_policy = val('approval_policy') ?? g.approval_policy;
-    g.reply = root.querySelector('input[name="reply"]:checked')?.value || g.reply || 'auto';
-    g.budgets.max_cost_usd = parseFloat(val('max_cost_usd')) || g.budgets.max_cost_usd;
-  } else {
-    form.from = root.querySelector('input[name="from"]:checked')?.value || form.from;
-  }
+  form.from = root.querySelector('input[name="from"]:checked')?.value || form.from;
 }
 
 function onChange(e) {
-  if (!form || !e.target.matches('input[name="from"], input[name="reply"]')) return;
+  if (!form || !e.target.matches('input[name="from"]')) return;
   capture();
   render();
 }
@@ -962,31 +1300,29 @@ async function save() {
   capture();
   const g = structuredClone(form.group);
   g.name = g.name.trim();
+  g.folder = form.folder || '';
   if (!g.name) {
     form.error = t('grp.nameNeeded');
     render();
     $('[name="name"]', root)?.focus();
     return;
   }
-  const creating = !g.id;
-  if (creating && form.from === 'lead') {
-    // The lead is set up first (name, model, then its questions); the group
-    // is made when that dialog is finished.
+  if (form.from === 'lead') {
+    // The lead is set up first (everything about it in one form); the group
+    // is made when that form is saved.
     g.members = [];
     memberDialog(g, null, { lead: true, onSaved: (saved) => { form = null; showGroups({ mode: 'detail', id: saved.id, fresh: true }); } });
     return;
   }
-  if (creating) {
-    g.members = startingMembers(form.from);
-    g.lead = g.members[0].name;
-  }
+  g.members = startingMembers(form.from);
+  g.lead = g.members[0].name;
   form.busy = true;
   form.error = '';
   render();
   try {
     const saved = await saveGroup(g);
     form = null;
-    showGroups({ mode: 'detail', id: saved.id, fresh: creating });
+    showGroups({ mode: 'detail', id: saved.id, fresh: true });
   } catch (err) {
     form.busy = false;
     form.error = err.message || String(err);
@@ -994,12 +1330,22 @@ async function save() {
   }
 }
 
-// ── member dialog ───────────────────────────────────────────────────────────
+// ── member form ─────────────────────────────────────────────────────────────
 
-/** Member dialog. A new member is made first (name, kind, model) and then
- *  asks, in a short chat, what its position is, what to keep in mind and
- *  whether it may change files: the answers are its title, persona and
- *  permission. An existing member opens as a plain form. Saves the group. */
+/** Role starters in the member form: one click fills in the rest. */
+const ROLES = [
+  { key: 'dev', icon: 'code', kind: 'chat', permission: 'writer' },
+  { key: 'rev', icon: 'shield-check', kind: 'chat', permission: 'reviewer' },
+  { key: 'res', icon: 'search', kind: 'chat', permission: 'reviewer' },
+  { key: 'art', icon: 'palette', kind: 'image', permission: 'writer' },
+];
+const roleFill = (key) => ({ name: t(`grp.tpl.${key}Name`), title: t(`grp.tpl.${key}Title`), persona: t(`grp.tpl.${key}Persona`) });
+
+/** The member form: everything about a member at once (name and colour,
+ *  position, model, way of working, expertise) and saved with one button.
+ *  A new member gets role starters; an existing one can be removed or made
+ *  the lead; `opts.lead` sets up a new group's lead, and saving it makes
+ *  the group. Saves the group. */
 function memberDialog(g, i, opts = {}) {
   const isNew = i == null;
   const asLead = !!opts.lead; // setting up a new group's lead
@@ -1007,112 +1353,82 @@ function memberDialog(g, i, opts = {}) {
   // A new member gets a colour nobody in the group has yet.
   if (isNew && !d.color) {
     const used = new Set(g.members.map(memberColor));
-    d.color = COLORS.find((c) => !used.has(c)) || COLORS[g.members.length % COLORS.length];
+    d.color = asLead ? 'violet' : COLORS.find((c) => !used.has(c)) || COLORS[g.members.length % COLORS.length];
   }
+  if (asLead) Object.assign(d, { title: t('grp.tpl.leadTitle'), persona: t('grp.tpl.leadPersona') });
   const wasLead = !isNew && d.id === g.lead;
   let makeLead = wasLead || asLead;
-  let stage = isNew ? 'setup' : 'form'; // setup → talk → (saved) | form
-  let step = 0; // talk: index of the question being asked
-  const said = []; // talk: the person's answers, shown as bubbles
+  let role = ''; // the role starter picked last
   let error = '';
   let busy = false;
   const el = document.createElement('div');
   el.className = 'pr-modal-layer';
   document.getElementById('stage').appendChild(el);
 
-  // The questions, in order. `key` is what the answer becomes.
-  const questions = () => {
-    const q = [{ key: 'title', text: t(asLead ? 'grp.ask.titleLead' : d.kind === 'image' ? 'grp.ask.titleImage' : 'grp.ask.title', { name: d.name, group: g.name }), ph: t(d.kind === 'image' ? 'grp.ask.titleImagePh' : 'grp.ask.titlePh'), need: true }];
-    if (d.kind === 'image') q.push({ key: 'persona', text: t('grp.ask.style'), ph: t('grp.f.stylePh'), skip: true });
-    else {
-      q.push({ key: 'persona', text: t('grp.ask.persona', { title: d.title }), ph: t('grp.f.personaPh'), skip: true });
-      q.push({ key: 'permission', text: t('grp.ask.permission'), choices: [['writer', t('grp.ask.canEdit')], ['reviewer', t('grp.ask.readOnly')]] });
-    }
-    return q;
-  };
-
-  const seg = (name, value, opts) => html`<div class="gp-seg" role="radiogroup">${opts.map(([v, label]) => html`<label class="gp-seg-opt" data-on="${value === v}"><input type="radio" name="${name}" value="${v}" ${value === v ? 'checked' : ''} /><span>${label}</span></label>`)}</div>`;
-  const kindField = () => html`<div class="pp-field"><span class="pp-label">${t('grp.f.kind')}</span>${seg('kind', d.kind, [['chat', t('grp.kind.chat')], ['image', t('grp.kind.image')]])}</div>`;
-  const modelField = () => html`<label class="pp-field"><span class="pp-label">${t('grp.f.model')}</span><select class="pp-input gp-select gp-model" data-f="model">${modelOptions(d)}</select></label>`;
-  const nameField = () => html`<label class="pp-field"><span class="pp-label">${t('grp.f.name')}</span><input class="pp-input" data-f="name" type="text" value="${d.name}" maxlength="40" placeholder="${t('grp.f.namePh')}" spellcheck="false" autocomplete="off" /></label>`;
-  const colorField = () => html`<div class="pp-field"><span class="pp-label">${t('grp.color')}</span><div class="gp-colors" role="radiogroup" aria-label="${t('grp.color')}">${COLORS.map((c) => html`<label class="gp-color" data-on="${memberColor(d) === c}"><input type="radio" name="color" value="${c}" ${memberColor(d) === c ? 'checked' : ''} aria-label="${c}" /><span class="gf" data-c="${c}" style="--gf:28px" aria-hidden="true"><span class="gf-i">${d.name.trim() ? initial(d.name) : ''}</span></span></label>`)}</div></div>`;
+  const seg = (name, value, options, label) => html`<div class="gp-seg" role="radiogroup" aria-label="${label}">${options.map(([v, text]) => html`<label class="gp-seg-opt" data-on="${value === v}"><input type="radio" name="${name}" value="${v}" ${value === v ? 'checked' : ''} /><span>${text}</span></label>`)}</div>`;
   const errorLine = () => (error ? html`<div class="pp-error">${icon('info', 13)}<span>${error}</span></div>` : '');
 
-  const setupBody = () => html`${asLead ? html`<p class="pp-sub gp-mdlg-intro">${t('grp.leadIntro', { group: g.name })}</p>` : ''}${nameField()}${colorField()}${asLead ? '' : kindField()}${modelField()}<p class="pp-hint">${t('grp.setupHint')}</p>${errorLine()}`;
-
-  const talkBody = () => {
-    const qs = questions();
-    const bubbles = [];
-    for (let k = 0; k <= Math.min(step, qs.length - 1); k++) {
-      bubbles.push(html`<div class="gp-say is-member"><span class="gp-say-who">${d.name}</span><p>${qs[k].text}</p></div>`);
-      if (k < step) bubbles.push(html`<div class="gp-say is-you"><p data-empty="${!said[k]}">${said[k] || t('grp.ask.skipped')}</p></div>`);
-    }
-    if (step >= qs.length) bubbles.push(html`<div class="gp-say is-member"><span class="gp-say-who">${d.name}</span><p>${t('grp.ask.ready')}</p></div>`);
-    const q = qs[step];
-    const reply = !q
-      ? ''
-      : q.choices
-        ? html`<div class="gp-reply gp-choices">${q.choices.map(([v, label]) => html`<button type="button" class="pp-ghost gp-choice" data-choice="${v}">${label}</button>`)}</div>`
-        : html`<div class="gp-reply">
-            <textarea class="pp-input pp-area gp-answer" data-f="answer" rows="2" placeholder="${q.ph}" spellcheck="false"></textarea>
-            <div class="gp-reply-acts">
-              ${q.skip ? html`<button type="button" class="pp-ghost" data-skip>${t('grp.ask.skip')}</button>` : ''}
-              <button type="submit" class="pp-ink is-sm" data-testid="group-member-answer">${t('grp.ask.send')}<kbd class="pr-sp-key">↵</kbd></button>
-            </div>
-          </div>`;
-    return html`<div class="gp-talk" data-testid="group-member-talk">${bubbles}</div>${reply}${errorLine()}`;
-  };
-
-  const formBody = () => {
+  const body = () => {
     const chat = d.kind === 'chat';
+    const perm = d.permission === 'writer' ? 'writer' : 'reviewer';
     return html`
-      ${nameField()}
-      ${colorField()}
-      <label class="pp-field"><span class="pp-label">${t('grp.f.title')}</span><input class="pp-input" data-f="title" type="text" value="${d.title || ''}" maxlength="60" placeholder="${chat ? t('grp.ask.titlePh') : t('grp.ask.titleImagePh')}" spellcheck="false" autocomplete="off" /></label>
-      <label class="pp-field"><span class="pp-label">${chat ? t('grp.f.persona') : t('grp.f.style')} <em>${t('proj.optional')}</em></span><textarea class="pp-input pp-area gp-persona" data-f="persona" rows="3" placeholder="${chat ? t('grp.f.personaPh') : t('grp.f.stylePh')}">${d.persona}</textarea></label>
-      ${kindField()}
-      ${modelField()}
+      ${asLead ? html`<p class="pp-sub gp-mdlg-intro">${t('grp.m.leadIntro', { group: g.name })}</p>` : ''}
+      <div class="gp-mf-who">
+        <span class="gp-mf-face">${faceHtml(d, { size: 44, lead: makeLead && chat })}</span>
+        <div class="gp-mf-namecol">
+          <label class="pp-field"><span class="pp-label">${t('grp.f.name')}</span><input class="pp-input" data-f="name" type="text" value="${d.name}" maxlength="40" placeholder="${t('grp.f.namePh')}" spellcheck="false" autocomplete="off" data-testid="group-member-name" /></label>
+          <div class="gp-colors is-dots" role="radiogroup" aria-label="${t('grp.color')}">${COLORS.map((c) => html`<label class="gp-color" data-on="${memberColor(d) === c}"><input type="radio" name="color" value="${c}" ${memberColor(d) === c ? 'checked' : ''} aria-label="${c}" /><span class="gf" data-c="${c}" style="--gf:18px" aria-hidden="true"></span></label>`)}</div>
+        </div>
+      </div>
+      ${isNew && !asLead
+        ? html`<div class="pp-field"><span class="pp-label">${t('grp.m.starter')} <em>${t('proj.optional')}</em></span>
+            <div class="gp-roles">${ROLES.map((r) => html`<button type="button" class="gp-role" data-role="${r.key}" data-on="${role === r.key}" aria-pressed="${role === r.key}" data-testid="group-role-${r.key}">${icon(r.icon, 13)}<span>${t(`grp.tpl.${r.key}Name`)}</span></button>`)}</div></div>`
+        : ''}
+      <label class="pp-field"><span class="pp-label">${t('grp.f.title')}</span><input class="pp-input" data-f="title" type="text" value="${d.title || ''}" maxlength="60" placeholder="${chat ? t('grp.ask.titlePh') : t('grp.ask.titleImagePh')}" spellcheck="false" autocomplete="off" data-testid="group-member-title" />
+        ${chat ? html`<span class="pp-hint">${t('grp.m.titleHint')}</span>` : ''}</label>
+      <div class="pp-field"><span class="pp-label">${t('grp.f.model')}</span>
+        <div class="gp-mf-model">${asLead ? '' : seg('kind', d.kind, [['chat', t('grp.kind.chat')], ['image', t('grp.kind.image')]], t('grp.f.kind'))}<select class="pp-input gp-select gp-model" data-f="model" aria-label="${t('grp.f.model')}" data-testid="group-member-modelsel">${modelOptions(d)}</select></div>
+      </div>
       ${chat
-        ? html`<label class="gp-check"><input type="checkbox" data-f="write" ${d.permission === 'writer' ? 'checked' : ''} /><span><b>${t('grp.canWrite')}</b><small>${t('grp.canWriteDesc')}</small></span></label>
-          ${wasLead
-            ? html`<p class="gp-mdlg-note">${icon('info', 13)}<span>${t('grp.isLead')}</span></p>`
-            : html`<label class="gp-check"><input type="checkbox" data-f="lead" ${makeLead ? 'checked' : ''} /><span><b>${t('grp.makeLead')}</b><small>${t('grp.makeLeadDesc')}</small></span></label>`}`
-        : html`<p class="pp-hint">${t('grp.role.image')}</p>`}
+        ? html`<div class="pp-field"><span class="pp-label">${t('grp.m.work')}</span>
+            ${seg('perm', perm, [['writer', t('grp.canEdit')], ['reviewer', t('grp.readOnly')]], t('grp.m.work'))}
+            <span class="pp-hint">${t(perm === 'writer' ? 'grp.m.canEditDesc' : 'grp.m.readOnlyDesc')}</span></div>`
+        : ''}
+      <label class="pp-field"><span class="pp-label">${chat ? t('grp.m.expertise') : t('grp.f.style')} <em>${t('proj.optional')}</em></span><textarea class="pp-input pp-area gp-persona" data-f="persona" rows="3" placeholder="${chat ? t('grp.f.personaPh') : t('grp.f.stylePh')}" data-testid="group-member-persona">${d.persona}</textarea>
+        ${chat ? '' : html`<span class="pp-hint">${t('grp.role.image')}</span>`}</label>
+      ${chat && !asLead
+        ? wasLead
+          ? html`<p class="gp-mdlg-note">${icon('info', 13)}<span>${t('grp.isLead')}</span></p>`
+          : html`<label class="gp-check"><input type="checkbox" data-f="lead" ${makeLead ? 'checked' : ''} /><span><b>${t('grp.makeLead')}</b><small>${t('grp.makeLeadDesc')}</small></span></label>`
+        : ''}
       ${errorLine()}`;
   };
 
   const paint = () => {
-    const title = stage === 'form' ? t('grp.editMember') : stage === 'talk' ? d.name : asLead ? t('grp.setupLead') : t('grp.addMember');
-    const foot = stage === 'setup'
-      ? html`<span class="gp-grow"></span><button type="button" class="pp-ghost" data-close>${t('common.cancel')}</button><button type="submit" class="pp-ink" data-testid="group-member-next"><span>${t('grp.next')}</span>${icon('chevron-right', 14)}</button>`
-      : stage === 'talk'
-        ? html`<button type="button" class="pp-ghost" data-back>${icon('arrow-left', 13)}<span>${t('grp.ask.back')}</span></button><span class="gp-grow"></span>
-            ${step >= questions().length ? html`<button type="button" class="pp-ink" data-finish data-testid="group-member-save" ${busy ? 'disabled' : ''}>${t('grp.ask.finish')}</button>` : ''}`
-        : html`<button type="button" class="pp-ghost gp-delete" data-remove ${g.members.length < 2 ? 'disabled' : ''}>${icon('trash', 13)}<span>${t('grp.removeMember')}</span></button>
-            <span class="gp-grow"></span><button type="button" class="pp-ghost" data-close>${t('common.cancel')}</button>
-            <button type="submit" class="pp-ink" data-testid="group-member-save" ${busy ? 'disabled' : ''}>${t('proj.save')}</button>`;
+    const title = asLead ? t('grp.setupLead') : isNew ? t('grp.addMember') : t('grp.editMember');
     morph(el, html`<div class="pr-modal-scrim" data-close></div>
-      <form class="pr-modal gp-mdlg" role="dialog" aria-modal="true" aria-labelledby="gp-mdlg-title" novalidate data-stage="${stage}" data-testid="group-member-dialog">
+      <form class="pr-modal gp-mdlg" role="dialog" aria-modal="true" aria-labelledby="gp-mdlg-title" novalidate data-stage="${isNew ? 'new' : 'form'}" data-testid="group-member-dialog">
         <header class="gp-mdlg-head">
-          ${stage === 'talk' ? faceHtml(d, { size: 26 }) : ''}
           <h2 id="gp-mdlg-title">${title}</h2>
-          ${stage === 'talk' ? html`<span class="gp-mdlg-sub">${modelLabel(d.provider, d.model)}</span>` : ''}
           <button type="button" class="pp-ghost is-icon gp-mdlg-x" data-close aria-label="${t('common.close')}">${icon('x', 14)}</button>
         </header>
-        <div class="gp-mdlg-body">${stage === 'setup' ? setupBody() : stage === 'talk' ? talkBody() : formBody()}</div>
-        <footer class="gp-mdlg-foot">${foot}</footer>
+        <div class="gp-mdlg-body">${body()}</div>
+        <footer class="gp-mdlg-foot">
+          ${isNew ? '' : html`<button type="button" class="pp-ghost gp-delete" data-remove ${g.members.length < 2 ? 'disabled' : ''}>${icon('trash', 13)}<span>${t('grp.removeMember')}</span></button>`}
+          <span class="gp-grow"></span><button type="button" class="pp-ghost" data-close>${t('common.cancel')}</button>
+          <button type="submit" class="pp-ink" data-testid="group-member-save" ${busy ? 'disabled' : ''}>${asLead ? t('grp.create') : isNew ? t('grp.m.add') : t('proj.save')}</button>
+        </footer>
       </form>`);
-    const body = $('.gp-mdlg-body', el);
-    if (stage === 'talk' && body) body.scrollTop = body.scrollHeight;
+    // No name yet: an empty face, not a question mark.
+    const f = $('.gp-mf-face .gf-i', el);
+    if (f && !d.name.trim()) f.textContent = '';
   };
-  const focusFirst = () => requestAnimationFrame(() => ($('[data-f="answer"]', el) || $('[data-f="name"]', el) || $('.gp-choice', el) || $('[data-finish]', el))?.focus());
   const read = () => {
     const v = (f) => $(`[data-f="${f}"]`, el);
     if (v('name')) d.name = v('name').value;
     if (v('title')) d.title = v('title').value;
     if (v('persona')) d.persona = v('persona').value;
     if (v('lead')) makeLead = v('lead').checked;
-    if (v('write')) d.permission = v('write').checked ? 'writer' : d.permission === 'writer' ? 'reviewer' : d.permission;
   };
   const close = () => {
     document.removeEventListener('keydown', onKey, true);
@@ -1120,9 +1436,13 @@ function memberDialog(g, i, opts = {}) {
     setTimeout(() => el.remove(), 150);
   };
   const onKey = (e) => {
-    if (e.key === 'Escape') { e.stopPropagation(); close(); }
-    // Enter sends an answer (Shift+Enter is a new line; not while composing).
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && e.target.matches?.('[data-f="answer"]')) {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      close();
+    }
+    // ⌘↩ saves from the expertise box too.
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && el.contains(e.target)) {
       e.preventDefault();
       el.querySelector('form').requestSubmit();
     }
@@ -1142,73 +1462,55 @@ function memberDialog(g, i, opts = {}) {
       paint();
     }
   };
-  const answer = (value) => {
-    const q = questions()[step];
-    if (!q) return;
-    const text = String(value ?? '').trim();
-    if (q.need && !text) {
-      error = t('grp.ask.need');
-      paint();
-      focusFirst();
-      return;
+  /** A role starter fills what is empty or still the last starter's. */
+  const applyRole = (key) => {
+    const r = ROLES.find((x) => x.key === key);
+    if (!r) return;
+    read();
+    const prev = role ? roleFill(role) : null;
+    const fill = roleFill(key);
+    const free = (f) => !String(d[f] || '').trim() || (prev && d[f] === prev[f]);
+    if (free('name') && !g.members.some((m, k) => k !== i && m.name.trim() === fill.name)) d.name = fill.name;
+    if (free('title')) d.title = fill.title;
+    if (free('persona')) d.persona = fill.persona;
+    d.permission = r.permission;
+    if (d.kind !== r.kind) {
+      const fresh = newMember('', '', '', r.permission, r.kind);
+      Object.assign(d, { kind: fresh.kind, provider: fresh.provider, model: fresh.model });
     }
-    error = '';
-    if (q.key === 'permission') {
-      d.permission = text;
-      said[step] = q.choices.find(([v]) => v === text)?.[1] || text;
-    } else {
-      d[q.key] = text;
-      said[step] = text;
-    }
-    step++;
+    role = key;
     paint();
-    focusFirst();
-  };
-  const finish = () => {
-    const next = structuredClone(g);
-    if (isNew) next.members.push(d);
-    else next.members[i] = d;
-    // A new lead is named by its name; the backend turns names into ids.
-    if (makeLead && d.kind === 'chat' && !wasLead) next.lead = d.id || d.name;
-    else if (wasLead && d.kind !== 'chat') next.lead = '';
-    commit(next);
+    $('[data-f="title"]', el)?.focus();
   };
 
-  // The colour swatches show the initial as the name is typed.
+  // The face shows the initial as the name is typed.
   el.addEventListener('input', (e) => {
     if (e.target.dataset.f !== 'name') return;
-    const v = e.target.value.trim();
-    for (const i of el.querySelectorAll('.gp-color .gf-i')) i.textContent = v ? initial(v) : '';
+    const f = $('.gp-mf-face .gf-i', el);
+    if (f) f.textContent = e.target.value.trim() ? initial(e.target.value) : '';
   });
   el.addEventListener('change', (e) => {
     const f = e.target.name || e.target.dataset.f;
-    if (f !== 'kind' && f !== 'model' && f !== 'color') return;
+    if (!['kind', 'model', 'color', 'perm', 'lead'].includes(f)) return;
     read();
     if (f === 'color') d.color = e.target.value;
+    else if (f === 'perm') d.permission = e.target.value === 'writer' ? 'writer' : d.permission === 'advisor' ? 'advisor' : 'reviewer';
     else if (f === 'kind') {
       const fresh = newMember(d.name, d.title, d.persona, d.permission, e.target.value);
       Object.assign(d, { kind: fresh.kind, provider: fresh.provider, model: fresh.model });
       if (d.kind === 'image') d.permission = 'writer';
-    } else if (e.target.value) [d.provider, d.model] = JSON.parse(e.target.value);
+    } else if (f === 'model' && e.target.value) [d.provider, d.model] = JSON.parse(e.target.value);
     paint();
   });
   el.addEventListener('click', (e) => {
     if (e.target.closest('[data-close]')) return close();
-    const choice = e.target.closest('[data-choice]');
-    if (choice) return answer(choice.dataset.choice);
-    if (e.target.closest('[data-skip]')) return answer('');
-    if (e.target.closest('[data-finish]')) return finish();
-    if (e.target.closest('[data-back]')) {
-      // One question back (or to the first page from the first question).
-      error = '';
-      if (step === 0) stage = 'setup';
-      else step--;
-      paint();
-      focusFirst();
-      return;
-    }
+    const r = e.target.closest('[data-role]');
+    if (r) return applyRole(r.dataset.role);
     if (e.target.closest('[data-remove]')) {
-      if (wasLead) { error = t('grp.leadCantGo'); return paint(); }
+      if (wasLead) {
+        error = t('grp.leadCantGo');
+        return paint();
+      }
       const next = structuredClone(g);
       next.members.splice(i, 1);
       commit(next);
@@ -1217,9 +1519,9 @@ function memberDialog(g, i, opts = {}) {
   el.addEventListener('submit', (e) => {
     e.preventDefault();
     if (busy) return;
-    if (stage === 'talk') return answer($('[data-f="answer"]', el)?.value);
     read();
     d.name = d.name.trim();
+    d.title = (d.title || '').trim();
     if (!d.name) {
       error = t('grp.memberNameNeeded');
       paint();
@@ -1229,20 +1531,26 @@ function memberDialog(g, i, opts = {}) {
     if (g.members.some((m, k) => k !== i && m.name.trim() === d.name)) {
       error = t('grp.nameTaken', { name: d.name });
       paint();
+      $('[data-f="name"]', el)?.focus();
+      return;
+    }
+    if (!d.model) {
+      error = t('grp.pickModel');
+      paint();
       return;
     }
     error = '';
-    if (stage === 'setup') {
-      stage = 'talk';
-      paint();
-      focusFirst();
-      return;
-    }
-    finish();
+    const next = structuredClone(g);
+    if (isNew) next.members.push(d);
+    else next.members[i] = d;
+    // A new lead is named by its name; the backend turns names into ids.
+    if (makeLead && d.kind === 'chat' && !wasLead) next.lead = d.id || d.name;
+    else if (wasLead && d.kind !== 'chat') next.lead = '';
+    commit(next);
   });
   document.addEventListener('keydown', onKey, true);
   paint();
-  focusFirst();
+  requestAnimationFrame(() => $('[data-f="name"]', el)?.focus());
 }
 
 /** The group's own folder differs from where its conversation runs: a new thread there. */
