@@ -266,7 +266,7 @@ impl MockBridge {
         rx.await.ok()
     }
 
-    pub(super) async fn group_script(&self, tid: &str, prompt: &str, cancel: &mut watch::Receiver<bool>) -> Option<TurnEndReason> {
+    pub(super) async fn group_script(&self, tid: &str, prompt: &str, files: &[String], images: usize, cancel: &mut watch::Receiver<bool>) -> Option<TurnEndReason> {
         let gt = self.group_of(tid)?;
         let cwd = self.with_thread(tid, |t| t.record.cwd.clone())?;
         self.group_update(tid, |g| {
@@ -277,6 +277,12 @@ impl MockBridge {
         let lead = group.lead_member()?.clone();
         let rest = strip_mentions(&group, prompt);
         let rest = if rest.is_empty() { prompt.to_string() } else { rest };
+        // What the person attached, as the members would say they saw it.
+        let mut seen = files.to_vec();
+        if images > 0 {
+            seen.push(format!("{images} 張圖"));
+        }
+        let rest = if seen.is_empty() { rest } else if rest.trim().is_empty() { format!("（附件：{}）", seen.join("、")) } else { format!("{rest}（附件：{}）", seen.join("、")) };
         let who = addressed(&group, prompt).or_else(|| match group.reply {
             ReplyMode::Lead => None,
             ReplyMode::Everyone => Some(Who::Everyone),

@@ -805,7 +805,7 @@ impl MockBridge {
         let sandboxed = ["sandbox", "沙盒"].iter().any(|k| lower.contains(k));
         let grouped = self.with_thread(&tid, |t| t.record.group.is_some()).unwrap_or(false);
         let reason = if grouped {
-            self.group_script(&tid, &prompt, &mut cancel).await
+            self.group_script(&tid, &prompt, &files, images, &mut cancel).await
         } else if !files.is_empty() || images > 0 {
             self.attachment_script(&tid, &files, images, &mut cancel)
                 .await
@@ -1997,6 +1997,10 @@ impl MockBridge {
                     role: Role::User,
                     parts,
                 });
+                // A group's room keeps when the person said each message.
+                if let Some(g) = t.record.group.as_deref_mut() {
+                    g.said_at.push(now());
+                }
                 if t.running {
                     t.interjections.push(text);
                     return Ok(());
