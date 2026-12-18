@@ -61,6 +61,10 @@ fn parse_args() -> Args {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // Started by ssh as its SSH_ASKPASS: answer through the running server.
+    if let Some(code) = prism_bridge::askpass_helper() {
+        std::process::exit(code);
+    }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();

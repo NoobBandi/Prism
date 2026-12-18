@@ -26,6 +26,12 @@ use crate::{
 
 const CONTEXT_WINDOW: u64 = 262_144;
 
+/// What the engine tells the model when the user denies a call.
+const DENIED_TEXT: &str = "The user denied this tool call. Do not retry it unchanged; adjust your approach or ask the user.";
+
+#[path = "mock_ssh.rs"]
+mod ssh_turn;
+
 struct MockThread {
     record: ThreadRecord,
     /// Background processes started in this conversation (`background` script).
@@ -50,6 +56,8 @@ struct Inner {
     threads: Mutex<HashMap<String, MockThread>>,
     /// Space the fake checkpoint stores use: (bytes, stores, orphan bytes, orphan stores).
     checkpoints: Mutex<(u64, u64, u64, u64)>,
+    /// Fake SSH hosts (Settings › Hosts, chips, remote turns).
+    hosts: crate::mock_hosts::MockHosts,
     sink: EventSink,
 }
 
@@ -167,6 +175,7 @@ fn sample_config() -> Config {
             ..Default::default()
         },
     );
+    c.ssh_hosts = crate::mock_hosts::sample_hosts();
     c
 }
 
@@ -591,6 +600,7 @@ impl MockBridge {
                 generation: std::sync::atomic::AtomicU64::new(1),
                 threads: Mutex::new(HashMap::new()),
                 checkpoints: Mutex::new(MOCK_CHECKPOINTS),
+                hosts: crate::mock_hosts::MockHosts::new(sink.clone()),
                 sink,
             }),
         }
@@ -799,6 +809,7 @@ impl MockBridge {
         let subagents = ["subagent", "子任務", "子代理", "平行", "parallel"].iter().any(|k| lower.contains(k));
         let server = ["server", "dev server", "devserver", "伺服器", "serve"].iter().any(|k| lower.contains(k));
         let sandboxed = ["sandbox", "沙盒"].iter().any(|k| lower.contains(k));
+        let remote = ["ssh", "遠端", "主機", "staging", "remote", "nginx"].iter().any(|k| lower.contains(k));
         let reason = if !files.is_empty() || images > 0 {
             self.attachment_script(&tid, &files, images, &mut cancel)
                 .await
@@ -808,6 +819,8 @@ impl MockBridge {
             self.answer_script(&tid, ANSWER_MATH, &mut cancel).await
         } else if rejected {
             self.rejected_script(&tid, &mut cancel).await
+        } else if remote {
+            self.ssh_script(&tid, &mut cancel).await
         } else if sandboxed {
             self.sandbox_script(&tid, &mut cancel).await
         } else if server {
@@ -2150,6 +2163,12 @@ fn summary(r: &ThreadRecord) -> ThreadSummary {
 #[async_trait]
 impl Handler for MockBridge {
     async fn call(&self, cmd: &str, args: Value) -> Result<Value, String> {
+        if cmd.starts_with("ssh_") || matches!(cmd, "save_ssh_host" | "delete_ssh_host" | "save_ssh_settings") {
+            let threads: Vec<ThreadSummary> = self.inner.threads.lock().unwrap().values().map(|t| summary(&t.record)).collect();
+            if let Some(r) = self.inner.hosts.call(&self.inner.config, &threads, cmd, &args).await {
+                return r;
+            }
+        }
         let s = |k: &str| {
             args.get(k)
                 .and_then(Value::as_str)
