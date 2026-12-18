@@ -18,6 +18,7 @@ Prism reads, edits and runs commands in your project folder, and asks before it 
 - **You stay in control.** Three approval levels, a sandbox that keeps commands writing only in the workspace (macOS), and a checkpoint before every change that you can roll back.
 - **A workbench beside the chat.** Open changed files as diffs, edit code, read PDFs, Word, spreadsheets and slides, or browse the web.
 - **Extensible.** MCP servers, Skills and custom subagents, in the same formats Codex and Claude use.
+- **Your servers over SSH.** Attach hosts to a conversation and the agent can run commands and read and edit files on them, using your own `ssh` setup. Every host has its own access level, writes show a diff first and can be restored, and passwords and keys never reach Prism or the model.
 - **Subagents and background processes.** The agent can hand tasks to subagents that work in parallel with their own context and report back, and leave a dev server or a long build running while it carries on. The inspector's Background tab lists both.
 - **Pleasant to use.** Plan dock, collapsible thinking, attachments, math, English and Traditional Chinese, and updates that install themselves.
 
