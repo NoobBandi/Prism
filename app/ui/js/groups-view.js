@@ -87,7 +87,7 @@ export function initGroupsView(el, actions) {
     if (ta && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End')) updateMenu(ta, byId(ta.closest('form')?.dataset.id));
   });
   root.addEventListener('scroll', (e) => {
-    if (e.target.matches?.('.gp-composer .pp-start-input')) syncMirror(e.target, byId(e.target.closest('form')?.dataset.id));
+    if (e.target.matches?.('.gp-composer .pp-start-input')) syncMirror(e.target, byId(e.target.closest('form')?.dataset.id), true);
   }, true);
   root.addEventListener('focusout', (e) => {
     if (e.target.matches?.('.gp-composer .pp-start-input')) closeMenu();
