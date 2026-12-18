@@ -44,6 +44,15 @@ fn show(app: &AppHandle, args: &Value) -> Result<Value, String> {
     Ok(Value::Null)
 }
 
+/// Show one notification (Keep working's own, from the host).
+pub fn send(app: &AppHandle, title: &str, body: &str, thread_id: Option<&str>) -> Result<(), String> {
+    let mut b = app.notification().builder().title(title).body(body);
+    if let Some(id) = thread_id {
+        b = b.extra("thread_id", id);
+    }
+    b.show().map_err(|e| e.to_string())
+}
+
 /// Clicks on our notifications: the window comes forward, the UI opens the conversation.
 pub fn init(app: &AppHandle) {
     let handle = app.clone();

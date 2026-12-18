@@ -57,6 +57,15 @@ async fn install(app: &AppHandle) -> Result<Value, String> {
         .unwrap()
         .take()
         .ok_or("No update is ready to install; check again.")?;
+    // Keep working: never install while a group is working; wait until every run rests.
+    if let Some(keep) = app.try_state::<std::sync::Arc<crate::keep::Keep>>().map(|k| k.inner().clone()) {
+        if keep.working() {
+            progress(app, "waiting", 0, None);
+            while keep.working() {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        }
+    }
     let (h1, h2) = (app.clone(), app.clone());
     let mut got: u64 = 0;
     let mut last = Instant::now() - Duration::from_secs(1);

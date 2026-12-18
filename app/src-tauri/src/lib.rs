@@ -7,11 +7,14 @@
 //! - `app_update_*` through `prism_call`: self-update (see updater.rs)
 //! - no App Nap while a turn or an image runs (see activity.rs)
 //! - `app_notify*` through `prism_call`: native notifications (see notify.rs)
+//! - Keep working: close to the menu bar, notifications, keep-awake, login
+//!   item, battery (see keep.rs); `app_autostart` through `prism_call`
 //!
 //! Set `PRISM_MOCK=1` to run the scripted mock bridge instead of the engine.
 
 mod activity;
 mod browser;
+mod keep;
 mod keys;
 mod notify;
 mod updater;
@@ -23,7 +26,7 @@ use serde_json::Value;
 use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 
-struct BridgeState(Arc<dyn Handler>);
+pub(crate) struct BridgeState(pub(crate) Arc<dyn Handler>);
 
 /// Commands that work for a long time outside a turn: they keep the app awake too.
 const LONG_CALLS: &[&str] = &["image_generate"];
@@ -49,6 +52,10 @@ async fn prism_call(
     }
     if notify::handles(&cmd) {
         return notify::call(&app, &cmd, args.as_ref().unwrap_or(&Value::Null));
+    }
+    if cmd == "app_autostart" {
+        let on = args.as_ref().and_then(|a| a.get("on")).and_then(Value::as_bool).unwrap_or(false);
+        return keep::autostart(on);
     }
     let handler = state.0.clone();
     let _awake = LONG_CALLS.contains(&cmd.as_str()).then(|| work.hold());
@@ -152,8 +159,12 @@ pub fn run() {
             let handle = app.handle().clone();
             let work = Arc::new(activity::Guard::default());
             app.manage(work.clone());
+            let keep = keep::Keep::new();
+            app.manage(keep.clone());
+            let keep_sink = keep.clone();
             let sink: EventSink = Arc::new(move |payload| {
                 work.observe(&payload);
+                keep::observe(&handle, &keep_sink, &payload);
                 let _ = handle.emit("prism://event", payload);
             });
             let mock = std::env::var("PRISM_MOCK").map(|v| v == "1").unwrap_or(false);
@@ -167,10 +178,31 @@ pub fn run() {
             })?;
             app.manage(BridgeState(handler));
             notify::init(app.handle());
+            // Keep working: settings, the power source, and a login-item start stays hidden.
+            if keep::started_in_background() {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+                keep.hidden.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            let (h, k) = (app.handle().clone(), keep.clone());
+            tauri::async_runtime::spawn(async move { keep::load_settings(&h, &k).await });
+            keep::watch_power(app.handle());
             selftest::maybe_start(app.handle().clone());
             #[cfg(debug_assertions)]
             dev_eval(app.handle().clone());
             Ok(())
+        })
+        // Keep working: the close button hides to the menu bar while a run is active.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    let keep = window.state::<Arc<keep::Keep>>();
+                    if keep::on_close(window, &keep) {
+                        api.prevent_close();
+                    }
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             prism_call,
@@ -182,13 +214,29 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while running Prism")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
+        .run(|app, event| match event {
+            tauri::RunEvent::Exit => {
                 // Stop MCP servers (child processes) before the app goes.
                 if let Some(state) = app.try_state::<BridgeState>() {
                     let handler = state.0.clone();
                     tauri::async_runtime::block_on(async move { handler.shutdown().await });
                 }
             }
+            // ⌘Q while groups are working: ask first (app.exit() passes a code and isn't asked).
+            tauri::RunEvent::ExitRequested { code: None, api, .. } => {
+                if let Some(keep) = app.try_state::<Arc<keep::Keep>>() {
+                    if keep::on_exit_requested(app, &keep) {
+                        api.prevent_exit();
+                    }
+                }
+            }
+            // A Dock click (or opening Prism again) brings the hidden window back.
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => {
+                if let Some(keep) = app.try_state::<Arc<keep::Keep>>() {
+                    keep::show_window(app, &keep);
+                }
+            }
+            _ => {}
         });
 }

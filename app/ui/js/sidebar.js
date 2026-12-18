@@ -299,7 +299,7 @@ function updateCardHtml() {
   const pct = u.total ? Math.min(100, Math.round((u.got / u.total) * 100)) : null;
   const busy = ['downloading', 'installing', 'restarting'].includes(u.status);
   const line =
-    u.status === 'downloading' ? (pct == null ? t('upd.downloading') : t('upd.downloadingPct', { n: pct }))
+    u.status === 'downloading' ? (u.waiting ? t('upd.waiting') : pct == null ? t('upd.downloading') : t('upd.downloadingPct', { n: pct }))
     : u.status === 'installing' ? t('upd.installing')
     : u.status === 'restarting' ? t('upd.restarting')
     : u.status === 'error' ? t('upd.failed')

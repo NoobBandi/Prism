@@ -65,7 +65,9 @@ export function hideUpdateCard() {
 on('update-progress', (ev) => {
   // Only while installing: a late event must not hide an error.
   if (!st.info || !['downloading', 'installing'].includes(st.status)) return;
-  if (ev.phase === 'download') set({ status: 'downloading', got: ev.downloaded || 0, total: ev.total ?? st.total });
+  // Keep working: the install waits until the groups rest.
+  if (ev.phase === 'waiting') set({ status: 'downloading', got: 0, total: null, waiting: true });
+  else if (ev.phase === 'download') set({ status: 'downloading', got: ev.downloaded || 0, total: ev.total ?? st.total, waiting: false });
   else if (ev.phase === 'install') set({ status: 'installing' });
   else if (ev.phase === 'restart') set({ status: 'restarting' });
 });
