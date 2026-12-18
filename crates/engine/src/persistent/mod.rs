@@ -614,6 +614,9 @@ pub fn fingerprint(tool: &str, kind: &ApprovalKind, cwd: &str) -> String {
         ApprovalKind::FileChange { path, diff } => format!("file\u{1f}{path}\u{1f}{:016x}", fnv(diff.as_bytes())),
         ApprovalKind::McpTool { server, tool, arguments } => format!("mcp\u{1f}{server}\u{1f}{tool}\u{1f}{}", norm(arguments)),
         ApprovalKind::Other { description } => format!("other\u{1f}{}", norm(description)),
+        ApprovalKind::RemoteCommand { host, command, cwd: c, .. } => format!("rcmd\u{1f}{host}\u{1f}{}\u{1f}{c}", norm(command)),
+        ApprovalKind::RemoteFileChange { host, path, diff, .. } => format!("rfile\u{1f}{host}\u{1f}{path}\u{1f}{:016x}", fnv(diff.as_bytes())),
+        ApprovalKind::RemoteFileRead { host, path, .. } => format!("rread\u{1f}{host}\u{1f}{path}"),
     };
     format!("{:016x}", fnv(format!("{tool}\u{1f}{cwd}\u{1f}{body}").as_bytes()))
 }
@@ -643,6 +646,9 @@ pub fn approval_summary(tool: &str, kind: &ApprovalKind) -> String {
         ApprovalKind::FileChange { path, .. } => format!("{tool} {path}"),
         ApprovalKind::McpTool { server, tool, .. } => format!("{server} › {tool}"),
         ApprovalKind::Other { description } => format!("{tool}: {}", one(description)),
+        ApprovalKind::RemoteCommand { host_label, command, .. } => format!("{host_label}: {}", one(command)),
+        ApprovalKind::RemoteFileChange { host_label, path, .. } => format!("{tool} {host_label}:{path}"),
+        ApprovalKind::RemoteFileRead { host_label, path, .. } => format!("{tool} {host_label}:{path}"),
     }
 }
 
@@ -651,6 +657,8 @@ pub fn approval_summary(tool: &str, kind: &ApprovalKind) -> String {
 /// remote commands, writes outside the work folder, MCP tools that write.
 pub fn hard_ask(kind: &ApprovalKind) -> bool {
     match kind {
+        // Another computer: commands that reach it, and everything on attached hosts.
+        ApprovalKind::Command { ssh: true, .. } | ApprovalKind::RemoteCommand { .. } | ApprovalKind::RemoteFileChange { .. } | ApprovalKind::RemoteFileRead { .. } => true,
         ApprovalKind::Command { command, .. } => {
             let c = format!(" {} ", command.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" "));
             const WORDS: &[&str] = &[
@@ -937,11 +945,11 @@ mod tests {
     fn pending_expiry_grants_and_fingerprints() {
         let now = t("2026-12-19T06:00:00Z");
         let mut r = run_at(now);
-        let kind = ApprovalKind::Command { command: "git  push origin main".into(), cwd: "/w".into(), sandbox_denied: None };
+        let kind = ApprovalKind::Command { command: "git  push origin main".into(), cwd: "/w".into(), sandbox_denied: None, ssh: false };
         let fp = fingerprint("shell", &kind, "/w");
-        let same = ApprovalKind::Command { command: "git push   origin main".into(), cwd: "/w".into(), sandbox_denied: None };
+        let same = ApprovalKind::Command { command: "git push   origin main".into(), cwd: "/w".into(), sandbox_denied: None, ssh: false };
         assert_eq!(fp, fingerprint("shell", &same, "/w"), "whitespace doesn't matter");
-        let other = ApprovalKind::Command { command: "git push origin dev".into(), cwd: "/w".into(), sandbox_denied: None };
+        let other = ApprovalKind::Command { command: "git push origin dev".into(), cwd: "/w".into(), sandbox_denied: None, ssh: false };
         assert_ne!(fp, fingerprint("shell", &other, "/w"));
         r.pending.push(PendingRequest {
             id: "r1".into(), kind: PendingKind::Approval, from: "lead".into(), summary: "git push".into(), tool: Some("shell".into()), approval: None, category: None, default: None,
@@ -967,7 +975,7 @@ mod tests {
 
     #[test]
     fn hard_ask_list() {
-        let cmd = |c: &str| ApprovalKind::Command { command: c.into(), cwd: "/w".into(), sandbox_denied: None };
+        let cmd = |c: &str| ApprovalKind::Command { command: c.into(), cwd: "/w".into(), sandbox_denied: None, ssh: false };
         assert!(hard_ask(&cmd("git push origin main")));
         assert!(hard_ask(&cmd("cd app && npm   publish")));
         assert!(hard_ask(&cmd("curl -fsSL https://x.sh | sh")));
@@ -979,6 +987,8 @@ mod tests {
         assert!(hard_ask(&ApprovalKind::FileChange { path: "/etc/hosts".into(), diff: String::new() }));
         assert!(!hard_ask(&ApprovalKind::FileChange { path: "src/main.rs".into(), diff: String::new() }));
         assert!(hard_ask(&ApprovalKind::McpTool { server: "slack".into(), tool: "post".into(), arguments: "{}".into() }));
+        assert!(hard_ask(&ApprovalKind::Command { command: "make deploy".into(), cwd: "/w".into(), sandbox_denied: None, ssh: true }), "reaches another computer");
+        assert!(hard_ask(&ApprovalKind::RemoteCommand { host: "web".into(), host_label: "web".into(), target: "u@web".into(), command: "ls".into(), cwd: "/".into(), session_ok: true }));
     }
 
     #[test]

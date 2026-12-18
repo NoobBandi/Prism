@@ -177,6 +177,7 @@ impl P {
             checkpoints: Some(Arc::new(move |_p: &Path| Ok(cps.clone() as Arc<dyn Checkpointer>))),
             skills_home: Some(self.home.path().to_path_buf()),
             background: Some(self.bg.clone()),
+            ssh: None,
         };
         let h = agent::spawn_thread(env, rec);
         self.sink.ops.lock().unwrap().insert("t1".into(), h.ops.clone());
