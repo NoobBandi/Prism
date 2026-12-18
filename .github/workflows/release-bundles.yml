@@ -31,12 +31,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           notes="docs/releases/${TAG}.md"
+          # A tag with a pre-release part (v0.3.0-beta01) is a pre-release: never
+          # "latest", so the updater (releases/latest) doesn't offer it to everyone.
+          pre=""
+          case "$TAG" in *-*) pre="--prerelease" ;; esac
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "release $TAG already exists"
           elif [ -f "$notes" ]; then
-            gh release create "$TAG" --draft --title "Prism ${TAG}" --notes-file "$notes" --verify-tag
+            gh release create "$TAG" --draft $pre --title "Prism ${TAG}" --notes-file "$notes" --verify-tag
           else
-            gh release create "$TAG" --draft --title "Prism ${TAG}" --generate-notes --verify-tag
+            gh release create "$TAG" --draft $pre --title "Prism ${TAG}" --generate-notes --verify-tag
           fi
           id=$(gh release view "$TAG" --json databaseId --jq .databaseId)
           if [ -z "$id" ]; then echo "::error::could not resolve the release id for $TAG"; exit 1; fi
@@ -123,7 +127,10 @@ jobs:
         run: |
           count=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')
           if [ "$count" -gt 0 ]; then
-            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest
+            case "$TAG" in
+              *-*) gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false ;;
+              *) gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest ;;
+            esac
           else
             echo "::error::no bundles were uploaded; leaving the release as a draft"
             exit 1
