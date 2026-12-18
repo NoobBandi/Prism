@@ -6,7 +6,7 @@
 
 import { state, activeView, emit, on, addUserBlock, findBlock, attachJobs } from './state.js';
 import { transport } from './transport.js';
-import { html, raw, setHtml, toNode, morph, morphElement, $, fmtDuration, fmtTime, modelBrand } from './util.js';
+import { html, raw, setHtml, toNode, morph, morphElement, $, fmtDuration, fmtTime, modelBrand, reveal, stopReveal } from './util.js';
 import { icon, modelGlyph, modelLogo } from './icons.js';
 import { t, getLang, onLang } from './i18n.js';
 import { renderMarkdown } from './markdown.js';
@@ -1337,23 +1337,27 @@ function planVisible(view, items) {
   return planDock.matches(':hover');
 }
 
+// The sheet rises out of the box by opening its own room above it (height and
+// the 20 px it tucks behind the box), so the conversation above moves up with
+// it instead of jumping; it sinks back the same way.
 function showDock(on) {
   const shown = !planDock.hidden && planDock.dataset.leaving !== 'true';
   if (on && !shown) {
     planDock.hidden = false;
     delete planDock.dataset.leaving;
-    planDock.dataset.anim = 'rise';
-    planDock.addEventListener('animationend', () => delete planDock.dataset.anim, { once: true });
+    reveal(planDock, true, { fade: false, ms: [320, 200] });
   } else if (!on && shown) {
     planDock.dataset.leaving = 'true';
-    const done = () => {
-      if (planDock.dataset.leaving === 'true') {
-        planDock.hidden = true;
-        delete planDock.dataset.leaving;
-      }
-    };
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) done();
-    else setTimeout(done, 300);
+    reveal(planDock, false, {
+      fade: false,
+      ms: [320, 200],
+      done: () => {
+        if (planDock.dataset.leaving === 'true') {
+          planDock.hidden = true;
+          delete planDock.dataset.leaving;
+        }
+      },
+    });
   }
 }
 
@@ -1361,6 +1365,7 @@ function renderPlanDock() {
   const view = activeView();
   const items = view?.plan || [];
   if (!items.length || state.view !== 'chat') {
+    stopReveal(planDock);
     planDock.hidden = true;
     delete planDock.dataset.leaving;
     return;

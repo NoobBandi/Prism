@@ -32,6 +32,9 @@
 /* Long pastes become chips above the text */
 .pr-attach-row { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 4px 2px; }
 .pr-attach-row[hidden] { display: none; }
+/* A chip that comes into the box opens its room (data-reveal, util.js reveal()),
+   which also fades it in: no pop-in on top. */
+.pr-attach-row > [data-reveal] { animation: none; }
 .pr-paste-chip { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; max-width: 100%; padding: 3px; border-radius: 12px;
   background: color-mix(in srgb, var(--foreground) 4.5%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched); animation: prPopUp 180ms var(--pr-ease-out) both; }
 .pr-paste-main { all: unset; display: flex; align-items: center; gap: 9px; min-width: 0; padding: 3px 8px 3px 3px; border-radius: 9px; cursor: pointer; }
@@ -60,7 +63,7 @@
 .ag-v2-stage[data-theme="light"] .pr-slash { background: #fff; box-shadow: 0 14px 36px -14px rgba(15, 23, 42, .3), inset 0 0 0 1px var(--border); }
 
 /* ── Send key: an ink pill with the key it answers to ───────────────────── */
-.ag-v2-stage .pr-sendpill { all: unset; box-sizing: border-box; position: relative; flex: none; display: inline-flex; align-items: center; gap: 8px; height: 32px; margin-left: 6px;
+.ag-v2-stage .pr-sendpill { all: unset; box-sizing: border-box; position: relative; flex: none; display: inline-flex; align-items: center; gap: 8px; height: 32px; margin-left: 6px; overflow: hidden;
   padding: 0 5px 0 13px; border-radius: 11px; cursor: pointer; font: 600 13px/1 var(--ag-v2-font-sans); letter-spacing: .03em;
   color: var(--background); background: var(--foreground); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 1px 2px rgba(0, 0, 0, .22);
   transition: background 180ms ease, color 180ms ease, box-shadow 180ms ease, transform 160ms var(--pr-ease-out); }
@@ -86,10 +89,11 @@
 .pr-pd-sheet { border: 1px solid var(--border); border-bottom: 0; border-radius: 20px 20px 0 0; overflow: hidden; padding-bottom: 20px;
   background: color-mix(in srgb, var(--popover-bg) 92%, transparent); -webkit-backdrop-filter: blur(18px) saturate(140%); backdrop-filter: blur(18px) saturate(140%);
   box-shadow: 0 -10px 24px -18px rgba(0, 0, 0, .55); }
-.pr-plan-dock[data-anim="rise"] { animation: pdRise 420ms cubic-bezier(.2, .9, .25, 1) both; }
-.pr-plan-dock[data-leaving="true"] { animation: pdSink 280ms cubic-bezier(.5, 0, .75, 0) both; pointer-events: none; }
-@keyframes pdRise { from { transform: translateY(100%); clip-path: inset(0 0 100% 0); } to { transform: none; clip-path: inset(0 0 0 0); } }
-@keyframes pdSink { from { transform: none; clip-path: inset(0 0 0 0); } to { transform: translateY(100%); clip-path: inset(0 0 100% 0); } }
+/* It rises and sinks by opening and closing its room above the box (chat.js
+   showDock → reveal()), so the conversation moves with it; its list opens and
+   folds on the same expand curve. */
+.pr-plan-dock[data-leaving="true"] { pointer-events: none; }
+.pr-plan-dock .pr-plan-body { transition-duration: var(--pr-t-expand); transition-timing-function: var(--pr-ease-resize); }
 .pr-pd-head { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 9px; height: 36px; padding: 0 12px; cursor: pointer; min-width: 0; }
 .pr-pd-head:hover { background: var(--hover-wash); }
 .pr-pd-ico { flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--muted-foreground); }
@@ -116,7 +120,7 @@
 @keyframes pdText { from { opacity: 0; transform: translateY(5px); filter: blur(2px); } }
 @keyframes pdPop { 0% { transform: scale(.4); opacity: 0; } 60% { transform: scale(1.15); opacity: 1; } 100% { transform: none; } }
 @media (prefers-reduced-motion: reduce) {
-  .pr-plan-dock[data-anim="rise"], .pr-plan-dock[data-leaving="true"], .pr-pd-text, .pr-pd-text.is-live, .pr-pd-ring, .pr-pd-pips i { animation: none !important; }
+  .pr-pd-text, .pr-pd-text.is-live, .pr-pd-ring, .pr-pd-pips i { animation: none !important; }
 }
 .ag-v2-stage[data-theme="light"] .pr-pd-sheet { background: rgba(255, 255, 255, .94); box-shadow: 0 -10px 24px -20px rgba(15, 23, 42, .3); }
 
@@ -219,8 +223,9 @@
 .pr-drop-veil svg { color: var(--primary); }
 
 /* "This model can't see images": asked before sending, inside the input box */
+/* It opens and folds its room in the box (composer.js → reveal()). */
 .pr-attach-note { display: flex; align-items: center; gap: 10px; margin: 8px 8px 0; padding: 9px 10px; border-radius: 11px;
-  background: var(--warning-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 30%, transparent); animation: prPopUp 180ms var(--pr-ease-out) both; }
+  background: var(--warning-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 30%, transparent); }
 .pr-attach-note[hidden] { display: none; }
 .pr-vn-ico { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--warning);
   background: color-mix(in srgb, var(--warning) 14%, transparent); }
