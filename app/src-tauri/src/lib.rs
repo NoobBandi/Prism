@@ -222,7 +222,7 @@ pub fn run() {
                     tauri::async_runtime::block_on(async move { handler.shutdown().await });
                 }
             }
-            // ⌘Q while groups are working: ask first (app.exit() passes a code and isn't asked).
+            // ⌘Q while Keep working is at work (groups or chats): ask first (app.exit() passes a code and isn't asked).
             tauri::RunEvent::ExitRequested { code: None, api, .. } => {
                 if let Some(keep) = app.try_state::<Arc<keep::Keep>>() {
                     if keep::on_exit_requested(app, &keep) {

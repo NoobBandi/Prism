@@ -1,6 +1,7 @@
-//! Keep working on the desktop: a group keeps working while the window is
-//! closed. The engine (in this process) does the work; this module keeps the
-//! process reachable and quiet:
+//! Keep working on the desktop: a group or a chat keeps working while the
+//! window is closed. Groups' and chats' runs count alike everywhere here (the
+//! engine's summary has them all). The engine (in this process) does the
+//! work; this module keeps the process reachable and quiet:
 //!
 //! - **Close to the menu bar.** Closing the window while a run is active
 //!   (working, resting or waiting for the person) hides it and shows a menu-bar
@@ -15,7 +16,7 @@
 //!   XDG autostart entry (Linux) or a Run key (Windows) that starts Prism with
 //!   `--background` (hidden, in the menu bar).
 //! - **On battery**: the power source is polled once a minute and handed to the
-//!   engine (local-model groups pause on battery).
+//!   engine (runs on local models pause on battery).
 //! - **Quit** with runs working asks first; the next launch resumes them.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -136,7 +137,7 @@ pub fn sync(app: &AppHandle, keep: &Arc<Keep>) {
         let want = keep.keep_awake.load(Ordering::SeqCst) && keep.working();
         let mut a = keep.awake.lock().unwrap_or_else(|e| e.into_inner());
         match (want, a.is_some()) {
-            (true, false) => *a = awake::Assertion::begin("Prism: a group is working"),
+            (true, false) => *a = awake::Assertion::begin("Prism: Keep working is at work"),
             (false, true) => *a = None,
             _ => {}
         }
@@ -175,11 +176,12 @@ fn tooltip(keep: &Keep) -> String {
 
 fn menu(app: &AppHandle, keep: &Keep) -> tauri::Result<Menu<tauri::Wry>> {
     let m = Menu::new(app)?;
-    // One line per run (not clickable): its group and where it stands.
+    // One line per run (it opens the conversation): its group (a chat's title)
+    // and where it stands.
     let runs = keep.summary.lock().unwrap_or_else(|e| e.into_inner()).get("runs").cloned().unwrap_or(Value::Null);
     let mut any = false;
     for r in runs.as_array().into_iter().flatten().take(8) {
-        let group = r.get("group").and_then(Value::as_str).unwrap_or("Prism");
+        let group = run_label(r.get("group").and_then(Value::as_str).unwrap_or(""));
         let st = match r.get("status").and_then(Value::as_str).unwrap_or("") {
             "working" => keep.word("工作中", "working"),
             "resting" => keep.word("休息中", "resting"),
@@ -199,6 +201,19 @@ fn menu(app: &AppHandle, keep: &Keep) -> tauri::Result<Menu<tauri::Wry>> {
     m.append(&PredefinedMenuItem::separator(app)?)?;
     m.append(&MenuItem::with_id(app, "keep:quit", keep.word("結束 Prism", "Quit Prism"), true, None::<&str>)?)?;
     Ok(m)
+}
+
+/// What a run goes by in the menu: its group's name or its chat's title, kept short.
+fn run_label(name: &str) -> String {
+    let name = name.lines().next().unwrap_or("").trim();
+    if name.is_empty() {
+        return "Prism".into();
+    }
+    if name.chars().count() > 40 {
+        format!("{}…", name.chars().take(40).collect::<String>())
+    } else {
+        name.to_string()
+    }
 }
 
 fn build_tray(app: &AppHandle, keep: &Arc<Keep>) -> tauri::Result<TrayIcon> {
@@ -273,9 +288,9 @@ pub fn on_exit_requested(app: &AppHandle, keep: &Arc<Keep>) -> bool {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
     let n = keep.count("working");
     let msg = if keep.zh.load(Ordering::SeqCst) {
-        format!("有 {n} 個群組正在工作。要結束 Prism 嗎？它們會暫停，下次打開 Prism 時接著做。")
+        format!("有 {n} 個持續工作正在進行（群組或對話）。要結束 Prism 嗎？它們會暫停，下次打開 Prism 時接著做。")
     } else {
-        format!("{n} group(s) are working. Quit Prism? They pause and pick up when Prism opens again.")
+        format!("{n} Keep-working run(s) are at work (groups or chats). Quit Prism? They pause and pick up when Prism opens again.")
     };
     let (app2, k) = (app.clone(), keep.clone());
     app.dialog()
@@ -298,7 +313,8 @@ fn notify(app: &AppHandle, keep: &Arc<Keep>, payload: &Value) {
         return; // the UI shows a toast
     }
     let ev = payload.get("event").cloned().unwrap_or(Value::Null);
-    let group = ev.get("group").and_then(Value::as_str).unwrap_or("Prism");
+    // The group's name, or the chat's title.
+    let group = run_label(ev.get("group").and_then(Value::as_str).unwrap_or(""));
     let text = ev.get("text").and_then(Value::as_str).unwrap_or("");
     let body = match ev.get("kind").and_then(Value::as_str).unwrap_or("") {
         "needs_you" => keep.word("需要你決定一件事", "needs you to decide something"),
@@ -308,7 +324,7 @@ fn notify(app: &AppHandle, keep: &Arc<Keep>, payload: &Value) {
     };
     let body = if text.is_empty() || ev.get("kind").and_then(Value::as_str) == Some("needs_you") { body.to_string() } else { text.chars().take(180).collect() };
     let thread = payload.get("thread_id").and_then(Value::as_str);
-    if let Err(e) = crate::notify::send(app, group, &body, thread) {
+    if let Err(e) = crate::notify::send(app, &group, &body, thread) {
         eprintln!("Keep working: notification failed: {e}");
     }
 }
@@ -318,7 +334,7 @@ pub fn started_in_background() -> bool {
     std::env::args().any(|a| a == "--background")
 }
 
-/// Poll the power source once a minute (local-model groups pause on battery).
+/// Poll the power source once a minute (runs on local models pause on battery).
 pub fn watch_power(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -516,6 +532,15 @@ mod tests {
         *k.summary.lock().unwrap() = json!({ "working": 2, "resting": 0, "needs_you": 0 });
         assert!(k.working());
         assert!(tooltip(&k).contains('2'));
+    }
+
+    #[test]
+    fn run_labels_are_short() {
+        assert_eq!(run_label(""), "Prism");
+        assert_eq!(run_label("Night shift"), "Night shift");
+        let long = "盯著 PR #12 的 CI，壞了就修，全綠時告訴我，然後再看一次所有的相依套件有沒有更新";
+        assert!(run_label(long).ends_with('…') && run_label(long).chars().count() == 41);
+        assert_eq!(run_label("first line\nsecond"), "first line");
     }
 
     #[test]

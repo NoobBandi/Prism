@@ -84,7 +84,7 @@ async fn install(app: &AppHandle) -> Result<Value, String> {
         .unwrap()
         .take()
         .ok_or("No update is ready to install; check again.")?;
-    // Keep working: never install while a group is working; wait until every run rests.
+    // Keep working: never install while a run (a group's or a chat's) is working; wait until every run rests.
     if let Some(keep) = app.try_state::<std::sync::Arc<crate::keep::Keep>>().map(|k| k.inner().clone()) {
         if keep.working() {
             progress(app, "waiting", 0, None);
