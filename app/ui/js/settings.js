@@ -22,6 +22,7 @@ import { initSkillsPage, loadSkills, skillsPageHtml, onSkillsClick } from './ski
 import { initMcpPage, loadMcp, mcpPageHtml, onMcpClick } from './mcp-page.js';
 import { updateState, checkForUpdate, installUpdate } from './updater.js';
 import { confirmDialog } from './dialogs.js';
+import { notifyOn, setNotify } from './notify.js';
 
 const POLICIES = ['always_ask', 'dangerous_only', 'full_auto'];
 
@@ -523,6 +524,10 @@ async function onClick(e, reloadConfig) {
       applySerif(!state.prefs.serif);
       render();
       break;
+    case 'toggle-notify':
+      setNotify(!notifyOn());
+      render();
+      break;
     default:
   }
 }
@@ -760,6 +765,10 @@ function generalHtml() {
     </section>
     ${checkpointsCardHtml(c)}
     ${sandboxCardHtml(c)}
+    <section class="pr-set-card" data-card="notify">
+      <div class="pr-set-card-title">${icon('bell', 14)}<span>${t('notify.title')}</span></div>
+      ${row(t('notify.setting'), t('notify.settingDesc'), switchBtn('toggle-notify', notifyOn()))}
+    </section>
     <section class="pr-set-card">
       <div class="pr-set-card-title">${icon('globe', 14)}<span>${t('gen.web')}</span></div>
       ${row(t('gen.webSearch'), t('gen.webSearchDesc'), switchBtn('toggle-web-search', webSearchOn(c)))}

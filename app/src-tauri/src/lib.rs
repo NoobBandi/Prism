@@ -6,12 +6,14 @@
 //! - `browser_*` commands: the workbench's built-in browser (see browser.rs)
 //! - `app_update_*` through `prism_call`: self-update (see updater.rs)
 //! - no App Nap while a turn or an image runs (see activity.rs)
+//! - `app_notify*` through `prism_call`: native notifications (see notify.rs)
 //!
 //! Set `PRISM_MOCK=1` to run the scripted mock bridge instead of the engine.
 
 mod activity;
 mod browser;
 mod keys;
+mod notify;
 mod updater;
 
 use std::sync::Arc;
@@ -44,6 +46,9 @@ async fn prism_call(
     }
     if updater::handles(&cmd) {
         return updater::call(&app, &cmd).await;
+    }
+    if notify::handles(&cmd) {
+        return notify::call(&app, &cmd, args.as_ref().unwrap_or(&Value::Null));
     }
     let handler = state.0.clone();
     let _awake = LONG_CALLS.contains(&cmd.as_str()).then(|| work.hold());
@@ -139,6 +144,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
         .manage(updater::Pending::default())
         // Every webview, the main UI included (see keys.rs).
         .on_page_load(|webview, _| keys::contain(webview))
@@ -160,6 +166,7 @@ pub fn run() {
                 }
             })?;
             app.manage(BridgeState(handler));
+            notify::init(app.handle());
             selftest::maybe_start(app.handle().clone());
             #[cfg(debug_assertions)]
             dev_eval(app.handle().clone());
