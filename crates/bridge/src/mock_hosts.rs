@@ -39,6 +39,8 @@ struct Backup {
     path: String,
     before: String,
     after: String,
+    /// The diff from `before` to `after` (when the change made one).
+    diff: String,
 }
 
 pub struct MockHosts {
@@ -164,11 +166,38 @@ impl MockHosts {
         a.truncate(500);
     }
 
-    /// Keep a changed file's old content; returns the backup id.
-    pub fn backup(&self, host: &str, path: &str, before: &str, after: &str) -> String {
+    /// Keep a changed file's old content (and the diff that changed it); returns the backup id.
+    pub fn backup(&self, host: &str, path: &str, before: &str, after: &str, diff: &str) -> String {
         let id = uuid::Uuid::new_v4().simple().to_string()[..16].to_string();
-        self.backups.lock().unwrap().insert(id.clone(), Backup { host: host.into(), path: path.into(), before: before.into(), after: after.into() });
+        self.backups.lock().unwrap().insert(id.clone(), Backup { host: host.into(), path: path.into(), before: before.into(), after: after.into(), diff: diff.into() });
         id
+    }
+
+    /// The same change backwards: `+`/`-` lines and hunk ranges swapped.
+    fn reverse(diff: &str) -> String {
+        let mut out = String::new();
+        for l in diff.lines() {
+            let r = if let Some(rest) = l.strip_prefix("--- a") {
+                format!("--- a{rest}")
+            } else if l.starts_with("+++ ") {
+                l.to_string()
+            } else if let Some(h) = l.strip_prefix("@@ ") {
+                let parts: Vec<&str> = h.split_whitespace().collect();
+                match parts.as_slice() {
+                    [a, b, ..] => format!("@@ -{} +{} @@", b.trim_start_matches('+'), a.trim_start_matches('-')),
+                    _ => l.to_string(),
+                }
+            } else if let Some(x) = l.strip_prefix('+') {
+                format!("-{x}")
+            } else if let Some(x) = l.strip_prefix('-') {
+                format!("+{x}")
+            } else {
+                l.to_string()
+            };
+            out.push_str(&r);
+            out.push('\n');
+        }
+        out
     }
 
     fn diff(path: &str, from: &str, to: &str) -> String {
@@ -311,7 +340,8 @@ impl MockHosts {
                 match b {
                     Some(b) => {
                         let label = config.lock().unwrap().ssh_hosts.get(&b.host).map(|h| h.display_label(&b.host).to_string()).unwrap_or(b.host.clone());
-                        Ok(json!({ "host": b.host, "host_label": label, "path": b.path, "diff": Self::diff(&b.path, &b.after, &b.before), "expect": "sha256:mock" }))
+                        let diff = if b.diff.is_empty() { Self::diff(&b.path, &b.after, &b.before) } else { Self::reverse(&b.diff) };
+                        Ok(json!({ "host": b.host, "host_label": label, "path": b.path, "diff": diff, "expect": "sha256:mock" }))
                     }
                     None => Err("That backup is no longer there.".into()),
                 }
@@ -321,9 +351,13 @@ impl MockHosts {
                 match b {
                     Some(b) => {
                         tokio::time::sleep(Duration::from_millis(300)).await;
-                        let undo = self.backup(&b.host, &b.path, &b.after, &b.before);
+                        let back = if b.diff.is_empty() { String::new() } else { Self::reverse(&b.diff) };
+                        let undo = self.backup(&b.host, &b.path, &b.after, &b.before, &back);
                         self.record(json!({ "thread": s("thread_id"), "host": b.host, "tool": "ssh_restore", "path": b.path, "decision": "user", "exit": 0 }));
-                        Ok(json!({ "path": b.path, "kind": "modified", "added": b.before.lines().count(), "removed": b.after.lines().count(), "diff": Self::diff(&b.path, &b.after, &b.before), "host": b.host, "backup": undo }))
+                        let diff = if back.is_empty() { Self::diff(&b.path, &b.after, &b.before) } else { back };
+                        let added = diff.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++")).count();
+                        let removed = diff.lines().filter(|l| l.starts_with('-') && !l.starts_with("---")).count();
+                        Ok(json!({ "path": b.path, "kind": "modified", "added": added, "removed": removed, "diff": diff, "host": b.host, "backup": undo }))
                     }
                     None => Err("That backup is no longer there.".into()),
                 }

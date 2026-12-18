@@ -24,6 +24,7 @@ import { createEditor } from './editor.js';
 import { togglePlusMenu, closePlusMenu } from './plus-menu.js';
 import { transport } from './transport.js';
 import { pending, readFile, readPath, compose, parseMessage, clipIcon, imageIcon, MAX_FILES } from './attachments.js';
+import { attachedIds, hostById, statusOf, toneOf, stateText, labelOf, toggleAttached, connectHost, disconnectHost, hostState } from './hosts.js';
 
 const POLICIES = ['always_ask', 'dangerous_only', 'full_auto'];
 // Same icon language as the settings page's policy cards.
@@ -31,6 +32,7 @@ const policyIcon = (p, s = 14) => icon(p === 'always_ask' ? 'shield-check' : p =
 let els = {};
 let menu = null;
 let folderOpen = false;
+let hostOpen = null; // id of the host chip whose card is open
 let editor = null;
 // Per-conversation drafts ('new' = the home composer); kept across restarts.
 const drafts = lsGet('drafts', {}) || {};
@@ -234,6 +236,29 @@ export function initComposer(root, { onSend, onStop }) {
         renderMeta();
         emit('open-projects', projectFor(state.cwd) ? { mode: 'edit', pid: projectFor(state.cwd).id } : { mode: 'create', cwd: state.cwd });
         break;
+      case 'host-chip':
+        closePicker();
+        closeVial();
+        closeMenu();
+        folderOpen = false;
+        hostOpen = hostOpen === a.dataset.host ? null : a.dataset.host;
+        renderMeta();
+        break;
+      case 'host-connect':
+        connectHost(a.dataset.host);
+        break;
+      case 'host-disconnect':
+        disconnectHost(a.dataset.host);
+        break;
+      case 'host-detach':
+        hostOpen = null;
+        toggleAttached(a.dataset.host, false);
+        break;
+      case 'host-settings':
+        hostOpen = null;
+        renderMeta();
+        emit('open-settings', 'hosts');
+        break;
       case 'fm-copy': {
         const path = a.dataset.path || '';
         navigator.clipboard?.writeText(path).catch(() => {});
@@ -255,6 +280,10 @@ export function initComposer(root, { onSend, onStop }) {
       folderOpen = false;
       renderMeta();
     }
+    if (hostOpen && !e.target.closest('.pr-host-pop, .pr-host-chip')) {
+      hostOpen = null;
+      renderMeta();
+    }
     // Each popover closes on a press anywhere outside itself and its own
     // trigger — also elsewhere in the composer (the text box, other chips).
     const t = e.target;
@@ -271,8 +300,9 @@ export function initComposer(root, { onSend, onStop }) {
       return;
     }
     if (e.key === 'Escape') {
-      if (folderOpen) {
+      if (folderOpen || hostOpen) {
         folderOpen = false;
+        hostOpen = null;
         renderMeta();
       }
       if (isPickerOpen() || isVialOpen() || menu) {
@@ -289,6 +319,7 @@ export function initComposer(root, { onSend, onStop }) {
   on('session', render);
   on('active', () => {
     folderOpen = false;
+    hostOpen = null;
     // Swap drafts when the conversation changes.
     const key = state.activeId || 'new';
     if (key !== draftKey) {
@@ -303,7 +334,7 @@ export function initComposer(root, { onSend, onStop }) {
     editor.closeSlash();
     render();
   });
-  for (const ev of ['cwd', 'projects', 'threads']) on(ev, renderMeta);
+  for (const ev of ['cwd', 'projects', 'threads', 'hosts']) on(ev, renderMeta);
   on('turn-complete', refreshHead);
   on('skills-changed', () => {
     skillCache.at = 0;
@@ -551,6 +582,52 @@ function branchChipHtml(cwd) {
   </span>`;
 }
 
+// SSH hosts attached to the conversation (or the next new one): one chip
+// each, with its connection state; its card connects, detaches or opens
+// Settings › Hosts.
+const MAX_HOST_CHIPS = 3;
+
+function hostCardHtml(id, draft) {
+  const h = hostById(id);
+  const st = statusOf(id);
+  const tone = toneOf(id);
+  const connected = st.state === 'connected';
+  const err = st.state === 'failed' && st.error ? st.error : null;
+  return html`<div class="pr-fm-card pr-host-pop" role="dialog" data-exit data-testid="host-card">
+    <div class="pr-hp-head">
+      <span class="pr-mcp-dot" data-tone="${tone === 'missing' ? 'bad' : tone}" aria-hidden="true">${tone === 'busy' ? html`<span class="pr-spin is-xs"></span>` : ''}</span>
+      <span class="pr-hp-name">${labelOf(id)}</span>
+      ${h?.production ? html`<span class="pr-host-prod">${t('hosts.prodBadge')}</span>` : ''}
+    </div>
+    ${h ? html`<div class="pr-hp-target pr-mono">${h.target}</div>` : ''}
+    <div class="pr-hp-state" data-tone="${tone}">${stateText(id)}${connected && st.latency_ms ? html`<span class="pr-hp-dim"> · ${t('chip.latency', { n: st.latency_ms })}</span>` : ''}</div>
+    ${err ? html`<p class="pr-hp-err">${t(`hosts.errDesc.${err.code}`) !== `hosts.errDesc.${err.code}` ? t(`hosts.errDesc.${err.code}`) : err.message}</p>` : ''}
+    ${h ? html`<p class="pr-hp-note">${draft ? t('chip.draft') : t('chip.works')}</p>` : ''}
+    <div class="pr-hp-actions">
+      ${h && !connected ? html`<button type="button" class="pr-btn-ghost" data-action="host-connect" data-host="${id}" ${st.state === 'connecting' ? 'disabled' : ''}>${icon('plug', 12)}<span>${st.state === 'failed' ? t('hosts.reconnect') : t('hosts.connect')}</span></button>` : ''}
+      ${connected ? html`<button type="button" class="pr-btn-ghost" data-action="host-disconnect" data-host="${id}">${icon('x-circle', 12)}<span>${t('hosts.disconnect')}</span></button>` : ''}
+      <span class="pr-grow"></span>
+      ${h ? html`<button type="button" class="pr-btn-ghost" data-action="host-settings" data-host="${id}" aria-label="${t('chip.settings')}" title="${t('chip.settings')}">${icon('sliders-tune', 12)}</button>` : ''}
+      <button type="button" class="pr-btn-ghost" data-action="host-detach" data-host="${id}">${icon('x', 12)}<span>${t('chip.detach')}</span></button>
+    </div>
+  </div>`;
+}
+
+function hostChipsHtml() {
+  const ids = attachedIds();
+  if (!ids.length || !hostState.list) return '';
+  const draft = !activeView();
+  const shown = ids.slice(0, MAX_HOST_CHIPS);
+  return html`${shown.map((id) => {
+    const tone = toneOf(id);
+    const h = hostById(id);
+    return html`<button type="button" class="pr-folder-chip pr-host-chip" data-action="host-chip" data-host="${id}" data-tone="${tone}" data-prod="${!!h?.production}" data-testid="host-chip" aria-haspopup="dialog" aria-expanded="${hostOpen === id}" title="${t('chip.state', { label: labelOf(id), state: stateText(id) })}">
+      ${icon('server', 13, 'pr-hc-ico')}<span class="pr-fc-name">${labelOf(id)}</span><span class="pr-hc-dot" data-tone="${tone}" aria-hidden="true"></span>
+    </button>`;
+  })}${ids.length > MAX_HOST_CHIPS ? html`<span class="pr-folder-chip pr-host-more" title="${ids.slice(MAX_HOST_CHIPS).map(labelOf).join(', ')}">+${ids.length - MAX_HOST_CHIPS}</span>` : ''}
+  ${hostOpen && ids.includes(hostOpen) ? hostCardHtml(hostOpen, draft) : ''}`;
+}
+
 function renderMeta() {
   if (!els.meta) return;
   const view = activeView();
@@ -580,6 +657,7 @@ function renderMeta() {
           </div>`
         : ''}
       ${branchChipHtml(cwd)}
+      ${hostChipsHtml()}
       ${modelChipHtml()}
       <button type="button" class="pr-folder-chip pr-policy-chip" data-testid="permissions-selector-trigger" data-action="policy-menu" aria-haspopup="menu" aria-expanded="${!!menu}" title="${t(`policy.${policy}Desc`)}">
         <span class="pr-perm-ico" data-policy="${policy}">${policyIcon(policy, 13)}</span>

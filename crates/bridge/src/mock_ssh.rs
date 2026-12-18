@@ -122,7 +122,7 @@ impl MockBridge {
             if !Self::pause(cancel, 300).await {
                 return None;
             }
-            let backup = hosts.backup(&id, path, before, after);
+            let backup = hosts.backup(&id, path, before, after, &diff);
             let mut change = fc(path, FileChangeKind::Modified, 2, 1);
             change.diff = diff.clone();
             change.host = Some(id.clone());

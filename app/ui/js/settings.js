@@ -1,8 +1,9 @@
 // Settings, in a dialog over the app (after Claude's): a section list with a
 // search box on the left, the section on the right. Sections: general
 // (default model, approvals, checkpoints, effort, mode, web, subagents,
-// language, translator), providers (two-column page in providers/page.js), MCP, skills,
-// appearance (themes, motion, mascot) and about (attribution).
+// language, translator), providers (two-column page in providers/page.js), MCP,
+// hosts (SSH, hosts-page.js), skills, appearance (themes, motion, mascot) and
+// about (attribution).
 
 import { state, emit, on } from './state.js';
 import { transport } from './transport.js';
@@ -20,6 +21,7 @@ import {
 } from './providers/page.js';
 import { initSkillsPage, loadSkills, skillsPageHtml, onSkillsClick } from './skills-page.js';
 import { initMcpPage, loadMcp, mcpPageHtml, onMcpClick } from './mcp-page.js';
+import { initHostsPage, loadHostsPage, hostsPageHtml, onHostsClick, onHostsChange } from './hosts-page.js';
 import { updateState, checkForUpdate, installUpdate } from './updater.js';
 import { confirmDialog } from './dialogs.js';
 import { notifyOn, setNotify } from './notify.js';
@@ -39,6 +41,7 @@ export const SETTINGS_TABS = [
   { id: 'general', icon: 'sliders-tune' },
   { id: 'providers', icon: 'plug' },
   { id: 'mcp', icon: 'hammer' },
+  { id: 'hosts', icon: 'server' },
   { id: 'skills', icon: 'sparkle' },
   { id: 'appearance', icon: 'palette' },
   { id: 'about', icon: 'info' },
@@ -49,7 +52,7 @@ export function settingsTab() {
 }
 
 /** Sections as the list groups them (a thin rule between groups). */
-const NAV_GROUPS = [['general', 'appearance'], ['providers', 'mcp', 'skills'], ['about']];
+const NAV_GROUPS = [['general', 'appearance'], ['providers', 'mcp', 'hosts', 'skills'], ['about']];
 const DOCS_URL = 'https://github.com/NoobBandi/Prism/tree/main/docs';
 const ISSUES_URL = 'https://github.com/NoobBandi/Prism/issues';
 
@@ -101,6 +104,7 @@ export function initSettings(el, { reloadConfig }) {
     if (tab === 'providers' && (await onProvidersClick(e))) return;
     if (tab === 'skills' && (await onSkillsClick(e))) return;
     if (tab === 'mcp' && (await onMcpClick(e))) return;
+    if (tab === 'hosts' && (await onHostsClick(e, cfg()))) return;
     const up = e.target.closest('[data-action^="about-update"]');
     if (up) {
       if (up.dataset.action === 'about-update-install') installUpdate();
@@ -116,12 +120,14 @@ export function initSettings(el, { reloadConfig }) {
       onProvidersChange(e);
       return;
     }
+    if (tab === 'hosts' && onHostsChange(e, cfg())) return;
     onChange(e, reloadConfig);
   });
   root.addEventListener('keydown', (e) => tab === 'providers' && onProvidersKey(e));
   initProvidersPage(() => render());
   initSkillsPage(() => render());
   initMcpPage(() => render());
+  initHostsPage(() => render());
   on('config', render);
   on('models', render);
   on('update', () => tab === 'about' && render());
@@ -137,6 +143,7 @@ function onTabOpen(id) {
   if (id === 'providers') onProvidersOpen();
   if (id === 'skills') loadSkills();
   if (id === 'mcp') loadMcp();
+  if (id === 'hosts') loadHostsPage();
 }
 
 function selectTab(id) {
@@ -254,6 +261,7 @@ function tabText(id) {
       case 'about': return `${name} ${plain(aboutHtml())}`;
       case 'skills': return `${name} ${plain(skillsPageHtml())}`;
       case 'mcp': return `${name} ${plain(mcpPageHtml())}`;
+      case 'hosts': return `${name} ssh ${plain(hostsPageHtml(cfg()))}`;
       case 'providers': {
         const ps = Object.entries(cfg().providers || {}).map(([pid, p]) => `${pid} ${p.name || ''} ${(p.enabled_models || []).join(' ')}`);
         return `${name} ${ps.join(' ')}`.toLowerCase();
@@ -902,7 +910,7 @@ export function render() {
     markHits();
     return;
   }
-  const body = tab === 'appearance' ? appearanceHtml() : tab === 'about' ? aboutHtml() : tab === 'skills' ? skillsPageHtml() : tab === 'mcp' ? mcpPageHtml() : generalHtml();
+  const body = tab === 'appearance' ? appearanceHtml() : tab === 'about' ? aboutHtml() : tab === 'skills' ? skillsPageHtml() : tab === 'mcp' ? mcpPageHtml() : tab === 'hosts' ? hostsPageHtml(cfg()) : generalHtml();
   const tpl = html`
       <div class="pr-settings" data-testid="settings-view" data-tab="${tab}">
         <div class="pr-set-main ag-v2-scroll">

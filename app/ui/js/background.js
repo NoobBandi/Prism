@@ -10,6 +10,7 @@ import { html, timeAgo, fmtDuration } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
 import { isSpawn, agentLabel } from './agents.js';
+import { labelOf } from './hosts.js';
 
 /** The open conversation's processes, oldest first. */
 export function conversationJobs() {
@@ -152,6 +153,7 @@ function jobRowHtml(j) {
     <button type="button" class="pr-bgp-row" data-bgact="open" data-id="${j.id}" title="${t('bg.openOutput')}">
       <span class="pr-bgp-ico">${glyph}</span>
       <span class="pr-bgp-name is-cmd">${String(j.command || '').trim().replace(/\s+/g, ' ')}</span>
+      ${j.host ? html`<span class="pr-host-badge is-sm" title="${t('bg.onHost', { host: labelOf(j.host) })}">${icon('server', 10)}<span>${labelOf(j.host)}</span></span>` : ''}
       <span class="pr-bgp-time">${live ? secs(ms) : st.text}</span>
     </button>
     ${live
