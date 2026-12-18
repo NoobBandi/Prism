@@ -5,12 +5,18 @@
 //! | call | FullAuto | DangerousOnly | AlwaysAsk |
 //! | --- | --- | --- | --- |
 //! | shell matching deny rules / catastrophic `rm` | Reject | Reject | Reject |
+//! | shell reaching another host (`ssh`, `scp`, `rsync host:` …) | Ask¹ | Ask¹ | Ask¹ |
 //! | compound shell (`;` `&&` `\|\|` `\|` `&` `>` `<` `` ` `` `$(` subshell) | Allow | Ask | Ask |
 //! | simple allow-listed shell (`find -exec/-delete` excluded) | Allow | Allow | Allow |
 //! | simple shell with session-approved prefix | Allow | Allow | Allow |
 //! | other shell | Allow | Ask | Ask |
 //! | file change to a sensitive path (`.git/`, `.env*`, `.ssh/`, keys ...) | Allow | Ask | Ask (even if session-approved) |
 //! | other file change / other tool | Allow | Allow | Ask unless tool session-approved |
+//!
+//! ¹ never remembered for the conversation: it would go around the SSH
+//! hosts' own rules (see [`remote`]).
+//!
+//! Calls on SSH hosts have their own, stricter table: [`remote::evaluate_remote`].
 //!
 //! Workspace limits are enforced by the tools themselves
 //! (`tools::util::resolve_in_workspace` → `ToolError::OutsideWorkspace`).
@@ -25,8 +31,10 @@ use std::collections::HashSet;
 use prism_config::ShellRules;
 use prism_protocol::{ApprovalKind, ApprovalPolicy};
 
+pub mod remote;
 pub mod shell;
 
+pub use remote::{evaluate_remote, is_sensitive_remote_path, reaches_host, RemoteRules};
 pub use shell::{analyze, ShellAnalysis};
 
 /// Outcome of evaluating a (non-read-only) tool call against the policy.
@@ -49,12 +57,19 @@ pub struct SessionApprovals {
     pub command_prefixes: HashSet<String>,
     /// Prefixes the user let run without the sandbox for the session.
     pub unsandboxed_prefixes: HashSet<String>,
+    /// (host id, command prefix) approved for the session: a prefix
+    /// approved on one host doesn't hold on another.
+    pub remote_prefixes: HashSet<(String, String)>,
+    /// (host id, tool) approved for the session (remote file writes).
+    pub remote_tools: HashSet<(String, String)>,
 }
 
 impl SessionApprovals {
     /// Remember an "approve for session" answer for this call.
     pub fn record(&mut self, tool: &str, kind: &ApprovalKind) {
         match kind {
+            // Commands that reach another host are asked every time.
+            ApprovalKind::Command { command, .. } if reaches_host(command) => {}
             ApprovalKind::Command { command, sandbox_denied, .. } => {
                 if let Some(p) = command_prefix(command) {
                     if sandbox_denied.is_some() {
@@ -63,10 +78,30 @@ impl SessionApprovals {
                     self.command_prefixes.insert(p);
                 }
             }
+            ApprovalKind::RemoteCommand { host, command, session_ok, .. } => {
+                if *session_ok && !reaches_host(command) && remote::sudo_use(command) == remote::Sudo::No {
+                    if let Some(p) = command_prefix(command) {
+                        self.remote_prefixes.insert((host.clone(), p));
+                    }
+                }
+            }
+            ApprovalKind::RemoteFileChange { host, session_ok, .. } => {
+                if *session_ok {
+                    self.remote_tools.insert((host.clone(), tool.to_string()));
+                }
+            }
+            // A sensitive read is asked each time.
+            ApprovalKind::RemoteFileRead { .. } => {}
             _ => {
                 self.tools.insert(tool.to_string());
             }
         }
+    }
+
+    /// Whether a simple command (its words) starts with a prefix approved
+    /// for this host in this conversation.
+    pub fn allows_remote_command(&self, host: &str, words: &[String]) -> bool {
+        self.remote_prefixes.iter().any(|(h, p)| h == host && starts_with_words(words, p))
     }
 
     /// Whether a simple (non-compound) command starts with an approved prefix.
@@ -144,13 +179,13 @@ pub fn command_prefix(command: &str) -> Option<String> {
     Some(first.clone())
 }
 
-fn starts_with_words(words: &[String], prefix: &str) -> bool {
+pub(crate) fn starts_with_words(words: &[String], prefix: &str) -> bool {
     let p: Vec<&str> = prefix.split_whitespace().collect();
     !p.is_empty() && words.len() >= p.len() && words.iter().zip(&p).all(|(w, p)| w == p)
 }
 
 /// `find` options that execute commands, delete or write files.
-const FIND_UNSAFE: &[&str] = &[
+pub(crate) const FIND_UNSAFE: &[&str] = &[
     "-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls",
 ];
 
@@ -386,6 +421,11 @@ pub fn evaluate(
             if let Some(reason) = denied_reason(command, rules) {
                 return Decision::Reject(format!("Command refused by policy: {reason}"));
             }
+            // A local ssh / scp / rsync to a host would go around the hosts'
+            // own rules: always asked, even in Full auto.
+            if reaches_host(command) {
+                return Decision::Ask;
+            }
             if policy == ApprovalPolicy::FullAuto {
                 return Decision::Allow;
             }
@@ -423,6 +463,10 @@ pub fn evaluate(
                 }
             }
         },
+        // Calls on SSH hosts go through `evaluate_remote` with the host's rules.
+        ApprovalKind::RemoteCommand { .. } | ApprovalKind::RemoteFileChange { .. } | ApprovalKind::RemoteFileRead { .. } => {
+            Decision::Reject("a call on an SSH host needs the host's rules".into())
+        }
         ApprovalKind::Other { .. } => match policy {
             ApprovalPolicy::FullAuto | ApprovalPolicy::DangerousOnly => Decision::Allow,
             ApprovalPolicy::AlwaysAsk => {

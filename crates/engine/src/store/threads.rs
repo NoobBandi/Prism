@@ -24,6 +24,8 @@ struct RecordHead {
     updated_at: String,
     #[serde(default)]
     messages: Vec<serde::de::IgnoredAny>,
+    #[serde(default)]
+    ssh_hosts: Vec<String>,
 }
 
 fn validate_id(id: &str) -> anyhow::Result<()> {
@@ -114,6 +116,7 @@ impl ThreadStore {
                 created_at: h.created_at,
                 updated_at: h.updated_at,
                 message_count: h.messages.len(),
+                ssh_hosts: h.ssh_hosts,
             });
         }
         // RFC3339 timestamps produced by chrono in UTC sort lexicographically;

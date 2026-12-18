@@ -344,7 +344,8 @@ function fileHeadHtml(tb) {
 // ── Diff views (the "Edited N files" card) ──────────────────────────────────
 
 function diffHeadHtml(tb) {
-  const gone = tb.change === 'deleted';
+  // A file on an SSH host has no local copy to open.
+  const gone = tb.change === 'deleted' || tb.remote;
   return html`
     <div class="pr-wb-crumbs" title="${tb.path}">${crumbs(tb)}<span class="pr-wb-badge">${t('wb.changes')}</span>
       <span class="pr-stat pr-wb-diffstat">${tb.added ? html`<span class="pr-add">+${tb.added}</span>` : ''}${tb.removed ? html`<span class="pr-del">−${tb.removed}</span>` : ''}</span></div>
@@ -371,7 +372,7 @@ export function openDiff(f, rootDir = currentRoot()) {
     tb = { id: `t${++seq}`, kind: 'diff', path: abs, root: rootDir, rel: sep(f.path), name: baseName(f.path), rev: 0 };
     tabs.push(tb);
   }
-  Object.assign(tb, { diffs: f.diffs || [], added: f.added || 0, removed: f.removed || 0, change: f.kind });
+  Object.assign(tb, { diffs: f.diffs || [], added: f.added || 0, removed: f.removed || 0, change: f.kind, remote: !!f.host });
   tb.rev++;
   activeId = tb.id;
   render();

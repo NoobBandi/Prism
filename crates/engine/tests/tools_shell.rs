@@ -43,7 +43,7 @@ async fn describe_is_command() {
     let d = tempfile::tempdir().unwrap();
     let t = ToolRegistry::builtin().get("shell").unwrap();
     match t.describe(&json!({"command": "cargo test"}), &ctx(d.path())).await.unwrap() {
-        ApprovalKind::Command { command, cwd, sandbox_denied } => {
+        ApprovalKind::Command { command, cwd, sandbox_denied, .. } => {
             assert_eq!(sandbox_denied, None);
             assert_eq!(command, "cargo test");
             assert_eq!(Path::new(&cwd), d.path().canonicalize().unwrap());

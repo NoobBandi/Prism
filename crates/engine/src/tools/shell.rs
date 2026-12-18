@@ -147,7 +147,9 @@ impl Tool for Shell {
          stop it with shell_stop. Background processes keep running after your turn, until stopped. \
          A foreground command that reaches `timeout_secs` (default 120) is moved to the background \
          instead of being killed, unless it is a `sleep`. Don't add `&` or `nohup` yourself. \
-         Avoid chaining with ;, && or pipes unless needed: simple commands are more likely to be approved."
+         Avoid chaining with ;, && or pipes unless needed: simple commands are more likely to be approved. \
+         For SSH hosts attached to the conversation use the ssh_* tools: ssh, scp and rsync to a host from here \
+         always wait for the user's approval."
     }
     fn parameters(&self) -> serde_json::Value {
         json!({
@@ -168,7 +170,8 @@ impl Tool for Shell {
     async fn describe(&self, args: &serde_json::Value, ctx: &ToolContext) -> Result<ApprovalKind, ToolError> {
         let a: Args = parse_args(args)?;
         let dir = Self::resolve_workdir(ctx, a.workdir.as_deref())?;
-        Ok(ApprovalKind::Command { command: a.command, cwd: dir.to_string_lossy().into_owned(), sandbox_denied: None })
+        let ssh = crate::policy::reaches_host(&a.command);
+        Ok(ApprovalKind::Command { command: a.command, cwd: dir.to_string_lossy().into_owned(), sandbox_denied: None, ssh })
     }
     async fn run(&self, args: serde_json::Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
         let a: Args = parse_args(&args)?;
