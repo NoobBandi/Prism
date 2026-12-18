@@ -87,6 +87,9 @@ pub struct SshManager {
     prompts: Mutex<HashMap<String, Waiting>>,
     /// Hosts whose last prompt was cancelled (and of what kind), per connect.
     cancelled: Mutex<HashMap<String, SshPromptKind>>,
+    /// Time spent waiting for the user in prompts, per host, this connect
+    /// (left out of the connection's latency).
+    waited: Mutex<HashMap<String, Duration>>,
     askpass: tokio::sync::OnceCell<Option<askpass::Server>>,
     askpass_program: Mutex<Option<PathBuf>>,
     locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -116,6 +119,7 @@ impl SshManager {
             events: broadcast::channel(256).0,
             prompts: Mutex::new(HashMap::new()),
             cancelled: Mutex::new(HashMap::new()),
+            waited: Mutex::new(HashMap::new()),
             askpass: tokio::sync::OnceCell::new(),
             askpass_program: Mutex::new(None),
             locks: Mutex::new(HashMap::new()),
@@ -267,7 +271,9 @@ impl SshManager {
             key_path: parsed.key_path,
         };
         let _ = self.events.send(SshEvent::SshPrompt { prompt });
+        let t0 = Instant::now();
         let answer = tokio::time::timeout(askpass::PROMPT_TIMEOUT, rx).await.ok().and_then(|r| r.ok()).flatten();
+        *self.waited.lock().unwrap().entry(host.to_string()).or_default() += t0.elapsed();
         self.prompts.lock().unwrap().remove(&request_id);
         let _ = self.events.send(SshEvent::SshPromptClosed { request_id });
         if answer.is_none() {
@@ -340,15 +346,18 @@ impl SshManager {
     }
 
     /// Make sure `rh` is connected; a fresh connection is probed for facts.
-    async fn ensure(&self, rh: &ResolvedHost) -> Result<(), SshErrorInfo> {
+    /// Returns how long connecting took (prompt time left out; 0 when it
+    /// was already connected).
+    async fn ensure(&self, rh: &ResolvedHost) -> Result<u64, SshErrorInfo> {
         let lock = self.lock_for(&rh.id);
         let _g = lock.lock().await;
         if self.transport.connected(&rh.id) {
             self.touch(&rh.id);
-            return Ok(());
+            return Ok(0);
         }
         self.set_status(&rh.id, SshState::Connecting, None, None);
         self.cancelled.lock().unwrap().remove(&rh.id);
+        self.waited.lock().unwrap().remove(&rh.id);
         let ctx = self.connect_ctx(&rh.id).await;
         let t0 = Instant::now();
         if let Err(mut e) = self.transport.connect(rh, &ctx).await {
@@ -364,7 +373,8 @@ impl SshManager {
             self.set_status(&rh.id, SshState::Failed, None, Some(e.clone()));
             return Err(e);
         }
-        let latency = t0.elapsed().as_millis() as u64;
+        let waited = self.waited.lock().unwrap().remove(&rh.id).unwrap_or_default();
+        let latency = t0.elapsed().saturating_sub(waited).as_millis() as u64;
         self.touch(&rh.id);
         // What the host is: also tells a POSIX host from one that isn't.
         let probe = transport::collect(&*self.transport, rh, ExecRequest { op: RemoteOp::Facts, stdin: None }, OP_TIMEOUT).await;
@@ -390,7 +400,7 @@ impl SshManager {
         }
         self.set_status(&rh.id, SshState::Connected, Some(latency), None);
         self.start_idle_close();
-        Ok(())
+        Ok(latency)
     }
 
     pub async fn disconnect(&self, id: &str) {
@@ -538,11 +548,10 @@ impl SshManager {
             // A fresh measurement: reconnect.
             self.transport.disconnect(&rh.id).await;
         }
-        let t0 = Instant::now();
         match self.ensure(&rh).await {
-            Ok(()) => {
+            Ok(latency) => {
                 out.ok = true;
-                out.latency_ms = Some(t0.elapsed().as_millis() as u64);
+                out.latency_ms = Some(latency);
                 out.facts = if unsaved.is_some() { None } else { self.facts(&rh.id) };
                 if unsaved.is_some() {
                     // Ask once more for an unsaved host (not cached).
