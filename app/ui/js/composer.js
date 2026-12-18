@@ -413,6 +413,8 @@ export function initComposer(root, { onSend, onStop }) {
     if (id !== state.activeId) return;
     renderRight();
     refreshVial();
+    // The run's row ("Working · 4 min", what it spent) follows each step.
+    renderKeep();
   });
   on('picker-toggle', renderMeta);
   // Keep working: the run's state (the row, the toggle) and Pause all.
