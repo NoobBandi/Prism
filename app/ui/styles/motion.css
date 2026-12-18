@@ -68,18 +68,13 @@
 }
 @keyframes prShimmer { from { background-position: 100% 0, 0 0; } to { background-position: 0% 0, 0 0; } }
 
-/* ── 3. Refraction beam around live surfaces ─────────────────────────────── */
-/* One rotating conic gradient: only the @property angle moves, so the loops
-   above and in composer.css / images.css can animate it. */
+/* ── 3. Live surfaces ────────────────────────────────────────────────────── */
+/* The composer and its Stop key carry no moving border while the agent works:
+   a run can go on for hours, and the run row, the status line and Stop say it
+   already. The working box gets one steady, slightly stronger neutral edge
+   (chat.css). The rotating angle is left for the pending image thumbnail
+   (images.css). */
 @keyframes prBeam { to { --prism-a: 360deg; } }
-/* composer while the agent works: same beam, slower and fainter */
-#stage[data-running="true"] [data-testid="agent-input-box"]::after {
-  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none; z-index: 9; opacity: 0.75;
-  background: conic-gradient(from var(--prism-a), transparent 0deg 220deg, var(--p1) 260deg, var(--p2) 295deg, var(--p3) 325deg, var(--p4) 348deg, transparent 360deg);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude;
-  animation: prBeam 4s linear infinite;
-}
 /* running tool: its label shimmers like the thinking label */
 .pr-tool[data-status="running"] .pr-tool-label {
   background-image: linear-gradient(90deg, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%);
@@ -138,13 +133,6 @@
 .pr-send.is-running .pr-send-ico { opacity: 0; transform: scale(0.6) translateY(-4px); filter: blur(2px); }
 .pr-send.is-running .pr-stop-ico { opacity: 1; transform: none; filter: none; }
 .pr-send:not(:disabled):active { transform: scale(0.94); }
-.pr-send.is-running::before {
-  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; pointer-events: none;
-  background: conic-gradient(from var(--prism-a), transparent 0deg 160deg, var(--pr-spectrum), transparent 360deg);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude;
-  animation: prBeam 1.2s linear infinite;
-}
 
 /* ── 8. Popovers: origin-aware pop-in, quicker exit, spectral hairline ───── */
 .pr-fm-card, .pr-proj-menu { overflow: hidden; }
@@ -217,7 +205,6 @@
 @media (prefers-reduced-motion: reduce) {
   /* `*` alone misses ::before / ::after (switch knobs, spinners, beams, edges). */
   .ag-v2-stage *, .ag-v2-stage *::before, .ag-v2-stage *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
-  #stage[data-running="true"] [data-testid="agent-input-box"]::after, .pr-send.is-running::before { animation: none !important; --prism-a: 300deg; }
   .pr-shimmer, .pr-run-label { animation: none !important; background-position: 50% 0, 0 0; }
 }
 #stage[data-motion="off"] *, #stage[data-motion="off"] *::before, #stage[data-motion="off"] *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
@@ -229,7 +216,6 @@
 }
 .ag-v2-stage .pr-send .ag-v2-stop-square {
   display: block; width: 9px; height: 9px; border-radius: 2.5px; background: var(--foreground);
-  box-shadow: 0 0 8px color-mix(in srgb, var(--p2) 45%, transparent);
 }
 .ag-v2-stage [data-testid="input-box-bottom-toolbar"] .pr-send.is-running { background: var(--surface-3); color: var(--foreground); }
 .ag-v2-stage .pr-send.is-running::after { display: none; }
@@ -274,10 +260,7 @@
 #stage:is([data-focus="false"], [data-power="saver"]) [data-testid="conversation-row-sidebar"],
 #stage:is([data-focus="false"], [data-power="saver"]) [data-testid="conversation-row-sidebar"]::before,
 #stage:is([data-focus="false"], [data-power="saver"]) [data-testid="status-loading-spinner"] [data-agent-state-dot] { animation-play-state: paused !important; }
-/* The refraction beams are decoration, and each frame of them repaints a
-   conic gradient: they stand still in the background or in Battery saver
-   (the stop button, the RUNNING chip and the status line still say it runs). */
-#stage:is([data-focus="false"], [data-power="saver"]) [data-testid="agent-input-box"]::after,
-#stage:is([data-focus="false"], [data-power="saver"]) .pr-sendpill.is-running::before,
-#stage:is([data-focus="false"], [data-power="saver"]) .ig-go::before,
+/* The pending image thumbnail's beam is decoration, and each frame of it
+   repaints a conic gradient: it stands still in the background or in Battery
+   saver (the status line still says it runs). */
 #stage:is([data-focus="false"], [data-power="saver"]) .pr-img-thumb::before { animation-play-state: paused !important; }
