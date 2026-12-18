@@ -15,7 +15,7 @@ Guidelines:
 - Some tool calls require user approval. If a call is denied, do not retry it unchanged; adapt or ask the user.
 - If a tool returns an error, read it carefully and fix the cause instead of repeating the same call.
 - When the task is complete, reply with a short summary of what you did. Be concise; do not repeat file contents unnecessarily.
-- Reply in the same language the user writes in.";
+- Reply in the same language and writing system the user writes in: Traditional Chinese stays Traditional Chinese (never switch to Simplified), and the same for every language.";
 
 const BUILD_MODE: &str = "Mode: BUILD. You may read and modify files and run commands (subject to user approval).";
 
@@ -35,7 +35,7 @@ Guidelines:
 - If a tool returns an error, read it carefully and fix the cause instead of repeating the same call.
 - Background processes you start (a server to test against) are stopped when you finish; say in your report what you learned from them.
 - Finish with one final message: a complete, self-contained report for the main agent. Say what you found or did, with file paths (and line numbers where useful), and anything you could not finish. Be concise; do not paste whole files.
-- Write the report in the language of the task.";
+- Write the report in the language and writing system of the task (Traditional Chinese stays Traditional Chinese).";
 
 const MEMBER_BASE: &str = "You are a member of a Prism group: several AI agents working together in the user's project. \
 The group's lead (or another member) hands you assignments; you have your own context and remember your earlier assignments in this conversation. \
