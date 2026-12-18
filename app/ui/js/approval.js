@@ -4,7 +4,7 @@ import { state, activeView, emit } from './state.js';
 import { transport } from './transport.js';
 import { html, setHtml, $ } from './util.js';
 import { icon } from './icons.js';
-import { t } from './i18n.js';
+import { t, getLang } from './i18n.js';
 import { diffHtml } from './diff.js';
 import { hostById } from './hosts.js';
 
@@ -85,7 +85,13 @@ function sessionOk(req) {
 
 /** Which host a remote call is on: its label, tinted for production hosts. */
 function hostBadge(a) {
-  return html`<span class="pr-host-badge" data-host="${a.host}">${icon('server', 12)}<span>${a.host_label || a.host}</span></span>`;
+  return html`<span class="pr-host-badge" data-host="${a.host}" data-prod="${!!hostById(a.host)?.production}">${icon('server', 12)}<span>${a.host_label || a.host}</span></span>`;
+}
+
+/** "{host} is production." before another note (no space after 。 in Chinese). */
+function prodPrefix(a) {
+  if (!hostById(a.host)?.production) return '';
+  return `${t('approval.prodNote', { host: a.host_label || a.host })}${getLang() === 'en' ? ' ' : ''}`;
 }
 
 function bodyHtml(req) {
@@ -111,7 +117,7 @@ function bodyHtml(req) {
     return html`
       <pre class="pr-approve-cmd">${a.command}</pre>
       <div class="pr-approve-where">${hostBadge(a)}<span class="pr-mono pr-approve-target">${a.target}</span><span class="pr-approve-sep">·</span>${icon('folder', 12)}<span class="pr-mono" title="${a.cwd}">${a.cwd}</span></div>
-      <p class="pr-approve-note is-remote">${icon('shield-alert', 12)}<span>${hostById(a.host)?.production ? `${t('approval.prodNote', { host: a.host_label || a.host })} ` : ''}${t('approval.remoteNote')}</span></p>`;
+      <p class="pr-approve-note is-remote">${icon('shield-alert', 12)}<span>${prodPrefix(a)}${t('approval.remoteNote')}</span></p>`;
   }
   if (a.kind === 'remote_file_read') {
     return html`
@@ -129,7 +135,7 @@ function bodyHtml(req) {
         </div>
         <div class="pr-approve-diff">${a.diff ? dh : html`<div class="pr-dim pr-pad">${t('approval.emptyDiff')}</div>`}</div>
       </div>
-      <p class="pr-approve-note is-remote">${icon('undo', 12)}<span>${hostById(a.host)?.production ? `${t('approval.prodNote', { host: a.host_label || a.host })} ` : ''}${t('approval.remoteFileNote')}</span></p>`;
+      <p class="pr-approve-note is-remote">${icon('undo', 12)}<span>${prodPrefix(a)}${t('approval.remoteFileNote')}</span></p>`;
   }
   if (a.kind === 'mcp_tool') {
     const args = String(a.arguments || '').trim();
