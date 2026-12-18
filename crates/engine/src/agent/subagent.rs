@@ -819,7 +819,7 @@ impl Thread {
         match &ev {
             Event::ShutdownComplete | Event::TitleChanged { .. } => return,
             // The group's state is the conversation's: it goes up as it is.
-            Event::GroupUpdate { .. } => {
+            Event::GroupUpdate { .. } | Event::Persistent { .. } | Event::PersistentNotify { .. } => {
                 self.emit(ev);
                 return;
             }

@@ -2136,6 +2136,7 @@ impl MockBridge {
                 drop(threads);
                 self.emit(tid, Event::ShutdownComplete);
             }
+            Op::Persistent { .. } | Op::Wake { .. } => return Err("Keep working is not in the mock yet".into()),
         }
         Ok(())
     }
@@ -2153,6 +2154,7 @@ fn summary(r: &ThreadRecord) -> ThreadSummary {
         message_count: r.messages.len(),
         group: r.group.as_ref().map(|g| g.group.name.clone()),
         group_id: r.group.as_ref().map(|g| g.group.id.clone()),
+        persistent: r.group.as_ref().and_then(|g| g.persistent.as_ref()).map(|p| p.status),
     }
 }
 

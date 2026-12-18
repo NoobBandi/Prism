@@ -34,6 +34,7 @@ use crate::tools::ToolRegistry;
 
 mod compact;
 pub(crate) mod group;
+pub mod persist;
 pub mod prompt;
 pub mod subagent;
 mod turn;
@@ -91,6 +92,11 @@ pub trait Services: Send + Sync {
     /// `job.out_dir`. Returns the saved files (absolute paths).
     async fn generate_image(&self, _job: crate::group::ImageJob) -> anyhow::Result<Vec<PathBuf>> {
         anyhow::bail!("image generation is not available here")
+    }
+    /// Keep working: the engine's clock, run index, kill file and presence.
+    /// None: no Keep working here (runs still work, on the system clock).
+    fn persistent_hub(&self) -> Option<Arc<crate::persistent::Hub>> {
+        None
     }
 }
 
@@ -229,6 +235,8 @@ pub(crate) struct Thread {
     room_inputs: group::RoomInputs,
     /// Answers to `Event::Question`s (None: take the default), by request id.
     answers: HashMap<String, Option<String>>,
+    /// Keep working: the wake in progress.
+    wake: Option<persist::WakeState>,
 
     events: mpsc::UnboundedSender<Event>,
     ops: mpsc::UnboundedReceiver<Submission>,
@@ -284,6 +292,7 @@ impl Thread {
             group: None,
             room_inputs: group::RoomInputs::default(),
             answers: HashMap::new(),
+            wake: None,
             rec,
             cwd,
             provider: None,
@@ -440,6 +449,9 @@ impl Thread {
     async fn run(mut self) {
         self.prepare().await;
         self.emit_group_update();
+        if self.is_group_root() && self.run_status().is_some() {
+            self.emit_persistent();
+        }
         if !self.rec.plan.is_empty() {
             self.emit(Event::PlanUpdate {
                 items: self.rec.plan.clone(),
@@ -468,6 +480,11 @@ impl Thread {
         match op {
             Op::UserMessage { text, images } => {
                 if self.is_group_root() {
+                    // In a Keep-working run the person's message is a wake of the run.
+                    if self.run_active() {
+                        self.person_round(text, images).await;
+                        return;
+                    }
                     self.start_group_run();
                     self.run_room(text, images).await;
                     return;
@@ -503,6 +520,8 @@ impl Thread {
                 text,
             } => self.edit_user_message(from_end, &original, text).await,
             Op::RewindToUserMessage { from_end, original } => self.rewind_to_user_message(from_end, &original),
+            Op::Persistent { action } => self.persistent_action(action).await,
+            Op::Wake { why } => self.run_wake(why).await,
             Op::Shutdown => self.shutdown = true,
             other => self.apply_setting(other).await,
         }
@@ -533,7 +552,8 @@ impl Thread {
                 self.shutdown = true;
                 self.cancel.cancel();
             }
-            op @ (Op::Compact | Op::RestoreCheckpoint { .. }) => self.deferred.push_back(op),
+            op @ (Op::Compact | Op::RestoreCheckpoint { .. } | Op::Wake { .. }) => self.deferred.push_back(op),
+            Op::Persistent { action } => self.persistent_action_in_turn(action),
             Op::EditUserMessage { .. } | Op::RewindToUserMessage { .. } => {
                 self.emit(Event::error(
                     "cannot edit a message while a turn is running",
@@ -781,6 +801,7 @@ fn user_prompt_index(messages: &[Message], from_end: usize) -> Option<usize> {
             m.role == prism_protocol::Role::User
                 && m.parts.iter().any(|p| matches!(p, Part::Text { .. }))
                 && !context::compact::is_summary(m)
+                && !prism_protocol::is_wake_text(&m.text())
         })
         .map(|(i, _)| i)
         .collect();

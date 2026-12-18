@@ -336,7 +336,7 @@ impl Renderer {
             Event::Subagent { call_id, event } => self.subagent_event(call_id, event),
             // Group conversations are a desktop feature; the CLI shows members' steps like subagents'.
             Event::GroupMember { call_id, event, .. } => self.subagent_event(call_id, event),
-            Event::GroupUpdate { .. } => {}
+            Event::GroupUpdate { .. } | Event::Persistent { .. } | Event::PersistentNotify { .. } => {}
             Event::Question { from, question, default, .. } => {
                 self.line(&format!("{CYAN}? {from}{RESET} {question} {DIM}(default: {default}){RESET}"));
             }

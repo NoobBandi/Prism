@@ -23,6 +23,7 @@ pub mod engine;
 pub mod group;
 pub mod images;
 pub mod mcp;
+pub mod persistent;
 pub mod policy;
 pub mod provider;
 pub mod repo;

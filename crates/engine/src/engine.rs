@@ -227,6 +227,8 @@ struct Inner {
     mcp: crate::mcp::McpManager,
     /// Background processes of every conversation.
     background: Arc<crate::tools::Background>,
+    /// Keep working: the clock, the run index, the kill file, presence.
+    persistent: Arc<crate::persistent::Hub>,
 }
 
 fn probe_key(provider: &str, model: &str) -> String {
@@ -467,6 +469,9 @@ impl Services for Inner {
     fn provider(&self, provider_id: &str) -> anyhow::Result<Arc<dyn Provider>> {
         self.build(provider_id)
     }
+    fn persistent_hub(&self) -> Option<Arc<crate::persistent::Hub>> {
+        Some(self.persistent.clone())
+    }
     fn current_config(&self) -> Option<Config> {
         Some(self.config.read().unwrap_or_else(|e| e.into_inner()).clone())
     }
@@ -636,6 +641,7 @@ impl Engine {
         };
         let generations: HashMap<String, u64> =
             config.providers.keys().map(|k| (k.clone(), 1)).collect();
+        let persistent = crate::persistent::Hub::new(Some(&home), config.persistent.clone());
         let engine = Self {
             inner: Arc::new(Inner {
                 config: RwLock::new(config),
@@ -655,6 +661,7 @@ impl Engine {
                 checkpoint_root,
                 mcp: crate::mcp::McpManager::new(),
                 background: crate::tools::Background::new(),
+                persistent,
             }),
         };
         engine.inner.load_probes();
@@ -697,6 +704,9 @@ impl Engine {
         }
         if old.mcp_servers != config.mcp_servers {
             self.inner.mcp.sync(&config.mcp_servers);
+        }
+        if old.persistent != config.persistent {
+            self.inner.persistent.set_config(config.persistent.clone());
         }
         Ok(changed)
     }
@@ -765,6 +775,32 @@ impl Engine {
     /// Background processes (`shell` with `background: true`) of every conversation.
     pub fn background(&self) -> &Arc<crate::tools::Background> {
         &self.inner.background
+    }
+
+    /// Keep working: the hub the threads share (clock, index, kill file, presence).
+    pub fn persistent(&self) -> &Arc<crate::persistent::Hub> {
+        &self.inner.persistent
+    }
+
+    /// Start the Keep-working scheduler (once, inside the tokio runtime).
+    /// An index that went missing is rebuilt from the conversations first.
+    pub fn start_persistent(&self, sink: Arc<dyn crate::persistent::WakeSink>) -> Arc<crate::persistent::Scheduler> {
+        let hub = self.inner.persistent.clone();
+        if !hub.has_index() {
+            let now = hub.now();
+            let mut found = vec![];
+            for t in self.list_threads().unwrap_or_default().into_iter().filter(|t| t.persistent.is_some_and(|s| !s.ended())) {
+                let Ok(rec) = self.inner.store.load(&t.id) else { continue };
+                let Some(g) = rec.group.as_deref() else { continue };
+                if let Some(run) = g.persistent.as_ref() {
+                    found.push(crate::persistent::IndexEntry::of(&rec.id, &g.group.name, run, now));
+                }
+            }
+            hub.rebuild(found);
+        }
+        let sched = crate::persistent::Scheduler::new(hub, sink, Some(self.inner.background.clone()));
+        tokio::spawn(sched.clone().run());
+        sched
     }
 
     /// Start the configured MCP servers (in the background; call from inside

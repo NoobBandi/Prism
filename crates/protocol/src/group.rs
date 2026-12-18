@@ -136,6 +136,9 @@ pub struct Group {
     /// none for the folder the app has open when the conversation starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+    /// Keep working: always on, and the limits a new run starts with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persistent: Option<crate::persistent::PersistentDefaults>,
     #[serde(default)]
     pub created_at: String,
     #[serde(default)]
@@ -322,11 +325,17 @@ pub struct GroupThread {
     /// `earlier` and the history (compaction summaries don't count).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub said_at: Vec<String>,
+    /// Keep working: the current (or last) run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persistent: Option<crate::persistent::PersistentRun>,
+    /// Earlier runs, newest last (at most 20).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub past_runs: Vec<crate::persistent::RunSummary>,
 }
 
 impl GroupThread {
     pub fn new(group: Group) -> Self {
-        Self { group, sessions: BTreeMap::new(), assignments: vec![], run: GroupRun::default(), plan_revision: 0, earlier: vec![], said_at: vec![] }
+        Self { group, sessions: BTreeMap::new(), assignments: vec![], run: GroupRun::default(), plan_revision: 0, earlier: vec![], said_at: vec![], persistent: None, past_runs: vec![] }
     }
 }
 

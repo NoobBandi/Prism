@@ -28,10 +28,17 @@ struct RecordHead {
     group: Option<GroupHead>,
 }
 
-/// The group of a group conversation: its id and name.
+/// The group of a group conversation: its id and name, and its run's state.
 #[derive(Deserialize)]
 struct GroupHead {
     group: GroupName,
+    #[serde(default)]
+    persistent: Option<RunHead>,
+}
+
+#[derive(Deserialize)]
+struct RunHead {
+    status: prism_protocol::RunStatus,
 }
 
 #[derive(Deserialize)]
@@ -130,6 +137,7 @@ impl ThreadStore {
                 updated_at: h.updated_at,
                 message_count: h.messages.len(),
                 group_id: h.group.as_ref().map(|g| g.group.id.clone()).filter(|id| !id.is_empty()),
+                persistent: h.group.as_ref().and_then(|g| g.persistent.as_ref()).map(|r| r.status),
                 group: h.group.map(|g| g.group.name),
             });
         }

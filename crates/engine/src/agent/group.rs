@@ -49,7 +49,7 @@ pub(crate) struct GroupCtx {
 }
 
 impl GroupCtx {
-    fn lock(&self) -> std::sync::MutexGuard<'_, GroupShared> {
+    pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, GroupShared> {
         self.shared.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
@@ -181,6 +181,9 @@ impl Thread {
     pub(super) fn group_step(&mut self, cost_before: f64) {
         let Some(ctx) = self.group.clone().filter(|g| g.root) else { return };
         let delta = self.cost.unwrap_or(0.0) - cost_before;
+        // Keep working: the run's spend (and the step of the wake).
+        let tokens = self.last_usage.input_tokens + self.last_usage.output_tokens;
+        self.persist_step(delta.max(0.0), tokens);
         let paused = runtime::record_step(&mut ctx.lock().g, delta, Utc::now());
         if paused {
             let msg = ctx.lock().g.run.paused.as_ref().map(|p| p.message.clone()).unwrap_or_default();
@@ -249,9 +252,16 @@ impl Thread {
                 "Your question goes to {who} with your report; they will answer in a follow-up assignment. Stop here: end your turn now with a short report that ends with the question and your default ({default})."
             )));
         }
+        // Keep working while the person is away: the question waits as a pending request.
+        if self.persist_away() {
+            return Ok(self.queue_question(&question, category, &default, None));
+        }
         let request_id = new_id();
-        self.emit(Event::Question { request_id: request_id.clone(), call_id: call.id.clone(), from: ctx.me.clone(), question, category, default: default.clone() });
-        let answer = self.wait_answer(&request_id).await?;
+        self.emit(Event::Question { request_id: request_id.clone(), call_id: call.id.clone(), from: ctx.me.clone(), question: question.clone(), category, default: default.clone() });
+        let answer = match self.wait_answer_or_away(&request_id).await? {
+            super::persist::Waited::Answered(a) => a,
+            super::persist::Waited::Away => return Ok(self.queue_question(&question, category, &default, Some(request_id))),
+        };
         Ok(ToolOutput::ok(match answer {
             Some(a) if !a.trim().is_empty() => format!("The user answered: {}", a.trim()),
             _ => format!("The user chose your default: {default}"),
@@ -259,7 +269,7 @@ impl Thread {
     }
 
     /// Wait for the answer to question `request_id`, handling other ops meanwhile.
-    async fn wait_answer(&mut self, request_id: &str) -> Result<Option<String>, Cancelled> {
+    pub(super) async fn wait_answer(&mut self, request_id: &str) -> Result<Option<String>, Cancelled> {
         loop {
             if let Some(a) = self.answers.remove(request_id) {
                 return Ok(a);
@@ -426,6 +436,8 @@ impl Thread {
             reason = self.turn_loop().await;
         }
         self.room_inputs = RoomInputs::default();
+        // Keep working: the person's round was a wake of the run.
+        self.end_wake(reason).await;
         self.end_turn(turn_id, reason);
     }
 
@@ -534,7 +546,7 @@ impl Thread {
         let mut out = vec![];
         for m in &self.rec.messages {
             match m.role {
-                Role::User if crate::context::compact::is_summary(m) => {}
+                Role::User if crate::context::compact::is_summary(m) || prism_protocol::is_wake_text(&m.text()) => {}
                 Role::User => {
                     let t = uploads::shorten(&m.text());
                     if !t.trim().is_empty() {
@@ -689,6 +701,7 @@ impl Thread {
                 writers: writer_keys,
                 last_cost: HashMap::new(),
                 events: self.events.clone(),
+                hub: self.hub(),
             };
             self.run_children(jobs, &mut hooks).await
         };
@@ -1027,7 +1040,7 @@ fn attached_section(inputs: &RoomInputs, sees_pictures: bool) -> (String, Vec<pr
 
 /// A message the person typed (not a compaction summary).
 fn is_prompt(m: &Message) -> bool {
-    m.role == Role::User && m.parts.iter().any(|p| matches!(p, Part::Text { .. })) && !crate::context::compact::is_summary(m)
+    m.role == Role::User && m.parts.iter().any(|p| matches!(p, Part::Text { .. })) && !crate::context::compact::is_summary(m) && !prism_protocol::is_wake_text(&m.text())
 }
 
 fn is_summary_ack(m: &Message) -> bool {
@@ -1055,6 +1068,8 @@ struct GroupHooks {
     /// A member session's cumulative cost so far (its `TokenUsage` events carry the total).
     last_cost: HashMap<usize, f64>,
     events: tokio::sync::mpsc::UnboundedSender<Event>,
+    /// Keep working: members' spend counts toward the run.
+    hub: Option<Arc<crate::persistent::Hub>>,
 }
 
 impl GroupHooks {
@@ -1085,10 +1100,27 @@ impl ChildHooks for GroupHooks {
     }
 
     fn on_event(&mut self, key: usize, ev: &Event) -> bool {
-        let Event::TokenUsage { cost_usd, .. } = ev else { return false };
+        let Event::TokenUsage { cost_usd, last: usage, .. } = ev else { return false };
         let total = cost_usd.unwrap_or(0.0);
         let last = self.last_cost.insert(key, total).unwrap_or(0.0);
-        let paused = runtime::record_step(&mut self.ctx.lock().g, (total - last).max(0.0), Utc::now());
+        let delta = (total - last).max(0.0);
+        if let Some(hub) = &self.hub {
+            let now = hub.now();
+            let working = {
+                let mut sh = self.ctx.lock();
+                match sh.g.persistent.as_mut().filter(|r| r.status == prism_protocol::RunStatus::Working) {
+                    Some(r) => {
+                        crate::persistent::record_spend(r, delta, usage.input_tokens + usage.output_tokens, now);
+                        true
+                    }
+                    None => false,
+                }
+            };
+            if working {
+                hub.add_global(delta);
+            }
+        }
+        let paused = runtime::record_step(&mut self.ctx.lock().g, delta, Utc::now());
         self.update();
         paused
     }

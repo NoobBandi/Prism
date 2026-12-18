@@ -189,3 +189,9 @@ SOFTWARE.
   XPC and `fcntl` denies, root-removal protection); rewritten for Prism, no code copied
   verbatim apart from those rule strings. The denial heuristic in
   `crates/engine/src/sandbox/mod.rs` follows Codex's `denial.rs`.
+- **Adapted** (Keep working, 2026-12-18): the lead's prompt section and wake guidance in
+  `crates/engine/src/persistent/prompt.rs` are adapted from Codex's
+  `codex-rs/prompts/templates/persistent_mode.md` and the Goal extension's
+  `codex-rs/ext/goal/templates/goals/continuation.md` (no-progress check, completion audit),
+  rewritten for Prism's wakes, rests and groups; the fake-clock testing follows Codex's
+  `time_provider`.

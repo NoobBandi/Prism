@@ -1,0 +1,574 @@
+//! Keep working (持續工作): a group conversation that goes on working toward a
+//! standing order for hours or days. The lead works in **wakes** (bounded
+//! bursts of its normal turn loop) and **rests** between them; a rest is saved
+//! with the conversation, so a closed window, a sleeping Mac or a restart
+//! doesn't lose it. Budgets, a deadline and a no-progress guard bound a run.
+//! The run lives in [`crate::GroupThread::persistent`]; the engine's
+//! `persistent` module holds the rules and the scheduler.
+
+use serde::{Deserialize, Serialize};
+
+use crate::group::AskCategory;
+
+/// The first characters of a synthetic wake message (`[Wake w3] …`): a
+/// user-role message the engine writes, not something the person said.
+pub const WAKE_PREFIX: &str = "[Wake ";
+
+/// Whether a user message text is a wake packet (not the person's words).
+pub fn is_wake_text(text: &str) -> bool {
+    text.starts_with(WAKE_PREFIX)
+}
+
+/// Where a run stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RunStatus {
+    /// A wake is running (the lead or its members are at work).
+    #[default]
+    Working,
+    /// Waiting for a time, a background process, the person or an answer.
+    Resting,
+    /// Resting with questions or approvals that wait for the person.
+    NeedsYou,
+    /// Stopped by a limit or by the person; resume goes on.
+    Paused,
+    /// The lead called `finish`.
+    Done,
+    /// The person ended it.
+    Stopped,
+    /// The deadline passed while it was paused.
+    Expired,
+}
+
+impl RunStatus {
+    /// Still going (working, resting or waiting for the person).
+    pub fn active(self) -> bool {
+        matches!(self, RunStatus::Working | RunStatus::Resting | RunStatus::NeedsYou)
+    }
+    /// Over for good.
+    pub fn ended(self) -> bool {
+        matches!(self, RunStatus::Done | RunStatus::Stopped | RunStatus::Expired)
+    }
+}
+
+/// Hard limits of one run. Money limits bound priced models; `max_tokens`
+/// and `max_active_minutes` bound models without prices (local ones).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PersistentBudget {
+    pub max_cost_usd: f64,
+    pub max_cost_per_day_usd: f64,
+    pub max_tokens: u64,
+    /// Time spent working (rests excluded).
+    pub max_active_minutes: u32,
+    pub max_wakes_per_day: u32,
+    /// Shortest rest (anti-spin floor).
+    pub min_rest_secs: u32,
+    /// Longest single rest.
+    pub max_rest_secs: u32,
+    /// From the start; renewable up to [`PersistentBudget::MAX_DEADLINE_HOURS`].
+    pub deadline_hours: u32,
+}
+
+impl PersistentBudget {
+    pub const MAX_DEADLINE_HOURS: u32 = 7 * 24;
+}
+
+impl Default for PersistentBudget {
+    fn default() -> Self {
+        Self {
+            max_cost_usd: 10.0,
+            max_cost_per_day_usd: 3.0,
+            max_tokens: 20_000_000,
+            max_active_minutes: 240,
+            max_wakes_per_day: 96,
+            min_rest_secs: 60,
+            max_rest_secs: 12 * 3600,
+            deadline_hours: 24,
+        }
+    }
+}
+
+/// What a run has used so far.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PersistentSpend {
+    pub cost_usd: f64,
+    pub tokens: u64,
+    pub active_secs: u64,
+    /// The local day `cost_today_usd` and `wakes_today` count (YYYY-MM-DD).
+    pub day: String,
+    pub cost_today_usd: f64,
+    pub wakes_today: u32,
+    pub wakes_total: u32,
+}
+
+/// Why a wake starts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WakeWhy {
+    /// The standing order itself.
+    Start,
+    /// The rest's time came.
+    Timer,
+    /// A schedule's time came.
+    Schedule { id: String },
+    /// A watched background process ended or printed what was watched for.
+    Watch { job: String, detail: String },
+    /// The person wrote in the room.
+    Person,
+    /// The person answered a pending request.
+    Answer { request: String },
+    /// The last wake ended without `rest` or `finish`.
+    Continue,
+    /// Prism was asleep or closed past the due time; the missed checks are one wake.
+    CatchUp {
+        missed: u32,
+        /// When the first missed check was due (RFC 3339).
+        since: String,
+    },
+    /// The person pressed "Wake now".
+    Manual,
+    /// Prism stopped during a wake (quit or crash).
+    Restarted,
+}
+
+impl WakeWhy {
+    /// Short stable code (UI, logs).
+    pub fn code(&self) -> &'static str {
+        match self {
+            WakeWhy::Start => "start",
+            WakeWhy::Timer => "timer",
+            WakeWhy::Schedule { .. } => "schedule",
+            WakeWhy::Watch { .. } => "watch",
+            WakeWhy::Person => "person",
+            WakeWhy::Answer { .. } => "answer",
+            WakeWhy::Continue => "continue",
+            WakeWhy::CatchUp { .. } => "catch_up",
+            WakeWhy::Manual => "manual",
+            WakeWhy::Restarted => "restarted",
+        }
+    }
+}
+
+/// How a wake went (the no-progress guard's verdict).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WakeOutcome {
+    /// Files changed, the plan moved, work was handed back, a post, a finish.
+    Progress,
+    /// A deliberate wait (on a process, or a check the order asks for).
+    Wait,
+    #[default]
+    NoProgress,
+    Error,
+    Interrupted,
+}
+
+/// One wake, for the room's rows and the guard.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WakeLog {
+    /// `w1`, `w2` … (the wake message names it).
+    pub id: String,
+    /// RFC 3339.
+    pub at: String,
+    pub why: WakeWhy,
+    #[serde(default)]
+    pub steps: u32,
+    #[serde(default)]
+    pub cost_usd: f64,
+    #[serde(default)]
+    pub secs: u32,
+    #[serde(default)]
+    pub outcome: WakeOutcome,
+    /// `post` calls in this wake.
+    #[serde(default)]
+    pub posts: u32,
+    /// Files changed in this wake (by the lead and its members).
+    #[serde(default)]
+    pub files: u32,
+    /// How it ended, in a few words ("resting until 15:00", "paused: budget").
+    #[serde(default)]
+    pub note: String,
+}
+
+/// A saved rest.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Rest {
+    pub since: String,
+    /// None: only a watch, the person or an answer ends it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+    #[serde(default)]
+    pub reason: String,
+    /// What the lead will do when it wakes.
+    #[serde(default)]
+    pub next_check: String,
+    /// Background processes (`bg1`) whose end, or matching output, ends the rest.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub watch_jobs: Vec<String>,
+    /// A regular expression over the watched processes' new output lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch_pattern: Option<String>,
+    /// How the next wake is named when the time comes (timer, continue).
+    #[serde(default = "timer")]
+    pub then: WakeWhy,
+}
+
+fn timer() -> WakeWhy {
+    WakeWhy::Timer
+}
+
+/// The no-progress guard's counters.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ProgressGuard {
+    /// Wakes in a row without progress.
+    pub no_progress: u32,
+    /// The last blocker the lead named (normalized), and how often in a row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocker: Option<String>,
+    pub blocker_repeats: u32,
+    /// Failed wakes in a row.
+    pub errors: u32,
+}
+
+/// Why a run paused. `reason`: `user` | `cost` | `cost_day` | `tokens` |
+/// `active_time` | `wakes_day` | `deadline` | `no_progress` | `blocked` |
+/// `errors` | `killed` | `global_cap` | `battery` | `provider`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PersistentPause {
+    pub reason: String,
+    pub message: String,
+    #[serde(default)]
+    pub at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PendingKind {
+    Approval,
+    Question,
+}
+
+/// The person's answer to a pending request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PendingAnswer {
+    /// Approvals: allowed or not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved: Option<bool>,
+    /// Questions: the answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    pub at: String,
+    /// Nobody answered in time (treated as a denial).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub expired: bool,
+    /// The run has been told (in a wake packet).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub told: bool,
+}
+
+/// A question or approval that outlives the wake that raised it: the run
+/// goes on with other work (or rests), and an answer wakes it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PendingRequest {
+    /// `r1`, `r2` …
+    pub id: String,
+    pub kind: PendingKind,
+    /// Member id of who asked.
+    pub from: String,
+    /// The command, file or question in one line.
+    pub summary: String,
+    /// Approvals: the tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    /// Approvals: what exactly would run (for the card).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<crate::events::ApprovalKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<AskCategory>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+    /// Approvals: hash of (tool, normalized arguments, folder). An approval
+    /// grants one run of exactly this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    pub created_at: String,
+    pub expires_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<PendingAnswer>,
+    /// Approved: the grant can be used until then (once).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_until: Option<String>,
+    /// The grant was used.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub used: bool,
+    /// The live approval/question request this came from (its card goes away).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_request: Option<String>,
+}
+
+impl PendingRequest {
+    pub fn open(&self) -> bool {
+        self.answer.is_none()
+    }
+}
+
+/// A repeating wake the lead or the person set.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Schedule {
+    /// `s1`, `s2` …
+    pub id: String,
+    pub rule: ScheduleRule,
+    /// What to do on that wake.
+    #[serde(default)]
+    pub note: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_at: Option<String>,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// `user` or the lead's member id.
+    #[serde(default)]
+    pub by: String,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ScheduleRule {
+    Every { minutes: u32 },
+    /// Local time `HH:MM`, every day.
+    Daily { at: String },
+}
+
+/// How a run ended with `finish`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunFinish {
+    pub summary: String,
+    #[serde(default)]
+    pub evidence: String,
+    pub at: String,
+}
+
+/// One Keep-working episode of a group conversation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PersistentRun {
+    pub id: String,
+    pub status: RunStatus,
+    /// The standing order, verbatim.
+    pub order: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done_when: Option<String>,
+    pub started_at: String,
+    /// Wall clock (includes sleep).
+    pub deadline_at: String,
+    #[serde(default)]
+    pub budget: PersistentBudget,
+    #[serde(default)]
+    pub spent: PersistentSpend,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rest: Option<Rest>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending: Vec<PendingRequest>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub schedules: Vec<Schedule>,
+    /// Newest last, at most [`PersistentRun::MAX_WAKES`].
+    #[serde(default)]
+    pub wakes: Vec<WakeLog>,
+    #[serde(default)]
+    pub guard: ProgressGuard,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<PersistentPause>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished: Option<RunFinish>,
+    /// When the current wake started (RFC 3339; None while not working).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_since: Option<String>,
+    /// Counters for ids.
+    #[serde(default)]
+    pub seq: RunSeq,
+    /// Times of the latest notifications (rate limit).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notified: Vec<String>,
+    /// The lead or a member runs on a model without prices (a local one):
+    /// the battery policy and the token cap apply.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct RunSeq {
+    pub wake: u32,
+    pub request: u32,
+    pub schedule: u32,
+}
+
+impl PersistentRun {
+    pub const MAX_WAKES: usize = 200;
+    /// Wakes carried in events (the record keeps more).
+    pub const EVENT_WAKES: usize = 60;
+
+    /// Open requests waiting for the person.
+    pub fn open_pending(&self) -> impl Iterator<Item = &PendingRequest> {
+        self.pending.iter().filter(|p| p.open())
+    }
+
+    /// A copy for an event: the newest wakes only.
+    pub fn for_event(&self) -> PersistentRun {
+        let mut r = self.clone();
+        if r.wakes.len() > Self::EVENT_WAKES {
+            r.wakes.drain(..r.wakes.len() - Self::EVENT_WAKES);
+        }
+        r
+    }
+}
+
+/// A finished run, kept short in [`crate::GroupThread::past_runs`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunSummary {
+    pub id: String,
+    pub order: String,
+    pub status: RunStatus,
+    pub started_at: String,
+    pub ended_at: String,
+    #[serde(default)]
+    pub cost_usd: f64,
+    #[serde(default)]
+    pub wakes: u32,
+}
+
+/// A group's Keep-working settings (in the group's definition).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PersistentDefaults {
+    /// Every message in the room starts Keep working (the ∞ toggle is on by default).
+    pub always_on: bool,
+    pub max_cost_usd: f64,
+    pub max_cost_per_day_usd: f64,
+    pub deadline_hours: u32,
+}
+
+impl Default for PersistentDefaults {
+    fn default() -> Self {
+        let b = PersistentBudget::default();
+        Self { always_on: false, max_cost_usd: b.max_cost_usd, max_cost_per_day_usd: b.max_cost_per_day_usd, deadline_hours: b.deadline_hours }
+    }
+}
+
+impl PersistentDefaults {
+    /// The budget a new run starts with.
+    pub fn budget(&self) -> PersistentBudget {
+        let mut b = PersistentBudget::default();
+        if self.max_cost_usd > 0.0 {
+            b.max_cost_usd = self.max_cost_usd;
+        }
+        if self.max_cost_per_day_usd > 0.0 {
+            b.max_cost_per_day_usd = self.max_cost_per_day_usd;
+        }
+        if self.deadline_hours > 0 {
+            b.deadline_hours = self.deadline_hours.min(PersistentBudget::MAX_DEADLINE_HOURS);
+        }
+        b
+    }
+}
+
+/// What the person does with a run (`Op::Persistent`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum PersistentAction {
+    /// Start a run: `order` is the person's message (it shows in the room).
+    Start {
+        order: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        done_when: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<crate::ops::ImageInput>,
+    },
+    /// Pause after the current step (the running wake is stopped).
+    Pause,
+    /// Go on (from a pause); optionally with more money or time.
+    Resume {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cost_usd: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hours: Option<u32>,
+    },
+    /// End the run.
+    Stop,
+    /// Wake now (from a rest).
+    WakeNow,
+    /// More money (added to the run's and today's caps) or time.
+    Extend {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cost_usd: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hours: Option<u32>,
+    },
+    /// Change the order or the done-when.
+    Edit {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        order: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        done_when: Option<String>,
+    },
+    /// Answer a pending request (approve/deny, or a question's answer).
+    Answer {
+        request_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approve: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    /// The global kill switch ("Pause all", the STOP file).
+    PauseAll,
+    /// Undo "Pause all" for this run.
+    ResumeAll,
+}
+
+/// A notification a run asks for (`Event::PersistentNotify`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotifyKind {
+    NeedsYou,
+    Report,
+    Paused,
+    Done,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_and_round_trip() {
+        let b = PersistentBudget::default();
+        assert_eq!(b.max_cost_usd, 10.0);
+        assert_eq!(b.max_cost_per_day_usd, 3.0);
+        assert_eq!(b.deadline_hours, 24);
+        let d = PersistentDefaults { always_on: true, max_cost_usd: 5.0, max_cost_per_day_usd: 0.0, deadline_hours: 999 };
+        let b2 = d.budget();
+        assert_eq!(b2.max_cost_usd, 5.0);
+        assert_eq!(b2.max_cost_per_day_usd, 3.0, "0 keeps the default");
+        assert_eq!(b2.deadline_hours, PersistentBudget::MAX_DEADLINE_HOURS);
+
+        let why = WakeWhy::CatchUp { missed: 3, since: "2026-12-19T01:00:00Z".into() };
+        let j = serde_json::to_string(&why).unwrap();
+        assert_eq!(j, r#"{"kind":"catch_up","missed":3,"since":"2026-12-19T01:00:00Z"}"#);
+        assert_eq!(serde_json::from_str::<WakeWhy>(&j).unwrap(), why);
+
+        let a: PersistentAction = serde_json::from_str(r#"{"action":"answer","request_id":"r1","approve":true}"#).unwrap();
+        assert_eq!(a, PersistentAction::Answer { request_id: "r1".into(), approve: Some(true), text: None });
+        let s: PersistentAction = serde_json::from_str(r#"{"action":"start","order":"watch CI"}"#).unwrap();
+        assert!(matches!(s, PersistentAction::Start { ref order, .. } if order == "watch CI"));
+        assert!(is_wake_text("[Wake w2] Fri"));
+        assert!(!is_wake_text("Wake up"));
+        assert!(RunStatus::NeedsYou.active() && !RunStatus::Paused.active() && RunStatus::Expired.ended());
+    }
+}

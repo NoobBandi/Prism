@@ -377,6 +377,7 @@ impl Thread {
             None => prompt::system_prompt_on(&self.cwd, self.rec.mode, agents_md.as_deref(), &date),
         };
         self.push_group_prompt(&mut system);
+        self.push_persist_prompt(&mut system);
         if let Some((name, ins)) = prism_config::projects::project_instructions(&self.cwd) {
             prompt::push_project_instructions(&mut system, &name, &ins);
         }
@@ -401,6 +402,7 @@ impl Thread {
             tools.push(super::subagent::spawn_spec(&self.agent_defs()));
         }
         tools.extend(self.group_tool_specs());
+        tools.extend(self.persist_tool_specs());
         ModelRequest {
             model: self.rec.model.clone(),
             system: Some(system),
@@ -426,7 +428,7 @@ impl Thread {
     }
 
     /// Output budget from the catalog, capped (adapters use their own default when None).
-    fn max_output_tokens(&self) -> Option<u32> {
+    pub(super) fn max_output_tokens(&self) -> Option<u32> {
         const CAP: u64 = 32_768;
         self.model_info
             .as_ref()
@@ -488,6 +490,10 @@ impl Thread {
             let asked_search = req.web_search;
             let req_estimate =
                 context::estimate_request_tokens(req.system.as_deref(), &req.tools, &req.messages);
+            // Keep working: pause before a request that could cross a cap.
+            if let Some(end) = self.persist_preflight(req_estimate) {
+                return end;
+            }
 
             let (message, usage, stop) = match self.stream_step(provider, req).await {
                 StepOutcome::Done { message, usage, stop } => (message, usage, stop),
@@ -574,6 +580,10 @@ impl Thread {
             self.save();
             if cancelled {
                 return TurnEndReason::Interrupted;
+            }
+            // Keep working: `rest` and `finish` end the wake.
+            if self.wake_ended() {
+                return TurnEndReason::Completed;
             }
         }
     }
@@ -752,6 +762,7 @@ impl Thread {
         let (output, truncated) = context::truncate_output(&content, self.config.tool_output_limit);
         self.drain_tool_events();
         if !changes.is_empty() {
+            self.persist_files(changes.len());
             self.rec.file_changes.insert(call.id.clone(), changes.clone());
             self.emit(Event::FileChanges {
                 call_id: call.id.clone(),
@@ -781,6 +792,12 @@ impl Thread {
         let mut i = 0;
         while i < n && !cancelled {
             let call = calls[i].clone();
+            // Keep working: the lead's rest, post, finish and schedule.
+            if self.group.is_some() && call.invalid.is_none() && crate::persistent::prompt::is_persist_tool(&call.name) {
+                results[i] = Some(self.run_persist_tool(&call));
+                i += 1;
+                continue;
+            }
             // Group tools: consecutive `assign` calls run together; `ask` and
             // `group_plan` are answered by the thread.
             if self.group.is_some() && call.invalid.is_none() && crate::group::is_group_tool(&call.name) {
@@ -953,13 +970,20 @@ impl Thread {
             }
         };
 
-        let decision = policy::evaluate(
+        // Keep working while the person is away: stricter (Full auto needs a
+        // sandbox; publishing, pushing and the like always wait for them).
+        let away = self.persist_away();
+        let level = if away { self.away_policy() } else { self.rec.approval_policy };
+        let mut decision = policy::evaluate(
             &call.name,
             &kind,
-            self.rec.approval_policy,
+            level,
             &self.session,
             &self.config.shell,
         );
+        if away && matches!(decision, Decision::Allow) && crate::persistent::hard_ask(&kind) {
+            decision = Decision::Ask;
+        }
         match decision {
             Decision::Allow => {}
             Decision::Reject(reason) => {
@@ -970,19 +994,31 @@ impl Thread {
                 ));
             }
             Decision::Ask => {
-                let request_id = new_id();
-                self.emit(Event::ApprovalRequest {
-                    request_id: request_id.clone(),
-                    call_id: call.id.clone(),
-                    tool: call.name.clone(),
-                    approval: kind.clone(),
-                    subagent: None,
-                });
-                match self.wait_approval(&request_id).await? {
-                    ApprovalDecision::Approve => {}
-                    ApprovalDecision::ApproveForSession => self.session.record(&call.name, &kind),
-                    ApprovalDecision::Deny => {
-                        return Ok(self.finish_call(call, Ok(ToolOutput::err(DENIED_RESULT)), 0));
+                let fp = crate::persistent::fingerprint(&call.name, &kind, &self.rec.cwd);
+                if self.persist_take_grant(&fp) {
+                    // The person approved exactly this while away: once.
+                } else if away {
+                    let out = self.queue_approval(call, &kind, fp, None);
+                    return Ok(self.finish_call(call, Ok(out), 0));
+                } else {
+                    let request_id = new_id();
+                    self.emit(Event::ApprovalRequest {
+                        request_id: request_id.clone(),
+                        call_id: call.id.clone(),
+                        tool: call.name.clone(),
+                        approval: kind.clone(),
+                        subagent: None,
+                    });
+                    match self.wait_approval_or_away(&request_id).await? {
+                        super::persist::Waited::Answered(ApprovalDecision::Approve) => {}
+                        super::persist::Waited::Answered(ApprovalDecision::ApproveForSession) => self.session.record(&call.name, &kind),
+                        super::persist::Waited::Answered(ApprovalDecision::Deny) => {
+                            return Ok(self.finish_call(call, Ok(ToolOutput::err(DENIED_RESULT)), 0));
+                        }
+                        super::persist::Waited::Away => {
+                            let out = self.queue_approval(call, &kind, fp, Some(request_id));
+                            return Ok(self.finish_call(call, Ok(out), 0));
+                        }
                     }
                 }
             }
@@ -1042,15 +1078,40 @@ impl Thread {
             return Ok(blocked);
         };
         let ask = ApprovalKind::Command { command: command.clone(), cwd: cwd.clone(), sandbox_denied: Some(denied) };
-        let request_id = new_id();
-        self.emit(Event::ApprovalRequest {
-            request_id: request_id.clone(),
-            call_id: call.id.clone(),
-            tool: call.name.clone(),
-            approval: ask.clone(),
-            subagent: None,
-        });
-        match self.wait_approval(&request_id).await? {
+        // Keep working: running outside the sandbox is never automatic; while
+        // the person is away it waits as a pending request.
+        let fp = crate::persistent::fingerprint(&call.name, &ask, &self.rec.cwd);
+        let decision = if self.persist_take_grant(&fp) {
+            ApprovalDecision::Approve
+        } else if self.persist_away() {
+            let note = self.queue_approval(call, &ask, fp, None);
+            return Ok(blocked.map(|mut o| {
+                o.content = format!("{}\n{}\n{}", o.content.trim_end(), crate::sandbox::blocked_note(policy), note.content);
+                o.sandbox_denied = None;
+                o
+            }));
+        } else {
+            let request_id = new_id();
+            self.emit(Event::ApprovalRequest {
+                request_id: request_id.clone(),
+                call_id: call.id.clone(),
+                tool: call.name.clone(),
+                approval: ask.clone(),
+                subagent: None,
+            });
+            match self.wait_approval_or_away(&request_id).await? {
+                super::persist::Waited::Answered(d) => d,
+                super::persist::Waited::Away => {
+                    let note = self.queue_approval(call, &ask, fp, Some(request_id));
+                    return Ok(blocked.map(|mut o| {
+                        o.content = format!("{}\n{}\n{}", o.content.trim_end(), crate::sandbox::blocked_note(policy), note.content);
+                        o.sandbox_denied = None;
+                        o
+                    }));
+                }
+            }
+        };
+        match decision {
             ApprovalDecision::Approve => {}
             ApprovalDecision::ApproveForSession => self.session.record(&call.name, &ask),
             ApprovalDecision::Deny => {

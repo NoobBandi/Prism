@@ -83,6 +83,10 @@ pub enum Op {
     RewindToUserMessage { from_end: usize, original: String },
     /// Restore workspace files to a checkpoint.
     RestoreCheckpoint { checkpoint_id: String },
+    /// Keep working: start, pause, resume, stop, answer … (group conversations).
+    Persistent { action: crate::persistent::PersistentAction },
+    /// Keep working: the scheduler wakes a resting run.
+    Wake { why: crate::persistent::WakeWhy },
     /// Stop the thread task.
     Shutdown,
 }

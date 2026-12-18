@@ -510,6 +510,61 @@ pub struct Config {
     /// MCP servers, keyed by name (`[mcp_servers.<name>]`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mcp_servers: BTreeMap<String, McpServerConfig>,
+    #[serde(default, skip_serializing_if = "PersistentConfig::is_default")]
+    pub persistent: PersistentConfig,
+}
+
+/// Keep working (`[persistent]`): groups that go on working for hours or
+/// days (see prism_engine::persistent).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PersistentConfig {
+    /// Master switch.
+    pub enabled: bool,
+    /// Closing the window while a run is active hides Prism to the menu bar.
+    pub keep_running_when_closed: bool,
+    /// Start Prism (hidden) when you log in.
+    pub launch_at_login: bool,
+    /// Keep the Mac from idle-sleeping while a run is working (never while resting).
+    pub keep_awake_while_working: bool,
+    /// `run` | `local_models_pause` | `pause_all`.
+    pub on_battery: String,
+    /// Runs working at the same time; the others wait their turn.
+    pub max_parallel_runs: u32,
+    /// All runs together, per local day; reached, every run pauses.
+    pub global_daily_cap_usd: f64,
+    /// How long the person must be away before approvals queue instead of waiting.
+    pub away_after_secs: u32,
+    /// Unanswered requests expire (denied) after this.
+    pub pending_expiry_hours: u32,
+    /// Resume runs when Prism starts again after a quit or crash.
+    pub resume_on_launch: bool,
+    /// Notifications carry what happened (false: only "Group X needs you").
+    pub notification_details: bool,
+}
+
+impl Default for PersistentConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            keep_running_when_closed: true,
+            launch_at_login: false,
+            keep_awake_while_working: false,
+            on_battery: "local_models_pause".into(),
+            max_parallel_runs: 2,
+            global_daily_cap_usd: 10.0,
+            away_after_secs: 120,
+            pending_expiry_hours: 24,
+            resume_on_launch: true,
+            notification_details: true,
+        }
+    }
+}
+
+impl PersistentConfig {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Subagents (`[agents]`): the model can hand a task to a separate agent with
@@ -712,6 +767,7 @@ impl Default for Config {
             sandbox: SandboxConfig::default(),
             repo_map: RepoMapConfig::default(),
             mcp_servers: BTreeMap::new(),
+            persistent: PersistentConfig::default(),
         }
     }
 }

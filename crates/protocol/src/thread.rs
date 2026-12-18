@@ -25,6 +25,9 @@ pub struct ThreadSummary {
     /// The group's id, for a group conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_id: Option<String>,
+    /// Keep working: where the conversation's run stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persistent: Option<crate::persistent::RunStatus>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -88,12 +91,15 @@ pub struct ThreadNotice {
     pub created_at: String,
 }
 
-/// What a [`ThreadNotice`] is. Only errors are stored so far.
+/// What a [`ThreadNotice`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NoticeKind {
     /// A failure that ended the turn (an `Event::Error`).
     Error,
+    /// Keep working: the run started, paused, resumed, ended … (`message`
+    /// is a code: `paused:cost`, `resumed`, `stopped`, `done`, `expired`).
+    Persistent,
     /// A kind written by a newer Prism: kept in the file, not shown.
     #[serde(other)]
     Other,

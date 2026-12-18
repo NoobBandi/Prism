@@ -235,6 +235,12 @@ pub enum Event {
         category: crate::group::AskCategory,
         default: String,
     },
+    /// Keep working: the run changed (state, rest, spend, pending requests).
+    /// `None`: the conversation has no run.
+    Persistent { run: Option<Box<crate::persistent::PersistentRun>> },
+    /// Keep working: something worth an OS notification (rate-limited by
+    /// the engine). `group`: the group's name.
+    PersistentNotify { kind: crate::persistent::NotifyKind, group: String, text: String },
     /// A background process of this conversation started, printed its
     /// address, ended or was stopped. Its output is read on demand.
     Background { job: BackgroundJob },

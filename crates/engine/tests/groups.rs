@@ -90,6 +90,7 @@ fn studio(budgets: GroupBudgets) -> Group {
         // The scripted lead would answer the routing call: tests that want it set it.
         reply: ReplyMode::Lead,
         folder: None,
+        persistent: None,
         created_at: String::new(),
         updated_at: String::new(),
     }

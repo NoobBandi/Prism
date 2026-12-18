@@ -164,6 +164,7 @@ mod tests {
             budgets: GroupBudgets { max_cost_usd: f64::NAN, ..Default::default() },
             reply: Default::default(),
             folder: None,
+            persistent: None,
             created_at: String::new(),
             updated_at: String::new(),
         }

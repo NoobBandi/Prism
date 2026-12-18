@@ -537,6 +537,7 @@ mod tests {
             budgets: GroupBudgets::default(),
             reply: Default::default(),
             folder: None,
+            persistent: None,
             created_at: String::new(),
             updated_at: String::new(),
         }
