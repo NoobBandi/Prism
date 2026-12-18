@@ -19,7 +19,8 @@ import { enabledOf, providerLabel } from './providers/core.js';
 import { modelLabel } from './picker.js';
 import { folderLabel, projectFor, recentFolders, shortPath, isScratch } from './projects.js';
 import { roomRows, roomFeedHtml, fillRoom, WINDOW, toggleOpen } from './group-room.js';
-import { runOf, isActive, statusOf, control, pauseAll, span, openPending, awaySummary, dismissAway, anyActive, groupRun } from './persist.js';
+import { KW_ICON, kwMenuHtml, keepRowHtml } from './persist-rows.js';
+import { runOf, isActive, statusOf, pauseAll, openPending, awaySummary, dismissAway, anyActive, groupRun, kwAct as sharedKwAct, answerReq } from './persist.js';
 import { pending, readFile, readPath, compose, fileChipHtml, imageChipHtml, openLightbox, clipIcon, MAX_FILES } from './attachments.js';
 import { togglePlusMenu, ATTACH_KEYS } from './plus-menu.js';
 import { syncMirror, updateMenu, closeMenu, menuKey, callable } from './group-mention.js';
@@ -707,7 +708,7 @@ function composerHtml(g, view, tl, stick) {
         ? t('grp.room.interjectHint')
         : t(`grp.reply.hint.${g.reply || 'auto'}`);
   return html`<form class="gp-composer" data-gp-start data-id="${g.id}" data-running="${running}" data-keep="${keep}" data-run="${run?.status || ''}" data-files="${files.some((f) => f.status === 'ready')}" data-testid="group-composer">
-    ${run && (isActive(run) || run.status === 'paused') ? keepRowHtml(g, view, run) : ''}
+    ${run && (isActive(run) || run.status === 'paused') ? keepRowHtml(view, run, kwPop) : ''}
     ${keep
       ? html`<label class="gp-kw-done" data-testid="kw-done"><span>${icon('check-circle', 12)}${t('kw.doneWhen')}</span><input class="gp-kw-done-in" type="text" maxlength="300" spellcheck="false" autocomplete="off" placeholder="${t('kw.doneWhenPh')}" value="${keepDone[g.id] || ''}" data-keep-style data-testid="kw-done-input" /></label>`
       : ''}
@@ -743,13 +744,11 @@ function keepWanted(g) {
   return keepOn.has(g.id) ? keepOn.get(g.id) : !!g.persistent?.always_on;
 }
 
-const KW_ICON = { working: 'infinity', resting: 'moon', needs_you: 'bell', paused: 'pause', done: 'check', stopped: 'circle', expired: 'circle' };
-
 /** The header's pill: "Working · 4 min", "Resting until 15:00", "Needs you · 2"… */
 function pillHtml(run, view) {
   const st = statusOf(run);
   if (!st) return '';
-  const menu = kwPop === 'pill' && kwMenuHtml(run, view.id);
+  const menu = kwPop === 'pill' && kwMenuHtml(run, view.id, kwPop);
   return html`<span class="gp-kw-pillwrap" data-key="kw-pill">
     <button type="button" class="gp-kw-pill" data-gp="kw-pop" data-which="pill" data-state="${st.state}" aria-haspopup="menu" aria-expanded="${kwPop === 'pill'}" data-testid="kw-pill">
       ${icon(KW_ICON[st.state], 12)}<span data-kw-text>${st.text}</span>
@@ -758,94 +757,10 @@ function pillHtml(run, view) {
   </span>`;
 }
 
-/** Pause or resume, wake now, more money or time, end — what fits the state. */
-function kwMenuHtml(run, threadId) {
-  const item = (act, ico, label) => html`<button type="button" class="pr-fm-item is-action" role="menuitem" data-gp="kw-act" data-act="${act}" data-thread="${threadId}" data-testid="kw-act-${act}">
-      <span class="pr-fm-ico">${icon(ico, 14)}</span><span class="pr-fm-text"><span class="pr-fm-name">${label}</span></span></button>`;
-  let items;
-  if (run.status === 'paused') {
-    const why = run.paused?.reason || '';
-    items = html`${item('resume', 'play', t('kw.act.resume'))}
-      ${/^(cost|cost_day|global_cap)$/.test(why) ? item('resume-cost', 'coins', t('kw.act.resumeCost')) : ''}
-      ${why === 'deadline' ? item('resume-time', 'history', t('kw.act.resumeTime')) : ''}
-      <div class="pr-fm-sep"></div>${item('stop', 'x', t('kw.act.stop'))}`;
-  } else if (isActive(run)) {
-    items = html`${item('pause', 'pause', t('kw.act.pause'))}
-      ${run.status !== 'working' ? item('wake', 'bolt', t('kw.act.wake')) : ''}
-      ${item('extend-time', 'history', t('kw.act.extendTime'))}
-      ${item('extend-cost', 'coins', t('kw.act.extendCost'))}
-      <div class="pr-fm-sep"></div>${item('stop', 'x', t('kw.act.stop'))}`;
-  } else return '';
-  return html`<div class="pr-fm gp-pop gp-kw-menu" role="menu" data-exit data-key="kw-menu-${kwPop}" data-at="${kwPop}" data-testid="kw-menu">${items}</div>`;
-}
-
-/** The row above the box while a run goes: the order, where it stands, money and time. */
-function keepRowHtml(g, view, run) {
-  const st = statusOf(run);
-  const now = Date.now();
-  const t0 = Date.parse(run.started_at) || now;
-  const t1 = Date.parse(run.deadline_at) || now;
-  const pct = Math.max(0, Math.min(100, ((now - t0) / Math.max(1, t1 - t0)) * 100));
-  const cost = run.spent?.cost_usd || 0;
-  const cap = run.budget?.max_cost_usd || 10;
-  // Paused: the state already says why.
-  const next = run.status === 'paused' ? '' : run.rest?.next_check ? t('kw.row.next', { text: run.rest.next_check }) : run.done_when ? t('kw.row.doneWhen', { text: run.done_when }) : '';
-  const paused = run.status === 'paused';
-  return html`<div class="gp-kw-row" data-state="${st.state}" data-key="kw-row" data-testid="kw-row">
-    <span class="gp-kw-row-ico" aria-hidden="true">${icon(KW_ICON[st.state], 14)}</span>
-    <div class="gp-kw-row-main">
-      <div class="gp-kw-row-order" title="${run.order}">${run.order.split('\n')[0]}</div>
-      <div class="gp-kw-row-sub"><span class="gp-kw-row-state" data-kw-text>${st.text}</span>${next ? html`<span class="gp-kw-row-next">${next}</span>` : ''}</div>
-    </div>
-    <div class="gp-kw-row-meter" title="${t('kw.row.spent', { a: money(cost), b: money(cap) })}">
-      <span class="gp-kw-bar" aria-hidden="true"><i style="width:${pct.toFixed(1)}%"></i></span>
-      <small>${money(cost)} / ${money(cap)} · ${t('kw.row.left', { d: span(Math.max(0, t1 - now)) })}</small>
-    </div>
-    <button type="button" class="gp-icon-btn gp-kw-row-btn" data-gp="kw-act" data-act="${paused ? 'resume' : 'pause'}" data-thread="${view.id}" title="${t(paused ? 'kw.act.resume' : 'kw.act.pause')}" aria-label="${t(paused ? 'kw.act.resume' : 'kw.act.pause')}" data-testid="kw-row-${paused ? 'resume' : 'pause'}">${icon(paused ? 'play' : 'pause', 14)}</button>
-    <span class="gp-kw-pillwrap">
-      <button type="button" class="gp-icon-btn gp-kw-row-btn" data-gp="kw-pop" data-which="row" aria-haspopup="menu" aria-expanded="${kwPop === 'row'}" title="${t('kw.act.more')}" aria-label="${t('kw.act.more')}" data-testid="kw-row-more">${icon('more', 14)}</button>
-      ${kwPop === 'row' ? kwMenuHtml(run, view.id) : ''}
-    </span>
-  </div>`;
-}
-
 /** A Keep-working control from the pill, the row or the menu. */
 async function kwAct(threadId, act) {
-  const g = byId(page.id);
-  if (!threadId) return;
-  try {
-    if (act === 'stop') {
-      const ok = await confirmDialog({ title: t('kw.stopTitle'), body: t('kw.stopBody', { name: g?.name || '' }), confirm: t('kw.act.stop'), danger: true });
-      if (!ok) return render();
-      await control(threadId, 'stop');
-    } else if (act === 'pause') await control(threadId, 'pause');
-    else if (act === 'resume') await control(threadId, 'resume');
-    else if (act === 'resume-cost') await control(threadId, 'resume', { cost_usd: 5 });
-    else if (act === 'resume-time') await control(threadId, 'resume', { hours: 12 });
-    else if (act === 'wake') await control(threadId, 'wake_now');
-    else if (act === 'extend-time' || act === 'extend-cost') {
-      await control(threadId, 'extend', act === 'extend-time' ? { hours: 12 } : { cost_usd: 5 });
-      emit('toast', { level: 'success', text: t('kw.extended') });
-    }
-  } catch (err) {
-    emit('toast', { level: 'error', text: t('err.generic', { e: err.message }) });
-  }
+  await sharedKwAct(threadId, act, byId(page.id)?.name || '');
   render();
-}
-
-/** Answer a pending request (approve, deny, or a question's answer). */
-async function answerReq(threadId, requestId, { approve = null, text = null, picks = null } = {}) {
-  const v = threadId ? getView(threadId) : null;
-  // The card goes at once; the run's next event confirms it.
-  if (v?.persistent) {
-    v.persistent = { ...v.persistent, pending: v.persistent.pending.map((p) => (p.id === requestId ? { ...p, answer: { approved: approve, text, at: new Date().toISOString() } } : p)) };
-    schedule();
-  }
-  try {
-    await control(threadId, 'answer', { request_id: requestId, ...(approve != null ? { approve } : {}), ...(text != null ? { text } : {}), ...(picks ? { picks } : {}) });
-  } catch (err) {
-    emit('toast', { level: 'error', text: t('err.generic', { e: err.message }) });
-  }
 }
 
 // ── the room's timeline: one conversation, the newest part on the page ─────
