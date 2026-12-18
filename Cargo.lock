@@ -3575,6 +3575,7 @@ dependencies = [
  "anyhow",
  "objc2",
  "objc2-app-kit",
+ "objc2-foundation",
  "prism-bridge",
  "serde",
  "serde_json",

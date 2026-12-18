@@ -5,9 +5,11 @@
 //! - `pick_folder` native dialog (tauri-plugin-dialog); external links via tauri-plugin-opener
 //! - `browser_*` commands: the workbench's built-in browser (see browser.rs)
 //! - `app_update_*` through `prism_call`: self-update (see updater.rs)
+//! - no App Nap while a turn or an image runs (see activity.rs)
 //!
 //! Set `PRISM_MOCK=1` to run the scripted mock bridge instead of the engine.
 
+mod activity;
 mod browser;
 mod keys;
 mod updater;
@@ -21,10 +23,14 @@ use tauri_plugin_dialog::DialogExt;
 
 struct BridgeState(Arc<dyn Handler>);
 
+/// Commands that work for a long time outside a turn: they keep the app awake too.
+const LONG_CALLS: &[&str] = &["image_generate"];
+
 #[tauri::command]
 async fn prism_call(
     app: tauri::AppHandle,
     state: tauri::State<'_, BridgeState>,
+    work: tauri::State<'_, Arc<activity::Guard>>,
     cmd: String,
     args: Option<Value>,
 ) -> Result<Value, String> {
@@ -40,6 +46,7 @@ async fn prism_call(
         return updater::call(&app, &cmd).await;
     }
     let handler = state.0.clone();
+    let _awake = LONG_CALLS.contains(&cmd.as_str()).then(|| work.hold());
     handler.call(&cmd, args.unwrap_or(Value::Null)).await
 }
 
@@ -137,7 +144,10 @@ pub fn run() {
         .on_page_load(|webview, _| keys::contain(webview))
         .setup(|app| {
             let handle = app.handle().clone();
+            let work = Arc::new(activity::Guard::default());
+            app.manage(work.clone());
             let sink: EventSink = Arc::new(move |payload| {
+                work.observe(&payload);
                 let _ = handle.emit("prism://event", payload);
             });
             let mock = std::env::var("PRISM_MOCK").map(|v| v == "1").unwrap_or(false);
