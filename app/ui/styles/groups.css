@@ -529,6 +529,18 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-pop-money input:focus { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 30%, var(--border)); }
 .gp-pop-set { height: 28px !important; padding: 0 10px !important; box-shadow: inset 0 0 0 1px var(--border-etched); }
 
+/* Create form: the work folder, a button with the folder menu under it. */
+.gp-cfolder-btn { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 11px; padding: 9px 12px; border-radius: 11px; cursor: pointer;
+  background: color-mix(in srgb, var(--foreground) 3.5%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched); transition: background-color 140ms ease, box-shadow 140ms ease; }
+.gp-cfolder-btn:hover, .gp-cfolder-btn[aria-expanded="true"] { background: color-mix(in srgb, var(--foreground) 5.5%, transparent); }
+.gp-cfolder-btn:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 28%, var(--border)); }
+.gp-cfolder-btn > svg { flex: none; color: var(--placeholder); transition: transform 180ms var(--pr-ease-out, ease); }
+.gp-cfolder-btn[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.gp-cfolder-ico { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--secondary-foreground); background: color-mix(in srgb, var(--foreground) 6%, transparent); }
+.gp-cfolder-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.gp-cfolder-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 13.5px/1.25 var(--ag-v2-font-sans); color: var(--foreground); }
+.gp-cfolder-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11.5px/1.3 var(--ag-v2-font-mono); color: var(--placeholder); }
+.gp-cfolder .pr-fm.gp-pop { right: auto; width: min(360px, 100%); }
 
 @media (max-width: 1180px) { .gp-room[data-panel="true"] { grid-template-columns: minmax(0, 1fr) 260px; } }
 @media (max-width: 980px) { .gp-shell { grid-template-columns: 220px minmax(0, 1fr); } .gp-room[data-panel="true"] { grid-template-columns: minmax(0, 1fr); } .gp-room[data-panel="true"] .gp-panel { display: none; } }

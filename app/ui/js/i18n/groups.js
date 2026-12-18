@@ -62,7 +62,6 @@ export const zhTW = {
 
   // ── Two steps: name the group, then set up its members ──
   'grp.step': '第 {n} 步，共 2 步',
-  'grp.step1Sub': '先取個名字。成員下一步再設定。',
   'grp.namePh': '例如：產品小組',
   'grp.descPh': '這個群組負責什麼',
   'grp.startFrom': '從哪裡開始',
@@ -240,6 +239,8 @@ export const zhTW = {
   'grp.p.set': '設定',
   'grp.p.costBad': '請輸入大於 0 的金額。',
   'grp.p.savedAs': '已儲存{what}：{v}',
+  'grp.c.step1Sub': '取個名字，選好工作資料夾。成員下一步再設定。',
+  'grp.c.folderHint': '成員在這個資料夾裡讀寫檔案。之後可以在右邊的群組資訊裡改。',
 };
 
 export const en = {
@@ -303,7 +304,6 @@ export const en = {
 
   // ── Two steps: name the group, then set up its members ──
   'grp.step': 'Step {n} of 2',
-  'grp.step1Sub': 'Give it a name first. Members come next.',
   'grp.namePh': 'e.g. Product team',
   'grp.descPh': 'What this group works on',
   'grp.startFrom': 'Start from',
@@ -480,4 +480,6 @@ export const en = {
   'grp.p.set': 'Set',
   'grp.p.costBad': 'Enter an amount above 0.',
   'grp.p.savedAs': '{what} saved: {v}',
+  'grp.c.step1Sub': 'Name it and pick its work folder. Members come next.',
+  'grp.c.folderHint': 'Members read and write files in this folder. You can change it later in the group’s info on the right.',
 };

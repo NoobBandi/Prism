@@ -1,8 +1,8 @@
 // Groups page: the teams a conversation can be handed to. A group is a lead
 // and up to eleven members, each on its own model with its own persona;
 // writers change files, reviewers and advisors only look, image members draw.
-// Pages: list → create (step 1: a name and where to start from)
-// → detail(id) (step 2 the first time: set up the members, each in its
+// Pages: list → create (step 1: a name, the work folder and where to start
+// from) → detail(id) (step 2 the first time: set up the members, each in its
 // own dialog; then talk in the room). The info panel beside the room edits the
 // group in place; edit(id) just opens it.
 // With no groups yet the page is the create form.
@@ -168,7 +168,7 @@ export async function showGroups(next = { mode: 'list' }) {
     page = { mode: 'detail', id: last.id, fresh: false };
   }
   if (page.mode === 'detail') localStorage.setItem('prism.groupLast', page.id);
-  if (page.mode === 'create' || (page.mode === 'list' && !state.groups.length)) form = { group: blank(), error: '', busy: false, from: 'team' };
+  if (page.mode === 'create' || (page.mode === 'list' && !state.groups.length)) form = { group: blank(), error: '', busy: false, from: 'team', folder: startFolder() };
   render();
   if (form && !form.group.id) $('[name="name"]', root)?.focus();
   else if (page.mode === 'detail' && !page.fresh) $('.pp-start-input', root)?.focus();
@@ -255,7 +255,7 @@ function folderChipHtml(g) {
 }
 
 /** Projects, recent folders, a scratch folder or another folder. `ns`
- *  'pp': the same menu under a row of the info panel. */
+ *  'pp': the same menu under a row of the info panel or the create form. */
 function folderMenuHtml(g, ns = 'gp') {
   const { path } = groupFolder(g);
   const cur = path && !isScratch(path) ? path : null;
@@ -628,7 +628,7 @@ function composerHtml(g, view) {
 // the foot. Like Linear's property rows and WhatsApp's group info; notes in
 // v03-work/research/group-panel-design.md.
 
-let pop = null; // the open menu: 'folder' | 'cost' | 'reply' | 'approval' | 'model:<i>'
+let pop = null; // the open menu: 'folder' | 'cost' | 'reply' | 'approval' | 'model:<i>' | 'create-folder'
 let popUp = false; // it opens above its row (no room below)
 let editing = null; // 'name' | 'desc': a field at the top of the panel
 let saved = null; // the row that just saved: its check shows for a moment
@@ -794,13 +794,14 @@ function initPanel() {
 const rowOf = (which) => $(`[data-pp="pop"][data-which="${which}"]`, root);
 
 function openPop(which) {
+  capture(); // the create form: keep what is typed across the re-render
   pop = which;
   popUp = false;
   render();
   const menu = $('.gp-pop', root);
   if (!menu) return;
   // No room below: open above the row, else scroll the menu into view.
-  const host = menu.closest('.gp-panel');
+  const host = menu.closest('.gp-panel, .gp-formscroll');
   if (host) {
     const r = menu.getBoundingClientRect();
     const hr = host.getBoundingClientRect();
@@ -816,6 +817,7 @@ function openPop(which) {
 }
 
 function closePop(refocus = true) {
+  capture();
   const which = pop;
   pop = null;
   popUp = false;
@@ -876,15 +878,21 @@ function setCost() {
   if (n !== +g.budgets.max_cost_usd) patch(g.id, 'cost', (x) => (x.budgets.max_cost_usd = n), t('grp.costRow'), money(n));
 }
 
-/** A folder from the menu, saved with the group. */
-function folderPicked(path) {
+/** A folder from the menu: the group's (saved), or the new group's in the create form. */
+function folderPicked(path, creating = pop === 'create-folder') {
+  if (creating) {
+    if (form) form.folder = path;
+    closePop();
+    return;
+  }
   closePop();
   const g = byId(page.id);
   if (g && g.folder !== path) patch(g.id, 'folder', (n) => (n.folder = path), t('grp.folderRow'), path ? folderLabel(path) : t('grp.scratch'));
 }
 
 async function folderOther() {
-  const cur = groupFolder(byId(page.id)).path;
+  const creating = pop === 'create-folder';
+  const cur = creating ? form?.folder : groupFolder(byId(page.id)).path;
   closePop(false);
   let path = null;
   if (transport.pickFolder) path = await transport.pickFolder().catch(() => null);
@@ -892,8 +900,8 @@ async function folderOther() {
     const { promptDialog } = await import('./dialogs.js');
     path = await promptDialog({ title: t('folder.title'), body: t('folder.browserHint'), value: cur || '', placeholder: t('folder.placeholder'), confirm: t('folder.apply') });
   }
-  if (path) folderPicked(path);
-  rowOf('folder')?.focus();
+  if (path) folderPicked(path, creating);
+  rowOf(creating ? 'create-folder' : 'folder')?.focus();
 }
 
 function startEdit(which) {
@@ -1028,7 +1036,33 @@ function modelOptions(m) {
     )}</optgroup>`)}`;
 }
 
-/** Step 1: a name, a line about it and what to start from. Members are step 2. */
+/** Where a new group works at first: the folder the app has open, unless
+ *  that is none, a scratch folder or just the home folder. */
+function startFolder() {
+  const c = state.noFolder ? '' : state.cwd || '';
+  if (!c || isScratch(c) || /^(\/(Users|home)\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)[\\/]?$/.test(c)) return '';
+  return c;
+}
+
+/** The create form's work folder: a button with the folder menu under it. */
+function createFolderHtml() {
+  const path = form.folder || '';
+  const none = !path || isScratch(path);
+  return html`<div class="pp-field">
+    <span class="pp-label">${t('grp.folderRow')}</span>
+    <div class="gp-p-rwrap gp-cfolder" data-key="pr-create-folder">
+      <button type="button" class="gp-cfolder-btn" data-pp="pop" data-which="create-folder" aria-haspopup="menu" aria-expanded="${pop === 'create-folder'}" title="${none ? '' : path}" data-testid="group-create-folder">
+        <span class="gp-cfolder-ico">${icon(none ? 'message' : 'folder', 15)}</span>
+        <span class="gp-cfolder-text"><b>${none ? t('grp.scratch') : folderLabel(path)}</b><small>${none ? t('grp.scratchSub') : `${shortPath(path)}/${basename(path)}`}</small></span>
+        ${icon('chevron-down', 13)}
+      </button>
+      ${pop === 'create-folder' ? folderMenuHtml({ id: '', folder: path }, 'pp') : ''}
+    </div>
+    <span class="pp-hint">${t('grp.c.folderHint')}</span>
+  </div>`;
+}
+
+/** Step 1: a name, a line about it, its work folder and what to start from. Members are step 2. */
 function createHtml() {
   const g = form.group;
   const first = !(state.groups || []).length;
@@ -1042,7 +1076,7 @@ function createHtml() {
       <header class="pp-form-head">
         <span class="gp-step">${t('grp.step', { n: 1 })}</span>
         <h1 class="pp-title">${first ? t('grp.firstTitle') : t('grp.createTitle')}</h1>
-        <p class="pp-sub">${t('grp.step1Sub')}</p>
+        <p class="pp-sub">${t('grp.c.step1Sub')}</p>
       </header>
       <label class="pp-field">
         <span class="pp-label">${t('grp.f.groupName')}</span>
@@ -1052,6 +1086,7 @@ function createHtml() {
         <span class="pp-label">${t('grp.f.desc')} <em>${t('proj.optional')}</em></span>
         <input class="pp-input" name="description" type="text" value="${g.description}" maxlength="140" placeholder="${t('grp.descPh')}" spellcheck="false" autocomplete="off" />
       </label>
+      ${createFolderHtml()}
       <div class="pp-field" role="radiogroup" aria-label="${t('grp.startFrom')}">
         <span class="pp-label">${t('grp.startFrom')}</span>
         <div class="gp-froms">${opt('team')}${opt('lead')}</div>
@@ -1101,6 +1136,7 @@ async function save() {
   capture();
   const g = structuredClone(form.group);
   g.name = g.name.trim();
+  g.folder = form.folder || '';
   if (!g.name) {
     form.error = t('grp.nameNeeded');
     render();
