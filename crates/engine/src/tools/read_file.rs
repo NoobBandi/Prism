@@ -66,7 +66,11 @@ impl Tool for ReadFile {
 }
 
 fn read(cwd: &std::path::Path, a: Args) -> Result<ToolOutput, ToolError> {
-    let abs = resolve_in_workspace(cwd, &a.path)?;
+    // Files the person attached in a group's room live in Prism's uploads folder.
+    let abs = match resolve_in_workspace(cwd, &a.path) {
+        Ok(p) => p,
+        Err(e) => crate::group::uploads::readable(&a.path).ok_or(e)?,
+    };
     let root = super::util::canonical_root(cwd)?;
     let rel = display_rel(&root, &abs);
     let meta = match std::fs::metadata(&abs) {

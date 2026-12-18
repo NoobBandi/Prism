@@ -3,9 +3,10 @@
 //! `<attachment name=… type=…>text</attachment>` blocks in the message text,
 //! pictures as `Op::UserMessage.images` with a one-line
 //! `<attachment name=… type="image" />` marker each. In a group they are also
-//! saved into the work folder (`.prism/uploads/<date>/`), and the marker or
-//! block gets a `path="…"` attribute, so the lead can pass them on with
-//! `assign(files)` and any member can open them with its file tools.
+//! saved under Prism's home (`~/.prism/uploads/<group>/<date>/`, never in the
+//! person's project), and the marker or block gets a `path="…"` attribute
+//! (absolute), so the lead can pass them on with `assign(files)` and any member
+//! can open them: `read_file` may read that folder ([`readable`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -13,8 +14,8 @@ use std::sync::OnceLock;
 use prism_protocol::ImageInput;
 use regex::Regex;
 
-/// Where uploads go, relative to the work folder.
-pub const UPLOAD_DIR: &str = ".prism/uploads";
+/// Where uploads go, under Prism's home.
+pub const UPLOAD_DIR: &str = "uploads";
 /// Most uploads saved from one message (the composer's own cap).
 const MAX_UPLOADS: usize = 10;
 
@@ -24,7 +25,7 @@ pub struct Upload {
     pub name: String,
     /// `image`, `pdf`, `docx`, `text`, …
     pub kind: String,
-    /// Saved copy in the work folder (relative), when there is one.
+    /// Saved copy (absolute, under the uploads folder), when there is one.
     pub path: Option<String>,
     /// A document's text ('' for a picture).
     pub text: String,
@@ -129,18 +130,39 @@ fn decode(data: &str) -> Option<Vec<u8>> {
     base64::engine::general_purpose::STANDARD.decode(data.trim()).ok()
 }
 
-/// Save the message's attachments into `cwd/.prism/uploads/<date>/` and
-/// return the text with a `path` on each saved marker or block. Pictures pair
+/// The uploads folder under Prism's home.
+pub fn root(home: &Path) -> PathBuf {
+    home.join(UPLOAD_DIR)
+}
+
+/// A group's uploads folder: `<home>/uploads/<group id>`.
+pub fn group_dir(home: &Path, group_id: &str) -> PathBuf {
+    root(home).join(safe_name(group_id))
+}
+
+/// A path a file tool may read although it is outside the workspace: a file
+/// in the uploads folder of Prism's home (`$PRISM_HOME` or `~/.prism`).
+pub fn readable(path: &str) -> Option<PathBuf> {
+    let p = Path::new(path);
+    if !p.is_absolute() {
+        return None;
+    }
+    let (canon, base) = (p.canonicalize().ok()?, root(&prism_config::prism_home()).canonicalize().ok()?);
+    (canon.starts_with(&base) && canon.is_file()).then_some(canon)
+}
+
+/// Save the message's attachments into `dir/<date>/` (a group's uploads
+/// folder, see [`group_dir`]) and return the text with an absolute `path` on
+/// each saved marker or block. Pictures pair
 /// with the image markers in order; documents are saved as their text
 /// (`report.pdf` → `report.pdf.txt`). Anything that cannot be written keeps
 /// its block as it was.
-pub fn save(cwd: &Path, text: &str, images: &[ImageInput], date: &str) -> String {
+pub fn save(base: &Path, text: &str, images: &[ImageInput], date: &str) -> String {
     let found = parse(text);
     if found.is_empty() || found.iter().any(|u| u.path.is_some()) {
         return text.to_string();
     }
-    let rel_dir = format!("{UPLOAD_DIR}/{date}");
-    let dir = cwd.join(&rel_dir);
+    let dir = base.join(date);
     let mut out = text.to_string();
     let mut pics = images.iter();
     for u in found.iter().take(MAX_UPLOADS) {
@@ -173,18 +195,20 @@ pub fn save(cwd: &Path, text: &str, images: &[ImageInput], date: &str) -> String
         if std::fs::write(&path, bytes).is_err() {
             continue;
         }
-        let rel = format!("{rel_dir}/{}", path.file_name().and_then(|n| n.to_str()).unwrap_or(&name));
-        // `<attachment name="…" …` → `<attachment name="…" path="…" …`
-        let tagged = u.raw.replacen("<attachment ", &format!("<attachment path=\"{}\" ", attr(&rel)), 1);
+        let shown = path.to_string_lossy().replace('\\', "/");
+        // `<attachment name="…" …` → `<attachment path="…" name="…" …`
+        let tagged = u.raw.replacen("<attachment ", &format!("<attachment path=\"{}\" ", attr(&shown)), 1);
         out = out.replacen(&u.raw, &tagged, 1);
     }
     out
 }
 
-/// A picture in the work folder as an image input (None: not a picture, too big or unreadable).
-pub fn image_input(cwd: &Path, rel: &str) -> Option<ImageInput> {
+/// A picture in the work folder (relative or absolute) or in an uploads
+/// folder (`uploads`, absolute) as an image input (None: not a picture,
+/// elsewhere, too big or unreadable).
+pub fn image_input(cwd: &Path, uploads: Option<&Path>, path: &str) -> Option<ImageInput> {
     use base64::Engine as _;
-    let p = cwd.join(rel);
+    let p = cwd.join(path);
     let mime = match p.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
@@ -192,8 +216,8 @@ pub fn image_input(cwd: &Path, rel: &str) -> Option<ImageInput> {
         "gif" => "image/gif",
         _ => return None,
     };
-    let (canon, root) = (p.canonicalize().ok()?, cwd.canonicalize().ok()?);
-    if !canon.starts_with(root) {
+    let canon = p.canonicalize().ok()?;
+    if !allowed(&canon, cwd, uploads) {
         return None;
     }
     let bytes = std::fs::read(&canon).ok()?;
@@ -202,6 +226,12 @@ pub fn image_input(cwd: &Path, rel: &str) -> Option<ImageInput> {
         return None;
     }
     Some(ImageInput { mime: mime.into(), data: base64::engine::general_purpose::STANDARD.encode(bytes) })
+}
+
+/// `canon` (canonical) is a file inside the work folder or the uploads folder.
+pub fn allowed(canon: &Path, cwd: &Path, uploads: Option<&Path>) -> bool {
+    let inside = |root: &Path| root.canonicalize().is_ok_and(|r| canon.starts_with(r));
+    canon.is_file() && (inside(cwd) || uploads.is_some_and(inside))
 }
 
 #[cfg(test)]
@@ -221,25 +251,36 @@ mod tests {
     }
 
     #[test]
-    fn saves_into_the_work_folder_and_marks_the_paths() {
-        let dir = tempfile::tempdir().unwrap();
+    fn saves_into_the_uploads_folder_and_marks_the_paths() {
+        let home = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let base = group_dir(home.path(), "../b70");
+        assert_eq!(base, home.path().join("uploads/b70"));
         use base64::Engine as _;
         let png = ImageInput { mime: "image/png".into(), data: base64::engine::general_purpose::STANDARD.encode(b"PNGDATA") };
-        let out = save(dir.path(), MSG, &[png], "2026-12-18");
+        let out = save(&base, MSG, &[png], "2026-12-18");
         let u = parse(&out);
-        assert_eq!(u[0].path.as_deref(), Some(".prism/uploads/2026-12-18/report.pdf.txt"));
-        assert_eq!(u[1].path.as_deref(), Some(".prism/uploads/2026-12-18/shot.png"));
-        assert_eq!(std::fs::read_to_string(dir.path().join(".prism/uploads/2026-12-18/report.pdf.txt")).unwrap(), "Hello report");
-        assert_eq!(std::fs::read(dir.path().join(".prism/uploads/2026-12-18/shot.png")).unwrap(), b"PNGDATA");
-        assert!(shorten(&out).contains("[attached picture shot.png: .prism/uploads/2026-12-18/shot.png]"));
+        let at = |n: &str| base.join("2026-12-18").join(n).to_string_lossy().replace('\\', "/");
+        assert_eq!(u[0].path.as_deref(), Some(at("report.pdf.txt").as_str()));
+        assert_eq!(u[1].path.as_deref(), Some(at("shot.png").as_str()));
+        assert_eq!(std::fs::read_to_string(base.join("2026-12-18/report.pdf.txt")).unwrap(), "Hello report");
+        assert_eq!(std::fs::read(base.join("2026-12-18/shot.png")).unwrap(), b"PNGDATA");
+        assert!(shorten(&out).contains(&format!("[attached picture shot.png: {}]", at("shot.png"))));
         assert_eq!(prompt_of(&out), "@Coder look at these");
+        // Nothing lands in the project.
+        assert!(std::fs::read_dir(work.path()).unwrap().next().is_none());
         // Saved once: a message that already has paths is left alone.
-        assert_eq!(save(dir.path(), &out, &[], "2026-12-18"), out);
+        assert_eq!(save(&base, &out, &[], "2026-12-18"), out);
         // The same name again gets its own file.
-        let again = save(dir.path(), MSG, &[], "2026-12-18");
-        assert_eq!(parse(&again)[0].path.as_deref(), Some(".prism/uploads/2026-12-18/report.pdf-2.txt"));
-        assert_eq!(image_input(dir.path(), ".prism/uploads/2026-12-18/shot.png").unwrap().mime, "image/png");
-        assert!(image_input(dir.path(), "../outside.png").is_none());
+        let again = save(&base, MSG, &[], "2026-12-18");
+        assert_eq!(parse(&again)[0].path.as_deref(), Some(at("report.pdf-2.txt").as_str()));
+        // Pictures: from the uploads folder or the work folder, nowhere else.
+        let uploads = root(home.path());
+        assert_eq!(image_input(work.path(), Some(&uploads), &at("shot.png")).unwrap().mime, "image/png");
+        assert!(image_input(work.path(), None, &at("shot.png")).is_none());
+        std::fs::write(work.path().join("w.png"), b"W").unwrap();
+        assert!(image_input(work.path(), None, "w.png").is_some());
+        assert!(image_input(work.path(), Some(&uploads), "../outside.png").is_none());
     }
 
     #[test]

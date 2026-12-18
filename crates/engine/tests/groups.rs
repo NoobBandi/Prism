@@ -605,24 +605,26 @@ async fn room_members_get_the_persons_files_and_pictures() {
     let (_, reason) = g.turn().await;
     assert_eq!(reason, TurnEndReason::Completed);
     let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
-    // Saved into the work folder; the person's message names the paths.
-    let dir = g.dir.path().join(".prism/uploads").join(&date);
+    // Saved under Prism's home, not in the project; the person's message names the paths.
+    let dir = g.home.path().join("uploads/g1").join(&date);
+    let at = |n: &str| dir.join(n).to_string_lossy().into_owned();
+    assert!(!g.dir.path().join(".prism/uploads").exists(), "nothing lands in the project");
     assert_eq!(std::fs::read_to_string(dir.join("brief.pdf.txt")).unwrap(), "The launch is on Friday. Budget: 300.");
     assert_eq!(std::fs::read(dir.join("mock.png")).unwrap(), b"PNGDATA");
     let rec = g.record();
     let said = rec.messages.iter().find(|m| m.role == Role::User).unwrap();
-    assert!(said.text().contains(&format!("path=\".prism/uploads/{date}/brief.pdf.txt\"")), "{}", said.text());
+    assert!(said.text().contains(&format!("path=\"{}\"", at("brief.pdf.txt"))), "{}", said.text());
     assert!(said.parts.iter().any(|p| matches!(p, Part::Image { .. })), "the room keeps the picture");
     // A member that can see pictures gets the document in full and the picture.
     let coder = &g.reqs("coder")[0];
     let env = coder.messages[0].text();
     assert!(env.contains("## Files the person attached") && env.contains("The launch is on Friday. Budget: 300.") && env.contains("The pictures are attached"), "{env}");
-    assert!(env.contains(&format!("[attached file brief.pdf: .prism/uploads/{date}/brief.pdf.txt]")), "the conversation line is short: {env}");
+    assert!(env.contains(&format!("[attached file brief.pdf: {}]", at("brief.pdf.txt"))), "the conversation line is short: {env}");
     assert_eq!(images_of(coder), 1);
     // One that can't gets the document and the picture's path.
     let rev = &g.reqs("rev")[0];
     let env = rev.messages[0].text();
-    assert!(env.contains("Budget: 300") && env.contains(&format!("saved as .prism/uploads/{date}/mock.png")) && env.contains("can't see pictures"), "{env}");
+    assert!(env.contains("Budget: 300") && env.contains(&format!("saved as {}", at("mock.png"))) && env.contains("can't see pictures"), "{env}");
     assert_eq!(images_of(rev), 0);
     // The brief stays short (no document text).
     let grp = rec.group.unwrap();
@@ -634,27 +636,24 @@ async fn room_members_get_the_persons_files_and_pictures() {
 #[tokio::test]
 async fn the_lead_passes_attached_pictures_on_with_files() {
     let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
-    let path = format!(".prism/uploads/{date}/mock.png");
-    let mut g = start_group(
-        studio(GroupBudgets::default()),
-        vec![
-            ("lead", vec![Step::Events(assign("c1", json!({"to": ["coder", "designer"], "brief": "Match this mock-up", "files": [path]}))), Step::Events(text("Done"))]),
-            ("coder", vec![Step::Events(text("Matched"))]),
-        ],
-    );
+    let mut g = start_group(studio(GroupBudgets::default()), vec![("coder", vec![Step::Events(text("Matched"))])]);
+    // Where the room saves the person's picture (Prism's home, not the project).
+    let path = g.home.path().join("uploads/g1").join(&date).join("mock.png").to_string_lossy().into_owned();
+    g.p["lead"].push(Step::Events(assign("c1", json!({"to": ["coder", "designer"], "brief": "Match this mock-up", "files": [path]}))));
+    g.p["lead"].push(Step::Events(text("Done")));
     g.say_with(&format!("{PIC}\n\nbuild this"), vec![png(b"PNGDATA")]);
     let (_, reason) = g.turn().await;
     assert_eq!(reason, TurnEndReason::Completed);
     // The lead saw the picture and its path.
     let lead = &g.reqs("lead")[0];
     assert_eq!(images_of(lead), 1);
-    assert!(all_text(lead).contains(&path) && all_text(lead).contains(".prism/uploads"));
+    assert!(all_text(lead).contains(&path));
     // The coder got it with the hand-off; the image member drew from it.
     let coder = &g.reqs("coder")[0];
     assert_eq!(images_of(coder), 1);
     assert!(coder.messages[0].text().contains("pictures among these files are attached"));
     let jobs = g.services.images.lock().unwrap();
-    assert_eq!(jobs[0].reference.as_deref(), Some(g.dir.path().join(&path).as_path()));
+    assert_eq!(jobs[0].reference.as_deref(), Some(Path::new(&path)));
 }
 
 #[tokio::test]
@@ -688,7 +687,7 @@ async fn a_lead_that_cannot_see_pictures_gets_their_paths() {
     }
     let req = &p.requests()[0];
     assert_eq!(images_of(req), 0, "no pictures for a model that can't see them");
-    assert!(all_text(req).contains("path=\".prism/uploads/"), "{}", all_text(req));
+    assert!(all_text(req).contains(&format!("path=\"{}", home.path().join("uploads/g1").to_string_lossy())), "{}", all_text(req));
     let saved = prism_engine::store::ThreadStore::new(dir.path()).load("t1").unwrap();
     assert!(saved.messages[0].parts.iter().any(|p| matches!(p, Part::Image { .. })), "the room still has it");
 }

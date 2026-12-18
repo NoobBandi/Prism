@@ -96,6 +96,20 @@ impl Thread {
         self
     }
 
+    /// The uploads folder of Prism's home (None without a home: tests).
+    fn uploads_root(&self) -> Option<std::path::PathBuf> {
+        self.skills_home.as_deref().map(uploads::root)
+    }
+
+    /// Where a group's attachments are saved: `~/.prism/uploads/<group>`
+    /// (the work folder's `.prism/uploads` only without a home).
+    fn upload_base(&self, group_id: &str) -> std::path::PathBuf {
+        match &self.skills_home {
+            Some(h) => uploads::group_dir(h, group_id),
+            None => self.cwd.join(".prism/uploads"),
+        }
+    }
+
     pub(super) fn is_group_root(&self) -> bool {
         self.group.as_ref().is_some_and(|g| g.root)
     }
@@ -317,8 +331,8 @@ impl Thread {
         let Some(ctx) = self.group.clone() else { return };
         let group = ctx.lock().g.group.clone();
         let lead = group.lead.clone();
-        // Attachments are saved into the work folder: anyone can open them, the lead can pass them on.
-        let text = uploads::save(&self.cwd, &text, &images, &Utc::now().format("%Y-%m-%d").to_string());
+        // Attachments are saved under Prism's home (not the project): anyone can open them, the lead can pass them on.
+        let text = uploads::save(&self.upload_base(&group.id), &text, &images, &Utc::now().format("%Y-%m-%d").to_string());
         let picked = grp::addressed(&group, &uploads::prompt_of(&text));
         self.room_inputs = RoomInputs { text: text.clone(), images: images.clone(), ..Default::default() };
         let msg = user_message(text.clone(), images);
@@ -773,7 +787,8 @@ impl Thread {
         if def.kind == MemberKind::Image {
             // A picture handed over, else (in the room) one the person attached.
             let attached: Vec<String> = if room.is_some() { uploads::parse(&self.room_inputs.text).into_iter().filter(|u| u.is_image()).filter_map(|u| u.path).collect() } else { vec![] };
-            let reference = a.files.iter().chain(attached.iter()).map(|f| self.cwd.join(f)).find(|p| is_image(p) && inside(&self.cwd, p));
+            let up = self.uploads_root();
+            let reference = a.files.iter().chain(attached.iter()).map(|f| self.cwd.join(f)).find(|p| is_image(p) && p.canonicalize().is_ok_and(|c| uploads::allowed(&c, &self.cwd, up.as_deref())));
             let dir = def.output_dir.clone().filter(|d| !d.trim().is_empty() && !d.contains("..")).unwrap_or_else(|| grp::DEFAULT_IMAGE_DIR.into());
             let job = ImageJob {
                 provider: def.provider.clone(),
@@ -824,7 +839,8 @@ impl Thread {
                 let mut env = grp::envelope(&sh.g.group, &a, &requester_name, read_only, plan_rev, &plan_text);
                 // Pictures among the files: given to a model that can see them.
                 if sees_pictures {
-                    images = a.files.iter().filter_map(|f| uploads::image_input(&self.cwd, f)).take(MAX_PICTURES).collect();
+                    let up = self.uploads_root();
+                    images = a.files.iter().filter_map(|f| uploads::image_input(&self.cwd, up.as_deref(), f)).take(MAX_PICTURES).collect();
                     if !images.is_empty() {
                         if let Some(i) = env.find("\n## Rules") {
                             env.insert_str(i, "\nThe pictures among these files are attached to this message.\n");
@@ -1029,13 +1045,6 @@ impl MemberExt for Option<&prism_protocol::GroupMember> {
 
 fn is_image(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif"))
-}
-
-fn inside(root: &Path, p: &Path) -> bool {
-    match (p.canonicalize(), root.canonicalize()) {
-        (Ok(p), Ok(r)) => p.starts_with(r) && p.is_file(),
-        _ => false,
-    }
 }
 
 /// Budgets, the writer slot and live status while members work.
