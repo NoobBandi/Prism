@@ -431,7 +431,7 @@ async fn approvals_while_away_wait_and_grant_one_run() {
 
     // The person comes back and approves: an answer wakes the run, which runs it once.
     p.hub.set_presence(true);
-    p.send(Op::Persistent { action: PersistentAction::Answer { request_id: "r1".into(), approve: Some(true), text: None } });
+    p.send(Op::Persistent { action: PersistentAction::Answer { request_id: "r1".into(), approve: Some(true), text: None, picks: vec![] } });
     // The grant runs the same call once; a different write still asks (the
     // person is back: a live approval) — deny it.
     let evs = p.until(|e| matches!(e, Event::ApprovalRequest { .. })).await;
@@ -504,10 +504,45 @@ async fn a_question_while_away_survives_a_restart() {
     let rec = p.record();
     p.spawn(rec);
     p.until(|e| matches!(e, Event::Persistent { .. })).await;
-    p.send(Op::Persistent { action: PersistentAction::Answer { request_id: "r1".into(), approve: None, text: Some("green".into()) } });
+    p.send(Op::Persistent { action: PersistentAction::Answer { request_id: "r1".into(), approve: None, text: Some("green".into()), picks: vec![] } });
     p.turn().await;
     let packet = last_user_text(&p.reqs("lead")[2]);
     assert!(packet.contains("\"Blue or green header?\" answered: green"), "{packet}");
+}
+
+#[tokio::test]
+async fn a_structured_question_while_away_keeps_its_items_and_reads_back_one_line_per_item() {
+    let ask = json!({ "category": "taste", "question": "PR #12 is green:", "items": [
+        { "header": "Merge", "question": "How to merge?", "options": ["Squash", "Merge commit"], "default": "Squash" },
+        { "header": "Notify", "question": "Tell whom?", "options": ["#dev", "QA"], "multi": true, "default": ["#dev"] }
+    ] });
+    let mut p = P::new(
+        team(ApprovalPolicy::FullAuto, "lead"),
+        vec![("lead", vec![step(&[call("q1", "ask", ask.clone())]), rest("r1", 600.0, "waiting"), rest("r2", 60.0, "merging"), step(&[call("q2", "ask", ask)]), rest("r3", 600.0, "waiting"), rest("r4", 60.0, "done")])],
+    );
+    p.hub.set_presence(false);
+    p.advance(Duration::seconds(130));
+    p.start("Merge the PR", None);
+    p.turn().await;
+    let req = p.run().pending[0].clone();
+    assert_eq!((req.kind, req.summary.as_str(), req.items.len()), (PendingKind::Question, "PR #12 is green:", 2));
+    assert_eq!(req.default.as_deref(), Some("Squash · #dev"));
+    let picks = vec![AskPick { labels: vec!["Merge commit".into()], other: None }, AskPick { labels: vec!["#dev".into(), "QA".into()], other: None }];
+    p.send(Op::Persistent { action: PersistentAction::Answer { request_id: "r1".into(), approve: None, text: Some("after lunch".into()), picks } });
+    p.turn().await;
+    assert_eq!(p.run().pending[0].answer.as_ref().unwrap().text.as_deref(), Some("① Merge: Merge commit\n② Notify: #dev, QA\nNote: after lunch"));
+    let packet = last_user_text(&p.reqs("lead")[2]);
+    assert!(packet.contains("\"PR #12 is green:\" answered:\n  ① Merge: Merge commit\n  ② Notify: #dev, QA\n  Note: after lunch"), "{packet}");
+    // "Use defaults" on the request card: every item's default, spelled out.
+    let due = prism_engine::persistent::next_due(&p.run()).unwrap();
+    p.clock.set(due);
+    assert_eq!(p.sched.tick().len(), 1);
+    p.turn().await;
+    let id = p.run().pending.iter().find(|r| r.open()).map(|r| r.id.clone()).expect("a second question");
+    p.send(Op::Persistent { action: PersistentAction::Answer { request_id: id.clone(), approve: None, text: None, picks: vec![] } });
+    p.turn().await;
+    let r = p.run().pending.iter().find(|r| r.id == id).cloned().unwrap();
+    assert_eq!(r.answer.unwrap().text.as_deref(), Some("① Merge: Squash (default)\n② Notify: #dev (default)"));
 }
 
 // ── 6. continuation, the step limit, the no-progress and blocker guards ─────

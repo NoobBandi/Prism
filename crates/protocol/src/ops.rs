@@ -60,10 +60,14 @@ pub enum Op {
     /// Answer an `Event::ApprovalRequest`.
     Approval { request_id: String, decision: ApprovalDecision },
     /// Answer an `Event::Question`. `answer: None` takes the asker's default.
+    /// A structured question (`items`): `picks`, one per item in order, with
+    /// `answer` as a note; no picks and no answer take every item's default.
     Answer {
         request_id: String,
         #[serde(default)]
         answer: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        picks: Vec<crate::group::AskPick>,
     },
     /// Switch model for subsequent requests. `provider` is a provider id from config.
     SetModel { provider: String, model: String },

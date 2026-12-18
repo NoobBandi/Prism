@@ -205,7 +205,15 @@ pub fn wake_packet(id: &str, why: &WakeWhy, run: &PersistentRun, now: DateTime<U
                 (_, true, _) => format!("- {} expired without an answer ({}): treat it as denied.", p.id, p.summary),
                 (PendingKind::Approval, _, Some(true)) => format!("- {} approved: `{}`. If it is still needed, run it again now (the approval holds once, for 30 minutes).", p.id, p.summary),
                 (PendingKind::Approval, _, _) => format!("- {} denied: `{}`. Don't retry it unchanged.", p.id, p.summary),
-                (PendingKind::Question, _, _) => format!("- {} \"{}\" answered: {}", p.id, p.summary, a.text.as_deref().filter(|t| !t.trim().is_empty()).unwrap_or("(use your default)")),
+                (PendingKind::Question, _, _) => {
+                    let text = a.text.as_deref().map(str::trim).filter(|t| !t.is_empty()).unwrap_or("(use your default)");
+                    // A structured question's answer: one line per item.
+                    if text.contains('\n') {
+                        format!("- {} \"{}\" answered:\n{}", p.id, p.summary, text.lines().map(|l| format!("  {l}")).collect::<Vec<_>>().join("\n"))
+                    } else {
+                        format!("- {} \"{}\" answered: {text}", p.id, p.summary)
+                    }
+                }
             })
         })
         .collect();

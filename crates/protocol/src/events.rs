@@ -277,9 +277,14 @@ pub enum Event {
         call_id: String,
         /// Member id of who asks.
         from: String,
+        /// The question; with `items`, a short lead-in (may be empty).
         question: String,
         category: crate::group::AskCategory,
         default: String,
+        /// A structured question: the decisions to pick from (answer with
+        /// `Op::Answer { picks }`). Empty: a plain question.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        items: Vec<crate::group::AskItem>,
     },
     /// Keep working: the run changed (state, rest, spend, pending requests).
     /// `None`: the conversation has no run.

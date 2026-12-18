@@ -572,7 +572,7 @@ mod tests {
     fn answering_a_question() {
         let mut g = thread(GroupBudgets::default());
         let a1 = run_id(admit(&mut g, &req("lead", None, "coder", "build"), now()));
-        let q = GroupQuestion { question: "which port?".into(), category: prism_protocol::AskCategory::Other, default: "3000".into(), from: "coder".into(), answer: None };
+        let q = GroupQuestion { question: "which port?".into(), category: prism_protocol::AskCategory::Other, default: "3000".into(), from: "coder".into(), answer: None, items: vec![] };
         finish(&mut g, &a1, Outcome { status: AssignStatus::NeedsInput, question: Some(q), ..Default::default() });
         assert_eq!(status(&g).members.iter().find(|m| m.id == "coder").unwrap().state, "waiting");
         let mut ans = req("lead", None, "coder", "use 8080");

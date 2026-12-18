@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 use prism_protocol::{
-    AgentMode, AskCategory, AssignStatus, Event, FileChange, Group, GroupQuestion, GroupThread, MemberKind, MemberPermission,
+    AgentMode, AskCategory, AskReply, AssignStatus, Event, FileChange, Group, GroupQuestion, GroupThread, MemberKind, MemberPermission,
     MemberSession, Message, ModelRequest, Part, ReplyMode, Role, SubagentRecord, ToolSpec, TurnEndReason,
 };
 use serde_json::{json, Value};
@@ -259,19 +259,19 @@ impl Thread {
     }
 
     async fn ask(&mut self, call: &Call) -> Result<ToolOutput, Cancelled> {
-        let (question, category, default) = match grp::parse_ask(&call.args) {
+        let q = match grp::parse_ask(&call.args) {
             Ok(q) => q,
             Err(e) => return Ok(ToolOutput::err(e)),
         };
         let ctx = self.group.clone().expect("group tool outside a group");
         // `other` goes to whoever assigned the work; the lead reports to the person.
-        if category == AskCategory::Other && !ctx.root {
+        if q.category == AskCategory::Other && !ctx.root {
             let requester = {
                 let mut sh = ctx.lock();
                 let a = ctx.assignment.as_deref().and_then(|id| sh.g.assignments.iter_mut().find(|a| a.id == id));
                 match a {
                     Some(a) => {
-                        a.question = Some(GroupQuestion { question, category, default: default.clone(), from: ctx.me.clone(), answer: None });
+                        a.question = Some(GroupQuestion { question: q.question.clone(), category: q.category, default: q.default.clone(), from: ctx.me.clone(), answer: None, items: q.items.clone() });
                         a.requester.clone()
                     }
                     None => String::new(),
@@ -279,28 +279,34 @@ impl Thread {
             };
             let who = self.member_name(&requester);
             self.emit_group_update();
+            let default = &q.default;
             return Ok(ToolOutput::ok(format!(
                 "Your question goes to {who} with your report; they will answer in a follow-up assignment. Stop here: end your turn now with a short report that ends with the question and your default ({default})."
             )));
         }
         // Keep working while the person is away: the question waits as a pending request.
         if self.persist_away() {
-            return Ok(self.queue_question(&question, category, &default, None));
+            return Ok(self.queue_question(&q, None));
         }
         let request_id = new_id();
-        self.emit(Event::Question { request_id: request_id.clone(), call_id: call.id.clone(), from: ctx.me.clone(), question: question.clone(), category, default: default.clone() });
-        let answer = match self.wait_answer_or_away(&request_id).await? {
+        self.emit(Event::Question {
+            request_id: request_id.clone(),
+            call_id: call.id.clone(),
+            from: ctx.me.clone(),
+            question: q.question.clone(),
+            category: q.category,
+            default: q.default.clone(),
+            items: q.items.clone(),
+        });
+        let reply = match self.wait_answer_or_away(&request_id).await? {
             super::persist::Waited::Answered(a) => a,
-            super::persist::Waited::Away => return Ok(self.queue_question(&question, category, &default, Some(request_id))),
+            super::persist::Waited::Away => return Ok(self.queue_question(&q, Some(request_id))),
         };
-        Ok(ToolOutput::ok(match answer {
-            Some(a) if !a.trim().is_empty() => format!("The user answered: {}", a.trim()),
-            _ => format!("The user chose your default: {default}"),
-        }))
+        Ok(ToolOutput::ok(q.answer_text(&reply)))
     }
 
     /// Wait for the answer to question `request_id`, handling other ops meanwhile.
-    pub(super) async fn wait_answer(&mut self, request_id: &str) -> Result<Option<String>, Cancelled> {
+    pub(super) async fn wait_answer(&mut self, request_id: &str) -> Result<AskReply, Cancelled> {
         loop {
             if let Some(a) = self.answers.remove(request_id) {
                 return Ok(a);
@@ -794,7 +800,8 @@ impl Thread {
                         if let Some(q) = a.question.as_ref().filter(|q| q.answer.is_none() && a.status == AssignStatus::NeedsInput) {
                             p.push_str(&format!(
                                 "\nQuestion for you: {}\n{name}'s default: {}\nAnswer with assign(to: [\"{member}\"], answers: \"{id}\", brief: <your answer>), or let the default stand.",
-                                q.question, q.default
+                                prism_protocol::ask_text(&q.question, &q.items),
+                                q.default
                             ));
                         }
                         parts.push(p);

@@ -853,7 +853,7 @@ mod tests {
         // A pending request that expires sooner wakes it sooner.
         r.pending.push(PendingRequest {
             id: "r1".into(), kind: PendingKind::Question, from: "lead".into(), summary: "q".into(), tool: None, approval: None, category: None, default: None, fingerprint: None,
-            created_at: fmt(now), expires_at: fmt(now + Duration::minutes(2)), answer: None, grant_until: None, used: false, live_request: None,
+            created_at: fmt(now), expires_at: fmt(now + Duration::minutes(2)), answer: None, grant_until: None, used: false, live_request: None, items: vec![],
         });
         assert_eq!(next_due(&r), Some(now + Duration::minutes(2)));
         r.pending.clear();
@@ -953,7 +953,7 @@ mod tests {
         assert_ne!(fp, fingerprint("shell", &other, "/w"));
         r.pending.push(PendingRequest {
             id: "r1".into(), kind: PendingKind::Approval, from: "lead".into(), summary: "git push".into(), tool: Some("shell".into()), approval: None, category: None, default: None,
-            fingerprint: Some(fp.clone()), created_at: fmt(now), expires_at: fmt(now + Duration::hours(24)), answer: None, grant_until: None, used: false, live_request: None,
+            fingerprint: Some(fp.clone()), created_at: fmt(now), expires_at: fmt(now + Duration::hours(24)), answer: None, grant_until: None, used: false, live_request: None, items: vec![],
         });
         assert_eq!(open_request_for(&r, &fp).as_deref(), Some("r1"));
         assert_eq!(idle_status(&r), RunStatus::NeedsYou);

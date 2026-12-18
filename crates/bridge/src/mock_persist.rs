@@ -3,7 +3,8 @@
 //! wakes, finds failing tests, fixes them, posts (with a notification) and
 //! rests; two quiet checks; then it wants to `git push`, which waits for you
 //! (needs you); your answer wakes it and it finishes. "budget"/"預算" in the
-//! order pauses the run on its budget after the first fix. Pause, resume,
+//! order pauses the run on its budget after the first fix; "選項"/"options"
+//! makes the last step a structured question (three items) instead. Pause, resume,
 //! stop, wake now, extend, Pause all and the person's messages work as in
 //! the engine. Events and the record look like the engine's.
 
@@ -16,6 +17,22 @@ use serde_json::{json, Value};
 use tokio::sync::watch;
 
 use super::{fc, now, MockBridge};
+
+/// The scripted structured question of a Keep-working run ("選項" in the order).
+fn merge_question() -> Vec<prism_protocol::AskItem> {
+    let item = |header: &str, question: &str, options: &[(&str, &str)], multi: bool, default: &[&str]| prism_protocol::AskItem {
+        header: header.into(),
+        question: question.into(),
+        options: options.iter().map(|(l, d)| prism_protocol::AskOption { label: (*l).into(), description: (*d).into() }).collect(),
+        multi,
+        default: default.iter().map(|d| d.to_string()).collect(),
+    };
+    vec![
+        item("合併方式", "PR #12 要怎麼合併？", &[("Squash and merge", "歷史乾淨，合成一個 commit"), ("Merge commit", "保留每個 commit"), ("Rebase and merge", "")], false, &["Squash and merge"]),
+        item("版本號", "要發哪個版本？", &[("v1.4.1", "修補版"), ("v1.5.0", "小版本"), ("先不發版", "")], false, &["v1.4.1"]),
+        item("通知", "要通知誰？可以複選。", &[("#dev 頻道", ""), ("寄信給 QA", ""), ("不用通知", "")], true, &["#dev 頻道"]),
+    ]
+}
 
 /// Fake seconds a mock rest lasts.
 const REST_SECS: u64 = 6;
@@ -195,11 +212,18 @@ impl MockBridge {
                     }
                 });
             }
-            PersistentAction::Answer { request_id, approve, text } => {
+            PersistentAction::Answer { request_id, approve, text, picks } => {
                 let ok = self
                     .with_run(tid, |r| {
                         let Some(p) = r.pending.iter_mut().find(|p| p.id == request_id && p.open()) else { return false };
                         let approved = (p.kind == PendingKind::Approval).then_some(approve.unwrap_or(false));
+                        // As the engine: a structured question's answer is kept as its lines.
+                        let reply = prism_protocol::AskReply { text, picks };
+                        let text = if p.kind == PendingKind::Question && !p.items.is_empty() && !(reply.picks.is_empty() && reply.note().is_some()) {
+                            Some(prism_protocol::ask_answer(&p.items, &reply.picks, reply.note()))
+                        } else {
+                            reply.note().map(str::to_string)
+                        };
                         p.answer = Some(PendingAnswer { approved, text, at: now(), expired: false, told: false });
                         if approved == Some(true) {
                             p.grant_until = Some(later(1800));
@@ -345,6 +369,8 @@ impl MockBridge {
         let stage = self.with_thread(&tid, |t| t.pstage).unwrap_or(0);
         let order = self.run_of(&tid).map(|r| r.order.to_lowercase()).unwrap_or_default();
         let budget_demo = order.contains("budget") || order.contains("預算");
+        // "選項" / "options" in the order: the last step is a structured question, not an approval.
+        let ask_demo = order.contains("選項") || order.contains("options");
         let mut posts = 0u32;
         let mut files = 0u32;
         // What the wake ended with.
@@ -379,6 +405,15 @@ impl MockBridge {
                     self.usage(&tid, 8_000, 160);
                     self.with_thread(&tid, |t| t.pstage = 1);
                     Some(End::Rest(rest("等 CI 跑完", "看 PR #12 的 CI 結果", Some(REST_SECS), WakeWhy::Timer)))
+                }
+                (WakeWhy::Answer { request }, _) if self.run_of(&tid).is_some_and(|r| r.pending.iter().any(|p| &p.id == request && p.kind == PendingKind::Question)) => {
+                    let text = self.run_of(&tid).and_then(|r| r.pending.iter().find(|p| &p.id == request).and_then(|p| p.answer.as_ref()).and_then(|a| a.text.clone())).unwrap_or_default();
+                    let note = "收到你的決定，照著處理。";
+                    self.stream_text(&tid, note, false, &mut cancel).await;
+                    self.emit(&tid, Event::AssistantMessageComplete { text: note.into() });
+                    self.record_assistant(&tid, vec![Part::Text { text: note.into() }]);
+                    let lines = text.lines().map(|l| format!("- {l}")).collect::<Vec<_>>().join("\n");
+                    Some(End::Finish(format!("照你的決定處理好了：\n\n{lines}"), "gh pr checks 12：12 項全部通過".into()))
                 }
                 (WakeWhy::Answer { request }, _) => {
                     let approved = self.run_of(&tid).and_then(|r| r.pending.iter().find(|p| &p.id == request).and_then(|p| p.answer.as_ref()).and_then(|a| a.approved)).unwrap_or(false);
@@ -447,6 +482,50 @@ impl MockBridge {
                     self.with_thread(&tid, |t| t.pstage = stage + 1);
                     Some(End::Rest(rest("CI 還在跑", "再看一次 CI", Some(REST_SECS - 1), WakeWhy::Timer)))
                 }
+                _ if ask_demo => {
+                    let note = "CI 全綠。合併前有幾件事要你決定。";
+                    self.stream_text(&tid, note, false, &mut cancel).await;
+                    self.emit(&tid, Event::AssistantMessageComplete { text: note.into() });
+                    let items = merge_question();
+                    let args = json!({ "category": "taste", "question": "PR #12 可以合併了：", "items": items });
+                    let call = format!("{k}-ask");
+                    self.emit(&tid, Event::ToolCallBegin { call_id: call.clone(), name: "ask".into(), arguments: args.clone(), read_only: true });
+                    let lead = self.with_thread(&tid, |t| t.record.group.as_ref().map(|g| g.group.lead.clone())).flatten().unwrap_or_else(|| "lead".into());
+                    let rid = self
+                        .with_run(&tid, |r| {
+                            r.seq.request += 1;
+                            let id = format!("r{}", r.seq.request);
+                            r.pending.push(PendingRequest {
+                                id: id.clone(),
+                                kind: PendingKind::Question,
+                                from: lead.clone(),
+                                summary: "PR #12 可以合併了：".into(),
+                                tool: None,
+                                approval: None,
+                                category: Some(prism_protocol::AskCategory::Taste),
+                                default: Some(prism_protocol::ask_defaults(&items)),
+                                items: items.clone(),
+                                fingerprint: None,
+                                created_at: now(),
+                                expires_at: later(24 * 3600),
+                                answer: None,
+                                grant_until: None,
+                                used: false,
+                                live_request: None,
+                            });
+                            id
+                        })
+                        .unwrap_or_default();
+                    let out = format!("The person is away: your question waits as request {rid}; their answer wakes the run. Don't act on your default for it. Go on with work that doesn't depend on the answer, or rest.");
+                    self.emit(&tid, Event::ToolCallEnd { call_id: call.clone(), output: out.clone(), is_error: false, truncated: false, duration_ms: 0 });
+                    self.record_assistant(&tid, vec![Part::Text { text: note.into() }]);
+                    self.record_tools(&tid, &[(&call, "ask", args, &out)]);
+                    let group = self.with_thread(&tid, |t| t.record.group.as_ref().map(|g| g.group.name.clone())).flatten().unwrap_or_default();
+                    self.persist_notify(&tid, NotifyKind::NeedsYou, &format!("{group} has a question for you"));
+                    self.usage(&tid, 7_000, 140);
+                    self.with_thread(&tid, |t| t.pstage = 5);
+                    Some(End::Rest(rest("等你決定合併方式", "照你的決定合併", None, WakeWhy::Continue)))
+                }
                 _ => {
                     let note = "CI 全綠。要把 `fix/parser` 推上去，這一步要你同意。";
                     self.stream_text(&tid, note, false, &mut cancel).await;
@@ -468,6 +547,7 @@ impl MockBridge {
                                 approval: Some(ApprovalKind::Command { command: "git push origin fix/parser".into(), cwd: String::new(), sandbox_denied: None, ssh: false }),
                                 category: None,
                                 default: None,
+                                items: vec![],
                                 fingerprint: Some("mock".into()),
                                 created_at: now(),
                                 expires_at: later(24 * 3600),

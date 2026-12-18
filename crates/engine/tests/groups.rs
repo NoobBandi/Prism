@@ -348,12 +348,12 @@ async fn human_questions_wait_for_the_person_and_other_goes_to_the_requester() {
     let evs = g.until(|e| matches!(e, Event::Question { .. })).await;
     let Some(Event::Question { request_id, call_id, from, category, .. }) = evs.last().cloned() else { unreachable!() };
     assert_eq!((call_id.as_str(), from.as_str(), category), ("q1", "lead", AskCategory::Secret));
-    g.send(Op::Answer { request_id, answer: Some("use sk-test".into()) });
+    g.send(Op::Answer { request_id, answer: Some("use sk-test".into()), picks: vec![] });
     // The member's spend question goes up to the person too, tagged with the assign call.
     let evs = g.until(|e| matches!(e, Event::Question { .. })).await;
     let Some(Event::Question { request_id, call_id, from, category, default, .. }) = evs.last().cloned() else { unreachable!() };
     assert_eq!((call_id.as_str(), from.as_str(), category, default.as_str()), ("c1", "coder", AskCategory::Spend, "free plan"));
-    g.send(Op::Answer { request_id, answer: None });
+    g.send(Op::Answer { request_id, answer: None, picks: vec![] });
     let (evs, reason) = g.turn().await;
     assert_eq!(reason, TurnEndReason::Completed);
     assert!(!evs.iter().any(|e| matches!(e, Event::Question { .. })), "`other` does not reach the person");
@@ -368,6 +368,73 @@ async fn human_questions_wait_for_the_person_and_other_goes_to_the_requester() {
     assert!(out.contains("needs your answer") && out.contains("Question for you: Which port?") && out.contains("answers: \"a1\""), "{out}");
     let a = &g.record().group.unwrap().assignments[0];
     assert_eq!(a.status, AssignStatus::NeedsInput);
+}
+
+#[tokio::test]
+async fn structured_questions_carry_items_and_answers_come_back_one_line_per_item() {
+    let items = r#"{"category":"taste","question":"開工前先確認幾件事","items":[
+        {"header":"技術棧","question":"官網用哪個框架？","options":[{"label":"Astro 5","description":"靜態、最快"},{"label":"Next.js"},{"label":"其他"}],"default":"Astro 5"},
+        {"header":"資料夾","question":"放哪裡？","options":["/Volumes/Data/lumen-site","~/Sites/lumen"],"default":"/Volumes/Data/lumen-site"},
+        {"header":"視覺","question":"想要哪種感覺？","options":["極簡","深色","插畫"],"multi":true,"default":["極簡"]}
+    ]}"#;
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![
+            ("lead", vec![Step::Events(assign("c1", json!({"to": ["coder"], "brief": "Ask before building the site"}))), Step::Events(text("done"))]),
+            ("coder", vec![
+                Step::Events(calls(&[("q1", "ask", items)])),
+                Step::Events(calls(&[("q2", "ask", items)])),
+                Step::Events(text("Building it.")),
+            ]),
+        ],
+    );
+    g.say("build the site");
+    let evs = g.until(|e| matches!(e, Event::Question { .. })).await;
+    let Some(Event::Question { request_id, call_id, from, question, default, items, .. }) = evs.last().cloned() else { unreachable!() };
+    assert_eq!((call_id.as_str(), from.as_str(), question.as_str()), ("c1", "coder", "開工前先確認幾件事"));
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0].options.len(), 2, "the model's own \"其他\" is dropped: the card adds it");
+    assert_eq!(items[0].options[0].description, "靜態、最快");
+    assert!(items[2].multi && items[2].default == ["極簡"]);
+    assert_eq!(default, "Astro 5 · /Volumes/Data/lumen-site · 極簡");
+    // Picks: another stack, own words for the folder, two looks, and a note.
+    let picks = vec![
+        AskPick { labels: vec!["Next.js".into()], other: None },
+        AskPick { labels: vec![], other: Some("~/work/lumen".into()) },
+        AskPick { labels: vec!["插畫".into(), "極簡".into()], other: None },
+    ];
+    g.send(Op::Answer { request_id, answer: Some("先不要部落格".into()), picks });
+    // The second time, the person takes every default.
+    let evs = g.until(|e| matches!(e, Event::Question { .. })).await;
+    let Some(Event::Question { request_id, .. }) = evs.last().cloned() else { unreachable!() };
+    g.send(Op::Answer { request_id, answer: None, picks: vec![] });
+    let (_, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    let coder = g.reqs("coder");
+    assert_eq!(
+        tool_result(&coder[1], "q1"),
+        "The user answered:\n① 技術棧：Next.js\n② 資料夾：~/work/lumen（自填）\n③ 視覺：極簡、插畫\n備註：先不要部落格"
+    );
+    assert_eq!(
+        tool_result(&coder[2], "q2"),
+        "The user took your defaults:\n① 技術棧：Astro 5（預設）\n② 資料夾：/Volumes/Data/lumen-site（預設）\n③ 視覺：極簡（預設）"
+    );
+}
+
+#[tokio::test]
+async fn a_malformed_structured_question_is_sent_back_to_the_model() {
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![("lead", vec![
+            Step::Events(calls(&[("q1", "ask", r#"{"category":"taste","items":[{"header":"Stack","question":"Which?","options":["Astro"]}]}"#)])),
+            Step::Events(text("I'll pick Astro myself.")),
+        ])],
+    );
+    g.say("build it");
+    let (evs, _) = g.turn().await;
+    assert!(!evs.iter().any(|e| matches!(e, Event::Question { .. })), "no card for a broken question");
+    let lead = g.reqs("lead");
+    assert!(tool_result(&lead[1], "q1").contains("needs 2–5 options"), "{}", tool_result(&lead[1], "q1"));
 }
 
 #[tokio::test]

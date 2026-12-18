@@ -290,6 +290,9 @@ pub struct PendingRequest {
     pub category: Option<AskCategory>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
+    /// Questions: the decisions to pick from (a structured question).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<crate::group::AskItem>,
     /// Approvals: hash of (tool, normalized arguments, folder). An approval
     /// grants one run of exactly this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -522,12 +525,15 @@ pub enum PersistentAction {
         done_when: Option<String>,
     },
     /// Answer a pending request (approve/deny, or a question's answer).
+    /// A structured question: `picks`, one per item (none: the defaults), with `text` as a note.
     Answer {
         request_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         approve: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        picks: Vec<crate::group::AskPick>,
     },
     /// The global kill switch ("Pause all", the STOP file).
     PauseAll,
@@ -567,7 +573,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<WakeWhy>(&j).unwrap(), why);
 
         let a: PersistentAction = serde_json::from_str(r#"{"action":"answer","request_id":"r1","approve":true}"#).unwrap();
-        assert_eq!(a, PersistentAction::Answer { request_id: "r1".into(), approve: Some(true), text: None });
+        assert_eq!(a, PersistentAction::Answer { request_id: "r1".into(), approve: Some(true), text: None, picks: vec![] });
         let s: PersistentAction = serde_json::from_str(r#"{"action":"start","order":"watch CI"}"#).unwrap();
         assert!(matches!(s, PersistentAction::Start { ref order, .. } if order == "watch CI"));
         assert!(is_wake_text("[Wake w2] Fri"));

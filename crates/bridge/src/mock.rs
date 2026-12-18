@@ -44,8 +44,8 @@ struct MockThread {
     running: bool,
     cancel: Option<watch::Sender<bool>>,
     approvals: HashMap<String, oneshot::Sender<ApprovalDecision>>,
-    /// Open `ask` questions of a group run (answer: None = the default).
-    questions: HashMap<String, oneshot::Sender<Option<String>>>,
+    /// Open `ask` questions of a group run.
+    questions: HashMap<String, oneshot::Sender<prism_protocol::AskReply>>,
     turn: u32,
     interjections: Vec<String>,
     /// Keep working: the scheduled wake (cancel it by sending), and where the script is.
@@ -2118,9 +2118,9 @@ impl MockBridge {
                     let _ = tx.send(decision);
                 }
             }
-            Op::Answer { request_id, answer } => {
+            Op::Answer { request_id, answer, picks } => {
                 if let Some(tx) = t.questions.remove(&request_id) {
-                    let _ = tx.send(answer);
+                    let _ = tx.send(prism_protocol::AskReply { text: answer, picks });
                 }
             }
             Op::SetModel { provider, model } => {

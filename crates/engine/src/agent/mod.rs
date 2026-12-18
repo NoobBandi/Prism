@@ -238,8 +238,8 @@ pub(crate) struct Thread {
     group: Option<group::GroupCtx>,
     /// What the person sent with the room message being answered (attachments for members).
     room_inputs: group::RoomInputs,
-    /// Answers to `Event::Question`s (None: take the default), by request id.
-    answers: HashMap<String, Option<String>>,
+    /// Answers to `Event::Question`s, by request id.
+    answers: HashMap<String, prism_protocol::AskReply>,
     /// Keep working: the wake in progress.
     wake: Option<persist::WakeState>,
 
@@ -567,8 +567,8 @@ impl Thread {
             } => {
                 self.approvals.insert(request_id, decision);
             }
-            Op::Answer { request_id, answer } => {
-                self.answers.insert(request_id, answer);
+            Op::Answer { request_id, answer, picks } => {
+                self.answers.insert(request_id, prism_protocol::AskReply { text: answer, picks });
             }
             Op::Shutdown => {
                 self.shutdown = true;

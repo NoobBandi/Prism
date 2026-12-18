@@ -6,12 +6,14 @@
 //! message that @mentions members goes to them (`@everyone` / `@所有人`: the
 //! lead, then every chat member, each replying in the room); reply mode
 //! `auto` sends a message that names a member (without @) to that member;
-//! a prompt with "budget"/"預算" shows a paused run.
+//! a prompt with "budget"/"預算" shows a paused run. A member asked for
+//! "幾個決定" / "選項" / "options" first asks a structured question
+//! (five items to pick from).
 
 use std::collections::BTreeMap;
 
 use prism_protocol::{
-    AgentMode, AskCategory, AssignMode, AssignStatus, Assignment, Event, FileChangeKind, Group, GroupMember, GroupPause,
+    AgentMode, AskCategory, AskItem, AskOption, AskReply, AssignMode, AssignStatus, Assignment, Event, FileChangeKind, Group, GroupMember, GroupPause,
     GroupQuestion, GroupRun, GroupStatus, GroupThread, MemberKind, MemberSession, MemberStatus, Message, Part, ReplyMode,
     Role, SubagentRecord, TurnEndReason, Usage,
 };
@@ -24,6 +26,27 @@ const LOGO_PNG: &[u8] = include_bytes!("mock-logo.png");
 
 const REASONING_LEAD: &str = "使用者要一個新的首頁頂部：要有標題區、主視覺圖和行動按鈕。工作可以分三塊：寫程式（寫入者）、畫主視覺（圖片成員），寫完再請審查員看一次。寫程式和畫圖彼此獨立，可以同時派出去。先把計畫寫進共享計畫，大家都看得到。";
 const PLAN: &str = "# 首頁頂部\n\n- [ ] 頂部元件 `src/Hero.tsx`（寫入者）\n- [ ] 主視覺圖 `assets/generated/`（圖片成員）\n- [ ] 審查：無障礙與響應式（審查員）\n\n決定：主色等使用者確認。";
+
+/// The scripted structured question (a member asks before building a site).
+fn site_question() -> (&'static str, Vec<AskItem>) {
+    let item = |header: &str, question: &str, options: &[(&str, &str)], multi: bool, default: &[&str]| AskItem {
+        header: header.into(),
+        question: question.into(),
+        options: options.iter().map(|(l, d)| AskOption { label: (*l).into(), description: (*d).into() }).collect(),
+        multi,
+        default: default.iter().map(|d| d.to_string()).collect(),
+    };
+    (
+        "開工前想先確認幾件事：",
+        vec![
+            item("技術棧", "官網要用哪個框架？", &[("Astro 5", "靜態輸出、載入最快，之後要加互動也可以"), ("Next.js", "之後要做會員或後台比較方便"), ("純 HTML + CSS", "最簡單，沒有建置步驟")], false, &["Astro 5"]),
+            item("資料夾", "專案要放在哪裡？", &[("/Volumes/Data/lumen-website", "跟其他專案放在一起"), ("~/Sites/lumen", "")], false, &["/Volumes/Data/lumen-website"]),
+            item("語言", "網站要提供哪些語言？", &[("繁中為主＋英文", "中文先寫，英文版同步上線"), ("只有繁中", ""), ("只有英文", "")], false, &["繁中為主＋英文"]),
+            item("視覺", "想要哪種感覺？可以複選。", &[("極簡留白", ""), ("深色質感", ""), ("產品照片為主", ""), ("插畫", "")], true, &["極簡留白", "產品照片為主"]),
+            item("範圍", "第一版先做多少？", &[("單頁 Landing", "首頁一頁，最快上線"), ("首頁＋產品＋聯絡", "三頁"), ("再加部落格", "多一個文章系統")], false, &["單頁 Landing"]),
+        ],
+    )
+}
 
 /// Status for the UI (the engine's `runtime::status`).
 pub(super) fn status(g: &GroupThread) -> GroupStatus {
@@ -258,13 +281,13 @@ impl MockBridge {
         self.with_thread(tid, |t| t.record.messages.push(Message { role, parts }));
     }
 
-    /// Ask the person; waits for the answer (inner None: the default; None: stopped).
+    /// Ask the person; waits for the answer (None: stopped).
     #[allow(clippy::too_many_arguments)]
-    async fn mock_question(&self, tid: &str, call: &str, from: &str, question: &str, category: AskCategory, default: &str, cancel: &mut watch::Receiver<bool>) -> Option<Option<String>> {
+    async fn mock_question(&self, tid: &str, call: &str, from: &str, question: &str, category: AskCategory, default: &str, items: &[AskItem], cancel: &mut watch::Receiver<bool>) -> Option<AskReply> {
         let request_id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel();
         self.with_thread(tid, |t| t.questions.insert(request_id.clone(), tx))?;
-        self.emit(tid, Event::Question { request_id, call_id: call.into(), from: from.into(), question: question.into(), category, default: default.into() });
+        self.emit(tid, Event::Question { request_id, call_id: call.into(), from: from.into(), question: question.into(), category, default: default.into(), items: items.to_vec() });
         // Stop ends the wait (else the turn would never end).
         tokio::select! {
             r = rx => r.ok(),
@@ -443,8 +466,8 @@ impl MockBridge {
                 self.mem_tool(tid, a1, &w.id, "w2", "ask", qargs.clone(), true);
                 let wid2 = wid.clone();
                 let wname = w.id.clone();
-                self.set_assignment(tid, &wid2, |a| a.question = Some(GroupQuestion { question: q.into(), category: AskCategory::Taste, default: "品牌藍".into(), from: wname, answer: None }));
-                let answer = self.mock_question(tid, a1, &w.id, q, AskCategory::Taste, "品牌藍", cancel).await?;
+                self.set_assignment(tid, &wid2, |a| a.question = Some(GroupQuestion { question: q.into(), category: AskCategory::Taste, default: "品牌藍".into(), from: wname, answer: None, items: vec![] }));
+                let answer = self.mock_question(tid, a1, &w.id, q, AskCategory::Taste, "品牌藍", &[], cancel).await?.text;
                 if *cancel.borrow() {
                     return None;
                 }
@@ -654,7 +677,33 @@ impl MockBridge {
             if !self.mem_text(tid, &call, &m.id, "看一下大家剛剛說的，再回覆。", true, cancel).await {
                 return None;
             }
-            let report = format!("我是{}。關於「{brief}」，我的建議是先從最小的改動開始，做完我再回報。", m.name);
+            // "先問我幾個決定" / "options": a structured question first.
+            let mut steps: Vec<Step> = vec![];
+            let report = if ["決定", "選項", "先問我", "options", "decisions"].iter().any(|k| brief.contains(k)) {
+                let (lead_in, items) = site_question();
+                let args = json!({ "category": "taste", "question": lead_in, "items": items });
+                self.mem_tool(tid, &call, &m.id, "q1", "ask", args.clone(), true);
+                let reply = self.mock_question(tid, &call, &m.id, lead_in, AskCategory::Taste, &prism_protocol::ask_defaults(&items), &items, cancel).await?;
+                if *cancel.borrow() {
+                    return None;
+                }
+                let body = prism_protocol::ask_answer(&items, &reply.picks, reply.note());
+                let out = match (reply.picks.is_empty(), reply.note()) {
+                    (true, Some(words)) => format!("The user answered: {words}"),
+                    (true, None) => format!("The user took your defaults:\n{body}"),
+                    _ => format!("The user answered:\n{body}"),
+                };
+                self.mem_tool_end(tid, &call, &m.id, "q1", &out, 0);
+                steps.push(("q1", "ask", args, out.clone(), false));
+                let chosen = out.lines().skip(1).map(|l| format!("- {l}")).collect::<Vec<_>>().join("\n");
+                if chosen.is_empty() {
+                    format!("收到：「{}」。我照這個開工，先建立專案骨架，做完再回報。", reply.note().unwrap_or_default())
+                } else {
+                    format!("好，照這樣開工：\n\n{chosen}\n\n我先建立專案骨架，做完再回報。")
+                }
+            } else {
+                format!("我是{}。關於「{brief}」，我的建議是先從最小的改動開始，做完我再回報。", m.name)
+            };
             if !self.mem_text(tid, &call, &m.id, &report, false, cancel).await {
                 return None;
             }
@@ -664,7 +713,7 @@ impl MockBridge {
                 a.result = Some(report.clone());
             });
             let env = envelope(group, &a, "the user", m.read_only(), 0);
-            let msgs = history(env, &[], &report);
+            let msgs = history(env, &steps, &report);
             let rec = SubagentRecord { agent: m.id.clone(), description: brief.chars().take(80).collect(), provider: m.provider.clone(), model: m.model.clone(), mode: AgentMode::Build, messages: msgs, file_changes: Default::default(), total_usage: u, reason: Some(TurnEndReason::Completed), notices: vec![] };
             let key = format!("{call}/{}", m.id);
             self.with_thread(tid, |t| t.record.subagents.insert(key, rec));

@@ -812,7 +812,7 @@ impl Thread {
         for id in ready {
             let (Some(answer), Some(key)) = (self.answers.remove(&id), questions.remove(&id)) else { continue };
             if let Some(ops) = running.get(&key).and_then(|r| r.ops.as_ref()) {
-                let _ = ops.send(submission(Op::Answer { request_id: id, answer }));
+                let _ = ops.send(submission(Op::Answer { request_id: id, answer: answer.text, picks: answer.picks }));
             }
         }
     }
@@ -827,7 +827,7 @@ impl Thread {
                 return;
             }
             // A question for the person, from a member (or a member's helper).
-            Event::Question { request_id, from, question, category, default, .. } => {
+            Event::Question { request_id, from, question, category, default, items, .. } => {
                 questions.insert(request_id.clone(), key);
                 let up = Event::Question {
                     request_id: request_id.clone(),
@@ -836,6 +836,7 @@ impl Thread {
                     question: question.clone(),
                     category: *category,
                     default: default.clone(),
+                    items: items.clone(),
                 };
                 self.emit(r.wrap.wrap(ev));
                 self.emit(up);

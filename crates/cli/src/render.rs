@@ -350,6 +350,11 @@ impl Renderer {
             // Group conversations are a desktop feature; the CLI shows members' steps like subagents'.
             Event::GroupMember { call_id, event, .. } => self.subagent_event(call_id, event),
             Event::GroupUpdate { .. } | Event::Persistent { .. } | Event::PersistentNotify { .. } => {}
+            Event::Question { from, question, default, items, .. } if !items.is_empty() => {
+                // A structured question: its items with their options, one per line.
+                self.line(&format!("{CYAN}? {from}{RESET} {}", prism_protocol::ask_text(question, items).replace('\n', "\n  ")));
+                self.line(&format!("  {DIM}(defaults: {default}){RESET}"));
+            }
             Event::Question { from, question, default, .. } => {
                 self.line(&format!("{CYAN}? {from}{RESET} {question} {DIM}(default: {default}){RESET}"));
             }

@@ -220,8 +220,8 @@ impl Thread {
                     }
                 });
             }
-            PersistentAction::Answer { request_id, approve, text } => {
-                if self.answer_pending(&request_id, approve, text) {
+            PersistentAction::Answer { request_id, approve, text, picks } => {
+                if self.answer_pending(&request_id, approve, text, picks) {
                     self.emit_persistent();
                     self.save();
                     self.run_wake(WakeWhy::Answer { request: request_id }).await;
@@ -257,8 +257,8 @@ impl Thread {
                 self.deferred.push_back(Op::Persistent { action });
                 return;
             }
-            PersistentAction::Answer { request_id, approve, text } => {
-                if self.answer_pending(&request_id, approve, text) {
+            PersistentAction::Answer { request_id, approve, text, picks } => {
+                if self.answer_pending(&request_id, approve, text, picks) {
                     // The answer wakes the run once this wake is over.
                     self.deferred.push_back(Op::Wake { why: WakeWhy::Answer { request: request_id } });
                 }
@@ -268,7 +268,9 @@ impl Thread {
     }
 
     /// Record the person's answer. False if there is no such open request.
-    fn answer_pending(&mut self, id: &str, approve: Option<bool>, text: Option<String>) -> bool {
+    /// A structured question's answer is kept as the lines the asker reads
+    /// ("① 技術棧：Astro 5（預設）"; no picks: every item's default).
+    fn answer_pending(&mut self, id: &str, approve: Option<bool>, text: Option<String>, picks: Vec<prism_protocol::AskPick>) -> bool {
         let now = self.clock_now();
         self.with_run(|r| {
             let Some(p) = r.pending.iter_mut().find(|p| p.id == id && p.open()) else { return false };
@@ -276,7 +278,13 @@ impl Thread {
             if approved == Some(true) {
                 p.grant_until = Some(ps::fmt(now + Duration::minutes(ps::GRANT_MINUTES)));
             }
-            p.answer = Some(PendingAnswer { approved, text: text.filter(|t| !t.trim().is_empty()), at: ps::fmt(now), expired: false, told: false });
+            let reply = prism_protocol::AskReply { text, picks };
+            let text = if p.kind == PendingKind::Question && !p.items.is_empty() && !(reply.picks.is_empty() && reply.note().is_some()) {
+                Some(prism_protocol::ask_answer(&p.items, &reply.picks, reply.note()))
+            } else {
+                reply.note().map(str::to_string)
+            };
+            p.answer = Some(PendingAnswer { approved, text, at: ps::fmt(now), expired: false, told: false });
             true
         })
         .unwrap_or(false)
@@ -929,6 +937,7 @@ impl Thread {
                     approval,
                     category,
                     default,
+                    items: vec![],
                     fingerprint,
                     created_at: ps::fmt(now),
                     expires_at: ps::fmt(now + Duration::hours(hours)),
@@ -964,8 +973,16 @@ Continue with work that doesn't depend on it, or rest. You will be woken when th
     }
 
     /// A question for the person while they are away: a pending request.
-    pub(super) fn queue_question(&mut self, question: &str, category: AskCategory, default: &str, live: Option<String>) -> ToolOutput {
-        let id = self.new_request(PendingKind::Question, question.to_string(), None, None, Some(category), Some(default.to_string()), None, live);
+    pub(super) fn queue_question(&mut self, q: &crate::group::AskArgs, live: Option<String>) -> ToolOutput {
+        let id = self.new_request(PendingKind::Question, q.summary(), None, None, Some(q.category), Some(q.default.clone()), None, live);
+        if !q.items.is_empty() {
+            self.with_run(|r| {
+                if let Some(p) = r.pending.iter_mut().find(|p| p.id == id) {
+                    p.items = q.items.clone();
+                }
+            });
+            self.emit_persistent();
+        }
         ToolOutput::ok(format!(
             "The person is away: your question waits as request {id}; their answer wakes the run. Don't act on your default for it. Go on with work that doesn't depend on the answer, or rest."
         ))
@@ -997,7 +1014,7 @@ Continue with work that doesn't depend on it, or rest. You will be woken when th
     }
 
     /// Wait for a live question's answer; in a run, queue it when the person goes away.
-    pub(super) async fn wait_answer_or_away(&mut self, request_id: &str) -> Result<Waited<Option<String>>, Cancelled> {
+    pub(super) async fn wait_answer_or_away(&mut self, request_id: &str) -> Result<Waited<prism_protocol::AskReply>, Cancelled> {
         if !self.run_working() || self.hub().is_none() {
             return self.wait_answer(request_id).await.map(Waited::Answered);
         }
