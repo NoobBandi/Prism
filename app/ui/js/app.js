@@ -639,13 +639,21 @@ async function send(text, images = [], meta = {}) {
     emit('blocks', view.id);
     scrollToBottom();
     // Keep working: the message is the standing order (a run already going hears it as a message).
-    const op = meta.persistent
-      ? { type: 'persistent', action: { action: 'start', order: text, images, ...(meta.persistent.done_when ? { done_when: meta.persistent.done_when } : {}) } }
-      : { type: 'user_message', text, images };
+    const op = meta.persistent ? { type: 'persistent', action: startAction(text, images, meta.persistent) } : { type: 'user_message', text, images };
     await transport.call('submit', { thread_id: view.id, op });
   } catch (e) {
     toast({ level: 'error', text: t('err.generic', { e: e.message }) });
   }
+}
+
+/** Keep working's start: the order, the done-when and the run's own limits
+ *  (each left out keeps the engine's default). */
+function startAction(order, images, kw) {
+  const a = { action: 'start', order, images };
+  if (kw.done_when) a.done_when = kw.done_when;
+  for (const k of ['max_cost_usd', 'max_cost_per_day_usd']) if (Number.isFinite(+kw[k]) && +kw[k] > 0) a[k] = +kw[k];
+  if (+kw.deadline_hours > 0) a.deadline_hours = Math.round(+kw.deadline_hours);
+  return a;
 }
 
 async function stop() {

@@ -153,10 +153,19 @@ export function awayHtml(a, view, key) {
 
 export const KW_ICON = { working: 'infinity', resting: 'moon', needs_you: 'bell', paused: 'pause', done: 'check', stopped: 'circle', expired: 'circle' };
 
-/** Pause or resume, wake now, more money or time, end — what fits the state.
+/** A run may go 7 days from its start at most (the engine's limit). */
+const MAX_SPAN_MS = 7 * 24 * 3600 * 1000;
+/** No more time to give: the deadline is at its 7 days (less an hour, the menu's step is 12). */
+const timeMaxed = (run) => (Date.parse(run.deadline_at) || 0) >= (Date.parse(run.started_at) || 0) + MAX_SPAN_MS - 3600 * 1000;
+/** A chat's run on a model that costs nothing (self-hosted): money doesn't
+ *  bound it. (A group's `local` means only some member is unpriced.) */
+const freeRun = (run, chat) => !!(chat && run.local);
+
+/** Pause or resume, wake now, more money or time, end — what fits the state
+ *  (a free run takes no money; time stops at 7 days).
  *  `pop`: which menu is open (`pill`, `row`). `all`: also Pause all / Resume all
- *  (a chat has no groups list to do it from). */
-export function kwMenuHtml(run, threadId, pop, { all = null } = {}) {
+ *  (a chat has no groups list to do it from). `chat`: a chat's run. */
+export function kwMenuHtml(run, threadId, pop, { all = null, chat = false } = {}) {
   const item = (act, ico, label) => html`<button type="button" class="pr-fm-item is-action" role="menuitem" data-gp="kw-act" data-act="${act}" data-thread="${threadId}" data-testid="kw-act-${act}">
       <span class="pr-fm-ico">${icon(ico, 14)}</span><span class="pr-fm-text"><span class="pr-fm-name">${label}</span></span></button>`;
   const allItem = all ? html`<div class="pr-fm-sep"></div>${item('all', all === 'resume' ? 'play' : 'pause', t(all === 'resume' ? 'kw.resumeAll' : 'kw.pauseAll'))}` : '';
@@ -165,19 +174,21 @@ export function kwMenuHtml(run, threadId, pop, { all = null } = {}) {
     const why = run.paused?.reason || '';
     items = html`${item('resume', 'play', t('kw.act.resume'))}
       ${/^(cost|cost_day|global_cap)$/.test(why) ? item('resume-cost', 'coins', t('kw.act.resumeCost')) : ''}
-      ${why === 'deadline' ? item('resume-time', 'history', t('kw.act.resumeTime')) : ''}
+      ${why === 'deadline' && !timeMaxed(run) ? item('resume-time', 'history', t('kw.act.resumeTime')) : ''}
       <div class="pr-fm-sep"></div>${item('stop', 'x', t('kw.act.stop'))}${allItem}`;
   } else if (isActive(run)) {
     items = html`${item('pause', 'pause', t('kw.act.pause'))}
       ${run.status !== 'working' ? item('wake', 'bolt', t('kw.act.wake')) : ''}
-      ${item('extend-time', 'history', t('kw.act.extendTime'))}
-      ${item('extend-cost', 'coins', t('kw.act.extendCost'))}
+      ${timeMaxed(run) ? '' : item('extend-time', 'history', t('kw.act.extendTime'))}
+      ${freeRun(run, chat) ? '' : item('extend-cost', 'coins', t('kw.act.extendCost'))}
       <div class="pr-fm-sep"></div>${item('stop', 'x', t('kw.act.stop'))}${allItem}`;
   } else return '';
   return html`<div class="pr-fm gp-pop gp-kw-menu" role="menu" data-exit data-key="kw-menu-${pop}" data-at="${pop}" data-testid="kw-menu">${items}</div>`;
 }
 
-/** The row above the box while a run goes: the order, where it stands, money and time. */
+/** The row above the box while a run goes: the order, where it stands, and
+ *  its own limits: money spent of its budget and the time left (a chat's run
+ *  on a self-hosted model costs nothing: the time only). `opts`: kwMenuHtml's. */
 export function keepRowHtml(view, run, pop, opts = {}) {
   const st = statusOf(run);
   const now = Date.now();
@@ -186,6 +197,10 @@ export function keepRowHtml(view, run, pop, opts = {}) {
   const pct = Math.max(0, Math.min(100, ((now - t0) / Math.max(1, t1 - t0)) * 100));
   const cost = run.spent?.cost_usd || 0;
   const cap = run.budget?.max_cost_usd || 10;
+  const left = t('kw.row.left', { d: span(Math.max(0, t1 - now)) });
+  const free = freeRun(run, opts.chat);
+  const meter = free ? left : `${money(cost)} / ${money(cap)} · ${left}`;
+  const tip = free ? t('kw.lim.free') : `${t('kw.row.spent', { a: money(cost), b: money(cap) })} · ${t('kw.row.perDay', { n: money(run.budget?.max_cost_per_day_usd || 3) })}`;
   // Paused: the state already says why.
   const next = run.status === 'paused' ? '' : run.rest?.next_check ? t('kw.row.next', { text: run.rest.next_check }) : run.done_when ? t('kw.row.doneWhen', { text: run.done_when }) : '';
   const paused = run.status === 'paused';
@@ -195,9 +210,9 @@ export function keepRowHtml(view, run, pop, opts = {}) {
       <div class="gp-kw-row-order" title="${run.order}">${run.order.split('\n')[0]}</div>
       <div class="gp-kw-row-sub"><span class="gp-kw-row-state" data-key="st-${st.state}" data-reveal="fade" data-kw-text>${st.text}</span>${next ? html`<span class="gp-kw-row-next">${next}</span>` : ''}</div>
     </div>
-    <div class="gp-kw-row-meter" title="${t('kw.row.spent', { a: money(cost), b: money(cap) })}">
+    <div class="gp-kw-row-meter" title="${tip}" data-testid="kw-row-meter">
       <span class="gp-kw-bar" aria-hidden="true"><i style="width:${pct.toFixed(1)}%"></i></span>
-      <small>${money(cost)} / ${money(cap)} · ${t('kw.row.left', { d: span(Math.max(0, t1 - now)) })}</small>
+      <small>${meter}</small>
     </div>
     <button type="button" class="gp-icon-btn gp-kw-row-btn" data-gp="kw-act" data-act="${paused ? 'resume' : 'pause'}" data-thread="${view.id}" title="${t(paused ? 'kw.act.resume' : 'kw.act.pause')}" aria-label="${t(paused ? 'kw.act.resume' : 'kw.act.pause')}" data-testid="kw-row-${paused ? 'resume' : 'pause'}"><span class="gp-kw-row-glyph" data-key="${paused ? 'play' : 'pause'}" data-reveal="fade">${icon(paused ? 'play' : 'pause', 14)}</span></button>
     <span class="gp-kw-pillwrap">

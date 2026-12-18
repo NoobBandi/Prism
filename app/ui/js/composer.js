@@ -5,9 +5,9 @@
 // attachments.js). Images for a model that cannot see them stop at an inline
 // notice before sending. Keep working: switched on from the + menu, it makes
 // the message a standing order; while it is on, one quiet chip in the toolbar
-// holds the optional done-when in its popover (keep-chip.js); while a run
-// goes, a quiet row at the top of the box says where it stands and holds its
-// controls.
+// holds the optional done-when and the run's limits in its popover
+// (keep-chip.js); while a run goes, a quiet row at the top of the box says
+// where it stands and holds its controls.
 // DOM structure and class names derived from Obsidian Prism workbench/app.js
 // (https://github.com/RMvdesi/obsidian-prism, Copyright (C) 2026 RMvdesi, GPL-3.0);
 // modified for the Prism desktop app, 2026-11-28 to 2026-12-05.
@@ -32,7 +32,7 @@ import { pending, readFile, readPath, compose, parseMessage, clipIcon, imageIcon
 import { attachedIds, hostById, statusOf, toneOf, stateText, labelOf, toggleAttached, connectHost, disconnectHost, hostState } from './hosts.js';
 import { isActive, kwAct } from './persist.js';
 import { keepRowHtml } from './persist-rows.js';
-import { keepChipHtml, openKeepPop, closeKeepPop, isKeepPopOpen, syncKeepPop } from './keep-chip.js';
+import { keepChipHtml, openKeepPop, closeKeepPop, isKeepPopOpen, syncKeepPop, chatLimitDefaults, limitsChipText } from './keep-chip.js';
 
 const POLICIES = ['always_ask', 'dangerous_only', 'full_auto'];
 // Same icon language as the settings page's policy cards.
@@ -50,10 +50,12 @@ const sentLog = [];
 // not written to localStorage).
 const fileDrafts = new Map();
 let visionNote = null; // { verdict: false|null } while the "model can't see images" notice is up
-// Keep working: on or off and the done-when per draft ('new' = the home
-// composer), and which of the row's menus is open.
+// Keep working: on or off, the done-when and the limits chosen (else the
+// defaults) per draft ('new' = the home composer), and which of the row's
+// menus is open.
 const keepOn = new Map();
 const keepDone = new Map();
+const keepLim = new Map();
 let kwPop = null;
 // When the box last changed hands (another conversation, or home): the row and
 // the chip of the new one come in with it, still, for a moment (its run may
@@ -182,9 +184,11 @@ export function initComposer(root, { onSend, onStop }) {
     const meta = { title: prompt || ready.find((f) => f.cat !== 'image' || vision !== 'drop')?.name || '', images: msg.images, imageMeta: msg.imageMeta };
     // Keep working: the message is the standing order (a run already going hears it as a message).
     if (keepWanted()) {
-      meta.persistent = { done_when: (keepDone.get(draftKey) || '').trim() || null };
+      // The run's own limits travel with it (the engine falls back to its defaults).
+      meta.persistent = { done_when: (keepDone.get(draftKey) || '').trim() || null, ...keepLimits() };
       keepOn.delete(draftKey);
       keepDone.delete(draftKey);
+      keepLim.delete(draftKey);
       closeKeepPop();
     }
     renderRight();
@@ -437,7 +441,10 @@ export function initComposer(root, { onSend, onStop }) {
   // Keep working: the run's state (the row, the toggle) and Pause all.
   on('persist', (id) => id === state.activeId && render());
   on('persist-summary', renderKeep);
-  on('config', renderKeep);
+  on('config', () => {
+    renderLeft();
+    renderKeep();
+  });
   on('view', () => {
     renderLeft();
     renderKeep();
@@ -566,11 +573,11 @@ function renderLeft() {
         <button type="button" data-action="mode" data-mode="build" data-active="${mode === 'build'}" title="${t('mode.buildDesc')}">${icon('hammer', 12)}<span>${t('mode.build')}</span></button>
         <button type="button" data-action="mode" data-mode="plan" data-active="${mode === 'plan'}" title="${t('mode.planDesc')}">${icon('compass', 12)}<span>${t('mode.plan')}</span></button>
       </div>
-      ${keepWanted() ? keepChipHtml(keepDone.get(draftKey), isKeepPopOpen('chat')) : ''}`,
+      ${keepWanted() ? keepChipHtml(keepDone.get(draftKey), isKeepPopOpen('chat'), limitsChipText(keepLimits(), chatLimitDefaults(state.config), keepFree())) : ''}`,
   ));
   placeModeThumb();
   watchThumb();
-  syncKeepPop('chat', $('.pr-kw-chip', els.left));
+  syncKeepPop('chat', $('.pr-kw-chip', els.left), { free: keepFree() });
 }
 
 // Sliding highlight behind the active Build / Plan button. The toolbar is
@@ -815,7 +822,7 @@ function setKeep(on) {
   else focusComposer();
 }
 
-/** The chip's popover: done-when (optional), the limits, "Turn off". */
+/** The chip's popover: done-when (optional), the run's limits, "Turn off". */
 function openDonePop() {
   const chip = $('.pr-kw-chip', els.left);
   if (!chip) return;
@@ -823,21 +830,26 @@ function openDonePop() {
   openKeepPop(chip, {
     owner: 'chat',
     value: keepDone.get(key) || '',
-    limits: limitsHint(),
+    limits: keepLimits(),
+    defaults: chatLimitDefaults(state.config),
+    free: keepFree(),
+    onLimits: (lim) => keepLim.set(key, lim),
     onInput: (v) => keepDone.set(key, v),
     onOff: () => setKeep(false),
     onDone: () => focusComposer(),
   });
 }
 
-/** "Up to 24 h · $10 a run, $3 a day" from Settings › Keep working. */
-function limitsHint() {
-  const p = state.config?.persistent || {};
-  const hours = +p.deadline_hours || 24;
-  const h = hours % 24 ? t('kw.p.hours', { n: hours }) : hours === 24 ? t('kw.p.hours', { n: 24 }) : t('kw.p.days', { n: hours / 24 });
-  // Whole dollars stay whole ("$3", as the group's hint says it).
-  const cap = (n) => `$${+(+n).toFixed(2)}`;
-  return t('kw.hint', { hours: h, cost: cap(+p.max_cost_usd || 10), day: cap(+p.max_cost_per_day_usd || 3) });
+/** The limits the next run starts with: what was chosen in the popover, else
+ *  the defaults (config.toml's `[persistent]` keys, else $10 / $3 / 24 h). */
+function keepLimits() {
+  return { ...chatLimitDefaults(state.config), ...(keepLim.get(draftKey) || {}) };
+}
+
+/** The model is self-hosted (this computer, the LAN or a tailnet; the bridge
+ *  asks the engine): it costs nothing, so only the time bounds a run. */
+function keepFree() {
+  return !!state.config?.runs_locally?.[current().provider];
 }
 
 /** The top of the box: the run's row while it goes (Keep working's own chip
@@ -847,7 +859,7 @@ function renderKeep() {
   const view = activeView();
   const run = runOfView();
   if (!run && kwPop) kwPop = null;
-  paint(() => morph(els.kw, run && view ? keepRowHtml(view, run, kwPop, { all: state.persist?.stopped ? 'resume' : 'pause' }) : html``));
+  paint(() => morph(els.kw, run && view ? keepRowHtml(view, run, kwPop, { all: state.persist?.stopped ? 'resume' : 'pause', chat: true }) : html``));
   els.box.dataset.kw = run ? 'run' : keepWanted() ? 'order' : '';
 }
 

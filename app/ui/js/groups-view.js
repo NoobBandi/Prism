@@ -23,7 +23,7 @@ import { KW_ICON, kwMenuHtml, keepRowHtml } from './persist-rows.js';
 import { runOf, isActive, statusOf, pauseAll, openPending, awaySummary, dismissAway, anyActive, groupRun, kwAct as sharedKwAct, answerReq } from './persist.js';
 import { pending, readFile, readPath, compose, fileChipHtml, imageChipHtml, openLightbox, clipIcon, MAX_FILES } from './attachments.js';
 import { togglePlusMenu, ATTACH_KEYS } from './plus-menu.js';
-import { keepChipHtml, openKeepPop, closeKeepPop, isKeepPopOpen, syncKeepPop } from './keep-chip.js';
+import { keepChipHtml, openKeepPop, closeKeepPop, isKeepPopOpen, syncKeepPop, hoursLabel } from './keep-chip.js';
 import { syncMirror, updateMenu, closeMenu, menuKey, callable } from './group-mention.js';
 import { bindQuestions } from './groups.js';
 import { syncApproval } from './approval.js';
@@ -752,10 +752,14 @@ function runGoing(g) {
   return isActive(run) || run?.status === 'paused';
 }
 
-/** "Up to 24 h · $10 a run, $3 a day": the group's own limits. */
+/** "Up to 24 h · $10 a run, $3 a day": the group's own limits ("Up to 24 h ·
+ *  self-hosted, free" when every member's model is served locally). */
 const groupLimits = (g) => {
   const lim = g.persistent || {};
-  return t('kw.hint', { hours: kwHours(+lim.deadline_hours || 24), cost: money(+lim.max_cost_usd || 10), day: money(+lim.max_cost_per_day_usd || 3) });
+  const hours = hoursLabel(+lim.deadline_hours || 24);
+  const chat = g.members.filter((m) => m.kind !== 'image');
+  if (chat.length && chat.every((m) => state.config?.runs_locally?.[m.provider])) return t('kw.hintFree', { hours });
+  return t('kw.hint', { hours, cost: money(+lim.max_cost_usd || 10), day: money(+lim.max_cost_per_day_usd || 3) });
 };
 
 /** Keep working on or off for the room's next message (the + menu's switch,
@@ -768,20 +772,38 @@ function setKeep(g, on) {
   else $('.gp-composer .pp-start-input', root)?.focus();
 }
 
-/** The chip's popover: done-when (optional), the group's limits, "Turn off". */
+/** The chip's popover: done-when (optional), the group's limits (set in its
+ *  panel, the way there below them), "Turn off". */
 function openDonePop(g) {
   const chip = $('.gp-composer .pr-kw-chip', root);
   if (!chip) return;
   openKeepPop(chip, {
     owner: 'group',
     value: keepDone[g.id] || '',
-    limits: groupLimits(g),
+    hint: groupLimits(g),
+    edit: { label: t('kw.lim.groupEdit'), run: () => openKeepRow(g) },
     onInput: (v) => {
       keepDone[g.id] = v;
     },
     onOff: () => setKeep(g, false),
     onDone: () => $('.gp-composer .pp-start-input', root)?.focus(),
   });
+}
+
+/** The group's info panel, its Keep working row open (from the chip's popover). */
+function openKeepRow(g) {
+  if (page.mode !== 'detail' || page.id !== g.id) return;
+  const was = panelOpen();
+  localStorage.setItem('prism.groupPanel', 'true');
+  // Only a narrow window hides the panel; there it opens over the room.
+  peek = !!window.matchMedia?.('(max-width: 980px)').matches;
+  if (!was) slidePanel(() => render(), true);
+  else if (peek) {
+    render();
+    panelIn();
+  }
+  openPop('keep');
+  rowOf('keep')?.scrollIntoView({ block: 'nearest' });
 }
 
 /** The header's pill: "Working · 4 min", "Resting until 15:00", "Needs you · 2"… */
@@ -1184,7 +1206,6 @@ function choiceHtml(which, v, on, ico, name, sub = '') {
 const KW_COST = [5, 10, 20, 50];
 const KW_DAY = [1, 3, 5, 10];
 const KW_HOURS = [6, 12, 24, 72, 168];
-const kwHours = (h) => (h % 24 ? t('kw.p.hours', { n: h }) : h === 24 ? t('kw.p.hours', { n: 24 }) : t('kw.p.days', { n: h / 24 }));
 
 /** Always on or not, and the limits a run starts with (choices in a row each). */
 function keepMenuHtml(g) {
@@ -1199,7 +1220,7 @@ function keepMenuHtml(g) {
     <div class="pr-fm-sep"></div>
     ${seg('cost', KW_COST, p.max_cost_usd, (v) => money(v))}
     ${seg('day', KW_DAY, p.max_cost_per_day_usd, (v) => money(v))}
-    ${seg('deadline', KW_HOURS, p.deadline_hours, kwHours)}`, t('kw.p.foot'));
+    ${seg('deadline', KW_HOURS, p.deadline_hours, hoursLabel)}`, t('kw.p.foot'));
 }
 
 function replyMenuHtml(g) {
@@ -1333,7 +1354,7 @@ function pick(which, v) {
     else if (which === 'keep-deadline') next.deadline_hours = +v;
     if (JSON.stringify(next) !== JSON.stringify(base)) {
       if (which === 'keep') keepOn.delete(g.id);
-      const label = which === 'keep' ? (next.always_on ? t('kw.p.always') : t('kw.p.manual')) : which === 'keep-deadline' ? kwHours(+v) : money(v);
+      const label = which === 'keep' ? (next.always_on ? t('kw.p.always') : t('kw.p.manual')) : which === 'keep-deadline' ? hoursLabel(+v) : money(v);
       patch(g.id, 'keep', (n) => (n.persistent = next), t('kw.p.row'), label);
     }
   }
