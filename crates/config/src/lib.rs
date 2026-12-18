@@ -345,6 +345,13 @@ impl ProviderConfig {
         self.server.is_some() && self.location != Some(Location::Cloud)
     }
 
+    /// Served from this computer, the LAN or a tailnet (self-hosted, or any
+    /// provider at such an address): nothing to pay per token. Keep working
+    /// bounds such a model's runs by time, not money or tokens.
+    pub fn runs_locally(&self) -> bool {
+        self.is_self_hosted_local() || endpoint::is_local_url(&self.base_url)
+    }
+
     /// Key URL for auth errors.
     pub fn key_url(&self) -> Option<String> {
         let p = self.preset_def()?;
@@ -539,7 +546,9 @@ pub struct PersistentConfig {
     pub on_battery: String,
     /// Runs working at the same time; the others wait their turn.
     pub max_parallel_runs: u32,
-    /// All runs together, per local day; reached, every run pauses.
+    /// All runs together, per local day; reached, every run pauses. 0 (the
+    /// default): none, each run is bounded by its own limits. Only in
+    /// config.toml.
     pub global_daily_cap_usd: f64,
     /// How long the person must be away before approvals queue instead of waiting.
     pub away_after_secs: u32,
@@ -549,12 +558,14 @@ pub struct PersistentConfig {
     pub resume_on_launch: bool,
     /// Notifications carry what happened (false: only "Group X needs you").
     pub notification_details: bool,
-    /// A chat's run: money for the whole run. A group's run takes its limits
-    /// from the group (its panel).
+    /// A chat's run, unless chosen as it starts (the chip's popover): money
+    /// for the whole run. A group's run takes its limits from the group (its
+    /// panel). Only in config.toml; the popover starts from it.
     pub max_cost_usd: f64,
-    /// A chat's run: money per local day.
+    /// A chat's run, unless chosen as it starts: money per local day.
     pub max_cost_per_day_usd: f64,
-    /// A chat's run: hours from the start (renewable up to 7 days).
+    /// A chat's run, unless chosen as it starts: hours from the start
+    /// (renewable up to 7 days).
     pub deadline_hours: u32,
 }
 
@@ -567,7 +578,7 @@ impl Default for PersistentConfig {
             keep_awake_while_working: false,
             on_battery: "local_models_pause".into(),
             max_parallel_runs: 2,
-            global_daily_cap_usd: 10.0,
+            global_daily_cap_usd: 0.0,
             away_after_secs: 120,
             pending_expiry_hours: 24,
             resume_on_launch: true,

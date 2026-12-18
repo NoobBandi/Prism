@@ -493,17 +493,54 @@ impl PersistentDefaults {
     }
 }
 
+/// Limits the person chose for one run as it starts (a chat's chip popover).
+/// Each one left out, zero or negative keeps the conversation's default (a
+/// chat's `[persistent]` keys, a group's own settings).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RunLimits {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_cost_usd: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_cost_per_day_usd: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deadline_hours: Option<u32>,
+}
+
+impl RunLimits {
+    /// `base` with these limits over it (the deadline at most
+    /// [`PersistentBudget::MAX_DEADLINE_HOURS`]).
+    pub fn over(&self, base: PersistentBudget) -> PersistentBudget {
+        let money = |v: Option<f64>| v.filter(|c| c.is_finite() && *c > 0.0);
+        let mut b = base;
+        if let Some(c) = money(self.max_cost_usd) {
+            b.max_cost_usd = c;
+        }
+        if let Some(c) = money(self.max_cost_per_day_usd) {
+            b.max_cost_per_day_usd = c;
+        }
+        if let Some(h) = self.deadline_hours.filter(|h| *h > 0) {
+            b.deadline_hours = h.min(PersistentBudget::MAX_DEADLINE_HOURS);
+        }
+        b
+    }
+}
+
 /// What the person does with a run (`Op::Persistent`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum PersistentAction {
     /// Start a run: `order` is the person's message (it shows in the room).
+    /// `max_cost_usd`, `max_cost_per_day_usd`, `deadline_hours` (optional,
+    /// beside the others): this run's own limits.
     Start {
         order: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         done_when: Option<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         images: Vec<crate::ops::ImageInput>,
+        #[serde(flatten)]
+        limits: RunLimits,
     },
     /// Pause after the current step (the running wake is stopped).
     Pause,
@@ -583,7 +620,17 @@ mod tests {
         let a: PersistentAction = serde_json::from_str(r#"{"action":"answer","request_id":"r1","approve":true}"#).unwrap();
         assert_eq!(a, PersistentAction::Answer { request_id: "r1".into(), approve: Some(true), text: None, picks: vec![] });
         let s: PersistentAction = serde_json::from_str(r#"{"action":"start","order":"watch CI"}"#).unwrap();
-        assert!(matches!(s, PersistentAction::Start { ref order, .. } if order == "watch CI"));
+        assert!(matches!(s, PersistentAction::Start { ref order, limits, .. } if order == "watch CI" && limits == RunLimits::default()));
+        assert_eq!(serde_json::to_string(&s).unwrap(), r#"{"action":"start","order":"watch CI"}"#);
+        // A run's own limits travel beside the order (whole dollars as integers too).
+        let s: PersistentAction = serde_json::from_str(r#"{"action":"start","order":"o","done_when":"green","max_cost_usd":20,"max_cost_per_day_usd":5.5,"deadline_hours":72}"#).unwrap();
+        let PersistentAction::Start { done_when, limits, .. } = &s else { panic!("{s:?}") };
+        assert_eq!(done_when.as_deref(), Some("green"));
+        assert_eq!(*limits, RunLimits { max_cost_usd: Some(20.0), max_cost_per_day_usd: Some(5.5), deadline_hours: Some(72) });
+        assert_eq!(serde_json::from_str::<PersistentAction>(&serde_json::to_string(&s).unwrap()).unwrap(), s);
+        let b3 = RunLimits { max_cost_usd: Some(20.0), max_cost_per_day_usd: Some(-1.0), deadline_hours: Some(1000) }.over(d.budget());
+        assert_eq!((b3.max_cost_usd, b3.max_cost_per_day_usd, b3.deadline_hours), (20.0, 3.0, PersistentBudget::MAX_DEADLINE_HOURS));
+        assert_eq!(RunLimits::default().over(d.budget()), d.budget());
         assert!(is_wake_text("[Wake w2] Fri"));
         assert!(!is_wake_text("Wake up"));
         assert!(RunStatus::NeedsYou.active() && !RunStatus::Paused.active() && RunStatus::Expired.ended());

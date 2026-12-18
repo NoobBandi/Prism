@@ -56,6 +56,20 @@ fn config_for_ui_has_v01_mirrors() {
     assert_eq!(v["providers"]["a"]["enabled_models"], json!(["m1"]));
     assert_eq!(v["has_key"]["a"], false);
     assert_eq!(v["key_source"]["a"], "none");
+    assert_eq!(v["runs_locally"]["a"], false);
+}
+
+#[test]
+fn config_for_ui_says_which_providers_run_locally() {
+    setup();
+    let mut c = two_providers();
+    // A tailnet address (no self-hosted preset): local all the same.
+    c.providers.get_mut("b").unwrap().base_url = "http://100.101.1.2:8000/v1".into();
+    let v = config_for_ui(&c);
+    assert_eq!((v["runs_locally"]["a"].clone(), v["runs_locally"]["b"].clone()), (json!(false), json!(true)));
+    // The UI echoes it back: not saved.
+    let back = merge_config_from_ui(&c, &json!({"config": v})).unwrap();
+    assert_eq!(back, c);
 }
 
 #[test]

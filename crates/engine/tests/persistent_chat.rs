@@ -2,7 +2,7 @@
 //! a run starts from the chat, rests and wakes on time, on the person's
 //! message and after a restart, remembers through its plan and its notes,
 //! finishes with evidence, pauses on its limits before spending (the chat's
-//! limits come from Settings › Keep working), pauses when it is stuck,
+//! limits are chosen as it starts, else config.toml's), pauses when it is stuck,
 //! queues approvals and questions while the person is away, and shares its
 //! budget with the subagents it starts. Groups have their own suite
 //! (`persistent.rs`).
@@ -136,7 +136,12 @@ impl C {
     }
 
     fn start(&self, order: &str, done_when: Option<&str>) {
-        self.send(Op::Persistent { action: PersistentAction::Start { order: order.into(), done_when: done_when.map(str::to_string), images: vec![] } });
+        self.start_with(order, done_when, RunLimits::default());
+    }
+
+    /// Start with the limits chosen in the chip's popover.
+    fn start_with(&self, order: &str, done_when: Option<&str>, limits: RunLimits) {
+        self.send(Op::Persistent { action: PersistentAction::Start { order: order.into(), done_when: done_when.map(str::to_string), images: vec![], limits } });
     }
 
     async fn until(&mut self, pred: impl Fn(&Event) -> bool) -> Vec<Event> {
@@ -314,10 +319,43 @@ async fn the_person_wakes_a_resting_chat_and_spend_carries_on() {
     assert_eq!(rec.messages.iter().filter(|m| m.role == Role::User && !prism_engine::protocol::is_wake_text(&m.text())).count(), 2);
 }
 
-// ── limits: the chat's come from Settings; pause before spending ────────────
+// ── limits: chosen as the run starts, else config.toml's; pause before spending
 
 #[tokio::test]
-async fn a_chat_run_takes_its_limits_from_settings_and_pauses_before_spending() {
+async fn a_chat_run_takes_the_limits_chosen_as_it_starts() {
+    let mut c = C::new(ApprovalPolicy::FullAuto, "chat", vec![rest("r1", 30.0, "waiting")]);
+    c.start_with("Watch CI", Some("CI is green"), RunLimits { max_cost_usd: Some(20.0), max_cost_per_day_usd: Some(5.0), deadline_hours: Some(72) });
+    c.turn().await;
+    let run = c.run();
+    assert_eq!((run.budget.max_cost_usd, run.budget.max_cost_per_day_usd, run.budget.deadline_hours), (20.0, 5.0, 72));
+    assert_eq!(run.deadline_at, prism_engine::persistent::fmt(t0() + Duration::hours(72)));
+    assert_eq!(run.done_when.as_deref(), Some("CI is green"));
+    assert_eq!(run.status, RunStatus::Resting);
+    // The other limits keep their defaults.
+    assert_eq!(run.budget.max_active_minutes, PersistentBudget::default().max_active_minutes);
+}
+
+#[tokio::test]
+async fn limits_left_out_take_the_defaults() {
+    // None chosen: the defaults ($10 a run, $3 a day, 24 hours).
+    let mut c = C::new(ApprovalPolicy::FullAuto, "chat", vec![rest("r1", 30.0, "waiting")]);
+    c.start("Watch CI", None);
+    c.turn().await;
+    let run = c.run();
+    assert_eq!((run.budget.max_cost_usd, run.budget.max_cost_per_day_usd, run.budget.deadline_hours), (10.0, 3.0, 24));
+    assert_eq!(run.deadline_at, prism_engine::persistent::fmt(t0() + Duration::hours(24)));
+    // Only the time chosen (a self-hosted model): the money limits stay
+    // config.toml's; nonsense values are ignored, a deadline past 7 days is cut.
+    let pcfg = PersistentConfig { max_cost_usd: 4.0, max_cost_per_day_usd: 2.0, ..Default::default() };
+    let mut c = C::with(ApprovalPolicy::FullAuto, "local", vec![rest("r1", 30.0, "waiting")], Config::default(), pcfg);
+    c.start_with("Watch the logs", None, RunLimits { max_cost_usd: Some(-1.0), max_cost_per_day_usd: None, deadline_hours: Some(24 * 30) });
+    c.turn().await;
+    let run = c.run();
+    assert_eq!((run.budget.max_cost_usd, run.budget.max_cost_per_day_usd, run.budget.deadline_hours), (4.0, 2.0, PersistentBudget::MAX_DEADLINE_HOURS));
+}
+
+#[tokio::test]
+async fn a_chat_run_takes_its_limits_from_config_and_pauses_before_spending() {
     let pcfg = PersistentConfig { max_cost_usd: 4.0, max_cost_per_day_usd: 2.0, deadline_hours: 48, global_daily_cap_usd: 100.0, ..Default::default() };
     let mut c = C::with(ApprovalPolicy::FullAuto, "pricey", vec![Step::Events(text("expensive"))], Config::default(), pcfg);
     c.start("Do something costly", None);
@@ -339,8 +377,22 @@ async fn a_chat_run_takes_its_limits_from_settings_and_pauses_before_spending() 
 }
 
 #[tokio::test]
-async fn the_global_daily_cap_counts_chats_and_groups_together() {
+async fn no_global_cap_by_default() {
+    // Other runs spent a lot today: a run whose own limits allow it still goes.
     let mut c = C::new(ApprovalPolicy::FullAuto, "chat", vec![Step::Events(text("hi"))]);
+    assert_eq!(c.hub.global_cap(), 0.0);
+    c.hub.add_global(500.0);
+    c.start("Anything", None);
+    c.turn().await;
+    assert_eq!(c.reqs("chat").len(), 1, "the request went out");
+    assert!(c.run().paused.is_none(), "{:?}", c.run().paused);
+}
+
+#[tokio::test]
+async fn the_global_daily_cap_counts_chats_and_groups_together() {
+    // Only when config.toml sets one.
+    let pcfg = PersistentConfig { global_daily_cap_usd: 10.0, ..Default::default() };
+    let mut c = C::with(ApprovalPolicy::FullAuto, "chat", vec![Step::Events(text("hi"))], Config::default(), pcfg);
     // A group's runs spent nearly all of today's limit.
     c.hub.add_global(9.995);
     c.start("Anything", None);

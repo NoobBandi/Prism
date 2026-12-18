@@ -84,6 +84,8 @@ fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
 /// Config as sent to the UI (shared by real + mock):
 /// - plaintext keys removed; `has_key: {id: bool}` and
 ///   `key_source: {id: "env"|"keyring"|"config"|"none"}` added;
+/// - `runs_locally: {id: bool}`: served from this computer, the LAN or a
+///   tailnet (Keep working bounds its runs by time only), the engine's test;
 /// - v0.1 mirrors for older UI code: top-level `default_provider` /
 ///   `default_model` (from `default`) and per-provider `models` (= `enabled_models`).
 pub fn config_for_ui(config: &Config) -> Value {
@@ -100,10 +102,12 @@ fn ping_payload(mock: bool) -> Value {
 pub fn config_for_ui_with(config: &Config, keys: &dyn prism_config::KeyStore) -> Value {
     let mut has_key = serde_json::Map::new();
     let mut key_source = serde_json::Map::new();
-    for id in config.providers.keys() {
+    let mut runs_locally = serde_json::Map::new();
+    for (id, p) in &config.providers {
         let src = config.key_source_with(id, keys);
         has_key.insert(id.clone(), Value::Bool(src != "none"));
         key_source.insert(id.clone(), Value::String(src.into()));
+        runs_locally.insert(id.clone(), Value::Bool(p.runs_locally()));
     }
     let mut v = serde_json::to_value(config).unwrap_or(Value::Null);
     if let Some(providers) = v.get_mut("providers").and_then(Value::as_object_mut) {
@@ -121,6 +125,7 @@ pub fn config_for_ui_with(config: &Config, keys: &dyn prism_config::KeyStore) ->
     if let Some(obj) = v.as_object_mut() {
         obj.insert("has_key".into(), Value::Object(has_key));
         obj.insert("key_source".into(), Value::Object(key_source));
+        obj.insert("runs_locally".into(), Value::Object(runs_locally));
         if let Some(d) = &config.default {
             obj.insert("default_provider".into(), Value::String(d.provider.clone()));
             obj.insert("default_model".into(), Value::String(d.model.clone()));
@@ -142,6 +147,7 @@ pub fn merge_config_from_ui(current: &Config, args: &Value) -> Result<Config, St
         .ok_or("invalid config: expected an object")?;
     obj.remove("has_key");
     obj.remove("key_source");
+    obj.remove("runs_locally");
     // Default model.
     let legacy_p = obj
         .remove("default_provider")

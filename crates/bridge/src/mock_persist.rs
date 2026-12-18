@@ -149,11 +149,11 @@ impl MockBridge {
     pub(super) fn persist_op(&self, tid: &str, action: PersistentAction) -> Result<(), String> {
         let status = self.run_of(tid).map(|r| r.status);
         match action {
-            PersistentAction::Start { order, done_when, images } => {
+            PersistentAction::Start { order, done_when, images, limits } => {
                 if status.is_some_and(|s| s.active()) {
                     return self.submit(tid, prism_protocol::Op::UserMessage { text: order, images });
                 }
-                self.persist_start(tid, order, done_when)?;
+                self.persist_start(tid, order, done_when, limits)?;
             }
             PersistentAction::Pause | PersistentAction::PauseAll => {
                 let killed = matches!(action, PersistentAction::PauseAll);
@@ -268,16 +268,19 @@ impl MockBridge {
         });
     }
 
-    fn persist_start(&self, tid: &str, order: String, done_when: Option<String>) -> Result<(), String> {
-        let def = self.with_thread(tid, |t| t.record.group.as_ref().map(|g| g.group.clone())).ok_or("unknown thread")?;
-        let budget: PersistentBudget = match def {
+    fn persist_start(&self, tid: &str, order: String, done_when: Option<String>, limits: prism_protocol::RunLimits) -> Result<(), String> {
+        let (def, provider) = self.with_thread(tid, |t| (t.record.group.as_ref().map(|g| g.group.clone()), t.record.provider.clone())).ok_or("unknown thread")?;
+        // As the engine: the limits chosen as it starts, over the group's or config.toml's.
+        let defaults: PersistentBudget = match &def {
             Some(def) => {
-                let def = prism_config::groups::load_groups().into_iter().find(|g| g.id == def.id).unwrap_or(def);
+                let def = prism_config::groups::load_groups().into_iter().find(|g| g.id == def.id).unwrap_or_else(|| def.clone());
                 def.persistent.unwrap_or_default().budget()
             }
-            // A chat: Settings › Keep working.
             None => self.inner.config.lock().unwrap().persistent.chat_budget(),
         };
+        let budget = limits.over(defaults);
+        // A chat on a self-hosted model costs nothing (the engine: a model without prices).
+        let local = def.is_none() && self.inner.config.lock().unwrap().providers.get(&provider).is_some_and(|p| p.runs_locally());
         let start = chrono::Utc::now();
         let run = PersistentRun {
             id: format!("run-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]),
@@ -299,7 +302,7 @@ impl MockBridge {
             waking: Some(WakeWhy::Start),
             seq: RunSeq::default(),
             notified: vec![],
-            local: false,
+            local,
             notes: String::new(),
         };
         let busy = self.with_thread(tid, |t| t.running).unwrap_or(false);

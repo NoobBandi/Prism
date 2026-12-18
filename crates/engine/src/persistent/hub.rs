@@ -346,6 +346,8 @@ impl Hub {
         self.save();
     }
 
+    /// What every run may spend together today (`[persistent]
+    /// global_daily_cap_usd`, only in config.toml); 0, the default: no such cap.
     pub fn global_cap(&self) -> f64 {
         self.config().global_daily_cap_usd
     }

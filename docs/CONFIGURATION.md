@@ -215,10 +215,12 @@ auto_tokens = 1024   # its size (256–4096)
 
 A group or a chat can keep working toward a standing order for hours or days
 (Keep working in the + menu of the room's or the chat's box, or "Always on" in
-a group's panel). These are the app-wide settings (also in Settings › General); each
-group sets its own run and daily limits and deadline, and a chat takes them
-from here. Creating `$PRISM_HOME/persistent/STOP` pauses every run (Pause all
-does the same); `persistent/index.json` lists the runs.
+a group's panel). Each run has its own limits: a chat's are chosen in the Keep
+working chip's popover as the run starts (per run, per day, how long; a
+self-hosted model is bounded by time only), a group's are set in its panel.
+These are the app-wide settings; the switches are also in Settings › General.
+Creating `$PRISM_HOME/persistent/STOP` pauses every run (Pause all does the
+same); `persistent/index.json` lists the runs.
 
 ```toml
 [persistent]
@@ -228,15 +230,19 @@ launch_at_login = false           # start Prism hidden at login
 keep_awake_while_working = false  # macOS: no idle sleep while a run works (never while it rests)
 on_battery = "local_models_pause" # "run" | "local_models_pause" | "pause_all"
 max_parallel_runs = 2             # runs working at the same time; the rest wait
-global_daily_cap_usd = 10.0       # all runs together per local day (0 = none)
+global_daily_cap_usd = 0.0        # all runs together per local day; 0 (default) = none, each run keeps to its own limits
 away_after_secs = 120             # away this long: approvals and questions wait as pending requests
 pending_expiry_hours = 24         # unanswered requests then count as denied
 resume_on_launch = true           # runs left working resume after a quit or crash
 notification_details = true       # false: notifications say only "Group X needs you"
-max_cost_usd = 10.0               # a chat's run: money for the whole run
-max_cost_per_day_usd = 3.0        # a chat's run: money per local day
-deadline_hours = 24               # a chat's run: hours from its start (renewable up to 7 days)
+max_cost_usd = 10.0               # a chat's run: money for the whole run, where the popover starts
+max_cost_per_day_usd = 3.0        # a chat's run: money per local day, where the popover starts
+deadline_hours = 24               # a chat's run: hours from its start (renewable up to 7 days), where the popover starts
 ```
+
+`global_daily_cap_usd` is only in this file: set it above 0 to pause every run
+(groups and chats together) once they have spent that much in a day, whatever
+their own limits allow.
 
 ## Skills
 

@@ -283,7 +283,7 @@ impl Thread {
         }
         let now = self.clock_now();
         match action {
-            PersistentAction::Start { order, done_when, images } => self.start_run(order, done_when, images).await,
+            PersistentAction::Start { order, done_when, images, limits } => self.start_run(order, done_when, images, limits).await,
             PersistentAction::Pause => self.persist_pause("user", "Paused by you."),
             PersistentAction::PauseAll => self.persist_pause("killed", "Paused with Pause all."),
             PersistentAction::Resume { cost_usd, hours } => {
@@ -443,7 +443,9 @@ impl Thread {
         false
     }
 
-    async fn start_run(&mut self, order: String, done_when: Option<String>, images: Vec<prism_protocol::ImageInput>) {
+    /// `limits`: the run's own, chosen as it starts (a chat's chip popover);
+    /// each one left out keeps the conversation's default.
+    async fn start_run(&mut self, order: String, done_when: Option<String>, images: Vec<prism_protocol::ImageInput>, limits: prism_protocol::RunLimits) {
         if order.trim().is_empty() {
             self.emit(Event::error("The standing order is empty."));
             return;
@@ -457,7 +459,7 @@ impl Thread {
             return;
         }
         let now = self.clock_now();
-        let budget = match self.group.clone() {
+        let defaults = match self.group.clone() {
             // The group's definition may have changed (its limits).
             Some(ctx) => {
                 let mut sh = ctx.lock();
@@ -468,9 +470,10 @@ impl Thread {
                 }
                 sh.g.group.persistent.unwrap_or_default().budget()
             }
-            // A chat: Settings › Keep working.
+            // A chat: `[persistent]` in config.toml.
             None => self.hub().map(|h| h.config().chat_budget()).unwrap_or_default(),
         };
+        let budget = limits.over(defaults);
         let local = self.uses_local_models().await;
         let text = match &self.group {
             Some(ctx) => {
@@ -559,7 +562,7 @@ impl Thread {
     /// for a self-hosted one (this computer, the LAN or a tailnet), which costs
     /// nothing per token; its working time, wakes and deadline still bound it.
     fn tokens_capped(&self) -> bool {
-        !self.config.providers.get(&self.rec.provider).is_some_and(|p| p.is_self_hosted_local() || prism_config::endpoint::is_local_url(&p.base_url))
+        !self.config.providers.get(&self.rec.provider).is_some_and(|p| p.runs_locally())
     }
 
     /// `Op::Wake`: the scheduler (or the thread itself) wakes the run.

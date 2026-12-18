@@ -190,7 +190,7 @@ impl P {
     }
 
     fn start(&self, order: &str, done_when: Option<&str>) {
-        self.send(Op::Persistent { action: PersistentAction::Start { order: order.into(), done_when: done_when.map(str::to_string), images: vec![] } });
+        self.send(Op::Persistent { action: PersistentAction::Start { order: order.into(), done_when: done_when.map(str::to_string), images: vec![], limits: RunLimits::default() } });
     }
 
     async fn until(&mut self, pred: impl Fn(&Event) -> bool) -> Vec<Event> {
@@ -643,7 +643,9 @@ async fn a_request_that_could_cross_the_budget_never_starts() {
 
 #[tokio::test]
 async fn the_global_daily_cap_pauses_a_run() {
-    let mut p = P::new(team(ApprovalPolicy::FullAuto, "lead"), vec![("lead", vec![Step::Events(text("hi"))])]);
+    // Off unless config.toml sets it.
+    let pcfg = PersistentConfig { global_daily_cap_usd: 10.0, ..Default::default() };
+    let mut p = P::with(team(ApprovalPolicy::FullAuto, "lead"), vec![("lead", vec![Step::Events(text("hi"))])], Config::default(), pcfg);
     p.hub.add_global(9.995);
     p.start("Anything", None);
     p.turn().await;
