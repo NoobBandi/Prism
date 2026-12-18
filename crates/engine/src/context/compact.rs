@@ -168,7 +168,7 @@ pub fn render_transcript(msgs: &[Message], max_chars: usize) -> String {
 }
 
 const SUMMARY_SYSTEM: &str = "You compact the conversation history of a coding agent so it can continue its work with less context. \
-Write a concise but complete summary in the same language as the user. Include: the user's goals and requests (verbatim when short), \
+Write a concise but complete summary in the same language and writing system as the user (Traditional Chinese stays Traditional Chinese). Include: the user's goals and requests (verbatim when short), \
 important decisions and constraints, files read/created/modified (with paths) and what changed, commands run and their results, \
 errors encountered and how they were resolved, and the current state / remaining next steps. \
 Do not invent anything. Output only the summary.";
