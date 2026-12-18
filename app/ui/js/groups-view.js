@@ -925,12 +925,44 @@ function resetPanel() {
 
 /** The header's gear: a group's settings are its info panel. */
 async function showSettings(id) {
+  const was = panelOpen() && page.mode === 'detail' && page.id === id && state.view === 'groups';
   localStorage.setItem('prism.groupPanel', 'true');
   await showGroups(byId(id) ? { mode: 'detail', id } : { mode: 'list' });
   // Only a narrow window hides the panel; there it opens over the room.
   peek = !!window.matchMedia?.('(max-width: 980px)').matches;
   render();
+  if (!was || peek) panelIn();
   $('.gp-panel .gp-p-name', root)?.focus();
+}
+
+const motionOff = () => prefersReducedMotion() || document.getElementById('stage')?.dataset.motion === 'off';
+
+/** The panel's entrance, played once when it is opened (not on every showing). */
+function panelIn() {
+  const el = $('.gp-panel:not([data-leaving])', root);
+  if (!el?.animate || motionOff()) return;
+  el.animate([{ opacity: 0, transform: 'translateX(10px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
+}
+
+/**
+ * Opening or shutting the panel: the column slides (groups.css), the panel
+ * enters or leaves, and a feed that was at its newest message stays there
+ * while its width changes under it.
+ */
+function slidePanel(paint, open) {
+  const sc = $('.gp-feed', root);
+  const stuck = !!sc && gapOf(sc) < 90;
+  paint();
+  if (open) panelIn();
+  if (!stuck || motionOff()) return;
+  const until = performance.now() + 320;
+  const pin = () => {
+    const f = $('.gp-feed', root);
+    if (!f) return;
+    f.scrollTop = f.scrollHeight;
+    if (performance.now() < until) requestAnimationFrame(pin);
+  };
+  requestAnimationFrame(pin);
 }
 
 function panelHtml(g, work) {
@@ -944,7 +976,7 @@ function panelHtml(g, work) {
       </button>
       ${pop === which ? menu() : ''}
     </div>`;
-  return html`<aside class="gp-panel ag-v2-scroll" data-peek="${peek}" data-testid="group-panel" aria-label="${t('grp.info')}">
+  return html`<aside class="gp-panel ag-v2-scroll" data-peek="${peek}" data-exit data-testid="group-panel" aria-label="${t('grp.info')}">
     <button type="button" class="gp-icon-btn gp-p-x" data-pp="peek-close" aria-label="${t('common.close')}" title="${t('common.close')}">${icon('x', 14)}</button>
     <div class="gp-p-top">
       ${facesHtml(g.members, { max: 5, size: 40, lead: g.lead, working: work.ids })}
@@ -1737,7 +1769,7 @@ async function onClick(e) {
     case 'panel': {
       const open = !panelOpen();
       localStorage.setItem('prism.groupPanel', String(open));
-      render();
+      slidePanel(() => render(), open);
       break;
     }
     case 'full':
