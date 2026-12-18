@@ -5,8 +5,11 @@ export const zhTW = {
   // ── The box ──
   'kw.toggle': '持續工作',
   'kw.toggleTip': '打開後，這則訊息會成為長期指令：群組會一直做下去，等待時休息，不花費用。',
-  'kw.doneWhen': '完成條件',
-  'kw.doneWhenPh': '選填：怎樣算完成，例如「CI 全綠」',
+  // The chip while it is on, and its popover
+  'kw.chip.tip': '持續工作已開啟，點一下設定完成條件',
+  'kw.off': '關閉持續工作',
+  'kw.pop.label': '完成條件（選填）',
+  'kw.pop.ph': '怎樣算完成，例如「CI 全綠」',
   'kw.orderPh': '交給「{name}」一件要持續做的事…',
   'kw.hint': '最多 {hours} · 每次 {cost}、每天 {day}',
   'kw.hintRun': '你的訊息會叫醒組長，持續工作不會中斷',
@@ -164,8 +167,10 @@ export const zhTW = {
 export const en = {
   'kw.toggle': 'Keep working',
   'kw.toggleTip': 'Turn on to make this message a standing order: the group keeps working on it, resting (at no cost) while it waits.',
-  'kw.doneWhen': 'Done when',
-  'kw.doneWhenPh': 'Optional: how to tell it is done, e.g. “CI is green”',
+  'kw.chip.tip': 'Keep working is on. Click to say when it is done',
+  'kw.off': 'Turn off Keep working',
+  'kw.pop.label': 'Done when (optional)',
+  'kw.pop.ph': 'How to tell it is done, e.g. “CI is green”',
   'kw.orderPh': 'Give {name} something to keep working on…',
   'kw.hint': 'Up to {hours} · {cost} a run, {day} a day',
   'kw.hintRun': 'Your message wakes the lead; Keep working goes on',

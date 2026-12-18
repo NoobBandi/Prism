@@ -23,6 +23,7 @@ import { KW_ICON, kwMenuHtml, keepRowHtml } from './persist-rows.js';
 import { runOf, isActive, statusOf, pauseAll, openPending, awaySummary, dismissAway, anyActive, groupRun, kwAct as sharedKwAct, answerReq } from './persist.js';
 import { pending, readFile, readPath, compose, fileChipHtml, imageChipHtml, openLightbox, clipIcon, MAX_FILES } from './attachments.js';
 import { togglePlusMenu, ATTACH_KEYS } from './plus-menu.js';
+import { keepChipHtml, openKeepPop, closeKeepPop, isKeepPopOpen, syncKeepPop } from './keep-chip.js';
 import { syncMirror, updateMenu, closeMenu, menuKey, callable } from './group-mention.js';
 import { bindQuestions } from './groups.js';
 import { syncApproval } from './approval.js';
@@ -40,8 +41,8 @@ let need = 0; // what the next frame repaints: 1 = the room's live thread only, 
 let pageHtml = ''; // the page's last markup: a render that changes nothing patches nothing
 let rowsSig = ''; // the room's rows at the last full render (a new row needs one: jump count, list)
 const drafts = {}; // what is typed in each room's box, kept across renders
-// Keep working: the ∞ toggle per room (unset: the group's "always on"), the
-// done-when typed with it, and the open status menu ('pill' | 'row').
+// Keep working: on or off per room (unset: the group's "always on"), the
+// done-when typed in its chip's popover, and the open status menu ('pill' | 'row').
 const keepOn = new Map();
 const keepDone = {};
 let kwPop = null;
@@ -79,8 +80,6 @@ export function initGroupsView(el, actions) {
   });
   // The composer grows with what you type, up to its max height.
   root.addEventListener('input', (e) => {
-    const dw = e.target.closest('.gp-kw-done-in');
-    if (dw) keepDone[dw.closest('form')?.dataset.id] = dw.value;
     const ta = e.target.closest('.gp-composer .pp-start-input');
     if (!ta) return;
     ta.style.height = 'auto';
@@ -103,7 +102,7 @@ export function initGroupsView(el, actions) {
   });
   root.addEventListener('keydown', (e) => {
     if (e.target.closest('.gp-composer .pp-start-input') && !e.isComposing && e.keyCode !== 229 && menuKey(e)) return;
-    const ta = e.target.closest('.pp-start-input, .gp-kw-done-in');
+    const ta = e.target.closest('.pp-start-input');
     if (ta && e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
       e.preventDefault();
       start(ta.closest('form'));
@@ -475,6 +474,8 @@ function render() {
     }
     syncJump();
   }
+  // Keep working's popover follows its chip (and closes with it).
+  syncKeepPop('group', room ? $('.gp-composer .pr-kw-chip', root) : null);
   // The typing line's clock (the live thread alone), while the room can be seen.
   const live = !!view?.running && isFocused();
   if (live && !tick) tick = setInterval(() => schedule(1), 1000);
@@ -698,20 +699,10 @@ function composerHtml(g, view, tl, stick) {
   const files = roomFiles.get(g.id) || [];
   const st = rooms.get(g.id);
   const missed = st?.missed != null ? Math.max(0, countSaid(tl.rows) - st.missed) : 0;
-  const lim = (g.persistent && { ...g.persistent }) || {};
-  const hours = +lim.deadline_hours || 24;
-  const hint = going
-    ? t('kw.hintRun')
-    : keep
-      ? t('kw.hint', { hours: hours % 24 ? t('kw.p.hours', { n: hours }) : hours === 24 ? t('kw.p.hours', { n: 24 }) : t('kw.p.days', { n: hours / 24 }), cost: money(+lim.max_cost_usd || 10), day: money(+lim.max_cost_per_day_usd || 3) })
-      : running
-        ? t('grp.room.interjectHint')
-        : t(`grp.reply.hint.${g.reply || 'auto'}`);
+  // While Keep working is on, its chip says so (the limits are in its popover).
+  const hint = going ? t('kw.hintRun') : keep ? '' : running ? t('grp.room.interjectHint') : t(`grp.reply.hint.${g.reply || 'auto'}`);
   return html`<form class="gp-composer" data-gp-start data-id="${g.id}" data-running="${running}" data-keep="${keep}" data-run="${run?.status || ''}" data-files="${files.some((f) => f.status === 'ready')}" data-testid="group-composer">
     ${run && (isActive(run) || run.status === 'paused') ? keepRowHtml(view, run, kwPop) : ''}
-    ${keep
-      ? html`<label class="gp-kw-done" data-testid="kw-done"><span>${icon('check-circle', 12)}${t('kw.doneWhen')}</span><input class="gp-kw-done-in" type="text" maxlength="300" spellcheck="false" autocomplete="off" placeholder="${t('kw.doneWhenPh')}" value="${keepDone[g.id] || ''}" data-keep-style data-testid="kw-done-input" /></label>`
-      : ''}
     <button type="button" class="pr-jump gp-jump" data-gp="jump" data-key="jump" data-show="${!stick}" data-fresh="${missed > 0}" data-testid="group-jump" aria-label="${t('chat.jump')}">${icon('chevron-down', 13)}<span>${t('chat.jump')}</span>${missed ? html`<span class="pr-jump-n">${missed}</span>` : ''}</button>
     <div class="pr-drop-veil gp-drop-veil" aria-hidden="true"><span>${clipIcon(15)}${t('att.drop')}</span></div>
     ${files.length
@@ -723,10 +714,8 @@ function composerHtml(g, view, tl, stick) {
     </div>
     <div class="gp-composer-foot">
       <button type="button" class="gp-plus" data-gp="plus" data-testid="group-plus" aria-haspopup="menu" aria-expanded="false" aria-label="${t('plus.label')}" title="${t('plus.label')} · ${ATTACH_KEYS}">${icon('plus', 16)}</button>
-      ${going
-        ? ''
-        : html`<button type="button" class="gp-keep" data-gp="keep" data-on="${keep}" aria-pressed="${keep}" title="${t('kw.toggleTip')}" aria-label="${t('kw.toggle')}" data-testid="kw-toggle">${icon('infinity', 17)}<span>${t('kw.toggle')}</span></button>`}
-      <span class="pp-start-hint"><span>${hint}</span>${callable(g).length > 1 && !keep ? html`<span class="pp-dot">·</span><span>${t('grp.room.atHint')}</span>` : ''}</span>
+      ${keep ? keepChipHtml(keepDone[g.id], isKeepPopOpen('group')) : ''}
+      ${hint ? html`<span class="pp-start-hint"><span>${hint}</span>${callable(g).length > 1 ? html`<span class="pp-dot">·</span><span>${t('grp.room.atHint')}</span>` : ''}</span>` : ''}
       ${running
         ? html`<button type="button" class="gp-send is-stop" data-gp="stop" data-testid="group-stop" title="${t('composer.stop')}" aria-label="${t('composer.stop')}"><span class="gp-stop-sq" aria-hidden="true"></span></button>`
         : html`<button type="submit" class="gp-send" data-testid="group-start" title="${t('composer.send')}" aria-label="${t('composer.send')}">${icon('arrow-up', 15)}</button>`}
@@ -735,13 +724,53 @@ function composerHtml(g, view, tl, stick) {
   </form>`;
 }
 
-// ── Keep working: the toggle, the pill, the row above the box ─────────────
-// Calm on purpose: a small pill in the header, one quiet row in the box. Like
-// Codex's Goal row and its "Resting" state; nothing animates while resting.
+// ── Keep working: the chip, the pill, the row above the box ───────────────
+// Calm on purpose: one quiet chip in the box while it is on, then a small pill
+// in the header and one quiet row in the box. Like Codex's Goal row and its
+// "Resting" state; nothing animates while resting.
 
-/** Whether the next message starts Keep working (the toggle, else the group's "always on"). */
+/** Whether the next message starts Keep working (the + menu's switch, else the group's "always on"). */
 function keepWanted(g) {
   return keepOn.has(g.id) ? keepOn.get(g.id) : !!g.persistent?.always_on;
+}
+
+/** The room's conversation has a run going (or paused): no new order then. */
+function runGoing(g) {
+  const latest = latestOf(g);
+  const run = runOf(latest ? getView(latest.id) : null);
+  return isActive(run) || run?.status === 'paused';
+}
+
+/** "Up to 24 h · $10 a run, $3 a day": the group's own limits. */
+const groupLimits = (g) => {
+  const lim = g.persistent || {};
+  return t('kw.hint', { hours: kwHours(+lim.deadline_hours || 24), cost: money(+lim.max_cost_usd || 10), day: money(+lim.max_cost_per_day_usd || 3) });
+};
+
+/** Keep working on or off for the room's next message (the + menu's switch,
+ *  the chip's ×: off is for this message, as an "always on" group starts on). */
+function setKeep(g, on) {
+  keepOn.set(g.id, on);
+  if (!on) closeKeepPop();
+  render();
+  if (on) openDonePop(g);
+  else $('.gp-composer .pp-start-input', root)?.focus();
+}
+
+/** The chip's popover: done-when (optional), the group's limits, "Turn off". */
+function openDonePop(g) {
+  const chip = $('.gp-composer .pr-kw-chip', root);
+  if (!chip) return;
+  openKeepPop(chip, {
+    owner: 'group',
+    value: keepDone[g.id] || '',
+    limits: groupLimits(g),
+    onInput: (v) => {
+      keepDone[g.id] = v;
+    },
+    onOff: () => setKeep(g, false),
+    onDone: () => $('.gp-composer .pp-start-input', root)?.focus(),
+  });
 }
 
 /** The header's pill: "Working · 4 min", "Resting until 15:00", "Needs you · 2"… */
@@ -1865,8 +1894,9 @@ async function start(f) {
   if (keepWanted(g) && !isActive(run) && run?.status !== 'paused') {
     meta.persistent = { done_when: (keepDone[g.id] || '').trim() || null };
     keepDone[g.id] = '';
-    // The toggle goes back to the group's default for the next order.
+    // Keep working goes back to the group's default for the next order.
     keepOn.delete(g.id);
+    closeKeepPop();
   }
   ta.value = '';
   ta.style.height = '';
@@ -1942,20 +1972,27 @@ async function onClick(e) {
       else sc.scrollTo({ top, behavior: 'smooth' });
       break;
     }
-    case 'plus':
-      // A group's room has no SSH hosts (yet): files, Skills and MCP only.
-      togglePlusMenu(a, { onAttach: () => $('.gp-composer .gp-file', root)?.click(), hosts: false });
+    case 'plus': {
+      // A group's room has no SSH hosts (yet): files, Keep working, Skills and MCP.
+      const g = byId(a.closest('form')?.dataset.id);
+      const keep = g && !runGoing(g) ? { on: () => keepWanted(g), set: (v) => setKeep(g, v), tip: t('kw.toggleTip') } : null;
+      togglePlusMenu(a, { onAttach: () => $('.gp-composer .gp-file', root)?.click(), hosts: false, keep });
       break;
+    }
     case 'stop':
       acts.stop?.();
       break;
     // ── Keep working ──
-    case 'keep': {
+    case 'kw-chip': {
       const g = byId(a.closest('form')?.dataset.id);
       if (!g) break;
-      keepOn.set(g.id, !keepWanted(g));
-      render();
-      $(keepWanted(g) ? '.gp-kw-done-in' : '.pp-start-input', root)?.focus();
+      if (isKeepPopOpen('group')) closeKeepPop({ refocus: true });
+      else openDonePop(g);
+      break;
+    }
+    case 'kw-off': {
+      const g = byId(a.closest('form')?.dataset.id);
+      if (g) setKeep(g, false);
       break;
     }
     case 'kw-pop':

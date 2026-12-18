@@ -1,7 +1,9 @@
-// The composer's "+" menu (after Claude Desktop's): attach files, submenus
-// that switch Skills and MCP servers on and off without leaving the
-// conversation, and one that attaches SSH hosts to this conversation (or the
-// next new one). Each submenu ends with a link to its Settings page.
+// The composer's "+" menu (after Claude Desktop's): attach files, the Keep
+// working switch (where a run can start: a chat's or a group's box with no run
+// going), submenus that switch Skills and MCP servers on and off without
+// leaving the conversation, and one that attaches SSH hosts to this
+// conversation (or the next new one). Each submenu ends with a link to its
+// Settings page.
 //
 // Keyboard: ↑↓ move, → or Enter opens a submenu, ← or Esc goes back, Space or
 // Enter flips a switch. Hovering a submenu row opens it.
@@ -32,11 +34,13 @@ export function isPlusOpen() {
   return !!main;
 }
 
-/** Open (or close) the menu under/above `btn`. `onAttach` opens the file picker. */
-export function togglePlusMenu(btn, { onAttach, onClose, hosts = true } = {}) {
+/** Open (or close) the menu under/above `btn`. `onAttach` opens the file
+ *  picker. `keep: { on: () => bool, set: (bool) => void, tip? }` adds the
+ *  Keep working switch (left out: no switch). */
+export function togglePlusMenu(btn, { onAttach, onClose, hosts = true, keep = null } = {}) {
   if (main) return closePlusMenu();
   anchor = btn;
-  opts = { onAttach, onClose, hosts };
+  opts = { onAttach, onClose, hosts, keep };
   main = document.createElement('div');
   main.className = 'pr-ctx pr-plus';
   main.setAttribute('role', 'menu');
@@ -113,11 +117,21 @@ function renderMain() {
         <span class="pr-ctx-label">${t('plus.attach')}</span>
         <span class="pr-ctx-hint">${ATTACH_KEYS}</span>
       </button>
+      ${opts?.keep ? keepRow(!!opts.keep.on(), opts.keep.tip) : ''}
       <div class="pr-ctx-sep" role="separator"></div>
       ${subRow('skills', 'sparkle', t('plus.skills'), sOn == null ? '' : t('plus.on', { n: sOn }))}
       ${subRow('mcp', 'plug', t('plus.mcp'), mOn == null ? '' : t('plus.on', { n: mOn }))}
       ${opts?.hosts === false ? '' : subRow('hosts', 'server', t('plus.hosts'), attachedIds().length ? t('plus.hostsOn', { n: attachedIds().length }) : '')}`,
   );
+}
+
+// Keep working: a mode, switched here; while it is on the box shows its chip.
+function keepRow(on, tip = '') {
+  return html`<button type="button" class="pr-ctx-item pr-plus-row is-line" role="menuitemcheckbox" aria-checked="${on}" data-plus="keep" data-testid="plus-keep" title="${tip}">
+    <span class="pr-ctx-ico">${icon('infinity', 14)}</span>
+    <span class="pr-ctx-label">${t('kw.toggle')}</span>
+    <span class="ag-v2-switch pr-switch is-sm" data-on="${on}" aria-hidden="true"></span>
+  </button>`;
 }
 
 function subRow(kind, ico, label, note) {
@@ -135,6 +149,14 @@ function onMainClick(e) {
   if (b.dataset.plus === 'attach') {
     closePlusMenu();
     opts?.onAttach?.();
+  } else if (b.dataset.plus === 'keep') {
+    // Flip the switch where it is, then close; turning it on opens the chip's popover.
+    const on = b.getAttribute('aria-checked') !== 'true';
+    b.setAttribute('aria-checked', String(on));
+    b.querySelector('.pr-switch')?.setAttribute('data-on', String(on));
+    const set = opts?.keep?.set;
+    closePlusMenu();
+    set?.(on);
   } else if (b.dataset.plus === 'sub') {
     openSub(b.dataset.sub, b, { focus: e.detail === 0 });
   }

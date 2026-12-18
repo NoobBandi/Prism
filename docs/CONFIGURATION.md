@@ -214,8 +214,8 @@ auto_tokens = 1024   # its size (256–4096)
 ## Keep working
 
 A group or a chat can keep working toward a standing order for hours or days
-(the ∞ toggle in the room's or the chat's box, or "Always on" in a group's
-panel). These are the app-wide settings (also in Settings › General); each
+(Keep working in the + menu of the room's or the chat's box, or "Always on" in
+a group's panel). These are the app-wide settings (also in Settings › General); each
 group sets its own run and daily limits and deadline, and a chat takes them
 from here. Creating `$PRISM_HOME/persistent/STOP` pauses every run (Pause all
 does the same); `persistent/index.json` lists the runs.

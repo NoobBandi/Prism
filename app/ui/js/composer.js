@@ -3,9 +3,11 @@
 // telemetry (tok/s, cost), the context ring and file attachments (paperclip,
 // drag-drop — DOM files in the browser, paths on Tauri — and paste; see
 // attachments.js). Images for a model that cannot see them stop at an inline
-// notice before sending. Keep working: the ∞ toggle makes the message a
-// standing order (with an optional done-when); while a run goes, a quiet row
-// at the top of the box says where it stands and holds its controls.
+// notice before sending. Keep working: switched on from the + menu, it makes
+// the message a standing order; while it is on, one quiet chip in the toolbar
+// holds the optional done-when in its popover (keep-chip.js); while a run
+// goes, a quiet row at the top of the box says where it stands and holds its
+// controls.
 // DOM structure and class names derived from Obsidian Prism workbench/app.js
 // (https://github.com/RMvdesi/obsidian-prism, Copyright (C) 2026 RMvdesi, GPL-3.0);
 // modified for the Prism desktop app, 2026-11-28 to 2026-12-05.
@@ -30,6 +32,7 @@ import { pending, readFile, readPath, compose, parseMessage, clipIcon, imageIcon
 import { attachedIds, hostById, statusOf, toneOf, stateText, labelOf, toggleAttached, connectHost, disconnectHost, hostState } from './hosts.js';
 import { isActive, kwAct } from './persist.js';
 import { keepRowHtml } from './persist-rows.js';
+import { keepChipHtml, openKeepPop, closeKeepPop, isKeepPopOpen, syncKeepPop } from './keep-chip.js';
 
 const POLICIES = ['always_ask', 'dangerous_only', 'full_auto'];
 // Same icon language as the settings page's policy cards.
@@ -47,7 +50,7 @@ const sentLog = [];
 // not written to localStorage).
 const fileDrafts = new Map();
 let visionNote = null; // { verdict: false|null } while the "model can't see images" notice is up
-// Keep working: the ∞ toggle and the done-when per draft ('new' = the home
+// Keep working: on or off and the done-when per draft ('new' = the home
 // composer), and which of the row's menus is open.
 const keepOn = new Map();
 const keepDone = new Map();
@@ -162,9 +165,11 @@ export function initComposer(root, { onSend, onStop }) {
       meta.persistent = { done_when: (keepDone.get(draftKey) || '').trim() || null };
       keepOn.delete(draftKey);
       keepDone.delete(draftKey);
+      closeKeepPop();
     }
     renderRight();
     onSend(msg.text, msg.images, meta);
+    renderLeft();
     renderKeep();
   };
   els.send = send;
@@ -191,16 +196,17 @@ export function initComposer(root, { onSend, onStop }) {
   });
   initDrop();
 
-  // Keep working: the toggle, the row's buttons and its menu.
+  // Keep working: the chip (its popover, its ×), the row's buttons and its menu.
   root.addEventListener('click', (e) => {
     const g = e.target.closest('[data-gp]');
     if (!g || !root.contains(g)) return;
     switch (g.dataset.gp) {
-      case 'keep':
-        keepOn.set(draftKey, !keepWanted());
-        render();
-        if (keepWanted()) $('.pr-kw-done-in', root)?.focus();
-        else focusComposer();
+      case 'kw-chip':
+        if (isKeepPopOpen('chat')) closeKeepPop({ refocus: true });
+        else openDonePop();
+        break;
+      case 'kw-off':
+        setKeep(false);
         break;
       case 'kw-pop':
         kwPop = kwPop === g.dataset.which ? null : g.dataset.which;
@@ -217,17 +223,6 @@ export function initComposer(root, { onSend, onStop }) {
       default:
     }
   });
-  root.addEventListener('input', (e) => {
-    const dw = e.target.closest('.pr-kw-done-in');
-    if (dw) keepDone.set(draftKey, dw.value);
-  });
-  root.addEventListener('keydown', (e) => {
-    const dw = e.target.closest('.pr-kw-done-in');
-    if (dw && e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
-      e.preventDefault();
-      send();
-    }
-  });
   root.addEventListener('click', (e) => {
     const a = e.target.closest('[data-action]');
     if (!a) return;
@@ -242,7 +237,7 @@ export function initComposer(root, { onSend, onStop }) {
         closePicker();
         closeVial();
         closeMenu();
-        togglePlusMenu(a, { onAttach: () => els.file.click() });
+        togglePlusMenu(a, { onAttach: () => els.file.click(), keep: keepHere() && !runGoing() ? { on: keepWanted, set: setKeep, tip: t('kw.chat.toggleTip') } : null });
         break;
       case 'stop':
         onStop();
@@ -388,6 +383,7 @@ export function initComposer(root, { onSend, onStop }) {
   on('active', () => {
     folderOpen = false;
     hostOpen = null;
+    if (isKeepPopOpen('chat')) closeKeepPop({ instant: true });
     // Swap drafts when the conversation changes.
     const key = state.activeId || 'new';
     if (key !== draftKey) {
@@ -549,12 +545,11 @@ function renderLeft() {
         <button type="button" data-action="mode" data-mode="build" data-active="${mode === 'build'}" title="${t('mode.buildDesc')}">${icon('hammer', 12)}<span>${t('mode.build')}</span></button>
         <button type="button" data-action="mode" data-mode="plan" data-active="${mode === 'plan'}" title="${t('mode.planDesc')}">${icon('compass', 12)}<span>${t('mode.plan')}</span></button>
       </div>
-      ${runGoing() || !keepHere()
-        ? ''
-        : html`<button type="button" class="gp-keep pr-keep" data-gp="keep" data-on="${keepWanted()}" aria-pressed="${keepWanted()}" title="${t('kw.chat.toggleTip')}" aria-label="${t('kw.toggle')}" data-testid="kw-toggle">${icon('infinity', 17)}<span>${t('kw.toggle')}</span></button>`}`,
+      ${keepWanted() ? keepChipHtml(keepDone.get(draftKey), isKeepPopOpen('chat')) : ''}`,
   );
   placeModeThumb();
   watchThumb();
+  syncKeepPop('chat', $('.pr-kw-chip', els.left));
 }
 
 // Sliding highlight behind the active Build / Plan button. The toolbar is
@@ -781,6 +776,31 @@ function keepWanted() {
   return keepHere() && !runGoing() && !!keepOn.get(draftKey);
 }
 
+/** Keep working on or off for this draft (the + menu's switch, the chip's ×).
+ *  On: the chip's popover opens with the done-when; off: back to the box. */
+function setKeep(on) {
+  keepOn.set(draftKey, on);
+  if (!on) closeKeepPop();
+  render();
+  if (on) openDonePop();
+  else focusComposer();
+}
+
+/** The chip's popover: done-when (optional), the limits, "Turn off". */
+function openDonePop() {
+  const chip = $('.pr-kw-chip', els.left);
+  if (!chip) return;
+  const key = draftKey;
+  openKeepPop(chip, {
+    owner: 'chat',
+    value: keepDone.get(key) || '',
+    limits: limitsHint(),
+    onInput: (v) => keepDone.set(key, v),
+    onOff: () => setKeep(false),
+    onDone: () => focusComposer(),
+  });
+}
+
 /** "Up to 24 h · $10 a run, $3 a day" from Settings › Keep working. */
 function limitsHint() {
   const p = state.config?.persistent || {};
@@ -791,20 +811,15 @@ function limitsHint() {
   return t('kw.hint', { hours: h, cost: cap(+p.max_cost_usd || 10), day: cap(+p.max_cost_per_day_usd || 3) });
 }
 
-/** The top of the box: the run's row while it goes, else done-when while ∞ is on. */
+/** The top of the box: the run's row while it goes (Keep working's own chip
+ *  sits in the toolbar, renderLeft). */
 function renderKeep() {
   if (!els.kw) return;
   const view = activeView();
   const run = runOfView();
   if (!run && kwPop) kwPop = null;
-  let tpl = html``;
-  if (run && view) {
-    tpl = keepRowHtml(view, run, kwPop, { all: state.persist?.stopped ? 'resume' : 'pause' });
-  } else if (keepWanted()) {
-    tpl = html`<label class="gp-kw-done pr-kw-done" data-testid="kw-done"><span>${icon('check-circle', 12)}${t('kw.doneWhen')}</span><input class="gp-kw-done-in pr-kw-done-in" type="text" maxlength="300" spellcheck="false" autocomplete="off" placeholder="${t('kw.doneWhenPh')}" value="${keepDone.get(draftKey) || ''}" data-keep-style data-testid="kw-done-input" /><small class="pr-kw-limits" data-testid="kw-limits">${limitsHint()}</small></label>`;
-  }
-  morph(els.kw, tpl);
-  els.kw.hidden = !run && !keepWanted();
+  morph(els.kw, run && view ? keepRowHtml(view, run, kwPop, { all: state.persist?.stopped ? 'resume' : 'pause' }) : html``);
+  els.kw.hidden = !run;
   els.box.dataset.kw = run ? 'run' : keepWanted() ? 'order' : '';
 }
 

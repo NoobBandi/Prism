@@ -1245,6 +1245,7 @@ img.pr-sh { object-fit: contain; }
 .pr-plus-desc { font-size: 11.5px; line-height: 1.25; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pr-plus-row[aria-checked="false"] .pr-plus-name { color: var(--muted-foreground); }
 .pr-plus-row .pr-switch { pointer-events: none; }
+.pr-plus .pr-plus-row.is-line { height: 32px; min-height: 32px; padding: 0 6px 0 8px; gap: 9px; }
 .pr-plus-row .pr-mcp-dot { margin-left: 1px; }
 .pr-plus-search { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 9px; color: var(--placeholder); }
 .pr-plus-search input { all: unset; flex: 1; min-width: 0; font: 13px var(--ag-v2-font-sans); color: var(--foreground); }
