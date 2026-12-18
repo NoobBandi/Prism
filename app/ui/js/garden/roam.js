@@ -108,6 +108,13 @@ export function createRoam(stage, { reduced, isRunning }) {
   let running = !!isRunning?.();
   let lastActivity = performance.now();
   let lastTyping = 0;
+  // Power: after SETTLE_MS without any input (pointer, key, wheel, typing)
+  // the pets settle where they are — a nap, a static sprite — and the loop
+  // stops: no timers, no frames. The next input wakes them.
+  const SETTLE_MS = 30000;
+  let lastInput = performance.now();
+  let settling = false; // the pets are on their way to rest
+  let settled = false; // they rest: nothing is scheduled
   let mood = null; // 'cheer' | 'worry' (short-lived)
 
   // ── pets ────────────────────────────────────────────────────────────────
@@ -364,6 +371,7 @@ export function createRoam(stage, { reduced, isRunning }) {
 
   // ── brain ───────────────────────────────────────────────────────────────
   function brain(pet) {
+    if (settling) { pet.push(...settleChain(pet)); return; }
     const o = other(pet);
     const now = performance.now();
     const idleFor = (now - lastActivity) / 1000;
@@ -400,6 +408,31 @@ export function createRoam(stage, { reduced, isRunning }) {
     for (const [k, w] of W8) { r -= w; if (r <= 0) { plan = k; break; } }
     pet.last = plan;
     PLANS[plan](pet, o);
+  }
+  /** Where `pet` lies down: a clear spot, not on top of the other pet. */
+  function restSpot(pet) {
+    let x = blockedAt(pet.x) ? nearestFree(pet.x) : pet.x;
+    const o = other(pet);
+    if (o.task?.settle && Math.abs(x - o.x) < BODY - 10) x = nearestFree(x + Math.sign(x - o.x || 1) * (BODY + 18));
+    return x;
+  }
+  /** Walk (only if it must) to a resting spot, curl up, and sleep until woken. */
+  function settleChain(pet) {
+    const mark = (t) => { t.settle = true; return t; };
+    const x = restSpot(pet);
+    const rest = mark({ rest: true, start() { pet.v = 0; }, update() { pet.setPose('sleep'); return false; } });
+    if (pet.pose === 'sleep' && Math.abs(x - pet.x) < 2) return [rest];
+    return [...(Math.abs(x - pet.x) >= 2 ? [mark(pet.walkTo(x))] : []), mark(pet.act(pet.kind === 'cat' ? 'loaf' : 'squash', 0.8)), rest];
+  }
+  const resting = (p) => p.task?.rest && p.pose === 'sleep' && p.v === 0 && p.y === 0 && !p.blink && !p.queue.length;
+  function wake() {
+    if (!settling && !settled) return;
+    settling = false;
+    settled = false;
+    delete stage.dataset.settled;
+    for (const p of pets) if (p.task?.settle) p.interrupt(p.act('yawn', 1.2), p.act('stretch', 0.8), p.act('idle', 1));
+    last = performance.now();
+    kick();
   }
   const casual = (t) => { t.casual = true; return t; };
   let duoUntil = 0; // while a two-pet routine plays, closeness is intended
@@ -496,7 +529,17 @@ export function createRoam(stage, { reduced, isRunning }) {
     last = now;
     scanT -= dt;
     if (scanT <= 0) { scan(); scanT = moving() ? 0.35 : 2; }
+    if (!settling && now - lastInput > SETTLE_MS) {
+      settling = true;
+      for (const p of pets) if (!p.task?.settle) p.interrupt(...settleChain(p));
+    }
     for (const p of pets) p.update(dt);
+    if (settling && pets.every(resting)) {
+      // asleep and drawn: nothing more to schedule until an input wakes them
+      settled = true;
+      stage.dataset.settled = 'true';
+      return;
+    }
     // two pets never settle inside each other: if both are just idling in the
     // same spot, the more restless one ambles a little way off
     if (Math.abs(B.x - A.x) < BODY - 10 && A.v === 0 && B.v === 0 && now > duoUntil && !reduced()
@@ -528,13 +571,16 @@ export function createRoam(stage, { reduced, isRunning }) {
     raf = 0; timer = 0;
   }
   function schedule(delay = 0) {
-    if (raf || timer || !visible || document.hidden || blurred) return;
+    if (raf || timer || settled || !visible || document.hidden || blurred) return;
     if (delay > 0) timer = setTimeout(() => { timer = 0; schedule(); }, delay);
     else raf = requestAnimationFrame(frame);
   }
   /** Something changed (view, running, poke): run a frame now, not at the next slow tick. */
   function kick() {
     if (!visible) return;
+    // Resting: one frame to look around (a control may have moved under a
+    // pet); if all is well they are still asleep and it stops again.
+    settled = false;
     if (timer) { clearTimeout(timer); timer = 0; }
     schedule();
   }
@@ -555,6 +601,8 @@ export function createRoam(stage, { reduced, isRunning }) {
   const onAct = () => { lastActivity = performance.now(); };
   window.addEventListener('pointerdown', onAct, { passive: true });
   window.addEventListener('keydown', onAct, { passive: true });
+  const onInput = () => { lastInput = performance.now(); if (settling) wake(); };
+  for (const ev of ['pointerdown', 'pointermove', 'keydown', 'wheel']) window.addEventListener(ev, onInput, { capture: true, passive: true });
 
   /** First appearance: side by side in the roomiest clear stretch. */
   function place() {
@@ -590,7 +638,7 @@ export function createRoam(stage, { reduced, isRunning }) {
     notify(event, payload = {}) {
       lastActivity = performance.now();
       queueMicrotask(kick);
-      if (event === 'streamDone') {
+      if (event === 'streamDone' && !settling) {
         mood = payload.error ? 'worry' : 'cheer';
         setTimeout(() => { mood = null; }, 2500);
         for (const p of pets) p.interrupt();
@@ -598,6 +646,7 @@ export function createRoam(stage, { reduced, isRunning }) {
     },
     onUserType() {
       lastActivity = performance.now();
+      onInput();
       const t = performance.now();
       if (t - lastTyping < 4000 || !composerRect) return;
       lastTyping = t;
@@ -607,7 +656,7 @@ export function createRoam(stage, { reduced, isRunning }) {
       p.interrupt(p.act('tilt', 1.1, { face }), p.act('gaze', 1.6, { face }));
       kick();
     },
-    debug: () => ({ W, blocks: blocks.map((b) => b.map(Math.round)), solid: solid.map((b) => b.map(Math.round)), flat: flat.map((b) => b.map(Math.round)), segs: freeSegments().map((b) => b.map(Math.round)), pets: pets.map((p) => ({ kind: p.kind, x: Math.round(p.x), pose: p.pose, last: p.last, casual: !!p.task?.casual, q: p.queue.length, clip: p.clip, pe: p.el.style.pointerEvents })) }),
+    debug: () => ({ settling, settled, W, blocks: blocks.map((b) => b.map(Math.round)), solid: solid.map((b) => b.map(Math.round)), flat: flat.map((b) => b.map(Math.round)), segs: freeSegments().map((b) => b.map(Math.round)), pets: pets.map((p) => ({ kind: p.kind, x: Math.round(p.x), pose: p.pose, last: p.last, casual: !!p.task?.casual, q: p.queue.length, clip: p.clip, pe: p.el.style.pointerEvents })) }),
     dispose() {
       visible = false;
       cancel();
@@ -618,6 +667,7 @@ export function createRoam(stage, { reduced, isRunning }) {
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('pointerdown', onAct);
       window.removeEventListener('keydown', onAct);
+      for (const ev of ['pointerdown', 'pointermove', 'keydown', 'wheel']) window.removeEventListener(ev, onInput, { capture: true });
       stage.classList.remove('pr-roam2');
       stage.replaceChildren();
     },
