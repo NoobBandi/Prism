@@ -1,10 +1,12 @@
-//! Keep working (持續工作): a group conversation that goes on working toward a
-//! standing order for hours or days. The lead works in **wakes** (bounded
-//! bursts of its normal turn loop) and **rests** between them; a rest is saved
-//! with the conversation, so a closed window, a sleeping Mac or a restart
-//! doesn't lose it. Budgets, a deadline and a no-progress guard bound a run.
-//! The run lives in [`crate::GroupThread::persistent`]; the engine's
-//! `persistent` module holds the rules and the scheduler.
+//! Keep working (持續工作): a conversation (a group's room, or a chat with one
+//! agent) that goes on working toward a standing order for hours or days. The
+//! agent (a group's lead) works in **wakes** (bounded bursts of its normal turn
+//! loop) and **rests** between them; a rest is saved with the conversation, so
+//! a closed window, a sleeping Mac or a restart doesn't lose it. Budgets, a
+//! deadline and a no-progress guard bound a run. A group's run lives in
+//! [`crate::GroupThread::persistent`], a chat's in
+//! [`crate::ThreadRecord::persistent`]; the engine's `persistent` module holds
+//! the rules and the scheduler.
 
 use serde::{Deserialize, Serialize};
 
@@ -359,7 +361,7 @@ pub struct RunFinish {
     pub at: String,
 }
 
-/// One Keep-working episode of a group conversation.
+/// One Keep-working episode of a conversation (a group's room or a chat).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PersistentRun {
     pub id: String,
@@ -406,6 +408,11 @@ pub struct PersistentRun {
     /// the battery policy and the token cap apply.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub local: bool,
+    /// A chat's run: the agent's own notes of where things stand (given with
+    /// `rest`), its memory across rests and context resets together with its
+    /// plan. A group's run keeps that in the shared plan instead.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -436,7 +443,8 @@ impl PersistentRun {
     }
 }
 
-/// A finished run, kept short in [`crate::GroupThread::past_runs`].
+/// A finished run, kept short in [`crate::GroupThread::past_runs`] (a chat's in
+/// [`crate::ThreadRecord::past_runs`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RunSummary {
     pub id: String,

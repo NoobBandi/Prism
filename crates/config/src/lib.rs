@@ -522,8 +522,8 @@ pub struct Config {
     pub persistent: PersistentConfig,
 }
 
-/// Keep working (`[persistent]`): groups that go on working for hours or
-/// days (see prism_engine::persistent).
+/// Keep working (`[persistent]`): conversations (groups and chats) that go on
+/// working for hours or days (see prism_engine::persistent).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PersistentConfig {
@@ -549,6 +549,13 @@ pub struct PersistentConfig {
     pub resume_on_launch: bool,
     /// Notifications carry what happened (false: only "Group X needs you").
     pub notification_details: bool,
+    /// A chat's run: money for the whole run. A group's run takes its limits
+    /// from the group (its panel).
+    pub max_cost_usd: f64,
+    /// A chat's run: money per local day.
+    pub max_cost_per_day_usd: f64,
+    /// A chat's run: hours from the start (renewable up to 7 days).
+    pub deadline_hours: u32,
 }
 
 impl Default for PersistentConfig {
@@ -565,6 +572,9 @@ impl Default for PersistentConfig {
             pending_expiry_hours: 24,
             resume_on_launch: true,
             notification_details: true,
+            max_cost_usd: 10.0,
+            max_cost_per_day_usd: 3.0,
+            deadline_hours: 24,
         }
     }
 }
@@ -572,6 +582,11 @@ impl Default for PersistentConfig {
 impl PersistentConfig {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// The limits a chat's new run starts with (0 keeps a default).
+    pub fn chat_budget(&self) -> prism_protocol::PersistentBudget {
+        prism_protocol::PersistentDefaults { always_on: false, max_cost_usd: self.max_cost_usd, max_cost_per_day_usd: self.max_cost_per_day_usd, deadline_hours: self.deadline_hours }.budget()
     }
 }
 

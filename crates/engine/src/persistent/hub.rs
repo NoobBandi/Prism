@@ -1,5 +1,6 @@
 //! What the engine shares with every thread for Keep working: the clock, the
 //! run index, the STOP file, the person's presence and the global daily spend.
+//! Groups' and chats' runs share all of it (one index, one global cap).
 //!
 //! The index (`$PRISM_HOME/persistent/index.json`) lists every run with its
 //! state and when it is next due, so the scheduler finds them at start-up
@@ -24,8 +25,12 @@ use super::{fmt, local_day, next_due, parse, Clock, SystemClock};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IndexEntry {
     pub thread_id: String,
+    /// The group's name; for a chat, its title.
     #[serde(default)]
     pub group: String,
+    /// A chat's run (one agent), not a group's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chat: bool,
     pub status: RunStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_due: Option<String>,
@@ -64,6 +69,7 @@ impl IndexEntry {
         Self {
             thread_id: thread_id.into(),
             group: group.into(),
+            chat: false,
             status: run.status,
             next_due: next_due(run).map(fmt),
             deadline_at: run.deadline_at.clone(),

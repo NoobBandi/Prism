@@ -2704,6 +2704,8 @@ impl Handler for MockBridge {
                         .get("ssh_hosts")
                         .and_then(|v| serde_json::from_value(v.clone()).ok())
                         .unwrap_or_default(),
+                    persistent: None,
+                    past_runs: vec![],
                 };
                 // The mock never persists last_cwd: it would overwrite the real ~/.prism/app-state.json.
                 self.inner.threads.lock().unwrap().insert(

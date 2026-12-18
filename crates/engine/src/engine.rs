@@ -807,9 +807,12 @@ impl Engine {
             let mut found = vec![];
             for t in self.list_threads().unwrap_or_default().into_iter().filter(|t| t.persistent.is_some_and(|s| !s.ended())) {
                 let Ok(rec) = self.inner.store.load(&t.id) else { continue };
-                let Some(g) = rec.group.as_deref() else { continue };
-                if let Some(run) = g.persistent.as_ref() {
-                    found.push(crate::persistent::IndexEntry::of(&rec.id, &g.group.name, run, now));
+                // A group's run (by the group's name) or a chat's (by its title).
+                let name = rec.group.as_deref().map(|g| g.group.name.clone()).unwrap_or_else(|| rec.title.clone());
+                if let Some(run) = rec.run() {
+                    let mut e = crate::persistent::IndexEntry::of(&rec.id, &name, run, now);
+                    e.chat = rec.group.is_none();
+                    found.push(e);
                 }
             }
             hub.rebuild(found);

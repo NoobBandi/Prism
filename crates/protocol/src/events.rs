@@ -290,7 +290,7 @@ pub enum Event {
     /// `None`: the conversation has no run.
     Persistent { run: Option<Box<crate::persistent::PersistentRun>> },
     /// Keep working: something worth an OS notification (rate-limited by
-    /// the engine). `group`: the group's name.
+    /// the engine). `group`: the group's name (a chat's title for a chat).
     PersistentNotify { kind: crate::persistent::NotifyKind, group: String, text: String },
     /// A background process of this conversation started, printed its
     /// address, ended or was stopped. Its output is read on demand.

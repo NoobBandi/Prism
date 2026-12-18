@@ -1,12 +1,19 @@
 //! The thread side of Keep working (see `crate::persistent`): starting a run,
-//! wakes (a synthetic wake message, the lead's turn loop, then the run's next
-//! state), the lead's `rest` / `post` / `finish` / `schedule` tools, the
-//! pre-flight cost check before every model request, spend accounting, and
-//! approvals and questions that wait as pending requests while the person is
-//! away. The run lives in the conversation's shared group state, so members'
-//! sessions see it too (their spend and approvals count toward it).
+//! wakes (a synthetic wake message, the agent's turn loop, then the run's next
+//! state), the `rest` / `post` / `finish` / `schedule` tools, the pre-flight
+//! cost check before every model request, spend accounting, and approvals and
+//! questions that wait as pending requests while the person is away.
+//!
+//! A run lives on a conversation's root thread, the **run root**:
+//! - a group's lead: the run is in the conversation's shared group state, so
+//!   members' sessions see it too (their spend and approvals count toward it);
+//!   its memory is the shared plan;
+//! - a chat (one agent): the run is in a [`ChatRun`] the chat's thread shares
+//!   with the subagents it starts (their spend and approvals count toward it);
+//!   its memory is the chat's own plan (update_plan) and the notes it gives
+//!   `rest`. The record keeps it in `ThreadRecord::persistent`.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Duration, Utc};
 use prism_protocol::{
@@ -21,6 +28,37 @@ use crate::group::plan::PlanStore;
 use crate::group::uploads;
 use crate::persistent::{self as ps, prompt as pp, Hub, IndexEntry, RestKind};
 use crate::tools::ToolOutput;
+
+/// A chat's Keep-working state: its run and earlier runs. The chat's thread
+/// and the subagents it starts share it (see `Thread::chat_run`).
+#[derive(Debug, Default)]
+pub(crate) struct ChatRun {
+    pub run: Option<PersistentRun>,
+    pub past: Vec<prism_protocol::RunSummary>,
+}
+
+pub(crate) type ChatRunCell = Arc<Mutex<ChatRun>>;
+
+/// A chat's run state from its record.
+pub(crate) fn chat_run_of(rec: &prism_protocol::ThreadRecord) -> ChatRunCell {
+    Arc::new(Mutex::new(ChatRun { run: rec.persistent.clone(), past: rec.past_runs.clone() }))
+}
+
+fn lock(cell: &ChatRunCell) -> std::sync::MutexGuard<'_, ChatRun> {
+    cell.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A stable fingerprint of a chat's plan (its moving is progress).
+fn plan_sig(items: &[prism_protocol::PlanItem]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for it in items {
+        for b in it.step.bytes().chain(std::iter::once(it.status as u8)).chain(std::iter::once(0xff)) {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    h
+}
 
 /// The wake in progress (the lead's turn in a run).
 pub(crate) struct WakeState {
@@ -59,11 +97,51 @@ impl Thread {
         self.hub().map(|h| h.now()).unwrap_or_else(Utc::now)
     }
 
-    /// Read or change the conversation's run (None: no group or no run).
+    /// Read or change the conversation's run (None: no run here).
     pub(crate) fn with_run<R>(&self, f: impl FnOnce(&mut PersistentRun) -> R) -> Option<R> {
-        let ctx = self.group.as_ref()?;
-        let mut sh = ctx.lock();
-        sh.g.persistent.as_mut().map(f)
+        if let Some(ctx) = self.group.as_ref() {
+            let mut sh = ctx.lock();
+            return sh.g.persistent.as_mut().map(f);
+        }
+        let cell = self.chat_run.as_ref()?;
+        let mut c = lock(cell);
+        c.run.as_mut().map(f)
+    }
+
+    /// The run's slot and the earlier runs (a group's or a chat's).
+    fn with_runs<R>(&self, f: impl FnOnce(&mut Option<PersistentRun>, &mut Vec<prism_protocol::RunSummary>) -> R) -> Option<R> {
+        if let Some(ctx) = self.group.as_ref() {
+            let mut sh = ctx.lock();
+            let g = &mut sh.g;
+            return Some(f(&mut g.persistent, &mut g.past_runs));
+        }
+        let cell = self.chat_run.as_ref()?;
+        let mut c = lock(cell);
+        let c = &mut *c;
+        Some(f(&mut c.run, &mut c.past))
+    }
+
+    /// The thread that owns the conversation's run: a group's lead, or a chat
+    /// (not its subagents, not a group's members).
+    pub(crate) fn is_run_root(&self) -> bool {
+        self.is_group_root() || (self.group.is_none() && self.subagent.is_none() && self.chat_run.is_some())
+    }
+
+    /// A chat's run (one agent), not a group's.
+    fn chat(&self) -> bool {
+        self.group.is_none()
+    }
+
+    /// Copy a chat's run into the record (the chat saves it).
+    pub(super) fn sync_chat_run(&mut self) {
+        if self.group.is_some() || self.subagent.is_some() {
+            return;
+        }
+        if let Some(cell) = &self.chat_run {
+            let c = lock(cell);
+            self.rec.persistent = c.run.clone();
+            self.rec.past_runs = c.past.clone();
+        }
     }
 
     pub(crate) fn run_status(&self) -> Option<RunStatus> {
@@ -97,21 +175,39 @@ impl Thread {
         }
     }
 
-    fn group_name(&self) -> String {
-        self.group.as_ref().map(|c| c.lock().g.group.name.clone()).unwrap_or_default()
+    /// What the run goes by: the group's name, or the chat's title ('' in a
+    /// chat's subagent, which doesn't know it).
+    fn run_name(&self) -> String {
+        match &self.group {
+            Some(c) => c.lock().g.group.name.clone(),
+            None if self.subagent.is_some() => String::new(),
+            None => self.rec.title.trim().to_string(),
+        }
     }
 
     /// The run changed: tell the UI, update the index.
     pub(crate) fn emit_persistent(&self) {
-        let Some(ctx) = self.group.as_ref() else { return };
-        let run = ctx.lock().g.persistent.clone();
+        let run = match (&self.group, &self.chat_run) {
+            (Some(ctx), _) => ctx.lock().g.persistent.clone(),
+            (None, Some(cell)) => lock(cell).run.clone(),
+            (None, None) => return,
+        };
         if let Some(hub) = self.hub() {
             match &run {
-                Some(r) if !r.status.ended() => hub.update(IndexEntry::of(&ctx.conversation, &self.group_name(), r, hub.now())),
-                _ => hub.remove(&ctx.conversation),
+                Some(r) if !r.status.ended() => {
+                    // A chat's subagent doesn't know the chat's title: keep the one the index has.
+                    let mut name = self.run_name();
+                    if name.is_empty() {
+                        name = hub.entry(&self.conversation).map(|e| e.group).unwrap_or_default();
+                    }
+                    let mut e = IndexEntry::of(&self.conversation, &name, r, hub.now());
+                    e.chat = self.chat();
+                    hub.update(e);
+                }
+                _ => hub.remove(&self.conversation),
             }
         }
-        // Members' events go up as they are (see `on_child_event`).
+        // Members' and subagents' events go up as they are (see `on_child_event`).
         self.emit(Event::Persistent { run: run.map(|r| Box::new(r.for_event())) });
     }
 
@@ -124,7 +220,7 @@ impl Thread {
         }
         let details = self.hub().map(|h| h.config().notification_details).unwrap_or(true);
         let text: String = if details { text.chars().take(300).collect() } else { String::new() };
-        self.emit(Event::PersistentNotify { kind, group: self.group_name(), text });
+        self.emit(Event::PersistentNotify { kind, group: self.run_name(), text });
     }
 
     /// A note in the room (kept with the conversation; never sent to a model).
@@ -149,19 +245,30 @@ impl Thread {
         }
     }
 
+    /// The run's tools, offered to the run root only while the run works. A
+    /// chat's agent also gets `ask` then (a group's lead has it anyway).
     pub(super) fn persist_tool_specs(&self) -> Vec<prism_protocol::ToolSpec> {
-        if self.is_group_root() && self.run_working() {
-            pp::tool_specs()
-        } else {
-            vec![]
+        if !(self.is_run_root() && self.run_working()) {
+            return vec![];
         }
+        let mut v = pp::tool_specs(self.chat());
+        if self.chat() {
+            v.push(crate::group::ask_spec(true));
+        }
+        v
+    }
+
+    /// A chat's `ask` while its run works (questions queue while the person is away).
+    pub(super) fn chat_asks(&self) -> bool {
+        self.chat() && self.is_run_root() && self.run_working()
     }
 
     pub(super) fn push_persist_prompt(&self, system: &mut String) {
-        if !self.is_group_root() {
+        if !self.is_run_root() {
             return;
         }
-        if let Some(sec) = self.with_run(|r| r.status.active().then(|| pp::system_section(r))).flatten() {
+        let chat = self.chat();
+        if let Some(sec) = self.with_run(|r| r.status.active().then(|| pp::system_section(r, chat))).flatten() {
             system.push_str(&sec);
         }
     }
@@ -170,8 +277,8 @@ impl Thread {
 
     /// `Op::Persistent` while idle.
     pub(super) async fn persistent_action(&mut self, action: PersistentAction) {
-        if !self.is_group_root() {
-            self.emit(Event::error("Keep working needs a group conversation."));
+        if !self.is_run_root() {
+            self.emit(Event::error("Keep working isn't available in this conversation."));
             return;
         }
         let now = self.clock_now();
@@ -309,23 +416,23 @@ impl Thread {
 
     /// An ended run goes into the conversation's past runs.
     fn archive_run(&self, now: DateTime<Utc>) {
-        let Some(ctx) = self.group.as_ref() else { return };
-        let mut sh = ctx.lock();
-        let Some(sum) = sh.g.persistent.as_ref().map(|r| ps::summary_of(r, now)) else { return };
-        sh.g.past_runs.retain(|p| p.id != sum.id);
-        sh.g.past_runs.push(sum);
-        let n = sh.g.past_runs.len();
-        if n > ps::MAX_PAST_RUNS {
-            sh.g.past_runs.drain(..n - ps::MAX_PAST_RUNS);
-        }
+        self.with_runs(|run, past| {
+            let Some(sum) = run.as_ref().map(|r| ps::summary_of(r, now)) else { return };
+            past.retain(|p| p.id != sum.id);
+            past.push(sum);
+            let n = past.len();
+            if n > ps::MAX_PAST_RUNS {
+                past.drain(..n - ps::MAX_PAST_RUNS);
+            }
+        });
     }
 
-    /// Whether some member's model (or the lead's) has no prices: a local
-    /// one. The battery policy and the token cap are for those.
+    /// Whether some member's model (or the lead's, or the chat's) has no
+    /// prices: a local one. The battery policy and the token cap are for those.
     async fn uses_local_models(&self) -> bool {
         let members: Vec<(String, String)> = match &self.group {
             Some(ctx) => ctx.lock().g.group.members.iter().filter(|m| m.kind == prism_protocol::MemberKind::Chat).map(|m| (m.provider.clone(), m.model.clone())).collect(),
-            None => vec![],
+            None => vec![(self.rec.provider.clone(), self.rec.model.clone())],
         };
         for (p, m) in members {
             let priced = self.services.model_info(&p, &m).await.is_some_and(|i| i.input_price_per_mtok.is_some() && i.output_price_per_mtok.is_some());
@@ -350,34 +457,39 @@ impl Thread {
             return;
         }
         let now = self.clock_now();
-        // The group's definition may have changed (its limits).
-        let budget = {
-            let ctx = self.group.clone().expect("group root");
-            let mut sh = ctx.lock();
-            if let Some(home) = &ctx.home {
-                if let Some(def) = prism_config::groups::find_group_in(home, &sh.g.group.id) {
-                    sh.g.group = def;
+        let budget = match self.group.clone() {
+            // The group's definition may have changed (its limits).
+            Some(ctx) => {
+                let mut sh = ctx.lock();
+                if let Some(home) = &ctx.home {
+                    if let Some(def) = prism_config::groups::find_group_in(home, &sh.g.group.id) {
+                        sh.g.group = def;
+                    }
                 }
+                sh.g.group.persistent.unwrap_or_default().budget()
             }
-            sh.g.group.persistent.unwrap_or_default().budget()
+            // A chat: Settings › Keep working.
+            None => self.hub().map(|h| h.config().chat_budget()).unwrap_or_default(),
         };
         let local = self.uses_local_models().await;
-        let text = {
-            let gid = self.group.as_ref().map(|c| c.lock().g.group.id.clone()).unwrap_or_default();
-            uploads::save(&self.upload_base_of(&gid), &order, &images, &now.format("%Y-%m-%d").to_string())
+        let text = match &self.group {
+            Some(ctx) => {
+                let gid = ctx.lock().g.group.id.clone();
+                uploads::save(&self.upload_base_of(&gid), &order, &images, &now.format("%Y-%m-%d").to_string())
+            }
+            // A chat's message carries its attachments as it is (like any message).
+            None => order.clone(),
         };
-        {
-            let ctx = self.group.clone().expect("group root");
-            let mut sh = ctx.lock();
-            if let Some(old) = sh.g.persistent.as_ref().filter(|r| r.status.ended() || r.status == RunStatus::Paused) {
+        self.with_runs(|slot, past| {
+            if let Some(old) = slot.as_ref().filter(|r| r.status.ended() || r.status == RunStatus::Paused) {
                 let sum = ps::summary_of(old, now);
-                sh.g.past_runs.retain(|p| p.id != sum.id);
-                sh.g.past_runs.push(sum);
+                past.retain(|p| p.id != sum.id);
+                past.push(sum);
             }
             let mut run = ps::new_run(format!("run-{}", &super::new_id()[..8]), &uploads::prompt_of(&order), done_when.as_deref(), budget, now);
             run.local = local;
-            sh.g.persistent = Some(run);
-        }
+            *slot = Some(run);
+        });
         self.persist_notice("started");
         self.start_group_run();
         let id = self.with_run(|r| ps::begin_wake(r, &WakeWhy::Start, now)).unwrap_or_default();
@@ -395,13 +507,15 @@ impl Thread {
                 let sh = ctx.lock();
                 (sh.g.plan_revision, sh.g.run.index, sh.g.persistent.as_ref().map(|r| r.spent.cost_usd).unwrap_or(0.0))
             }
-            None => (0, 0, 0.0),
+            // A chat: its plan's fingerprint stands for the revision.
+            None => (plan_sig(&self.rec.plan), 0, self.with_run(|r| r.spent.cost_usd).unwrap_or(0.0)),
         };
         WakeState { id, why, started: now, steps: 0, cost_before, plan_rev, run_index, files: 0, posts: 0, rest: None, finished: false }
     }
 
-    /// The person wrote while a run is going: their round in the room is a
-    /// wake of its own (the rest ends; the run's budgets go on).
+    /// The person wrote while a run is going: their round (in a group's room,
+    /// or a chat's turn) is a wake of its own (the rest ends; the run's budgets
+    /// go on). The agent answers as usual, and can rest again.
     pub(super) async fn person_round(&mut self, text: String, images: Vec<prism_protocol::ImageInput>) {
         let now = self.clock_now();
         let gate = self.gate(now);
@@ -410,13 +524,24 @@ impl Thread {
             // Over a limit: the run pauses, the person still gets an answer.
             self.persist_pause(reason, &msg);
             self.emit_persistent();
-            self.run_room(text, images).await;
+            if self.group.is_some() {
+                self.run_room(text, images).await;
+            } else {
+                self.run_turn(user_message(text, images)).await;
+            }
             return;
         }
         let id = self.with_run(|r| ps::begin_wake(r, &WakeWhy::Person, now)).unwrap_or_default();
         self.wake = Some(self.new_wake(id, WakeWhy::Person, now));
         self.emit_persistent();
-        self.run_room(text, images).await;
+        if self.group.is_some() {
+            self.run_room(text, images).await;
+            return;
+        }
+        let turn_id = self.begin_turn(user_message(text, images)).await;
+        let reason = self.turn_loop().await;
+        self.end_wake(reason).await;
+        self.end_turn(turn_id, reason);
     }
 
     /// What stops a wake from starting: the kill file, the limits.
@@ -431,7 +556,7 @@ impl Thread {
 
     /// `Op::Wake`: the scheduler (or the thread itself) wakes the run.
     pub(super) async fn run_wake(&mut self, why: WakeWhy) {
-        if !self.is_group_root() {
+        if !self.is_run_root() {
             return;
         }
         let now = self.clock_now();
@@ -487,13 +612,16 @@ impl Thread {
             return;
         }
         let plan = self.plan_store_of().map(|p| p.read());
+        let items = self.rec.plan.clone();
+        let chat = self.chat();
         let packet = self
             .with_run(|r| {
                 if matches!(why, WakeWhy::Schedule { .. } | WakeWhy::CatchUp { .. }) {
                     ps::advance_schedules(r, now);
                 }
                 let id = ps::begin_wake(r, &why, now);
-                let packet = pp::wake_packet(&id, &why, r, now, plan.clone());
+                let memory = if chat { pp::Memory::Chat(&items) } else { pp::Memory::Group(plan.clone()) };
+                let packet = pp::wake_packet(&id, &why, r, now, memory);
                 for p in r.pending.iter_mut() {
                     if let Some(a) = p.answer.as_mut() {
                         a.told = true;
@@ -544,7 +672,8 @@ impl Thread {
                 let done = sh.g.assignments.iter().any(|a| a.run == w.run_index && !a.room && a.status == prism_protocol::AssignStatus::Completed);
                 (sh.g.plan_revision != w.plan_rev, done)
             }
-            None => (false, false),
+            // A chat: its plan moved (steps done or changed).
+            None => (plan_sig(&self.rec.plan) != w.plan_rev, false),
         };
         let person = matches!(w.why, WakeWhy::Person | WakeWhy::Start | WakeWhy::Answer { .. });
         let progress = w.files > 0 || plan_moved || handed_back || w.posts > 0 || w.finished || person;
@@ -701,6 +830,11 @@ impl Thread {
     /// Before a model request in a run: would it cross a cap, or is the kill
     /// file there? Pauses the run first and says how this turn should end.
     pub(super) fn persist_preflight(&mut self, input_tokens: u64) -> Option<TurnEndReason> {
+        // The run paused or ended during this wake (a member or a subagent hit
+        // a limit): the wake ends here instead of spending on.
+        if self.is_run_root() && self.wake.is_some() && !self.wake_ended() && self.run_status().is_some_and(|s| !s.active()) {
+            return Some(TurnEndReason::Completed);
+        }
         if !self.run_working() {
             return None;
         }
@@ -715,12 +849,12 @@ impl Thread {
             self.with_run(|r| ps::preflight(r, est, input_tokens + max_out, now, global, cap)).flatten()
         };
         let (reason, msg) = stop?;
-        if self.is_group_root() {
+        if self.is_run_root() {
             self.persist_pause(reason, &msg);
             self.emit_persistent();
             Some(TurnEndReason::Completed)
         } else {
-            // A member: the shared run pauses; the lead hears it from the result.
+            // A member or a chat's subagent: the shared run pauses; the lead (the chat) hears it from the result.
             let now = self.clock_now();
             let first = self.with_run(|r| {
                 let was = r.status;
@@ -737,7 +871,7 @@ impl Thread {
 
     pub(super) fn run_persist_tool(&mut self, call: &Call) -> Part {
         self.emit(Event::ToolCallBegin { call_id: call.id.clone(), name: call.name.clone(), arguments: call.args.clone(), read_only: true });
-        let out = if !self.is_group_root() || !self.run_working() || self.wake.is_none() {
+        let out = if !self.is_run_root() || !self.run_working() || self.wake.is_none() {
             ToolOutput::err("Keep working is not on in this conversation.")
         } else {
             match call.name.as_str() {
@@ -794,6 +928,12 @@ impl Thread {
         let (until, note) = self.with_run(|r| ps::clamp_rest(r, now, wanted)).unwrap_or((now + Duration::minutes(30), None));
         let kind = if str_arg(args, "state") == "blocked" { RestKind::Blocked } else { RestKind::Waiting };
         let rest = Rest { since: ps::fmt(now), until: Some(ps::fmt(until)), reason: reason.clone(), next_check: next_check.clone(), watch_jobs: jobs.clone(), watch_pattern: pattern, then: WakeWhy::Timer };
+        // A chat's notes keep where things stand across context resets (its plan does the rest).
+        let notes = str_arg(args, "notes");
+        if self.chat() && !notes.is_empty() {
+            let notes: String = notes.chars().take(pp::NOTES_CHARS).collect();
+            self.with_run(|r| r.notes = notes);
+        }
         // The plan's "Next check" keeps it across context resets.
         if let Some(store) = self.plan_store_of() {
             let (rev, text) = store.read();
@@ -837,7 +977,7 @@ impl Thread {
         if args.get("notify").and_then(Value::as_bool).unwrap_or(false) {
             self.persist_notify(NotifyKind::Report, &text);
         }
-        ToolOutput::ok("Posted to the room.")
+        ToolOutput::ok(if self.chat() { "Posted to the conversation." } else { "Posted to the room." })
     }
 
     fn tool_finish(&mut self, args: &Value) -> ToolOutput {
@@ -953,7 +1093,8 @@ impl Thread {
             PendingKind::Approval => "needs your approval",
             PendingKind::Question => "has a question for you",
         };
-        self.persist_notify(NotifyKind::NeedsYou, &format!("{} {what}", self.group_name()));
+        let name = Some(self.run_name()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Prism".into());
+        self.persist_notify(NotifyKind::NeedsYou, &format!("{name} {what}"));
         self.emit_persistent();
         id
     }

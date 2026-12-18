@@ -508,6 +508,7 @@ struct Running {
     owner: String,
 }
 
+#[allow(clippy::large_enum_variant)] // one per select; boxing the message buys nothing
 enum Wake {
     Cancel,
     Deadline,
@@ -761,6 +762,9 @@ impl Thread {
         // Its background processes show in this conversation (and stop when it ends).
         child.conversation = self.conversation.clone();
         child.subagent = Some(spec.role);
+        // A chat's subagent shares its run (spend, the caps, approvals while
+        // away); a group's member works in the group's state instead.
+        child.chat_run = if spec.group.is_some() { None } else { self.chat_run.clone() };
         child.group = spec.group;
         child.session = self.session.clone();
         child.native_search_refused = self.native_search_refused;

@@ -282,6 +282,7 @@ impl MockBridge {
             seq: RunSeq::default(),
             notified: vec![],
             local: false,
+            notes: String::new(),
         };
         let busy = self.with_thread(tid, |t| t.running).unwrap_or(false);
         if busy {

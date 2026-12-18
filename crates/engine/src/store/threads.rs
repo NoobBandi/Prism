@@ -28,6 +28,9 @@ struct RecordHead {
     group: Option<GroupHead>,
     #[serde(default)]
     ssh_hosts: Vec<String>,
+    /// A chat's Keep-working run.
+    #[serde(default)]
+    persistent: Option<RunHead>,
 }
 
 /// The group of a group conversation: its id and name, and its run's state.
@@ -139,7 +142,10 @@ impl ThreadStore {
                 updated_at: h.updated_at,
                 message_count: h.messages.len(),
                 group_id: h.group.as_ref().map(|g| g.group.id.clone()).filter(|id| !id.is_empty()),
-                persistent: h.group.as_ref().and_then(|g| g.persistent.as_ref()).map(|r| r.status),
+                persistent: match h.group.as_ref() {
+                    Some(g) => g.persistent.as_ref().map(|r| r.status),
+                    None => h.persistent.as_ref().map(|r| r.status),
+                },
                 group: h.group.map(|g| g.group.name),
                 ssh_hosts: h.ssh_hosts,
             });

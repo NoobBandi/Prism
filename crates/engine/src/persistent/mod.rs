@@ -130,6 +130,7 @@ pub fn new_run(id: String, order: &str, done_when: Option<&str>, budget: Persist
         seq: RunSeq::default(),
         notified: vec![],
         local: false,
+        notes: String::new(),
     }
 }
 
