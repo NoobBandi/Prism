@@ -85,10 +85,19 @@ export function markMentions(root, g) {
 }
 
 /** Redraws the highlight layer behind the room's textarea. */
-export function syncMirror(ta, g) {
+export function syncMirror(ta, g, scrolled = false) {
   const mirror = ta?.parentElement?.querySelector('.gp-mirror');
   if (!mirror) return;
   const text = ta.value;
+  // Unchanged text and names: nothing to draw, and the scroll only moves
+  // when the box scrolls (`scrolled`). A page render calls this too: reading
+  // or rewriting the layer there forced a layout every frame.
+  const key = `${text}\u0000${(g?.members || []).map((m) => m.name).join('\u0001')}`;
+  if (mirror._key === key) {
+    if (scrolled) mirror.scrollTop = ta.scrollTop;
+    return;
+  }
+  mirror._key = key;
   const enc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   let out = '';
   let at = 0;
@@ -114,9 +123,14 @@ function queryAt(ta) {
   return { from: before.length - m[2].length - 1, q: m[2].toLowerCase() };
 }
 
+/** Closes the menu: it leaves the way it came (groups.css), then goes. */
 export function closeMenu() {
-  menu?.el.remove();
+  const el = menu?.el;
   menu = null;
+  if (!el?.isConnected || el.hasAttribute('data-leaving')) return;
+  el.setAttribute('data-leaving', '');
+  el.removeAttribute('data-testid'); // what leaves is no longer the menu
+  setTimeout(() => el.remove(), 130);
 }
 
 export const menuOpen = () => !!menu;

@@ -282,9 +282,13 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-pick-sub { max-width: 440px; margin: 0 0 6px; font-size: 13px; line-height: 1.6; }
 
 /* The room. */
-.gp-room { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
-.gp-room[data-panel="true"] { grid-template-columns: minmax(0, 1fr) 300px; }
-.gp-room-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+/* The info panel's column opens and shuts like the sidebar's edge (a grid
+   track, 240 ms side-ease). The panel keeps its width and slides with the
+   track's edge, clipped by the room; leaving, it fades out (data-exit). */
+.gp-room { --gp-pw: 300px; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 0px; overflow: hidden;
+  transition: grid-template-columns var(--pr-side-dur, 240ms) var(--pr-side-ease, cubic-bezier(0.2, 0, 0, 1)); }
+.gp-room[data-panel="true"] { grid-template-columns: minmax(0, 1fr) var(--gp-pw); }
+.gp-room-main { grid-column: 1; grid-row: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .gp-rhead { display: flex; align-items: center; gap: 6px; min-height: 60px; padding: 10px 14px 10px 22px; border-bottom: 1px solid var(--border-etched); }
 .gp-rname { all: unset; box-sizing: border-box; min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 4px 8px; margin-left: -8px; border-radius: 9px; cursor: pointer; transition: background-color 140ms var(--pr-ease-out, ease); }
 .gp-rname:hover { background: var(--hover-wash); }
@@ -365,6 +369,7 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-atmenu { position: absolute; z-index: 30; left: 10px; bottom: calc(100% + 8px); width: 320px; max-height: 300px; overflow-y: auto; padding: 4px; border-radius: 12px; box-sizing: border-box;
   background: var(--surface-2); box-shadow: 0 16px 40px -10px rgba(0, 0, 0, .6), 0 0 0 1px var(--border), inset 0 1px 0 var(--specular-color); animation: gpRiseIn 140ms var(--pr-ease-out, ease) both; transform-origin: bottom left; }
 .ag-v2-stage[data-theme="light"] .gp-atmenu { box-shadow: 0 16px 40px -12px rgba(20, 22, 30, .25), 0 0 0 1px var(--border); }
+.gp-atmenu[data-leaving] { animation: prPopUpOut 120ms var(--ag-ease-in, ease-in) forwards; pointer-events: none; }
 .gp-atmenu-head { padding: 7px 8px 4px; font-size: 11px; font-weight: 600; color: var(--placeholder); letter-spacing: .02em; }
 .gp-atmenu-item { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 4px 8px; border-radius: 8px; cursor: pointer; color: var(--secondary-foreground); }
 .gp-atmenu-item[aria-selected="true"], .gp-atmenu-item:hover { background: var(--hover-wash); color: var(--foreground); }
@@ -398,9 +403,12 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
    shown. Rows open a small menu under them (Linear's property rows); the
    name and the line under it turn into fields; a pick saves at once and a
    check fades in where the chevron was. */
-.gp-panel { position: relative; min-height: 0; overflow-y: auto; border-left: 1px solid var(--border-etched); padding: 26px 16px 16px; display: flex; flex-direction: column; gap: 22px;
-  animation: gpPanelIn 220ms var(--pr-ease-out, ease) both; --gf-ring: var(--background); }
-@keyframes gpPanelIn { from { opacity: 0; transform: translateX(10px); } }
+.gp-panel { grid-column: 2; grid-row: 1; width: var(--gp-pw); box-sizing: border-box; position: relative; min-height: 0; overflow-y: auto; border-left: 1px solid var(--border-etched); padding: 26px 16px 16px; display: flex; flex-direction: column; gap: 22px;
+  --gf-ring: var(--background); }
+/* Its entrance is played from groups-view.js (WAAPI) when it is opened, so
+   showing the room again doesn't replay it. */
+.gp-panel[data-leaving] { animation: gpPanelOut var(--pr-t-out, 130ms) var(--ag-ease-in, ease-in) forwards; pointer-events: none; }
+@keyframes gpPanelOut { to { opacity: 0; transform: translateX(10px); } }
 .gp-p-x { display: none; position: absolute; top: 10px; right: 10px; }
 .gp-p-top { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
 .gp-p-top .gf-stack { margin-bottom: 8px; }
@@ -510,12 +518,12 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-cfolder-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11.5px/1.3 var(--ag-v2-font-mono); color: var(--placeholder); }
 .gp-cfolder .pr-fm.gp-pop { right: auto; width: min(360px, 100%); }
 
-@media (max-width: 1180px) { .gp-room[data-panel="true"] { grid-template-columns: minmax(0, 1fr) 260px; } }
-@media (max-width: 980px) { .gp-shell { grid-template-columns: 220px minmax(0, 1fr); } .gp-room[data-panel="true"] { grid-template-columns: minmax(0, 1fr); } .gp-room[data-panel="true"] .gp-panel { display: none; } }
+@media (max-width: 1180px) { .gp-room { --gp-pw: 260px; } }
+@media (max-width: 980px) { .gp-shell { grid-template-columns: 220px minmax(0, 1fr); } .gp-room[data-panel="true"] { grid-template-columns: minmax(0, 1fr) 0px; } .gp-room[data-panel="true"] .gp-panel { display: none; } }
 /* Narrow windows: the header's gear opens the panel over the room. */
 @media (max-width: 980px) {
   .gp-room { position: relative; }
-  .gp-room[data-panel="true"] .gp-panel[data-peek="true"] { display: flex; position: absolute; top: 0; right: 0; bottom: 0; width: 300px; z-index: 20; background: var(--background); box-shadow: -18px 0 40px -24px rgba(0, 0, 0, .6); }
+  .gp-room[data-panel="true"] .gp-panel[data-peek="true"] { display: flex; position: absolute; grid-column: 1 / -1; top: 0; right: 0; bottom: 0; width: 300px; z-index: 20; background: var(--background); box-shadow: -18px 0 40px -24px rgba(0, 0, 0, .6); }
   .gp-panel[data-peek="true"] .gp-p-x { display: grid; }
 }
 @media (prefers-reduced-motion: reduce) { .gp-msg, .gp-me, .gp-typing, .gp-panel, .gp-dots i { animation: none; } }

@@ -14,7 +14,7 @@
 // starts. Only the newest rows are on the page; scrolling up adds earlier
 // ones (groups-view.js keeps the window and loads older threads).
 
-import { html, fmtDuration } from './util.js';
+import { html, fmtDuration, fmtTime, fmtDate } from './util.js';
 import { icon } from './icons.js';
 import { t, getLang } from './i18n.js';
 import { renderMarkdown } from './markdown.js';
@@ -104,13 +104,9 @@ function itemsOf(view, g) {
 
 const dayOf = (ms) => new Date(ms).toDateString();
 
+// Shared formatters (util.js): every row's time renders on every repaint.
 function hhmm(ms) {
-  if (!ms) return '';
-  try {
-    return new Date(ms).toLocaleTimeString(getLang(), { hour: '2-digit', minute: '2-digit' });
-  } catch {
-    return '';
-  }
+  return ms ? fmtTime(ms, getLang()) : '';
 }
 
 /** "今天" / "昨天" / "12月14日 週日". */
@@ -122,11 +118,7 @@ function dayLabel(ms) {
   const y = new Date(now);
   y.setDate(now.getDate() - 1);
   if (y.toDateString() === d.toDateString()) return t('grp.room.yesterday');
-  try {
-    return d.toLocaleDateString(getLang(), { month: 'long', day: 'numeric', weekday: 'short', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
-  } catch {
-    return '';
-  }
+  return fmtDate(d, getLang(), { month: 'long', day: 'numeric', weekday: 'short', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
 }
 
 const sameFolder = (a, b) => (isScratch(a || '') && isScratch(b || '')) || String(a || '').replace(/\/+$/, '') === String(b || '').replace(/\/+$/, '');
@@ -162,9 +154,24 @@ function threadRows(seg, prev, g) {
   return rows;
 }
 
+// A settled thread (loaded, not running) doesn't change between repaints:
+// its rows are built once and kept until something about it does.
+const rowCache = new WeakMap(); // thread view → { sig, rows }
+const groupSig = (g) => `${g.lead}|${g.members.map((m) => `${m.id}:${m.name}:${m.title || ''}:${m.kind}:${m.color || ''}`).join(',')}`;
+
 /** Every row of the room's loaded threads, oldest first. */
 export function roomRows(segs, g) {
-  return segs.flatMap((seg, i) => threadRows(seg, segs[i - 1], g));
+  const gs = `${groupSig(g)}|${getLang()}|${new Date().toDateString()}`;
+  return segs.flatMap((seg, i) => {
+    const v = seg.view;
+    const prev = segs[i - 1];
+    const sig = v?.loaded && !v.running ? `${v.blocks.length}|${v.assignments?.size || 0}|${v.questions?.length || 0}|${seg.th.cwd || ''}|${prev?.th.cwd ?? '-'}|${seg.th.created_at || ''}|${gs}` : '';
+    const hit = sig && rowCache.get(v);
+    if (hit && hit.sig === sig) return hit.rows;
+    const rows = threadRows(seg, prev, g);
+    if (sig) rowCache.set(v, { sig, rows });
+    return rows;
+  });
 }
 
 // ── Rows ────────────────────────────────────────────────────────────────────
@@ -234,7 +241,7 @@ function namesOf(busy) {
 }
 
 /** The typing line while the group works; '' when nothing needs saying. */
-function typingHtml(view, g) {
+function typingHtml(view, g, quiet = false) {
   if (!view.running || view.questions?.length) return '';
   const lead = memberOf(view, g.lead) || g.members.find((m) => m.id === g.lead);
   const last = view.blocks[view.blocks.length - 1];
@@ -271,7 +278,7 @@ function typingHtml(view, g) {
     words = t('grp.room.leadDoing', { name: lead?.name || '', what: doing(last) });
   }
   const secs = Math.max(0, Math.round((Date.now() - (view.turnStartedAt || Date.now())) / 1000));
-  return html`<div class="gp-typing" data-key="typing" data-testid="group-typing" data-wait="${!!awaiting}">
+  return html`<div class="gp-typing" data-key="typing" data-quiet="${quiet}" data-testid="group-typing" data-wait="${!!awaiting}">
     ${faces}
     <span class="gp-dots" aria-hidden="true"><i></i><i></i><i></i></span>
     <span class="gp-typing-text">${words}</span>
@@ -286,9 +293,11 @@ const markHtml = (it) => html`<div class="gp-mark" data-key="${it.key}" data-qui
 /**
  * The room's timeline: `rows` from `from` on (the window), grouped by thread;
  * the active thread ends with the typing line and the questions for you.
- * `earlier`: there is more above (a sentinel loads it).
+ * `earlier`: there is more above (a sentinel loads it). `only`: just that
+ * thread's element (a streaming repaint). `quietTyping`: the typing line was
+ * already up, so it doesn't enter again.
  */
-export function roomFeedHtml(rows, from, { g, active, earlier }) {
+export function roomFeedHtml(rows, from, { g, active, earlier, only = null, quietTyping = false }) {
   const shown = rows.slice(from);
   const segs = [];
   for (const r of shown) {
@@ -299,6 +308,10 @@ export function roomFeedHtml(rows, from, { g, active, earlier }) {
   if (active && segs[segs.length - 1]?.id !== active.id) segs.push({ id: active.id, rows: [] });
   let prev = null;
   const body = segs.map((s) => {
+    if (only && s.id !== only) {
+      prev = s.rows[s.rows.length - 1] || prev;
+      return '';
+    }
     const parts = s.rows.map((it) => {
       let out;
       if (it.day || it.gap) out = dayHtml(it);
@@ -314,10 +327,11 @@ export function roomFeedHtml(rows, from, { g, active, earlier }) {
     const live = active?.id === s.id;
     return html`<div class="gp-thread" data-key="th-${s.id}" data-thread="${s.id}">
       ${parts}
-      ${live ? typingHtml(active, g) : ''}
+      ${live ? typingHtml(active, g, quietTyping) : ''}
       ${live && active.questions?.length ? html`<div class="gp-asks" data-key="asks">${questionsHtml(active)}</div>` : ''}
     </div>`;
   });
+  if (only) return html`${body}`;
   return html`${earlier ? html`<button type="button" class="pr-earlier gp-earlier" data-gp="earlier" data-key="earlier" data-testid="group-earlier">${t('chat.earlier')}</button>` : ''}${body}`;
 }
 
@@ -329,14 +343,14 @@ export function fillRoom(node, rows, g, viewOf) {
   for (const el of node.querySelectorAll('[data-md]')) {
     const s = src.get(el.dataset.md);
     if (!s) continue;
-    const key = `${s.streaming ? 1 : 0}${s.text}`;
-    if (el._src !== key) {
+    if (el._text !== s.text || el._streaming !== s.streaming) {
       renderMarkdown(el, s.text, { streaming: s.streaming });
       markMentions(el, g);
-      el._src = key;
+      el._text = s.text;
+      el._streaming = s.streaming;
     }
   }
-  for (const th of node.querySelectorAll('.gp-thread[data-thread]')) {
+  for (const th of node.matches?.('.gp-thread[data-thread]') ? [node] : node.querySelectorAll('.gp-thread[data-thread]')) {
     const v = viewOf(th.dataset.thread);
     if (v) fillThumbs(th, v);
   }
