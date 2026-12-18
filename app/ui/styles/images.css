@@ -153,12 +153,7 @@
 .ig-go[disabled] .ig-go-ico path[stroke^="var"] { stroke: currentColor; }
 .ig-go.is-running { background: var(--surface-3); color: var(--muted-foreground); box-shadow: none; cursor: progress; }
 .ig-go.is-running .ig-go-ico { opacity: .6; }
-.ig-go.is-running::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; pointer-events: none;
-  background: conic-gradient(from var(--prism-a), transparent 0deg 220deg, color-mix(in srgb, var(--foreground) 70%, transparent) 360deg);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude;
-  animation: prBeam 1.4s linear infinite; }
-@media (prefers-reduced-motion: reduce) { .ig-go, .ig-go-ico { transition: none; } .ig-go.is-running::before { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ig-go, .ig-go-ico { transition: none; } }
 
 /* Aspect-ratio dropdown */
 .ig-ratio-btn { font-variant-numeric: tabular-nums; color: var(--secondary-foreground); }

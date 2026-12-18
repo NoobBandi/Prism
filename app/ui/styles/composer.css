@@ -77,11 +77,6 @@
 .ag-v2-stage .pr-sendpill.is-running .pr-sp-key { font-size: 10px; letter-spacing: .02em; background: color-mix(in srgb, var(--foreground) 8%, transparent); box-shadow: none; }
 .ag-v2-stage .pr-sendpill.is-running:hover { background: color-mix(in srgb, var(--foreground) 12%, var(--surface-3)); }
 .pr-sp-stop { width: 9px; height: 9px; border-radius: 2.5px; background: currentColor; }
-.ag-v2-stage .pr-sendpill.is-running::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; pointer-events: none;
-  background: conic-gradient(from var(--prism-a), transparent 0deg 220deg, color-mix(in srgb, var(--foreground) 65%, transparent) 360deg);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude; animation: prBeam 1.4s linear infinite; }
-@media (prefers-reduced-motion: reduce) { .ag-v2-stage .pr-sendpill.is-running::before { animation: none; } }
 
 /* ── Plan dock: a sheet that rises out of the composer ───────────────────── */
 .ag-v2-stage .pr-plan-dock { position: relative; z-index: 0; margin: 0 0 -20px; padding: 0; border-radius: 0; background: none; box-shadow: none;
