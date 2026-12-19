@@ -1,7 +1,7 @@
 /* One composer (GPL-3.0-only). The chat's box, the image page's, a group's
    room (its start box too) and a project's start box are one box, after the
    way ChatGPT, Claude and Gemini keep a single box across modes (a mode is
-   a control inside it, never another box): a large radius, one hairline
+   a control inside it, never another box): a modest radius, one hairline
    edge a little lighter than the page, a fill close to the page, no glow,
    no coloured or gradient rim. The text sits 16 px in; under it one bar: the
    round + key at its start (where the view has one), the view's own
@@ -11,7 +11,7 @@
    Markup helpers: js/composer-parts.js. Loaded after the views' sheets. */
 
 .ag-v2-stage {
-  --pc-radius: 24px;
+  --pc-radius: 16px;
   --pc-fill: color-mix(in srgb, var(--foreground) 3%, var(--background));
   --pc-edge: var(--border);
   --pc-edge-focus: color-mix(in srgb, var(--foreground) 22%, var(--border));
