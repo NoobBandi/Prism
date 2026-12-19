@@ -178,8 +178,8 @@ export function still(fn) {
  * chips: width, horizontal ones; --pr-t-in in, --pr-t-out out). Both on
  * --pr-ease-resize, the curve of every expand / collapse; `ms` overrides
  * ([in, out]), `ease` the curve. `fade: false` keeps the opacity (a sheet
- * that slides out from behind the box). A reveal that turns while it runs starts from where it
- * is. Instant with reduced motion, motion off, inside still(), or when the
+ * that slides out from behind the box). A reveal that turns while it runs
+ * starts from where it is. Instant with reduced motion, motion off, inside still(), or when the
  * element isn't laid out (a hidden view).
  */
 const reveals = new WeakMap();

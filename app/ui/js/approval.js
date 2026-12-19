@@ -43,7 +43,7 @@ let leaving = false;
 let pinUntil = 0; // the room's conversation stays at its bottom until then
 let diffOpen = true; // a diff folded once stays folded for the next ones
 /** "Tell Prism": thread id -> its count of the person's messages then; the
- *  composer's hint lasts until the next one is sent. */
+ *  composer's hint lasts until the next one is sent (or another request is allowed). */
 const hints = new Map();
 
 // An even curve (no sharp middle), its length from the height: the box opens
@@ -182,8 +182,10 @@ async function decide(decision, { tell = false } = {}) {
     }
     tool.rev++;
   }
-  if (tell) {
-    hints.set(view.id, userCount(view));
+  // The hint lasts until the next message, or until another request is allowed (you moved on).
+  if (tell || hints.has(view.id)) {
+    if (tell) hints.set(view.id, userCount(view));
+    else if (decision !== 'deny') hints.delete(view.id);
     emit('approval-hint', view.id);
   }
   emit('blocks', view.id);
