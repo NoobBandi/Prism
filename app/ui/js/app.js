@@ -43,16 +43,8 @@ import { openSearch } from './search.js';
 const stage = document.getElementById('stage');
 if (transport.kind === 'tauri') document.documentElement.dataset.shell = 'tauri';
 
-// Input-only prism rim follows the pointer (Prism's tier-1 spectral edge).
-// The chat's box has none (chat.css: no coloured edge on it), so it is skipped.
-document.addEventListener('pointermove', (e) => {
-  for (const rim of document.querySelectorAll('.ag-prism-rim:not(#input-box)')) {
-    const r = rim.getBoundingClientRect();
-    if (!r.width) continue;
-    rim.style.setProperty('--px', `${e.clientX - r.left}px`);
-    rim.style.setProperty('--py', `${e.clientY - r.top}px`);
-  }
-}, { passive: true });
+// No composer carries the old pointer-following prism rim any more (one calm
+// box, composer-box.css), so nothing tracks the pointer for it.
 
 initGlide();
 initContextMenu();

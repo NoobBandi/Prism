@@ -11,10 +11,11 @@
 
 import { state, emit } from './state.js';
 import { transport } from './transport.js';
-import { html, raw, setHtml, $, lsGet, lsSet } from './util.js';
+import { html, setHtml, $, lsGet, lsSet } from './util.js';
 import { icon, modelLogo } from './icons.js';
 import { t } from './i18n.js';
 import { parseErr, errorLine } from './providers/core.js';
+import { sendKeyHtml } from './composer-parts.js';
 
 const RATIOS = [
   { key: '1:1', size: '1024*1024', w: 1, h: 1 },
@@ -32,29 +33,6 @@ const STYLES = [
   { k: 'film', art: 'url(/assets/styles/film.svg)' },
   { k: 'neon', art: 'url(/assets/styles/neon.svg)' },
 ];
-
-// Generate-button glyph, picked from what the click will do:
-//   reference attached → wand (edit an image)
-//   1 image            → a single sparkle
-//   2–4 images         → a prism splitting one beam into n spectral beams
-const BEAMS = ['var(--p1,#4c8df6)', 'var(--p2,#9b72cb)', 'var(--p3,#d96570)', 'var(--p4,#f2b84b)'];
-function prismGlyph(n, size = 17) {
-  const face = (y) => 10.4 + ((y - 4.8) * 7) / 13.4; // x on the right face at height y
-  const starts = { 2: [11.2, 14.2], 3: [10.8, 12.8, 14.8], 4: [10.4, 12, 13.6, 15.2] }[n];
-  const ends = { 2: [9.4, 15.8], 3: [8.4, 12.6, 16.8], 4: [7.4, 10.8, 14.2, 17.6] }[n];
-  const beams = starts
-    .map((y, i) => `<path d="M${(face(y) + 0.6).toFixed(1)} ${y} 21.6 ${ends[i]}" stroke="${BEAMS[n === 4 ? i : [0, 2, 3][i] ?? i]}"/>`)
-    .join('');
-  return raw(
-    `<svg class="pr-ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.4 4.8 17.4 18.2H3.4Z"/><path d="M1.4 13.4 6.9 11.9"/>${beams}</svg>`,
-  );
-}
-function goGlyph() {
-  if (opts.reference) return { k: 'wand', svg: icon('wand', 17) };
-  if (opts.n <= 1) return { k: 'spark', svg: icon('spark-fill', 16) };
-  return { k: `prism${opts.n}`, svg: prismGlyph(opts.n) };
-}
-let lastGlyph = '';
 
 const STAGES = [
   [0, 'ig.s.compose'],
@@ -413,50 +391,43 @@ function renderDock() {
   const typical = Math.round(typicalMs(m?.id, opts.n) / 1000);
   const draft = $('.ig-input', dock)?.value || '';
   const cur = RATIOS.find((r) => r.key === opts.ratio) || RATIOS[0];
-  const glyph = goGlyph();
   setHtml(
     dock,
     html`
-      <div class="ig-composer ag-prism-rim" data-prism-tier="1" data-testid="image-composer">
+      <div class="ig-composer ag-prism-rim pr-composer" data-prism-tier="1" data-busy="${running}" data-testid="image-composer">
         ${opts.reference
           ? html`<div class="ig-refchip"><img alt="" data-ref-src="${opts.reference}" /><span>${t('ig.refLabel')}</span><button type="button" class="pr-icon-btn" data-ig="clear-ref" aria-label="${t('msg.cancel')}">${icon('x-circle', 13)}</button></div>`
           : ''}
-        <textarea class="ig-input" rows="1" spellcheck="false" placeholder="${opts.reference ? t('ig.phEdit') : t('ig.ph')}"></textarea>
-        <div class="ig-tools">
+        <textarea class="ig-input pr-composer__input" rows="1" spellcheck="false" placeholder="${opts.reference ? t('ig.phEdit') : t('ig.ph')}"></textarea>
+        <div class="ig-tools pr-composer__bar">
           <div class="ig-model-wrap">
-            <button type="button" class="ig-chip ig-model-btn" data-ig="model-menu" ${models.length ? '' : 'disabled'}>
+            <button type="button" class="pr-composer__chip is-pill ig-model-btn" data-ig="model-menu" aria-haspopup="menu" title="${t('ig.model')}" ${models.length ? '' : 'disabled'}>
               ${m ? modelLogo(m.provider, m.id, 14) : icon('palette', 13)}<span>${m?.name || m?.id || t('ig.noModel')}</span>${icon('chevron-down', 11)}
             </button>
           </div>
-          <span class="pr-tb-sep"></span>
-          <div class="ig-model-wrap ig-ratio-wrap">
-            <button type="button" class="ig-chip ig-ratio-btn" data-ig="ratio-menu" aria-haspopup="menu" title="${t('ig.ratio')}">
-              <i class="ig-ratio-glyph" style="--rw:${cur.w};--rh:${cur.h}"></i><span>${cur.key}</span>${icon('chevron-down', 11)}
-            </button>
+          <div class="pr-composer__end ig-tools-end">
+            <div class="ig-model-wrap ig-count-wrap">
+              <button type="button" class="pr-composer__chip ig-count-btn" data-ig="count-menu" aria-haspopup="menu" title="${t('ig.countLabel')}">
+                ${icon('copy', 13)}<span>${t('ig.count', { n: opts.n })}</span>
+              </button>
+            </div>
+            <div class="ig-model-wrap ig-ratio-wrap">
+              <button type="button" class="pr-composer__chip ig-ratio-btn" data-ig="ratio-menu" aria-haspopup="menu" title="${t('ig.ratio')}">
+                <i class="ig-ratio-glyph" style="--rw:${cur.w};--rh:${cur.h}"></i><span>${cur.key}</span>
+              </button>
+            </div>
+            ${sendKeyHtml({
+              hook: 'data-ig="generate"',
+              testid: 'image-generate',
+              label: running ? t('ig.generating') : opts.reference ? t('ig.edit') : t('ig.generate'),
+              title: running ? t('ig.generating') : `${t('ig.generate')} · ${t('ig.typical', { s: typical })} · Enter`,
+              disabled: running || !m,
+              cls: running ? 'is-running' : '',
+            })}
           </div>
-          <span class="pr-tb-sep"></span>
-          <div class="ig-model-wrap ig-count-wrap">
-            <button type="button" class="ig-chip ig-count-btn" data-ig="count-menu" aria-haspopup="menu" title="${t('ig.countLabel')}">
-              ${icon('image', 13)}<span>${t('ig.count', { n: opts.n })}</span>${icon('chevron-down', 11)}
-            </button>
-          </div>
-          <span class="ig-hint">${t('ig.typical', { s: typical })}</span>
-          <button type="button" class="ig-go ${running ? 'is-running' : ''}" data-ig="generate" data-testid="image-generate" ${running || !m ? 'disabled' : ''}
-            aria-label="${running ? t('ig.generating') : t('ig.generate')}" title="${running ? t('ig.generating') : `${t('ig.generate')} · Enter`}">
-            <span class="ig-go-ico" data-glyph="${glyph.k}" aria-hidden="true">${glyph.svg}</span><span class="ig-go-label">${running ? t('ig.generating') : t('ig.generate')}</span>
-          </button>
         </div>
       </div>`,
   );
-  // Glyph swap (count / reference changed): a quick blur-scale morph.
-  const ico = $('.ig-go-ico', dock);
-  if (ico && lastGlyph && lastGlyph !== glyph.k && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    ico.animate(
-      [{ opacity: 0, transform: 'scale(.5) rotate(-30deg)', filter: 'blur(3px)' }, { opacity: 1, transform: 'none', filter: 'blur(0)' }],
-      { duration: 320, easing: 'cubic-bezier(.23,1,.32,1)' },
-    );
-  }
-  lastGlyph = glyph.k;
   const ta = $('.ig-input', dock);
   ta.value = draft;
   autosize(ta);
@@ -466,7 +437,9 @@ function renderDock() {
 
 function autosize(ta) {
   ta.style.height = 'auto';
-  ta.style.height = `${Math.min(180, ta.scrollHeight)}px`;
+  // Grows to the composer's own limit (composer-box.css), as every box does.
+  const max = parseFloat(getComputedStyle(ta).maxHeight) || 380;
+  ta.style.height = `${Math.min(max, ta.scrollHeight)}px`;
 }
 
 function saveOpts() {

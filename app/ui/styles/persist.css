@@ -9,15 +9,15 @@
 
 /* ── The chip in the box while it is on ──────────────────────────────────── */
 /* "∞ Keep working · CI is green" and ×: a soft tint of the primary colour, no
-   border, as tall and round as the Build / Plan segment's buttons. */
+   border, a pill as tall as the composer's other choices (Build / Plan). */
 .pr-kw-chip { --kw-tint: color-mix(in srgb, var(--primary) 12%, transparent);
-  flex: 0 1 auto; display: inline-flex; align-items: center; min-width: 0; max-width: 300px; height: 26px; border-radius: 8px;
+  flex: 0 1 auto; display: inline-flex; align-items: center; min-width: 0; max-width: 300px; height: var(--pc-key, 30px); border-radius: 999px;
   color: color-mix(in srgb, var(--primary) 78%, var(--foreground)); background: var(--kw-tint);
   transition: background-color var(--pr-t-hover, 120ms) ease; }
 /* It opens and folds its own room as it comes and goes (data-reveal="x"). */
 .pr-kw-chip[data-leaving] { pointer-events: none; }
 .pr-kw-chip:hover, .pr-kw-chip[data-open="true"] { --kw-tint: color-mix(in srgb, var(--primary) 17%, transparent); }
-.pr-kw-chip-main { all: unset; box-sizing: border-box; flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 6px; height: 100%; padding: 0 2px 0 8px; border-radius: 8px 0 0 8px; cursor: pointer;
+.pr-kw-chip-main { all: unset; box-sizing: border-box; flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 6px; height: 100%; padding: 0 2px 0 10px; border-radius: 999px 0 0 999px; cursor: pointer;
   font: 500 12.5px/1 var(--ag-v2-font-sans); }
 .pr-kw-chip-main svg { flex: none; }
 .pr-kw-chip-name { flex: none; white-space: nowrap; }
@@ -28,13 +28,11 @@
 .pr-kw-chip-lim { flex: none; white-space: nowrap; font-weight: 400; opacity: 0.82; font-variant-numeric: tabular-nums; }
 .pr-kw-chip-lim::before { content: "·"; margin-right: 6px; }
 .pr-kw-chip-lim[hidden] { display: none; }
-.pr-kw-chip-x { all: unset; box-sizing: border-box; flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin: 0 3px 0 2px; border-radius: 6px; cursor: pointer; opacity: 0.6;
+.pr-kw-chip-x { all: unset; box-sizing: border-box; flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin: 0 4px 0 2px; border-radius: 50%; cursor: pointer; opacity: 0.6;
   transition: opacity var(--pr-t-hover, 120ms) ease, background-color var(--pr-t-hover, 120ms) ease; }
 .pr-kw-chip-x:hover { opacity: 1; background: color-mix(in srgb, var(--primary) 16%, transparent); }
 .pr-kw-chip-main:focus-visible, .pr-kw-chip-x:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 45%, transparent); outline-offset: 1px; }
 .ag-v2-toolbar-left .pr-kw-chip { margin-left: 2px; }
-.gp-composer-foot .pr-kw-chip { margin-left: -2px; }
-.gp-composer-foot .gp-send { margin-left: auto; }
 /* A narrow box: the icon and × only (the popover still says it all). */
 @container composer (max-width: 640px) { .pr-kw-chip-done, .pr-kw-chip-lim { display: none; } }
 @container composer (max-width: 480px) { .pr-kw-chip-name { display: none; } }
@@ -273,11 +271,11 @@
 
 /* The box: the run's row at its top while it goes (the slot is empty, and
    takes no room, once the row has folded away). Its margins reach the box's
-   edges, so the hairline runs edge to edge; the icon lines up with the text
-   below it, the buttons with the box's send key. */
+   edges (the one composer's padding, composer-box.css), so the hairline runs
+   edge to edge; the icon lines up with the text below it, the buttons with
+   the box's send key. */
 #input-box .pr-kw-slot:empty { display: none; }
-#input-box .pr-kw-slot .gp-kw-row { margin: -4px -8px 2px; padding: 10px 8px 10px 12px; }
-.gp-composer > .gp-kw-row { margin: -12px -10px 6px -16px; padding: 10px 10px 10px 12px; }
+.pr-composer .gp-kw-row { margin: -6px -8px 2px; padding: 10px 8px 10px 12px; }
 /* With a run in the box its row says where it stands and what it has used:
    the status line under the text keeps only the context ring (no second money
    figure, no speed beside the row's own "working"). */

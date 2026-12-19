@@ -455,7 +455,7 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-at-chip { padding: 0 3px; margin: 0 1px; border-radius: 5px; color: var(--foreground); background: color-mix(in srgb, var(--primary) 28%, transparent); }
 .gp-inwrap { position: relative; }
 .gp-inwrap .pp-start-input { position: relative; z-index: 1; background: transparent; }
-.gp-mirror { position: absolute; inset: 0; overflow: hidden; pointer-events: none; white-space: pre-wrap; overflow-wrap: anywhere; font: 14.5px/1.55 var(--ag-v2-font-sans); color: transparent; }
+.gp-mirror { position: absolute; inset: 0; overflow: hidden; pointer-events: none; white-space: pre-wrap; overflow-wrap: anywhere; color: transparent; } /* its type and padding: the composer's text (composer-box.css) */
 .gp-at { color: transparent; border-radius: 4px; background: color-mix(in srgb, var(--primary) 30%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 30%, transparent); }
 .gp-composer { position: relative; }
 .gp-atmenu { position: absolute; z-index: 30; left: 10px; bottom: calc(100% + 8px); width: 320px; max-height: 300px; overflow-y: auto; padding: 4px; border-radius: 12px; box-sizing: border-box;
@@ -477,26 +477,8 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-icon-btn:disabled { opacity: .35; cursor: default; background: none; }
 
 /* The composer, like the conversation's. */
-.gp-composer { width: min(760px, calc(100% - 48px)); margin: 0 auto 44px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; padding: 12px 10px 8px 16px; border-radius: 18px;
-  background: color-mix(in srgb, var(--foreground) 3.5%, var(--background)); box-shadow: inset 0 0 0 1px var(--border-etched), 0 10px 28px -18px rgba(0, 0, 0, .6); transition: box-shadow 160ms ease; }
-.gp-composer:focus-within { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 22%, var(--border)), 0 10px 28px -18px rgba(0, 0, 0, .6); }
-.ag-v2-stage[data-theme="light"] .gp-composer { background: #fff; box-shadow: inset 0 0 0 1px var(--border), 0 10px 28px -18px rgba(20, 22, 30, .3); }
-/* While someone works: the same steady, slightly stronger edge as the chat's
-   box, nothing that moves; focus stays the one neutral ring. */
-.gp-composer[data-running="true"]:not(:focus-within) { box-shadow: inset 0 0 0 1px var(--border-strong), 0 10px 28px -18px rgba(0, 0, 0, .6); }
-.ag-v2-stage[data-theme="light"] .gp-composer[data-running="true"]:not(:focus-within) { box-shadow: inset 0 0 0 1px var(--border-strong), 0 10px 28px -18px rgba(20, 22, 30, .3); }
-.gp-composer .pp-start-input { min-height: 24px; max-height: 180px; overflow-y: auto; }
-.gp-composer-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.gp-send { all: unset; box-sizing: border-box; flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; cursor: pointer;
-  color: var(--background); background: var(--foreground); transition: opacity 140ms ease, transform 140ms var(--pr-ease-out, ease); }
-.gp-send:hover { opacity: .88; }
-.gp-send:active { transform: scale(.95); }
-.gp-send:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 2px; }
-.gp-composer:not(:has(.pp-start-input:not(:placeholder-shown))) .gp-send:not(.is-stop) { opacity: .35; }
-.gp-stop-sq { width: 10px; height: 10px; border-radius: 2.5px; background: currentColor; }
-/* A Keep-working run's wake: stopping it pauses the run (two bars). */
-.gp-stop-sq.is-pause { width: 10px; border-radius: 1px; background: linear-gradient(90deg, currentColor 0 3.5px, transparent 3.5px 6.5px, currentColor 6.5px 10px); }
-.gp-send-ico { display: grid; place-items: center; }
+.gp-composer { width: min(760px, calc(100% - 48px)); margin: 0 auto 44px; }
+/* Its box, text, bar, + and send keys: the one composer (composer-box.css). */
 
 /* The info panel (g-profile): everything about the group, edited where it is
    shown. Rows open a small menu under them (Linear's property rows); the
@@ -718,15 +700,6 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-me-files .pr-file-chip { animation: none; background: color-mix(in srgb, var(--foreground) 5%, transparent); }
 .gp-me-files .pr-img-chip { width: 72px; height: 72px; animation: none; }
 
-/* The box: files above the text, + on the left, the jump pill above it. */
-.gp-attach-row { padding: 0 0 6px; margin-left: -4px; }
-.gp-composer-foot { justify-content: flex-start; }
-.gp-composer-foot .pp-start-hint { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gp-plus { all: unset; box-sizing: border-box; flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-left: -6px; border-radius: 8px; cursor: pointer;
-  color: var(--muted-foreground); transition: background-color 140ms var(--pr-ease-out, ease), color 140ms var(--pr-ease-out, ease); }
-.gp-plus:hover, .gp-plus[aria-expanded="true"] { background: var(--hover-wash); color: var(--foreground); }
-.gp-plus:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
-.gp-composer[data-files="true"] .gp-send:not(.is-stop) { opacity: 1 !important; }
-.gp-composer[data-drop="true"] { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--primary) 55%, transparent); }
+/* The box: files above the text, + on the left, the jump pill above it (the look: composer-box.css). */
 .gp-composer[data-drop="true"] .gp-drop-veil { display: flex; animation: prFade 140ms ease both; }
 

@@ -13,7 +13,7 @@
 // modified for the Prism desktop app, 2026-11-28 to 2026-12-05.
 
 import { state, activeView, emit, on } from './state.js';
-import { html, setHtml, morph, $, fmtUsd, modelBrand, lsGet, lsSet, settleIn, easeSize, reveal, stopReveal, still } from './util.js';
+import { html, setHtml, morph, $, fmtUsd, modelBrand, lsGet, lsSet, easeSize, reveal, stopReveal, still } from './util.js';
 import { icon, modelGlyph, modelLogo } from './icons.js';
 import { t, onLang } from './i18n.js';
 import { current, setMode, setPolicy } from './session.js';
@@ -32,6 +32,7 @@ import { pending, readFile, readPath, compose, parseMessage, clipIcon, imageIcon
 import { attachedIds, hostById, statusOf, toneOf, stateText, labelOf, toggleAttached, connectHost, disconnectHost, hostState } from './hosts.js';
 import { isActive, kwAct } from './persist.js';
 import { keepRowHtml, rowRunOf, reviewPending } from './persist-rows.js';
+import { plusKeyHtml, sendKeyHtml } from './composer-parts.js';
 import { keepChipHtml, openKeepPop, closeKeepPop, isKeepPopOpen, syncKeepPop, chatLimitDefaults, limitsChipText } from './keep-chip.js';
 
 const POLICIES = ['always_ask', 'dangerous_only', 'full_auto'];
@@ -90,15 +91,15 @@ export function initComposer(root, { onSend, onStop }) {
       <div class="ag-v2-composer-wrap" id="composer-wrap">
         <div class="pr-plan-dock" id="plan-dock" hidden></div>
         <div class="ag-v2-mascot-stage" data-mascot-stage="true" data-floating="true" id="mascot-stage"></div>
-        <div class="ag-prism-rim" data-prism-tier="1" data-testid="agent-input-box" id="input-box">
+        <div class="ag-prism-rim pr-composer" data-prism-tier="1" data-testid="agent-input-box" id="input-box">
           <div class="pr-drop-veil" aria-hidden="true"><span>${clipIcon(15)}${t('att.drop')}</span></div>
           <div class="pr-kw-slot" id="kw-slot"></div>
           <div class="pr-attach-note" id="attach-note" role="alert" hidden></div>
           <div class="pr-attach-row" id="attach-row" hidden></div>
           <div class="pr-editor ag-v2-scroll" id="composer-editor">
-            <textarea class="ag-v2-composer-input pr-input pr-seg-text" id="composer-input" rows="1" spellcheck="false"></textarea>
+            <textarea class="ag-v2-composer-input pr-input pr-seg-text pr-composer__input" id="composer-input" rows="1" spellcheck="false"></textarea>
           </div>
-          <div data-testid="input-box-bottom-toolbar">
+          <div class="pr-composer__bar" data-testid="input-box-bottom-toolbar">
             <div class="ag-v2-toolbar-left" id="tb-left"></div>
             <div class="ag-v2-toolbar-right" id="tb-right"></div>
           </div>
@@ -573,7 +574,7 @@ function renderLeft() {
   paint(() => morph(
     els.left,
     html`
-      <button type="button" class="pr-attach-btn pr-plus-btn" data-action="plus" data-testid="composer-plus" aria-haspopup="menu" aria-expanded="false" aria-label="${t('plus.label')}" title="${t('plus.label')}">${icon('plus', 17)}</button>
+      ${plusKeyHtml({ hook: 'data-action="plus"', testid: 'composer-plus', label: t('plus.label'), cls: 'pr-plus-btn' })}
       <div class="pr-seg pr-mode-seg" role="group" aria-label="${t('composer.mode')}" title="⇧Tab">
         <span class="pr-seg-thumb" aria-hidden="true" data-keep-style></span>
         <button type="button" data-action="mode" data-mode="build" data-active="${mode === 'build'}" title="${t('mode.buildDesc')}">${icon('hammer', 12)}<span>${t('mode.build')}</span></button>
@@ -619,7 +620,6 @@ function watchThumb() {
 }
 document.fonts?.ready.then(() => placeModeThumb(false));
 
-let pillSig = null; // the send pill's last face (send / plan / stop): a change cross-fades its content
 
 function renderRight() {
   const view = activeView();
@@ -630,14 +630,11 @@ function renderRight() {
   const planMode = (current().mode || 'build') === 'plan';
   const rate = view?.rate;
   const cost = view?.usage?.cost_usd;
-  // Send ⇄ plan ⇄ stop: the pill keeps its node; a new face settles in and
-  // the width follows it (Stop's "esc" key is wider than ↵).
+  // Send ⇄ stop: the round key keeps its node; the new glyph fades in.
   // A Keep-working run's wake: Stop pauses the run (the engine's "paused by
   // you"), so the key says so, as the row's pause does.
   const pauses = running && runGoing();
-  const sig = running ? (pauses ? 'pause' : 'stop') : planMode ? 'plan' : 'send';
-  const turned = pillSig !== null && pillSig !== sig;
-  const w0 = turned ? els.right.querySelector('.pr-sendpill')?.offsetWidth : 0;
+  const face = running ? (pauses ? 'pause' : 'stop') : 'send';
   morph(
     els.right,
     html`
@@ -651,18 +648,15 @@ function renderRight() {
       ${running && hasText
         ? html`<button type="button" class="pr-interject-btn" data-key="interject" data-reveal="x" data-action="send" title="${t('composer.interject')}">${icon('arrow-up-launch', 13)}<span>${t('composer.interject')}</span></button>`
         : ''}
-      <button type="button" class="pr-sendpill ${running ? 'is-running' : ''}" data-key="send" data-mode="${planMode ? 'plan' : 'build'}" data-testid="${running ? 'composer-stop' : 'composer-send'}" data-action="${running ? 'stop' : 'send'}" data-pauses="${pauses}" aria-label="${running ? t(pauses ? 'kw.act.pause' : 'composer.stop') : t('composer.send')}" title="${running ? t(pauses ? 'kw.foot.pauseHint' : 'composer.stopHint') : t('composer.sendHint')}" ${running || hasText ? '' : 'disabled'}>
-        ${running
-          ? html`<span class="${pauses ? 'pr-sp-pause' : 'pr-sp-stop'}" aria-hidden="true"></span><span class="pr-sp-label">${t(pauses ? 'kw.act.pause' : 'composer.stop')}</span><kbd class="pr-sp-key">esc</kbd>`
-          : html`<span class="pr-sp-label">${planMode ? t('composer.sendPlan') : t('composer.send')}</span><kbd class="pr-sp-key" aria-hidden="true">↵</kbd>`}
-      </button>`,
+      ${sendKeyHtml({
+        face,
+        hook: `data-action="${running ? 'stop' : 'send'}" data-mode="${planMode ? 'plan' : 'build'}" data-pauses="${pauses}"`,
+        testid: running ? 'composer-stop' : 'composer-send',
+        label: running ? t(pauses ? 'kw.act.pause' : 'composer.stop') : planMode ? t('composer.sendPlan') : t('composer.send'),
+        title: running ? t(pauses ? 'kw.foot.pauseHint' : 'composer.stopHint') : t('composer.sendHint'),
+        disabled: !running && !hasText,
+      })}`,
   );
-  if (turned) {
-    const pill = els.right.querySelector('.pr-sendpill');
-    for (const c of pill?.children || []) settleIn(c, { y: 2, ms: 180 });
-    easeSize(pill, w0, { axis: 'x' });
-  }
-  pillSig = sig;
 }
 
 // Working folder chip under the input box (Claude Desktop style). For a new
@@ -797,6 +791,7 @@ function render() {
   const running = !!activeView()?.running;
   els.input.placeholder = running ? t('composer.placeholderRunning') : keepWanted() ? t('kw.chat.orderPh') : runGoing() ? t('kw.chat.replyPh') : activeView()?.group ? t('grp.placeholder') : t('composer.placeholder');
   els.root.dataset.running = String(running);
+  els.box.dataset.busy = String(running);
 }
 
 // ── Keep working ────────────────────────────────────────────────────────────

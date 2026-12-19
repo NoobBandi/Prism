@@ -1,0 +1,115 @@
+/* One composer (GPL-3.0-only). The chat's box, the image page's, a group's
+   room (its start box too) and a project's start box are one box, after the
+   way ChatGPT, Claude and Gemini keep a single box across modes (a mode is
+   a control inside it, never another box): a large radius, one hairline
+   edge a little lighter than the page, a fill close to the page, no glow,
+   no coloured or gradient rim. The text sits 16 px in; under it one bar: the
+   round + key at its start (where the view has one), the view's own
+   controls (Build / Plan, an image's model, count and ratio, the ∞ chip, a
+   hint), and the round send key at its end, dim until there is something
+   to send. Focus and work only strengthen the hairline, in neutral.
+   Markup helpers: js/composer-parts.js. Loaded after the views' sheets. */
+
+.ag-v2-stage {
+  --pc-radius: 24px;
+  --pc-fill: color-mix(in srgb, var(--foreground) 3%, var(--background));
+  --pc-edge: var(--border);
+  --pc-edge-focus: color-mix(in srgb, var(--foreground) 22%, var(--border));
+  --pc-edge-busy: var(--border-strong);
+  --pc-lift: 0 8px 24px -18px rgba(0, 0, 0, .55);
+  --pc-pad: 6px 8px 8px;
+  --pc-in-pad: 10px 8px 6px;
+  --pc-in-font: 400 15px/1.6 var(--ag-v2-font-sans);
+  --pc-key: 30px;
+}
+.ag-v2-stage[data-theme="light"] { --pc-fill: #fff; --pc-lift: 0 8px 24px -18px rgba(20, 22, 30, .22); }
+
+/* ── The box ─────────────────────────────────────────────────────────────── */
+.ag-v2-stage .pr-composer {
+  position: relative; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;
+  padding: var(--pc-pad); border: 0; border-radius: var(--pc-radius);
+  background: var(--pc-fill); -webkit-backdrop-filter: none; backdrop-filter: none;
+  box-shadow: inset 0 0 0 1px var(--pc-edge), var(--pc-lift);
+  transition: box-shadow 160ms ease;
+}
+.ag-v2-stage .pr-composer:focus-within { box-shadow: inset 0 0 0 1px var(--pc-edge-focus), var(--pc-lift); }
+/* Working (the agent, the room, a generation): one steady, slightly stronger edge; nothing moves. */
+.ag-v2-stage .pr-composer[data-busy="true"]:not(:focus-within) { box-shadow: inset 0 0 0 1px var(--pc-edge-busy), var(--pc-lift); }
+/* Files held over it: the same hairline, stronger (no colour). */
+.ag-v2-stage .pr-composer[data-drop="true"] { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--foreground) 45%, transparent), var(--pc-lift); }
+/* No rim of any kind (the old spectral .ag-prism-rim::before stays off). */
+.ag-v2-stage .pr-composer::before, .ag-v2-stage .pr-composer::after { display: none; }
+
+/* ── The text ────────────────────────────────────────────────────────────── */
+.ag-v2-stage .pr-composer__input {
+  box-sizing: border-box; display: block; width: 100%; margin: 0; padding: var(--pc-in-pad); border: 0; outline: none; resize: none; background: transparent;
+  font: var(--pc-in-font); letter-spacing: normal; color: var(--foreground); caret-color: var(--foreground);
+  min-height: 56px; max-height: min(46vh, 380px); overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.ag-v2-stage .pr-composer__input::placeholder { color: var(--placeholder); opacity: 1; }
+.prism-app .pr-composer__input:focus-visible { outline: none; }
+/* A group's @ highlights are drawn under its text: the same box, type and padding. */
+.ag-v2-stage .pr-composer .gp-mirror { padding: var(--pc-in-pad); font: var(--pc-in-font); }
+/* Files and a reference picture sit above the text, lined up with it. */
+.ag-v2-stage .pr-composer .pr-attach-row { padding: 6px 4px 0; margin: 0; }
+
+/* ── The bar ─────────────────────────────────────────────────────────────── */
+.ag-v2-stage .pr-composer__bar { display: flex; align-items: center; gap: 6px; min-height: 32px; }
+.ag-v2-stage .pr-composer__end { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.ag-v2-stage .pr-composer__hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11.5px/1.3 var(--ag-v2-font-sans); color: var(--placeholder); }
+/* A bar that opens with words (no + key): they line up with the text above. */
+.ag-v2-stage .pr-composer__bar > .pr-composer__hint:first-child { padding-left: 8px; }
+
+/* The + key: round, quietly filled. */
+.ag-v2-stage .pr-composer__plus {
+  all: unset; box-sizing: border-box; flex: none; display: grid; place-items: center; width: var(--pc-key); height: var(--pc-key); border-radius: 50%; cursor: pointer;
+  color: var(--secondary-foreground); background: color-mix(in srgb, var(--foreground) 6%, transparent);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.ag-v2-stage .pr-composer__plus:hover, .ag-v2-stage .pr-composer__plus[aria-expanded="true"] { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 11%, transparent); }
+.ag-v2-stage .pr-composer__plus:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 2px; }
+.ag-v2-stage .pr-composer__plus svg { transition: transform 200ms var(--pr-ease-out); }
+.ag-v2-stage .pr-composer__plus[aria-expanded="true"] svg { transform: rotate(45deg); }
+
+/* A choice in the bar: plain words with a small icon (an image's count and
+   ratio), or a pill (an image's model); a group of them as one pill
+   (Build / Plan). */
+.ag-v2-stage .pr-composer__chip {
+  all: unset; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; gap: 6px; height: var(--pc-key); padding: 0 9px; border-radius: 999px; cursor: pointer;
+  font: 500 12.5px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); font-variant-numeric: tabular-nums; white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.ag-v2-stage .pr-composer__chip:hover, .ag-v2-stage .pr-composer__chip[aria-expanded="true"] { color: var(--foreground); background: var(--hover-wash); }
+.ag-v2-stage .pr-composer__chip:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
+.ag-v2-stage .pr-composer__chip[disabled] { opacity: .5; cursor: default; }
+.ag-v2-stage .pr-composer__chip > svg:last-child:not(:first-child) { color: var(--placeholder); }
+.ag-v2-stage .pr-composer__chip.is-pill { padding: 0 10px 0 8px; color: var(--foreground); background: color-mix(in srgb, var(--foreground) 5%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched); }
+.ag-v2-stage .pr-composer__chip.is-pill:hover, .ag-v2-stage .pr-composer__chip.is-pill[aria-expanded="true"] { background: color-mix(in srgb, var(--foreground) 9%, transparent); }
+
+/* The send key: round, an arrow; ink when there is something to send, a
+   quiet well when there isn't; while working, a well with its stop (or
+   pause) glyph. */
+.ag-v2-stage .pr-composer__send {
+  all: unset; box-sizing: border-box; position: relative; flex: none; display: grid; place-items: center; width: var(--pc-key); height: var(--pc-key); margin-left: 4px; border-radius: 50%; cursor: pointer;
+  color: var(--background); background: var(--foreground);
+  transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease, transform 140ms var(--pr-ease-out);
+}
+/* At the end of the bar (a view whose bar holds it directly: a group's, a project's). */
+.ag-v2-stage .pr-composer__bar > .pr-composer__send { margin-left: auto; }
+.ag-v2-stage .pr-composer__send:not(:disabled):hover { background: color-mix(in srgb, var(--foreground) 86%, var(--background)); }
+.ag-v2-stage .pr-composer__send:not(:disabled):active { transform: scale(.94); }
+.ag-v2-stage .pr-composer__send:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 2px; }
+.ag-v2-stage .pr-composer__send:disabled:not(.is-running),
+.ag-v2-stage :is(.gp-composer, .ig-composer, .pp-start):not(:has(.pr-composer__input:not(:placeholder-shown))):not([data-files="true"]) .pr-composer__send:not(.is-running) {
+  color: var(--placeholder); background: color-mix(in srgb, var(--foreground) 7%, transparent); cursor: default;
+}
+.ag-v2-stage .pr-composer__send.is-running { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 10%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched); cursor: pointer; }
+.ag-v2-stage .pr-composer__send.is-running:not(:disabled):hover { background: color-mix(in srgb, var(--foreground) 15%, transparent); }
+.ag-v2-stage .pr-composer__send.is-running:disabled { cursor: progress; }
+.pr-sk-glyph { display: grid; place-items: center; }
+.pr-sk-stop { width: 10px; height: 10px; border-radius: 2.5px; background: currentColor; }
+.pr-sk-pause { width: 10px; height: 11px; border-radius: 1px; background: linear-gradient(90deg, currentColor 0 3.5px, transparent 3.5px 6.5px, currentColor 6.5px 10px); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ag-v2-stage .pr-composer, .ag-v2-stage .pr-composer__send, .ag-v2-stage .pr-composer__plus, .ag-v2-stage .pr-composer__plus svg { transition: none; }
+}

@@ -85,12 +85,9 @@
 @media (max-width: 900px) { .pp-detail { grid-template-columns: minmax(0, 1fr); } .pp-page { padding: 28px 24px 56px; } }
 .pp-main { display: flex; flex-direction: column; gap: 28px; min-width: 0; }
 
-.pp-start { display: flex; flex-direction: column; gap: 6px; padding: 12px 12px 10px 14px; border-radius: 16px; background: color-mix(in srgb, var(--foreground) 3.5%, transparent);
-  box-shadow: inset 0 0 0 1px var(--border-etched), 0 8px 24px -18px rgba(0, 0, 0, .6); transition: box-shadow 160ms ease; }
-.pp-start:focus-within { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 22%, var(--border)), 0 8px 24px -18px rgba(0, 0, 0, .6); }
-.pp-start-input { all: unset; display: block; width: 100%; min-height: 44px; box-sizing: border-box; resize: none; white-space: pre-wrap; overflow-wrap: anywhere; font: 14.5px/1.55 var(--ag-v2-font-sans); color: var(--foreground); }
+/* The start box: the one composer (composer-box.css); here its hint and send key. */
+.pp-start-input { all: unset; display: block; width: 100%; box-sizing: border-box; resize: none; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--foreground); }
 .pp-start-input::placeholder { color: var(--placeholder); }
-.pp-start-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .pp-start-hint { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 11.5px; color: var(--placeholder); }
 .pp-start-hint span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pp-dot { opacity: .6; }

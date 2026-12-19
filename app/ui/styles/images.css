@@ -107,20 +107,11 @@
 .ig-error > span { flex: 1; }
 
 /* ── Composer ────────────────────────────────────────────────────────────── */
-.ig-composer { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px 8px; border-radius: 20px; background: var(--composer-bg);
-  backdrop-filter: blur(20px) saturate(135%); -webkit-backdrop-filter: blur(20px) saturate(135%);
-  box-shadow: 0 10px 30px -14px rgba(0, 0, 0, .55), inset 0 0 0 1px var(--border), inset 0 1px 0 var(--specular-color); transition: box-shadow var(--ag-dur-2) ease; }
-.ig-composer:focus-within { box-shadow: 0 10px 30px -14px rgba(0, 0, 0, .55), inset 0 0 0 1px color-mix(in srgb, var(--primary) 45%, var(--border)), 0 0 0 4px color-mix(in srgb, var(--primary) 10%, transparent); }
-.ig-input { display: block; width: 100%; box-sizing: border-box; resize: none; border: 0; outline: none; background: transparent; padding: 10px 8px 6px; min-height: 48px; max-height: 180px;
-  font: 15px/1.6 var(--ag-v2-font-sans); color: var(--foreground); caret-color: var(--primary); }
-.prism-app .ig-input:focus-visible { outline: none; }
-.ig-input::placeholder { color: var(--placeholder); }
-.ig-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.ig-chip { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 9px; border-radius: 9px; cursor: pointer;
-  font: 600 12.5px/1 var(--ag-v2-font-sans); color: var(--foreground); transition: background 120ms ease; }
-.ig-chip:hover { background: var(--hover-wash); }
-.ig-chip svg:last-child { color: var(--placeholder); }
-.ig-chip[disabled] { opacity: .5; cursor: default; }
+/* The box, text, bar, chips and send key: the one composer (composer-box.css).
+   Here: the model as a pill on the left; the count and the ratio as plain
+   words with a small icon at the right, by the round send key (after the
+   reference the design follows: "Auto", "16:9", the arrow). */
+.ig-tools-end .ig-menu { left: auto; right: 0; transform-origin: bottom right; }
 .ig-model-wrap { position: relative; }
 .ig-menu { position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 30; min-width: 220px; padding: 4px; border-radius: 10px; background: var(--surface-2);
   box-shadow: 0 14px 36px -10px rgba(0, 0, 0, .6), 0 0 0 1px var(--border); animation: prPopUp 180ms var(--pr-ease-out) both; transform-origin: bottom left; }
@@ -136,25 +127,6 @@
 .ig-count-menu { min-width: 150px; }
 .ig-ratio-glyph { display: inline-block; width: calc(12px * var(--rw) / max(var(--rw), var(--rh))); height: calc(12px * var(--rh) / max(var(--rw), var(--rh)));
   border-radius: 2px; box-shadow: inset 0 0 0 1.4px currentColor; }
-.ig-hint { margin-left: auto; font: 11.5px var(--ag-v2-font-sans); color: var(--placeholder); }
-/* Generate: a solid ink pill with a label — calm, no glow. The only colour is
-   the prism glyph's three refracted beams. Generating: muted well + thin arc. */
-.ig-go { all: unset; box-sizing: border-box; position: relative; flex: none; display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 16px 0 12px; border-radius: 11px; cursor: pointer;
-  font: 600 13.5px/1 var(--ag-v2-font-sans); letter-spacing: .04em; color: var(--background); background: var(--foreground);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 1px 2px rgba(0, 0, 0, .22);
-  transition: background 160ms ease, transform 160ms var(--pr-ease-out), color 160ms ease; }
-.ig-go-ico { display: grid; place-items: center; transition: transform 320ms var(--pr-ease-out), opacity 200ms ease; }
-.ig-go-ico svg { overflow: visible; }
-.ig-go:not([disabled]):hover { background: color-mix(in srgb, var(--foreground) 88%, var(--background)); }
-.ig-go:not([disabled]):hover .ig-go-ico { transform: translateX(-1px) rotate(-6deg); }
-.ig-go:not([disabled]):active { transform: scale(.96); }
-.ig-go:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 2px; }
-.ig-go[disabled]:not(.is-running) { background: var(--surface-3); color: var(--placeholder); box-shadow: none; cursor: default; }
-.ig-go[disabled] .ig-go-ico path[stroke^="var"] { stroke: currentColor; }
-.ig-go.is-running { background: var(--surface-3); color: var(--muted-foreground); box-shadow: none; cursor: progress; }
-.ig-go.is-running .ig-go-ico { opacity: .6; }
-@media (prefers-reduced-motion: reduce) { .ig-go, .ig-go-ico { transition: none; } }
-
 /* Aspect-ratio dropdown */
 .ig-ratio-btn { font-variant-numeric: tabular-nums; color: var(--secondary-foreground); }
 .ig-ratio-btn:hover { color: var(--foreground); }

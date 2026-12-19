@@ -229,22 +229,10 @@
 .pr-btn-ghost:active, .pr-btn-solid:active { transform: scale(0.96); }
 
 /* ── Composer ────────────────────────────────────────────────────────────── */
-.ag-v2-stage [data-testid="agent-input-box"] {
-  gap: 2px; padding: 4px 8px 8px; border-radius: 20px;
-  background-image: linear-gradient(180deg, color-mix(in srgb, var(--foreground) 3%, transparent) 0%, transparent 42%);
-  box-shadow: 0 10px 30px -14px rgba(0, 0, 0, 0.55), inset 0 0 0 1px var(--border), inset 0 1px 0 var(--specular-color);
-  transition: box-shadow var(--ag-dur-2) ease;
-}
-/* The box carries no coloured edge: no spectral rim following the pointer
-   (v2-components.css .ag-prism-rim::before, fed by app.js), no tinted focus
-   ring or halo. Focus is one neutral hairline, a little stronger, the same as
-   a group's room box. */
-.ag-v2-stage #input-box.ag-prism-rim::before { display: none; }
-.ag-v2-stage [data-testid="agent-input-box"]:focus-within {
-  box-shadow: 0 10px 30px -14px rgba(0, 0, 0, 0.55), inset 0 0 0 1px color-mix(in srgb, var(--foreground) 22%, var(--border)), inset 0 1px 0 var(--specular-color);
-}
-.ag-v2-stage textarea.pr-input { padding: 12px 8px 6px; min-height: 54px; font-size: 15px; line-height: 1.6; }
-.ag-v2-stage [data-testid="input-box-bottom-toolbar"] { min-height: 34px; }
+/* The box, its text, its bar, its + and send keys: the one composer every
+   view shares (composer-box.css). The editor's extra text segments take the
+   same type. */
+.ag-v2-stage textarea.pr-input { padding: var(--pc-in-pad); min-height: 56px; font: var(--pc-in-font); }
 .ag-v2-stage .ag-v2-toolbar-left { gap: 4px; }
 
 /* toolbar buttons: borderless, rounded-rect, wash on hover */
@@ -280,19 +268,6 @@
 .ag-v2-stage [data-testid="input-box-bottom-toolbar"] .ag-v2-send-btn:not(.is-running):not(:disabled):hover { filter: brightness(1.08); }
 .ag-v2-stage [data-testid="input-box-bottom-toolbar"] .ag-v2-send-btn:disabled { background: var(--surface-2); color: var(--placeholder); }
 .ag-v2-stage [data-testid="input-box-bottom-toolbar"] .ag-v2-send-btn.is-running { border-radius: 11px; }
-.ag-v2-stage[data-theme="light"] [data-testid="agent-input-box"] { box-shadow: 0 10px 28px -16px rgba(20, 22, 30, 0.28), inset 0 0 0 1px var(--border); }
-.ag-v2-stage[data-theme="light"] [data-testid="agent-input-box"]:focus-within { box-shadow: 0 10px 28px -16px rgba(20, 22, 30, 0.28), inset 0 0 0 1px color-mix(in srgb, var(--foreground) 22%, var(--border)); }
-/* While the agent works: one steady edge, a little stronger than at rest, and
-   nothing that moves. Focus inside it is the same single neutral ring as the
-   group room's box (no tint, no halo), so the box never shows two outlines. */
-#stage[data-running="true"] [data-testid="agent-input-box"] {
-  box-shadow: 0 10px 30px -14px rgba(0, 0, 0, 0.55), inset 0 0 0 1px var(--border-strong), inset 0 1px 0 var(--specular-color);
-}
-#stage[data-running="true"] [data-testid="agent-input-box"]:focus-within {
-  box-shadow: 0 10px 30px -14px rgba(0, 0, 0, 0.55), inset 0 0 0 1px color-mix(in srgb, var(--foreground) 22%, var(--border)), inset 0 1px 0 var(--specular-color);
-}
-#stage[data-theme="light"][data-running="true"] [data-testid="agent-input-box"] { box-shadow: 0 10px 28px -16px rgba(20, 22, 30, 0.28), inset 0 0 0 1px var(--border-strong); }
-#stage[data-theme="light"][data-running="true"] [data-testid="agent-input-box"]:focus-within { box-shadow: 0 10px 28px -16px rgba(20, 22, 30, 0.28), inset 0 0 0 1px color-mix(in srgb, var(--foreground) 22%, var(--border)); }
 
 /* ── Sidebar header + workspace card ─────────────────────────────────────── */
 .ag-v2-sidebar-top { height: 36px; flex-basis: 36px; margin-bottom: 6px; }
@@ -453,28 +428,26 @@ html[data-shell="tauri"] .pr-sb-brand { display: none; }
 .pr-fm-copy[data-copied="true"] { color: var(--success); }
 .ag-v2-stage[data-theme="light"] .pr-fm, .ag-v2-stage[data-theme="light"] .pr-fm-card { background: #fff; box-shadow: 0 16px 40px -12px rgba(15, 23, 42, 0.25), 0 0 0 1px rgba(15, 23, 42, 0.08); }
 
-/* Build / Plan: two equal-width options with a raised thumb that slides
-   between them (no track behind). */
+/* Build / Plan: one pill (the composer's segmented look), two equal halves;
+   the chosen one a little lighter, a thumb that slides between them. */
 .ag-v2-stage [data-testid="input-box-bottom-toolbar"] .pr-mode-seg {
   position: relative; isolation: isolate; display: inline-grid; grid-template-columns: 1fr 1fr; gap: 0;
-  height: 30px; padding: 2px; border-radius: 10px; border: 0;
-  background: transparent; box-shadow: none;
+  height: 30px; padding: 2px; border-radius: 999px; border: 0;
+  background: color-mix(in srgb, var(--foreground) 4%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched);
 }
 .ag-v2-stage [data-testid="input-box-bottom-toolbar"] .pr-mode-seg button {
-  position: relative; height: 26px; min-width: 64px; padding: 0 10px; justify-content: center; border-radius: 8px;
+  position: relative; height: 26px; min-width: 64px; padding: 0 10px; justify-content: center; border-radius: 999px;
   background: transparent !important; box-shadow: none !important; font-size: 12.5px; color: var(--muted-foreground);
   transition: color 220ms ease;
 }
 .ag-v2-stage [data-testid="input-box-bottom-toolbar"] .pr-mode-seg button:hover { color: var(--secondary-foreground); }
 .ag-v2-stage [data-testid="input-box-bottom-toolbar"] .pr-mode-seg button[data-active="true"] { color: var(--foreground); }
-.ag-v2-stage [data-testid="input-box-bottom-toolbar"] .pr-mode-seg button[data-active="true"] svg { color: var(--primary); }
 .pr-mode-seg .pr-seg-thumb {
-  position: absolute; left: 0; top: 2px; height: 26px; width: 0; border-radius: 8px; z-index: -1; pointer-events: none;
-  background: var(--surface-3);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), 0 0 0 1px var(--border-etched), inset 0 1px 0 var(--specular-color);
+  position: absolute; left: 0; top: 2px; height: 26px; width: 0; border-radius: 999px; z-index: -1; pointer-events: none;
+  background: color-mix(in srgb, var(--foreground) 10%, transparent); box-shadow: none;
   transition: transform 300ms cubic-bezier(0.3, 1.25, 0.5, 1), width 300ms cubic-bezier(0.3, 1.25, 0.5, 1);
 }
-.ag-v2-stage[data-theme="light"] .pr-mode-seg .pr-seg-thumb { background: #fff; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(15, 23, 42, 0.06); }
+.ag-v2-stage[data-theme="light"] .pr-mode-seg .pr-seg-thumb { background: color-mix(in srgb, var(--foreground) 8%, transparent); }
 #stage[data-motion="off"] .pr-mode-seg .pr-seg-thumb { transition: none; }
 @media (prefers-reduced-motion: reduce) { .pr-mode-seg .pr-seg-thumb { transition: none; } }
 

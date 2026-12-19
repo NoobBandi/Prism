@@ -20,6 +20,7 @@ import { modelLabel } from './picker.js';
 import { folderLabel, projectFor, recentFolders, shortPath, isScratch } from './projects.js';
 import { roomRows, roomFeedHtml, fillRoom, WINDOW, toggleOpen } from './group-room.js';
 import { KW_ICON, kwMenuHtml, keepRowHtml, rowRunOf, reviewPending } from './persist-rows.js';
+import { plusKeyHtml, sendKeyHtml } from './composer-parts.js';
 import { runOf, isActive, statusOf, pauseAll, openPending, awaySummary, dismissAway, anyActive, groupRun, kwAct as sharedKwAct, answerReq } from './persist.js';
 import { pending, readFile, readPath, compose, fileChipHtml, imageChipHtml, openLightbox, clipIcon, MAX_FILES } from './attachments.js';
 import { togglePlusMenu, ATTACH_KEYS } from './plus-menu.js';
@@ -714,7 +715,7 @@ function composerHtml(g, view, tl, stick) {
   const missed = st?.missed != null ? Math.max(0, countSaid(tl.rows) - st.missed) : 0;
   // While Keep working is on, its chip says so (the limits are in its popover).
   const hint = going ? t('kw.hintRun') : keep ? '' : running ? t('grp.room.interjectHint') : t(`grp.reply.hint.${g.reply || 'auto'}`);
-  return html`<form class="gp-composer" data-gp-start data-id="${g.id}" data-running="${running}" data-keep="${keep}" data-run="${run?.status || ''}" data-files="${files.some((f) => f.status === 'ready')}" data-testid="group-composer">
+  return html`<form class="gp-composer pr-composer" data-gp-start data-id="${g.id}" data-running="${running}" data-busy="${running}" data-keep="${keep}" data-run="${run?.status || ''}" data-files="${files.some((f) => f.status === 'ready')}" data-testid="group-composer">
     ${rowRun ? keepRowHtml(view, rowRun, kwPop, { free: groupFree(g) }) : ''}
     <button type="button" class="pr-jump gp-jump" data-gp="jump" data-key="jump" data-show="${!stick}" data-fresh="${missed > 0}" data-testid="group-jump" aria-label="${t('chat.jump')}">${icon('chevron-down', 13)}<span>${t('chat.jump')}</span>${missed ? html`<span class="pr-jump-n">${missed}</span>` : ''}</button>
     <div class="pr-drop-veil gp-drop-veil" aria-hidden="true"><span>${clipIcon(15)}${t('att.drop')}</span></div>
@@ -723,18 +724,16 @@ function composerHtml(g, view, tl, stick) {
       : ''}
     <div class="gp-inwrap">
       <div class="gp-mirror" data-morph="skip" aria-hidden="true"></div>
-      <textarea class="pp-start-input pr-selectable" rows="1" placeholder="${ph}" spellcheck="false" data-keep-style data-testid="group-start-input">${drafts[g.id] || ''}</textarea>
+      <textarea class="pp-start-input pr-composer__input pr-selectable" rows="1" placeholder="${ph}" spellcheck="false" data-keep-style data-testid="group-start-input">${drafts[g.id] || ''}</textarea>
     </div>
-    <div class="gp-composer-foot">
-      <button type="button" class="gp-plus" data-gp="plus" data-testid="group-plus" aria-haspopup="menu" aria-expanded="false" aria-label="${t('plus.label')}" title="${t('plus.label')} · ${ATTACH_KEYS}">${icon('plus', 16)}</button>
+    <div class="gp-composer-foot pr-composer__bar">
+      ${plusKeyHtml({ hook: 'data-gp="plus"', testid: 'group-plus', label: t('plus.label'), title: `${t('plus.label')} · ${ATTACH_KEYS}`, cls: 'gp-plus' })}
       ${keep ? keepChipHtml(keepDone[g.id], isKeepPopOpen('group')) : ''}
-      ${hint ? html`<span class="pp-start-hint"><span>${hint}</span>${callable(g).length > 1 ? html`<span class="pp-dot">·</span><span>${t('grp.room.atHint')}</span>` : ''}</span>` : ''}
+      ${hint ? html`<span class="pp-start-hint pr-composer__hint"><span>${hint}</span>${callable(g).length > 1 ? html`<span class="pp-dot">·</span><span>${t('grp.room.atHint')}</span>` : ''}</span>` : ''}
       ${running
-        ? going
-          // A Keep-working run's wake: stopping it pauses the run; the key says so.
-          ? html`<button type="button" class="gp-send is-stop" data-gp="stop" data-testid="group-stop" data-pauses="true" title="${t('kw.foot.pauseHint')}" aria-label="${t('kw.act.pause')}"><span class="gp-stop-sq is-pause" data-key="pause" data-reveal="fade" aria-hidden="true"></span></button>`
-          : html`<button type="button" class="gp-send is-stop" data-gp="stop" data-testid="group-stop" title="${t('composer.stop')}" aria-label="${t('composer.stop')}"><span class="gp-stop-sq" data-key="stop" data-reveal="fade" aria-hidden="true"></span></button>`
-        : html`<button type="submit" class="gp-send" data-testid="group-start" title="${t('composer.send')}" aria-label="${t('composer.send')}"><span class="gp-send-ico" data-key="go" data-reveal="fade">${icon('arrow-up', 15)}</span></button>`}
+        // A Keep-working run's wake: stopping it pauses the run; the key says so.
+        ? sendKeyHtml({ face: going ? 'pause' : 'stop', hook: `data-gp="stop" data-pauses="${going}"`, testid: 'group-stop', label: t(going ? 'kw.act.pause' : 'composer.stop'), title: t(going ? 'kw.foot.pauseHint' : 'composer.stop'), cls: 'gp-send is-stop' })
+        : sendKeyHtml({ type: 'submit', hook: '', testid: 'group-start', label: t('composer.send'), cls: 'gp-send' })}
     </div>
     <input type="file" class="gp-file" multiple hidden tabindex="-1" aria-hidden="true" data-morph="skip" />
   </form>`;

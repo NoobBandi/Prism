@@ -9,6 +9,7 @@ import { state, emit, on } from './state.js';
 import { transport } from './transport.js';
 import { html, morph, $, basename, lsGet, lsSet } from './util.js';
 import { icon } from './icons.js';
+import { sendKeyHtml } from './composer-parts.js';
 import { t, onLang, getLang } from './i18n.js';
 import { loadProjects, chatsOf, shortPath, recentFolders, removeProject, projectFor } from './projects.js';
 import { hostState, loadHosts, toneOf } from './hosts.js';
@@ -193,11 +194,11 @@ function detailHtml(p) {
     </header>
     <div class="pp-detail">
       <div class="pp-main">
-        <form class="pp-start" data-pp-start data-pid="${p.id}">
-          <textarea class="pp-start-input pr-selectable" rows="2" placeholder="${t('pp.startPh', { name: p.name })}" spellcheck="false"></textarea>
-          <div class="pp-start-foot">
-            <span class="pp-start-hint">${icon('folder', 12)}<span>${basename(p.cwd)}</span>${instr ? html`<span class="pp-dot">·</span><span>${t('pp.withInstr')}</span>` : ''}</span>
-            <button type="submit" class="pp-ink is-sm" data-pp-send>${t('pp.start')}<kbd class="pr-sp-key">↵</kbd></button>
+        <form class="pp-start pr-composer" data-pp-start data-pid="${p.id}">
+          <textarea class="pp-start-input pr-composer__input pr-selectable" rows="1" placeholder="${t('pp.startPh', { name: p.name })}" spellcheck="false"></textarea>
+          <div class="pp-start-foot pr-composer__bar">
+            <span class="pp-start-hint pr-composer__hint">${icon('folder', 12)}<span>${basename(p.cwd)}</span>${instr ? html`<span class="pp-dot">·</span><span>${t('pp.withInstr')}</span>` : ''}</span>
+            ${sendKeyHtml({ type: 'submit', hook: 'data-pp-send', testid: 'project-start', label: t('pp.start'), title: `${t('pp.start')} · Enter` })}
           </div>
         </form>
         <section class="pp-chats">
@@ -487,8 +488,9 @@ function onInput(e) {
     if (n) n.value = basename(el.value.trim()) || '';
   }
   if (el.classList.contains('pp-start-input')) {
+    // Grows to the composer's own limit (composer-box.css), as every box does.
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, parseFloat(getComputedStyle(el).maxHeight) || 380)}px`;
   }
 }
 
