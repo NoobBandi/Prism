@@ -177,13 +177,13 @@ export function still(fn) {
  * padding and margins; --pr-t-expand in, about half out) or 'x' (inline
  * chips: width, horizontal ones; --pr-t-in in, --pr-t-out out). Both on
  * --pr-ease-resize, the curve of every expand / collapse; `ms` overrides
- * ([in, out]). `fade: false` keeps the opacity (a sheet that slides out from
- * behind the box). A reveal that turns while it runs starts from where it
+ * ([in, out]), `ease` the curve. `fade: false` keeps the opacity (a sheet
+ * that slides out from behind the box). A reveal that turns while it runs starts from where it
  * is. Instant with reduced motion, motion off, inside still(), or when the
  * element isn't laid out (a hidden view).
  */
 const reveals = new WeakMap();
-export function reveal(el, open, { axis = 'y', fade = true, ms = null, done = null } = {}) {
+export function reveal(el, open, { axis = 'y', fade = true, ms = null, ease = EASE_RESIZE, done = null } = {}) {
   if (!el) return;
   const cur = reveals.get(el);
   if (cur && cur.open === open) {
@@ -205,7 +205,7 @@ export function reveal(el, open, { axis = 'y', fade = true, ms = null, done = nu
   el.style.overflow = 'hidden';
   const anim = el.animate([from || (open ? zero : full), open ? full : zero], {
     duration: (ms || (axis === 'y' ? [T_EXPAND, 180] : [T_IN, T_OUT]))[open ? 0 : 1],
-    easing: EASE_RESIZE,
+    easing: ease,
     fill: open ? 'none' : 'forwards',
   });
   const rec = { anim, open, done, overflow };

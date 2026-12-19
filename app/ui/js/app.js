@@ -93,7 +93,7 @@ initProjectsView($('#view-projects'), { openThread, startChat: startChatIn });
 initGroupsView($('#view-groups'), { startGroup, openThread, send: (text, images, meta) => send(text, images, meta), stop: () => stop(), loadThread });
 initSettings($('#settings-layer'), { reloadConfig });
 initInspector($('#inspector'));
-initApproval(stage);
+initApproval();
 initMascot($('#mascot-stage'));
 initRipple($('#ripple-backdrop'), main);
 initUpdater();

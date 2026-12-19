@@ -10,6 +10,7 @@ import { icon } from './icons.js';
 import { t, getLang } from './i18n.js';
 import { money, when, whyWord, openPending, statusOf, isActive, span } from './persist.js';
 import { isStructured, askCardBody } from './ask-card.js';
+import { focusApproval } from './approval.js';
 
 const clip = (s, n) => {
   const one = String(s || '').replace(/\s+/g, ' ').trim();
@@ -218,10 +219,13 @@ export function rowRunOf(run, again, now = Date.now()) {
   return run;
 }
 
-/** "Review": the first request that waits, brought into view (`scope`: the
- *  chat's stream, the room's thread). The card takes the focus, not its
- *  buttons, so an Enter never approves by itself. */
+/** "Review": what waits for the person. A live request in the approval box
+ *  above the composer first (it holds the work up now: its highlighted answer
+ *  takes the focus, as when it opened); else the first queued request,
+ *  brought into view (`scope`: the chat's stream, the room's thread), the
+ *  card taking the focus, not its buttons, so an Enter never approves by itself. */
 export function reviewPending(scope) {
+  if (focusApproval()) return true;
   const card = scope?.querySelector('[data-testid="kw-request"]');
   if (!card) return false;
   card.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });

@@ -1,8 +1,35 @@
-// Approval dialog for Event::ApprovalRequest -> Op::Approval.
+// Approvals (Event::ApprovalRequest -> Op::Approval) as an inline choice box
+// that slides open just above the composer (the chat's, or a group room's),
+// in the ask card's family and the way Claude Code, Codex and Zed ask inline:
+// one plain question, what it is about in a calm inset (a command and its
+// folder, a file's diff that folds, a site, an MCP tool and its arguments),
+// then the answers as a numbered list — 1 允許 · 2 本次對話都允許 (only
+// where it is offered today: not for production hosts, sudo, sensitive reads
+// or a command that reaches another computer) · 3 拒絕，告訴 Prism 怎麼做.
+// The third denies, then the composer takes the focus with a hint: what is
+// typed there reaches the agent as the next message (while the turn runs, as
+// the interjection the engine adds before its next step). Op::Approval has
+// no reason field; the protocol is unchanged.
+//
+// No modal, no backdrop: the conversation stays readable and scrollable.
+// Answered, the box folds away; the next request in the queue takes its place
+// without the box jumping (its height eases to the new one).
+//
+// Focus and keys. The box takes the focus when it opens unless you are
+// typing somewhere (a composer with words in it, any other field): then it
+// shows and waits. With the focus in the box: ↑/↓ move, Enter or Space picks,
+// 1–3 pick, Esc denies (and tells), ⌘/Ctrl+Enter allows for the chat, ↓ past
+// the last answer goes down to the composer. From an empty composer ↑ goes up
+// into the box and Esc denies; Enter and digits there stay text, so an Enter
+// meant to send never allows anything. With nothing focused, Esc denies. A
+// click on an answer always works.
+//
+// One element, #approval-layer, moves to the place being shown; data-persist
+// keeps the group room's morph off it.
 
-import { state, activeView, emit } from './state.js';
+import { state, activeView, emit, on, getView } from './state.js';
 import { transport } from './transport.js';
-import { html, setHtml, $ } from './util.js';
+import { html, setHtml, $, reveal, stopReveal, easeSize, settleIn } from './util.js';
 import { icon } from './icons.js';
 import { t, getLang } from './i18n.js';
 import { diffHtml } from './diff.js';
@@ -10,29 +37,41 @@ import { hostById } from './hosts.js';
 
 let root;
 let shownId = null;
+let seenAt = ''; // the place and conversation at the last sync (a change shows or hides it at once)
+let sel = 0; // the highlighted answer
+let leaving = false;
+let pinUntil = 0; // the room's conversation stays at its bottom until then
+let diffOpen = true; // a diff folded once stays folded for the next ones
+/** "Tell Prism": thread id -> its count of the person's messages then; the
+ *  composer's hint lasts until the next one is sent. */
+const hints = new Map();
 
-export function initApproval(stageEl) {
+// An even curve (no sharp middle), its length from the height: the box opens
+// without a large step between two frames. Folding is quicker.
+const EASE_OPEN = 'cubic-bezier(0.3, 0.1, 0.3, 1)';
+const openMs = (h) => Math.round(Math.min(520, Math.max(280, h * 1.8)));
+const foldMs = (h) => Math.round(Math.min(260, Math.max(170, h * 0.7)));
+
+export function initApproval() {
   root = document.createElement('div');
-  root.className = 'pr-modal-layer';
   root.id = 'approval-layer';
+  root.className = 'pr-ap-dock';
   root.hidden = true;
-  stageEl.appendChild(root);
-
-  root.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-decision]');
-    if (btn) decide(btn.dataset.decision);
-  });
-  document.addEventListener('keydown', (e) => {
-    if (root.hidden || e.isComposing) return;
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      decide('deny');
-    } else if (e.key === 'Enter' && !e.shiftKey && !(e.target instanceof HTMLTextAreaElement) && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLButtonElement)) {
-      e.preventDefault();
-      const cur = current();
-      decide((e.metaKey || e.ctrlKey) && cur && sessionOk(cur.req) ? 'approve_for_session' : 'approve');
+  root.setAttribute('data-persist', '');
+  root.addEventListener('click', onClick);
+  root.addEventListener('keydown', onKey);
+  document.addEventListener('keydown', onOuterKey, true);
+  // In a room the box sits outside the composer, so the composer's "jump to
+  // latest" pill rises with it (the chat's pill already sits above it).
+  new ResizeObserver(lift).observe(root);
+  on('active', () => syncApproval());
+  on('blocks', (id) => {
+    if (hints.has(id) && userCount(getView(id)) !== hints.get(id)) {
+      hints.delete(id);
+      emit('approval-hint', id);
     }
   });
+  dock();
 }
 
 function current() {
@@ -40,10 +79,93 @@ function current() {
   return v && v.approvals.length ? { view: v, req: v.approvals[0] } : null;
 }
 
-async function decide(decision) {
+const userCount = (v) => (v?.blocks || []).reduce((n, b) => n + (b.kind === 'user'), 0);
+
+/** The composer's hint after "拒絕，告訴 Prism 怎麼做" in thread `id` ('' when none). */
+export function approvalHint(id) {
+  return id && hints.has(id) ? t('approval.tellPh') : '';
+}
+
+// ── Where it docks ───────────────────────────────────────────────────────────
+
+/** The place being shown: the chat (in its composer's column, above the box)
+ *  or a group's room (between its conversation and its composer). */
+function hostOf() {
+  if (state.view === 'groups') {
+    const main = $('#view-groups .gp-room-main');
+    return main ? { place: 'room', parent: main, before: $(':scope > .gp-composer', main) } : null;
+  }
+  if (state.view !== 'chat') return null;
+  const wrap = $('#composer-wrap');
+  return wrap ? { place: 'chat', parent: wrap, before: $('#plan-dock', wrap) || wrap.firstElementChild } : null;
+}
+
+function dock() {
+  const h = hostOf();
+  if (!h) return null;
+  if (root.parentNode !== h.parent || (h.before && h.before !== root && root.nextElementSibling !== h.before)) {
+    if (root.parentElement !== h.parent) root.parentElement?.style.removeProperty('--ap-lift');
+    stopReveal(root);
+    h.parent.insertBefore(root, h.before && h.before !== root ? h.before : null);
+  }
+  root.dataset.place = h.place;
+  return h.place;
+}
+
+function lift() {
+  const main = root.parentElement;
+  if (!main?.classList.contains('gp-room-main')) return;
+  const h = root.offsetHeight;
+  main.style.setProperty('--ap-lift', `${h ? h + (parseFloat(getComputedStyle(root).marginBottom) || 0) : 0}px`);
+  // A reader at the bottom of the room stays there while the box takes its room
+  // (the chat's conversation keeps itself pinned).
+  const feed = $(':scope > .gp-feed', main);
+  if (feed && performance.now() < pinUntil) feed.scrollTop = feed.scrollHeight;
+}
+
+/** Keep the room's conversation at its bottom for `ms`, if it is there now. */
+function pinRoom(ms) {
+  const feed = root.parentElement?.classList.contains('gp-room-main') && $(':scope > .gp-feed', root.parentElement);
+  pinUntil = feed && feed.scrollHeight - feed.scrollTop - feed.clientHeight < 90 ? performance.now() + ms : 0;
+}
+
+const composerOf = (place) => (place === 'room' ? $('#view-groups .gp-composer') : $('#composer-wrap .pr-composer'));
+const isEmpty = (box) => !!box && [...box.querySelectorAll('textarea')].every((x) => !x.value.trim());
+
+function focusComposer(place) {
+  const ta = [...(composerOf(place)?.querySelectorAll('textarea') || [])].at(-1);
+  if (!ta) return;
+  ta.focus({ preventScroll: true });
+  const n = ta.value.length;
+  try { ta.setSelectionRange(n, n); } catch {}
+}
+
+/** Someone is typing (a composer with words in it, or any other field): the box doesn't take the focus. */
+function typing() {
+  const a = document.activeElement;
+  if (!a || a === document.body || root.contains(a)) return false;
+  if (!a.matches?.('textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), select, [contenteditable="true"]')) return false;
+  const box = a.closest('.pr-composer, .gp-composer');
+  return !(box && isEmpty(box));
+}
+
+/** A menu, a popover or a dialog is open elsewhere: its Esc is its own. */
+function popupOpen() {
+  for (const el of document.querySelectorAll('[role="menu"], [role="dialog"], [role="listbox"], .pr-modal-layer:not([hidden])')) {
+    if (root.contains(el) || el.closest('[data-leaving]') || el.closest('[hidden]')) continue;
+    if (el.getClientRects().length) return true;
+  }
+  return false;
+}
+
+// ── Answering ────────────────────────────────────────────────────────────────
+
+async function decide(decision, { tell = false } = {}) {
   const cur = current();
   if (!cur) return;
   const { view, req } = cur;
+  const place = root.dataset.place;
+  const hadFocus = root.contains(document.activeElement) || document.activeElement === document.body;
   view.approvals.shift();
   const tool = view.blocks.find((b) => b.kind === 'tool' && b.call_id === req.call_id);
   if (tool) {
@@ -60,14 +182,128 @@ async function decide(decision) {
     }
     tool.rev++;
   }
+  if (tell) {
+    hints.set(view.id, userCount(view));
+    emit('approval-hint', view.id);
+  }
   emit('blocks', view.id);
-  syncApproval();
+  // "Tell Prism": the composer, with its hint (a next request still shows, and waits).
+  sync({ focus: tell ? false : hadFocus });
+  if (tell) focusComposer(place);
+  else if (hadFocus && !view.approvals.length) focusComposer(place);
   try {
     await transport.call('submit', { thread_id: view.id, op: { type: 'approval', request_id: req.request_id, decision } });
   } catch (e) {
     emit('toast', { level: 'error', text: t('err.generic', { e: e.message }) });
   }
 }
+
+const opts = () => [...root.querySelectorAll('.pr-ap-opt')];
+
+function pick(btn) {
+  if (!btn?.dataset.decision || leaving) return;
+  decide(btn.dataset.decision, { tell: btn.hasAttribute('data-tell') });
+}
+
+function select(i, { focus = true } = {}) {
+  const list = opts();
+  if (!list.length) return;
+  sel = Math.max(0, Math.min(list.length - 1, i));
+  list.forEach((b, j) => {
+    b.setAttribute('aria-selected', String(j === sel));
+    b.tabIndex = j === sel ? 0 : -1;
+  });
+  if (focus) list[sel].focus({ preventScroll: true });
+}
+
+function onClick(e) {
+  const tog = e.target.closest('[data-ap-toggle]');
+  if (tog) return toggle(tog);
+  const btn = e.target.closest('.pr-ap-opt');
+  if (btn) pick(btn);
+}
+
+/** Fold or open a diff (remembered), or show all of an MCP tool's arguments. */
+function toggle(btn) {
+  const box = btn.closest('[data-open]');
+  if (!box) return;
+  const open = box.dataset.open !== 'true';
+  box.dataset.open = String(open);
+  btn.setAttribute('aria-expanded', String(open));
+  if (btn.dataset.apToggle === 'diff') {
+    diffOpen = open;
+    btn.title = t(open ? 'approval.hideDiff' : 'approval.showDiff');
+  } else {
+    const label = btn.querySelector('span');
+    if (label) label.textContent = open ? t('approval.lessArgs') : t('approval.moreArgs', { n: btn.dataset.lines });
+  }
+}
+
+const composing = (e) => e.isComposing || e.keyCode === 229;
+
+function onKey(e) {
+  if (composing(e) || leaving) return;
+  const list = opts();
+  if (!list.length) return;
+  const at = Math.max(0, list.indexOf(e.target.closest('.pr-ap-opt')));
+  const onOpt = !!e.target.closest('.pr-ap-opt');
+  const k = e.key;
+  if (k === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    pick(list.at(-1));
+  } else if (k === 'Enter' && (e.metaKey || e.ctrlKey)) {
+    e.preventDefault();
+    pick(list.find((b) => b.dataset.decision === 'approve_for_session') || list[0]);
+  } else if (/^[1-9]$/.test(k) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    const b = list[+k - 1];
+    if (b) {
+      e.preventDefault();
+      select(+k - 1);
+      pick(b);
+    }
+  } else if (k === 'ArrowDown') {
+    e.preventDefault();
+    if (onOpt && at === list.length - 1) focusComposer(root.dataset.place);
+    else select(onOpt ? at + 1 : sel);
+  } else if (k === 'ArrowUp') {
+    e.preventDefault();
+    select(onOpt ? at - 1 : sel);
+  } else if (k === 'Home' || k === 'End') {
+    e.preventDefault();
+    select(k === 'Home' ? 0 : list.length - 1);
+  } else if ((k === 'Enter' || k === ' ') && onOpt) {
+    e.preventDefault();
+    pick(list[at]);
+  }
+}
+
+/** Keys from outside the box: ↑ from an empty composer goes up into it, Esc
+ *  there or with nothing focused denies (before the composer's Esc, which
+ *  would stop the turn). */
+function onOuterKey(e) {
+  if (root.hidden || leaving || composing(e) || root.contains(e.target)) return;
+  if (e.key !== 'Escape' && e.key !== 'ArrowUp') return;
+  if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+  const box = e.target.closest?.('.pr-composer, .gp-composer');
+  const here = box && box === composerOf(root.dataset.place);
+  const body = e.target === document.body || e.target === document.documentElement;
+  if (!(here && isEmpty(box) && e.target.matches('textarea')) && !(body && e.key === 'Escape')) return;
+  if (popupOpen()) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.key === 'ArrowUp') select(sel);
+  else pick(opts().at(-1));
+}
+
+/** Keep working's 查看: the live request, when one waits here (false: none). */
+export function focusApproval() {
+  if (!root || root.hidden || leaving || !root.getClientRects().length) return false;
+  select(sel);
+  return true;
+}
+
+// ── What it shows ────────────────────────────────────────────────────────────
 
 const tilde = (p) => String(p || '').replace(/^\/(Users|home)\/[^/]+/, '~');
 
@@ -94,6 +330,44 @@ function prodPrefix(a) {
   return `${t('approval.prodNote', { host: a.host_label || a.host })}${getLang() === 'en' ? ' ' : ''}`;
 }
 
+const folderRow = (cwd) => html`<div class="pr-approve-where">${icon('folder', 12)}<span class="pr-mono" title="${cwd}">${tilde(cwd)}</span></div>`;
+
+/** A command in mono, where it runs under it. */
+const cmdInset = (cmd, where) => html`<div class="pr-ap-inset pr-ap-cmd"><pre class="pr-approve-cmd pr-selectable">${cmd}</pre>${where}</div>`;
+
+/** A file: its name and counts on a row that folds its diff. */
+function fileInset(path, diff, lead = '') {
+  const { html: dh, stats } = diffHtml(diff);
+  return html`<div class="pr-ap-inset pr-approve-file" data-open="${diffOpen}">
+    <button type="button" class="pr-approve-file-head" data-ap-toggle="diff" aria-expanded="${diffOpen}" title="${t(diffOpen ? 'approval.hideDiff' : 'approval.showDiff')}">
+      ${lead}<span class="pr-mono">${path}</span>
+      <span class="pr-diff-stats"><b class="is-add">+${stats.add}</b><b class="is-del">−${stats.del}</b></span>
+      ${icon('chevron-down', 12, 'pr-ap-chev')}
+    </button>
+    <div class="pr-ap-fold"><div class="pr-ap-fold-in"><div class="pr-approve-diff">${diff ? dh : html`<div class="pr-dim pr-pad">${t('approval.emptyDiff')}</div>`}</div></div></div>
+  </div>`;
+}
+
+/** An MCP tool: its server and name, its arguments (long ones folded to a few lines). */
+function mcpInset(a) {
+  const args = String(a.arguments || '').trim();
+  const has = args && args !== '{}';
+  const lines = has ? args.split('\n').length : 0;
+  const long = lines > 7;
+  return html`<div class="pr-ap-inset pr-ap-mcp" data-long="${long}" data-open="${!long}">
+    <div class="pr-ap-mcp-head">${icon('plug', 12)}<span class="pr-mono">${a.server}</span><span class="pr-approve-sep">·</span><span class="pr-mono pr-ap-mcp-tool">${a.tool}</span></div>
+    ${has ? html`<pre class="pr-approve-cmd is-json pr-selectable">${args}</pre>` : html`<div class="pr-approve-other">${t('approval.noArgs')}</div>`}
+    ${long ? html`<button type="button" class="pr-ap-more" data-ap-toggle="args" data-lines="${lines}" aria-expanded="false"><span>${t('approval.moreArgs', { n: lines })}</span>${icon('chevron-down', 12, 'pr-ap-chev')}</button>` : ''}
+  </div>`;
+}
+
+function webOf(a) {
+  const url = String(a.description || '').replace(/^fetch /, '');
+  let host = '';
+  try { host = new URL(url).host; } catch {}
+  return { url, host };
+}
+
 function bodyHtml(req) {
   const a = req.approval || {};
   if (a.kind === 'command' && a.sandbox_denied) {
@@ -103,132 +377,172 @@ function bodyHtml(req) {
         <div class="pr-approve-denied-head">${icon('shield-alert', 13)}<span>${t('sandbox.blocked')}</span></div>
         <pre class="pr-approve-denied-out">${a.sandbox_denied}</pre>
       </div>
-      <pre class="pr-approve-cmd">${a.command}</pre>
-      <div class="pr-approve-where">${icon('folder', 12)}<span class="pr-mono" title="${a.cwd}">${tilde(a.cwd)}</span></div>
+      ${cmdInset(a.command, folderRow(a.cwd))}
       <p class="pr-approve-note">${t('sandbox.rerunHint')}</p>`;
   }
   if (a.kind === 'command') {
-    return html`
-      <pre class="pr-approve-cmd">${a.command}</pre>
-      <div class="pr-approve-where">${icon('folder', 12)}<span class="pr-mono" title="${a.cwd}">${tilde(a.cwd)}</span></div>
+    return html`${cmdInset(a.command, folderRow(a.cwd))}
       ${a.ssh ? html`<p class="pr-approve-note is-warn">${icon('shield-alert', 12)}<span>${t('approval.sshLocal')}</span></p>` : ''}`;
   }
   if (a.kind === 'remote_command') {
-    return html`
-      <pre class="pr-approve-cmd">${a.command}</pre>
-      <div class="pr-approve-where">${hostBadge(a)}<span class="pr-mono pr-approve-target">${a.target}</span><span class="pr-approve-sep">·</span>${icon('folder', 12)}<span class="pr-mono" title="${a.cwd}">${a.cwd}</span></div>
+    return html`${cmdInset(a.command, html`<div class="pr-approve-where">${hostBadge(a)}<span class="pr-mono pr-approve-target">${a.target}</span><span class="pr-approve-sep">·</span>${icon('folder', 12)}<span class="pr-mono" title="${a.cwd}">${a.cwd}</span></div>`)}
       <p class="pr-approve-note is-remote">${icon('shield-alert', 12)}<span>${prodPrefix(a)}${t('approval.remoteNote')}</span></p>`;
   }
   if (a.kind === 'remote_file_read') {
-    return html`
-      <div class="pr-approve-other pr-approve-remote-read">${icon('file', 14)}<span class="pr-mono">${a.path}</span></div>
-      <div class="pr-approve-where">${hostBadge(a)}<span class="pr-mono pr-approve-target">${a.target}</span></div>
+    return html`<div class="pr-ap-inset pr-ap-cmd">
+        <div class="pr-approve-remote-read">${icon('file', 13)}<span class="pr-mono">${a.path}</span></div>
+        <div class="pr-approve-where">${hostBadge(a)}<span class="pr-mono pr-approve-target">${a.target}</span></div>
+      </div>
       <p class="pr-approve-note is-warn">${icon('shield-alert', 12)}<span>${t('approval.sensitiveNote')}</span></p>`;
   }
   if (a.kind === 'remote_file_change') {
-    const { html: dh, stats } = diffHtml(a.diff);
-    return html`
-      <div class="pr-approve-file">
-        <div class="pr-approve-file-head">
-          ${hostBadge(a)}<span class="pr-mono">${a.path}</span>
-          <span class="pr-diff-stats"><b class="is-add">+${stats.add}</b><b class="is-del">−${stats.del}</b></span>
-        </div>
-        <div class="pr-approve-diff">${a.diff ? dh : html`<div class="pr-dim pr-pad">${t('approval.emptyDiff')}</div>`}</div>
-      </div>
+    return html`${fileInset(a.path, a.diff, hostBadge(a))}
       <p class="pr-approve-note is-remote">${icon('undo', 12)}<span>${prodPrefix(a)}${t('approval.remoteFileNote')}</span></p>`;
   }
-  if (a.kind === 'mcp_tool') {
-    const args = String(a.arguments || '').trim();
-    return args && args !== '{}'
-      ? html`<pre class="pr-approve-cmd is-json">${args}</pre>`
-      : html`<div class="pr-approve-other">${t('approval.noArgs')}</div>`;
-  }
-  if (a.kind === 'file_change') {
-    const { html: dh, stats } = diffHtml(a.diff);
-    return html`
-      <div class="pr-approve-file">
-        <div class="pr-approve-file-head">
-          ${icon('file-edit', 13)}<span class="pr-mono">${a.path}</span>
-          <span class="pr-diff-stats"><b class="is-add">+${stats.add}</b><b class="is-del">−${stats.del}</b></span>
-        </div>
-        <div class="pr-approve-diff">${a.diff ? dh : html`<div class="pr-dim pr-pad">${t('approval.emptyDiff')}</div>`}</div>
-      </div>`;
-  }
+  if (a.kind === 'mcp_tool') return mcpInset(a);
+  if (a.kind === 'file_change') return fileInset(a.path, a.diff);
   if (req.tool === 'web_fetch') {
-    const url = String(a.description || '').replace(/^fetch /, '');
-    let host = url;
-    try { host = new URL(url).host; } catch {}
-    return html`<div class="pr-approve-web">${icon('globe', 14)}<div><div class="pr-approve-web-host">${host}</div><div class="pr-approve-web-url pr-mono">${url}</div></div></div>`;
+    const { url, host } = webOf(a);
+    return html`<div class="pr-ap-inset pr-approve-web"><div class="pr-approve-web-host">${host || url}</div><div class="pr-approve-web-url pr-mono">${url}</div></div>`;
   }
-  return html`<div class="pr-approve-other">${a.description || JSON.stringify(a)}</div>`;
+  return html`<div class="pr-ap-inset pr-approve-other">${a.description || JSON.stringify(a)}</div>`;
 }
 
-export function syncApproval() {
-  if (!root) return;
-  const cur = current();
-  // A group's room shows its conversation too: approvals come up there as well.
-  if (!cur || (state.view !== 'chat' && state.view !== 'groups')) {
-    if (!root.hidden) {
-      root.dataset.closing = '1';
-      setTimeout(() => {
-        if (!current()) {
-          root.hidden = true;
-          root.replaceChildren();
-        }
-        delete root.dataset.closing;
-      }, 160);
-    }
-    shownId = null;
-    return;
-  }
-  const { view, req } = cur;
-  if (shownId === req.request_id && !root.hidden) return;
-  shownId = req.request_id;
+/** One plain question, like Claude Desktop and Codex ask it. */
+function titleOf(req) {
+  const a = req.approval || {};
+  const kind = a.kind;
+  const base = String(a.path || '').split(/[\\/]/).pop();
+  const files = String(a.path || '').split(',');
+  const remoteFile = files.length > 1 ? `${files.length} files` : base || a.path;
+  const host = a.host_label || a.host;
+  if (kind === 'command' && a.sandbox_denied) return t('sandbox.qRerun');
+  if (kind === 'remote_command') return t('approval.qRemote', { host });
+  if (kind === 'remote_file_change') return t('approval.qRemoteFile', { f: remoteFile, host });
+  if (kind === 'remote_file_read') return t('approval.qRemoteRead', { f: base || a.path, host });
+  if (kind === 'command') return t('approval.qCommand');
+  if (kind === 'file_change') return t('approval.qFile', { f: base || a.path });
+  if (kind === 'mcp_tool') return t('approval.qMcp', { tool: a.tool, server: a.server });
+  if (req.tool === 'web_fetch') return t('approval.qWeb', { host: webOf(a).host || t('approval.thisSite') });
+  return t('approval.qOther', { tool: req.tool });
+}
+
+function boxHtml(view, req) {
   const a = req.approval || {};
   const kind = a.kind;
   const web = req.tool === 'web_fetch';
-  let host = '';
-  if (web) {
-    try { host = new URL(String(a.description || '').replace(/^fetch /, '')).host; } catch {}
-  }
-  const base = String(a.path || '').split(/[\\/]/).pop();
-  // One plain question, like Claude Desktop and Codex ask it.
-  const remoteFile = String(a.path || '').split(',').length > 1 ? String(a.path).split(',').length + ' files' : base || a.path;
-  const title = kind === 'command' && a.sandbox_denied ? t('sandbox.qRerun')
-    : kind === 'remote_command' ? t('approval.qRemote', { host: a.host_label || a.host })
-    : kind === 'remote_file_change' ? t('approval.qRemoteFile', { f: remoteFile, host: a.host_label || a.host })
-    : kind === 'remote_file_read' ? t('approval.qRemoteRead', { f: base || a.path, host: a.host_label || a.host })
-    : kind === 'command' ? t('approval.qCommand')
-    : kind === 'file_change' ? t('approval.qFile', { f: base || a.path })
-    : kind === 'mcp_tool' ? t('approval.qMcp', { tool: a.tool, server: a.server })
-    : web ? t('approval.qWeb', { host: host || t('approval.thisSite') })
-    : t('approval.qOther', { tool: req.tool });
   const glyph = REMOTE.has(kind) ? 'server' : kind === 'command' ? 'terminal' : kind === 'file_change' ? 'file-edit' : kind === 'mcp_tool' ? 'plug' : web ? 'globe' : 'shield-alert';
   const prod = REMOTE.has(kind) && !!hostById(a.host)?.production;
-  const sessionLabel = REMOTE.has(kind) ? t('approval.allowSessionHost', { host: a.host_label || a.host }) : t('approval.allowSession');
+  const choices = [{ d: 'approve', label: t('approval.allow') }];
+  if (sessionOk(req)) choices.push({ d: 'approve_for_session', label: REMOTE.has(kind) ? t('approval.allowSessionHost', { host: a.host_label || a.host }) : t('approval.allowSession') });
+  choices.push({ d: 'deny', label: t('approval.denyTell'), tell: true });
   const more = view.approvals.length - 1;
-  setHtml(
-    root,
-    html`
-      <div class="pr-modal-scrim"></div>
-      <div class="pr-modal pr-approve" role="dialog" aria-modal="true" aria-labelledby="pr-approve-title" data-kind="${kind}" data-prod="${prod}">
-        <div class="pr-approve-head">
-          <span class="pr-approve-glyph">${icon(glyph, 16)}</span>
-          <div class="pr-approve-title" id="pr-approve-title">
-            ${req.subagent ? html`<span class="pr-approve-from">${icon('agents', 12)}${t('agents.askedBy', { label: req.subagent.label })}</span>` : ''}
-            ${title}
-          </div>
-          ${more > 0 ? html`<span class="pr-approve-queue">${t('approval.queue', { n: more })}</span>` : ''}
-        </div>
-        <div class="pr-approve-body">${bodyHtml(req)}</div>
-        <div class="pr-approve-foot">
-          <button type="button" class="pr-btn pr-approve-deny" data-decision="deny">${t('approval.deny')}<kbd>esc</kbd></button>
-          <span class="pr-approve-gap"></span>
-          ${sessionOk(req) ? html`<button type="button" class="pr-btn" data-decision="approve_for_session" title="⌘↵">${sessionLabel}</button>` : ''}
-          <button type="button" class="pr-btn is-primary" data-decision="approve" data-autofocus>${t('approval.allow')}<kbd>↵</kbd></button>
-        </div>
-      </div>`,
-  );
+  return html`<section class="pr-approve is-inline" role="group" aria-labelledby="pr-approve-title" data-kind="${kind}" data-prod="${prod}" data-request="${req.request_id}" data-testid="approval-box">
+    <div class="pr-ap-head">
+      <span class="pr-approve-glyph" aria-hidden="true">${icon(glyph, 15)}</span>
+      <div class="pr-approve-title" id="pr-approve-title">
+        ${req.subagent ? html`<span class="pr-approve-from">${icon('agents', 12)}${t('agents.askedBy', { label: req.subagent.label })}</span>` : ''}
+        ${titleOf(req)}
+      </div>
+      ${queueHtml(more)}
+    </div>
+    <div class="pr-ap-body">${bodyHtml(req)}</div>
+    <div class="pr-ap-opts" role="listbox" aria-label="${t('approval.choices')}">
+      ${choices.map(
+        (o, i) => html`<button type="button" class="pr-ap-opt" role="option" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}" data-decision="${o.d}"${o.tell ? html` data-tell=""` : ''} data-n="${i + 1}" data-testid="approval-option">
+          <span class="pr-ap-n" aria-hidden="true">${i + 1}</span><span class="pr-ap-lb">${o.label}</span><kbd class="pr-ap-key" aria-hidden="true">${o.tell ? 'esc' : '↵'}</kbd>
+        </button>`,
+      )}
+    </div>
+  </section>`;
+}
+
+const queueHtml = (more) => (more > 0 ? html`<span class="pr-approve-queue" data-testid="approval-queue">${t('approval.queue', { n: more })}</span>` : '');
+
+/** The same request, more (or fewer) waiting behind it: only its quiet count changes. */
+function syncQueue(view) {
+  const head = $('.pr-ap-head', root);
+  if (!head) return;
+  const more = view.approvals.length - 1;
+  const el = $('.pr-approve-queue', head);
+  if (more > 0 && el) el.textContent = t('approval.queue', { n: more });
+  else if (more > 0) {
+    head.insertAdjacentHTML('beforeend', queueHtml(more).s);
+    settleIn(head.lastElementChild, { y: 0, ms: 180 });
+  } else el?.remove();
+}
+
+// ── Showing and folding ──────────────────────────────────────────────────────
+
+export function syncApproval() {
+  sync();
+}
+
+function sync({ focus = null } = {}) {
+  if (!root) return;
+  const cur = current();
+  const place = cur ? dock() : hostOf()?.place || null;
+  // Opened in place: the next one in the queue, or one that comes while you
+  // look. Another place or conversation shows (or drops) it as part of itself.
+  const at = `${place}:${state.activeId || ''}`;
+  const swap = at !== seenAt;
+  seenAt = at;
+  if (!cur || !place) return fold(swap);
+  const { view, req } = cur;
+  if (shownId === req.request_id && !root.hidden && !leaving) {
+    syncQueue(view);
+    return;
+  }
+  const wasOpen = !root.hidden && !leaving && !swap;
+  const from = wasOpen ? root.offsetHeight : 0;
+  const take = focus ?? (wasOpen ? root.contains(document.activeElement) || !typing() : !typing());
+  shownId = req.request_id;
+  sel = 0;
+  // Whether the room's reader is at the bottom, before the box takes its room.
+  pinRoom(wasOpen ? 320 : swap ? 200 : 640);
+  leaving = false;
+  delete root.dataset.leaving;
   root.hidden = false;
-  requestAnimationFrame(() => $('[data-autofocus]', root)?.focus());
+  setHtml(root, boxHtml(view, req));
+  if (wasOpen) {
+    easeSize(root, from, { ms: 220 });
+    settleIn(root.firstElementChild, { y: 0, ms: 160 });
+  } else if (swap) {
+    stopReveal(root);
+  } else {
+    reveal(root, true, { ms: [openMs(root.offsetHeight), 180], ease: EASE_OPEN });
+  }
+  lift();
+  if (take) select(0);
+}
+
+function fold(instant = false) {
+  shownId = null;
+  if (instant && leaving) {
+    stopReveal(root);
+    leaving = false;
+    delete root.dataset.leaving;
+    root.replaceChildren();
+    return;
+  }
+  if (root.hidden || leaving) return;
+  const done = () => {
+    if (!leaving) return;
+    leaving = false;
+    delete root.dataset.leaving;
+    root.replaceChildren();
+  };
+  // Answered: nothing in it offers a choice any more, and it is hidden for
+  // the e2e's `:not([hidden])` at once (CSS keeps it drawn while it folds).
+  for (const b of root.querySelectorAll('[data-decision]')) b.removeAttribute('data-decision');
+  leaving = true;
+  root.dataset.leaving = 'true';
+  root.hidden = true;
+  // At once for another conversation or place (and when its place isn't drawn).
+  if (instant) {
+    stopReveal(root);
+    done();
+    return;
+  }
+  reveal(root, false, { ms: [320, foldMs(root.offsetHeight)], ease: EASE_OPEN, done });
 }

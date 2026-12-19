@@ -1,0 +1,123 @@
+/* Approvals inline (GPL-3.0-only): a choice box docked just above the
+   composer, in the chat (inside the composer's column, above the plan sheet)
+   and in a group's room (between its conversation and its composer). The
+   composer's own family: its 16 px radius, one hairline edge, its fill, no
+   glow. Inside: the question, the details in a calm inset, the answers as a
+   numbered list; the highlighted one gets a quiet neutral wash. The only
+   colour is a production host's red (its badge, glyph and a tinted edge).
+   It opens by growing its room (approval.js → reveal()), so the conversation
+   above moves with it instead of jumping. Markup: js/approval.js. The modal
+   .pr-approve rules in app.css stay for the restore dialog (ssh-prompt.js). */
+
+.pr-ap-dock { position: relative; z-index: 1; margin: 0 0 8px; }
+.pr-ap-dock[hidden] { display: none; }
+/* Answered: hidden at once for anything that asks, drawn until it has folded. */
+.pr-ap-dock[hidden][data-leaving="true"] { display: block; pointer-events: none; }
+.pr-ap-dock[data-place="room"] { box-sizing: border-box; width: min(760px, calc(100% - 48px)); margin: 0 auto 8px; }
+/* The room's "jump to latest" pill sits above the box, as the chat's does. */
+.gp-room-main .gp-jump { bottom: calc(100% + 12px + var(--ap-lift, 0px)); }
+
+.ag-v2-stage .pr-approve.is-inline {
+  position: relative; box-sizing: border-box; width: 100%; max-height: min(62vh, 560px);
+  display: flex; flex-direction: column; gap: 10px; padding: 12px 10px 10px;
+  border-radius: var(--pc-radius, 16px); background: var(--pc-fill); background-image: none;
+  box-shadow: inset 0 0 0 1px var(--pc-edge), var(--pc-lift);
+  -webkit-backdrop-filter: none; backdrop-filter: none; animation: none; overflow: hidden;
+}
+.ag-v2-stage .pr-approve.is-inline[data-prod="true"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 32%, var(--pc-edge)), var(--pc-lift); }
+
+/* ── The question ────────────────────────────────────────────────────────── */
+.pr-ap-head { flex: none; display: flex; align-items: flex-start; gap: 9px; padding: 0 6px; min-width: 0; }
+.pr-approve.is-inline .pr-approve-glyph { flex: none; display: inline-flex; margin-top: 2px; color: var(--muted-foreground); }
+.pr-approve.is-inline[data-prod="true"] .pr-approve-glyph { color: color-mix(in srgb, var(--danger) 80%, var(--muted-foreground)); }
+.pr-approve.is-inline .pr-approve-title { flex: 1; min-width: 0; font: 500 14px/1.45 var(--ag-v2-font-sans); color: var(--foreground); overflow-wrap: anywhere; }
+.pr-approve.is-inline .pr-approve-from { margin-bottom: 3px; }
+.pr-approve.is-inline .pr-approve-queue { flex: none; margin-top: 2px; font: 11.5px/1.3 var(--ag-v2-font-sans); color: var(--placeholder); white-space: nowrap; }
+
+/* ── What it is about: a calm inset ──────────────────────────────────────── */
+.pr-ap-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; scrollbar-width: thin; }
+.pr-approve.is-inline .pr-ap-inset {
+  box-sizing: border-box; min-width: 0; flex: none; border-radius: 10px;
+  background: color-mix(in srgb, var(--foreground) 3.5%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched);
+}
+.ag-v2-stage[data-theme="light"] .pr-approve.is-inline .pr-ap-inset { background: color-mix(in srgb, var(--foreground) 3%, #fff); }
+/* A command (and a remote file read): mono, where it runs under it. */
+.pr-approve.is-inline .pr-ap-cmd { display: flex; flex-direction: column; gap: 6px; padding: 9px 12px 10px; }
+.pr-approve.is-inline .pr-approve-cmd {
+  margin: 0; padding: 0; border-radius: 0; background: none; box-shadow: none; max-height: 168px; overflow: auto;
+  font: 13px/1.6 var(--ag-v2-font-mono); color: var(--foreground); white-space: pre-wrap; word-break: break-all;
+}
+.pr-approve.is-inline .pr-approve-where { margin: 0; font-size: 11.5px; color: var(--muted-foreground); }
+.pr-approve.is-inline .pr-approve-remote-read { font-size: 13px; color: var(--foreground); }
+/* A file: its row folds the diff (the same expand curve as the plan's list). */
+.pr-approve.is-inline .pr-approve-file { overflow: hidden; }
+.pr-approve.is-inline .pr-approve-file-head {
+  all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 7px; height: 34px; padding: 0 10px 0 12px; cursor: pointer;
+  font-size: 12px; color: var(--muted-foreground); transition: background-color 120ms ease;
+}
+.pr-approve.is-inline .pr-approve-file-head:hover { background: var(--hover-wash); }
+.pr-approve.is-inline .pr-approve-file-head:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 22%, transparent); border-radius: 10px; }
+.pr-approve.is-inline .pr-approve-file-head > svg:first-child { flex: none; color: var(--placeholder); }
+.pr-approve.is-inline .pr-approve-file-head .pr-mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--foreground); }
+.pr-approve.is-inline .pr-approve-file-head .pr-host-badge { flex: none; }
+.pr-ap-chev { flex: none; color: var(--placeholder); transition: transform 200ms var(--pr-ease-out, ease); }
+.pr-approve-file[data-open="true"] .pr-ap-chev, .pr-ap-mcp[data-open="true"] .pr-ap-chev { transform: rotate(180deg); }
+.pr-ap-fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--pr-t-expand, 320ms) var(--pr-ease-resize, ease); }
+.pr-approve-file[data-open="true"] .pr-ap-fold { grid-template-rows: 1fr; }
+.pr-ap-fold-in { min-height: 0; overflow: hidden; }
+.pr-approve.is-inline .pr-approve-diff { max-height: min(26vh, 208px); overflow: auto; border-top: 1px solid var(--border-etched); }
+.pr-approve.is-inline .pr-diff td:first-child { padding-left: 8px; }
+/* A site: its host, the address in mono under it. */
+.pr-approve.is-inline .pr-approve-web { display: flex; flex-direction: column; gap: 2px; padding: 9px 12px 10px; color: var(--muted-foreground); }
+.pr-approve.is-inline .pr-approve-web-host { font: 500 13.5px/1.4 var(--ag-v2-font-sans); color: var(--foreground); }
+.pr-approve.is-inline .pr-approve-web-url { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted-foreground); word-break: break-all; }
+.pr-approve.is-inline .pr-approve-other { padding: 9px 12px 10px; font-size: 13px; line-height: 1.5; color: var(--secondary-foreground); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* An MCP tool: server · tool, then its arguments (long ones folded to a few lines). */
+.pr-approve.is-inline .pr-ap-mcp { display: flex; flex-direction: column; gap: 7px; padding: 9px 12px 8px; }
+.pr-ap-mcp-head { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--muted-foreground); }
+.pr-ap-mcp-head svg { flex: none; color: var(--placeholder); }
+.pr-ap-mcp-head .pr-approve-sep { padding: 0; }
+.pr-ap-mcp-tool { color: var(--foreground); }
+.pr-approve.is-inline .pr-approve-cmd.is-json { font-size: 12px; line-height: 1.55; color: var(--secondary-foreground); max-height: 220px; transition: max-height var(--pr-t-expand, 320ms) var(--pr-ease-resize, ease); }
+.pr-approve.is-inline .pr-ap-mcp[data-open="false"] .pr-approve-cmd.is-json {
+  max-height: calc(1.55em * 6); overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent); mask-image: linear-gradient(to bottom, #000 55%, transparent);
+}
+.pr-approve.is-inline .pr-ap-mcp .pr-approve-other { padding: 0; font-size: 12px; color: var(--placeholder); }
+.pr-ap-more {
+  all: unset; box-sizing: border-box; align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; margin: -3px 0 0 -6px; padding: 3px 6px; border-radius: 6px; cursor: pointer;
+  font: 500 11.5px/1.2 var(--ag-v2-font-sans); color: var(--muted-foreground); transition: background-color 120ms ease, color 120ms ease;
+}
+.pr-ap-more:hover { color: var(--foreground); background: var(--hover-wash); }
+.pr-ap-more:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 22%, transparent); }
+/* Notes under the inset; the sandbox's own words above a command. */
+.pr-approve.is-inline .pr-approve-note { margin: 0 6px; font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
+.pr-approve.is-inline .pr-approve-denied { flex: none; margin: 0; border-radius: 10px; }
+.pr-approve.is-inline .pr-approve-denied-out { max-height: 96px; }
+
+/* ── The answers: a numbered list ────────────────────────────────────────── */
+.pr-ap-opts { flex: none; display: flex; flex-direction: column; gap: 1px; }
+.pr-ap-opt {
+  all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 6px 10px 6px 8px; border-radius: 10px; cursor: pointer;
+  font: 13.5px/1.35 var(--ag-v2-font-sans); color: var(--secondary-foreground); transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+.pr-ap-opt:hover { background: color-mix(in srgb, var(--foreground) 3.5%, transparent); color: var(--foreground); }
+.pr-ap-opt[aria-selected="true"] { background: color-mix(in srgb, var(--foreground) 6%, transparent); color: var(--foreground); }
+.pr-approve.is-inline:focus-within .pr-ap-opt[aria-selected="true"] { background: color-mix(in srgb, var(--foreground) 8%, transparent); }
+/* The wash is the focus mark (roving: only the highlighted answer takes the focus). */
+.prism-app .pr-ap-opt:focus-visible { outline: none; }
+.pr-ap-n {
+  flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 5px; box-sizing: border-box;
+  font: 500 11px/1 var(--ag-v2-font-mono); color: var(--placeholder); box-shadow: inset 0 0 0 1px var(--border-etched); font-variant-numeric: tabular-nums;
+}
+.pr-ap-opt[aria-selected="true"] .pr-ap-n { color: var(--secondary-foreground); box-shadow: inset 0 0 0 1px var(--border); }
+.pr-ap-lb { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pr-ap-key { flex: none; padding: 0; background: none; box-shadow: none; font: 500 11px/1 var(--ag-v2-font-mono); color: var(--placeholder); }
+/* ↵ only on the highlighted answer, and only while the box has the focus (Enter picks only then). */
+.pr-ap-opt:not([data-tell]):not([aria-selected="true"]) .pr-ap-key,
+.pr-approve.is-inline:not(:focus-within) .pr-ap-opt:not([data-tell]) .pr-ap-key { visibility: hidden; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pr-ap-fold, .pr-ap-chev, .pr-approve.is-inline .pr-approve-cmd.is-json { transition: none; }
+}
+#stage[data-motion="off"] .pr-ap-fold, #stage[data-motion="off"] .pr-ap-chev { transition: none; }

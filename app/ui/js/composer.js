@@ -33,6 +33,7 @@ import { attachedIds, hostById, statusOf, toneOf, stateText, labelOf, toggleAtta
 import { isActive, kwAct } from './persist.js';
 import { keepRowHtml, rowRunOf, reviewPending } from './persist-rows.js';
 import { plusKeyHtml, sendKeyHtml } from './composer-parts.js';
+import { approvalHint } from './approval.js';
 import { keepChipHtml, openKeepPop, closeKeepPop, isKeepPopOpen, syncKeepPop, chatLimitDefaults, limitsChipText } from './keep-chip.js';
 
 const POLICIES = ['always_ask', 'dangerous_only', 'full_auto'];
@@ -437,6 +438,7 @@ export function initComposer(root, { onSend, onStop }) {
   });
   addEventListener('focus', refreshHead);
   on('running', (id) => id === state.activeId && render());
+  on('approval-hint', (id) => id === state.activeId && render());
   on('usage', (id) => {
     if (id !== state.activeId) return;
     renderRight();
@@ -789,7 +791,8 @@ function render() {
   renderKeep();
   syncVision();
   const running = !!activeView()?.running;
-  els.input.placeholder = running ? t('composer.placeholderRunning') : keepWanted() ? t('kw.chat.orderPh') : runGoing() ? t('kw.chat.replyPh') : activeView()?.group ? t('grp.placeholder') : t('composer.placeholder');
+  // After "拒絕，告訴 Prism 怎麼做": what to tell it, until the next message.
+  els.input.placeholder = approvalHint(state.activeId) || (running ? t('composer.placeholderRunning') : keepWanted() ? t('kw.chat.orderPh') : runGoing() ? t('kw.chat.replyPh') : activeView()?.group ? t('grp.placeholder') : t('composer.placeholder'));
   els.root.dataset.running = String(running);
   els.box.dataset.busy = String(running);
 }

@@ -27,7 +27,7 @@ import { togglePlusMenu, ATTACH_KEYS } from './plus-menu.js';
 import { keepChipHtml, openKeepPop, closeKeepPop, isKeepPopOpen, syncKeepPop, hoursLabel } from './keep-chip.js';
 import { syncMirror, updateMenu, closeMenu, menuKey, callable } from './group-mention.js';
 import { bindQuestions } from './groups.js';
-import { syncApproval } from './approval.js';
+import { syncApproval, approvalHint } from './approval.js';
 import { isFocused } from './power.js';
 
 let root;
@@ -160,6 +160,7 @@ export function initGroupsView(el, actions) {
   // only its live thread (the list, header, panel and composer stay).
   on('blocks', (id) => state.view === 'groups' && !form && id === state.activeId && schedule(1));
   on('running', (id) => state.view === 'groups' && !form && schedule());
+  on('approval-hint', (id) => state.view === 'groups' && !form && id === state.activeId && schedule());
   on('config', rerender);
   // Keep working: the run's state (pill, row, list) and the person coming back.
   on('persist', () => state.view === 'groups' && !form && schedule());
@@ -486,6 +487,8 @@ function render() {
     }
     syncJump();
   }
+  // The approval box docks above the room's composer (a new room has a new one).
+  syncApproval();
   // Keep working's popover follows its chip (and closes with it).
   syncKeepPop('group', room ? $('.gp-composer .pr-kw-chip', root) : null);
   // The typing line's clock (the live thread alone), while the room can be seen.
@@ -642,7 +645,7 @@ function roomHtml(g, view, tl, stick) {
   const run = runOf(view);
   const away = view && run ? awaySummary(g.id, run, view) : null;
   return html`<div class="gp-room" data-panel="${panel}" data-key="room-${g.id}">
-    <div class="gp-room-main">
+    <div class="gp-room-main" data-keep-style>
       <header class="gp-rhead">
         <button type="button" class="gp-rname" data-gp="panel" aria-expanded="${panel}" title="${t('grp.info')}">
           <b>${g.name}</b>
@@ -709,7 +712,8 @@ function composerHtml(g, view, tl, stick) {
   // The run's row: while it goes or is paused, and its ✓ for a moment once it finishes.
   const rowRun = rowRunOf(run, () => schedule());
   const keep = !going && keepWanted(g);
-  const ph = keep ? t('kw.orderPh', { name: g.name }) : t(view ? 'grp.room.replyPh' : 'grp.startPh', { name: g.name });
+  // After "拒絕，告訴 Prism 怎麼做" in the room: what to tell it, until the next message.
+  const ph = approvalHint(view?.id) || (keep ? t('kw.orderPh', { name: g.name }) : t(view ? 'grp.room.replyPh' : 'grp.startPh', { name: g.name }));
   const files = roomFiles.get(g.id) || [];
   const st = rooms.get(g.id);
   const missed = st?.missed != null ? Math.max(0, countSaid(tl.rows) - st.missed) : 0;
