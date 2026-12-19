@@ -221,7 +221,9 @@ run starts (or 無上限, no money limit: neither money nor tokens bound that
 run, its time does), a group's are set in its panel. A run whose every model is self-hosted (this
 computer, the LAN or a tailnet: a chat's model, or every member of a group)
 costs nothing and is bounded by time only; a group with one priced member
-keeps its money limits.
+keeps its money limits. How long (the deadline, at most 7 days, which "Add
+12 hours" extends) is a run's only time limit: the time it spends working
+doesn't stop it.
 These are the app-wide settings; the switches are also in Settings › General.
 Creating `$PRISM_HOME/persistent/STOP` pauses every run (Pause all does the
 same); `persistent/index.json` lists the runs.

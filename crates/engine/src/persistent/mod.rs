@@ -159,8 +159,8 @@ pub fn pause(run: &mut PersistentRun, reason: &str, message: impl Into<String>, 
     run.waking = None;
 }
 
-/// Which of a run's limits apply besides time (its deadline, working time
-/// and wakes always do). A self-hosted model (this computer, the LAN or a
+/// Which of a run's limits apply besides time (its deadline and wakes always
+/// do). A self-hosted model (this computer, the LAN or a
 /// tailnet) costs nothing: its tokens aren't capped (`tokens`), and a run
 /// whose every model is self-hosted isn't bounded by money (`money`: the
 /// run's and today's budget, and the cap for all runs).
@@ -210,9 +210,8 @@ pub fn check_limits_for(run: &mut PersistentRun, now: DateTime<Utc>, global: f64
     if own.tokens && s.tokens >= b.max_tokens {
         return Some(("tokens", format!("The run used its token budget ({} of {}).", s.tokens, b.max_tokens)));
     }
-    if s.active_secs >= b.max_active_minutes as u64 * 60 {
-        return Some(("active_time", format!("The run worked its time budget ({} minutes).", b.max_active_minutes)));
-    }
+    // Working time (`active_secs`) bounds nothing any more: how long, the
+    // deadline above, is the run's one time limit.
     None
 }
 
@@ -603,7 +602,9 @@ pub fn extend(run: &mut PersistentRun, cost_usd: Option<f64>, hours: Option<u32>
 }
 
 /// Resume a paused run: what made it pause is lifted (limits get room where
-/// they were the reason). Returns false when it can't resume (ended).
+/// they were the reason; a run paused for working time by an older Prism
+/// just goes on, nothing bounds that now). Returns false when it can't resume
+/// (ended).
 pub fn resume(run: &mut PersistentRun, now: DateTime<Utc>) -> bool {
     if run.status.ended() {
         return false;
@@ -612,7 +613,6 @@ pub fn resume(run: &mut PersistentRun, now: DateTime<Utc>) -> bool {
     match reason.as_str() {
         "no_progress" | "blocked" | "errors" => run.guard = ProgressGuard::default(),
         "wakes_day" => run.budget.max_wakes_per_day = run.spent.wakes_today + run.budget.max_wakes_per_day.max(12),
-        "active_time" => run.budget.max_active_minutes += 60,
         "tokens" => run.budget.max_tokens = run.spent.tokens + run.budget.max_tokens.max(1_000_000) / 2,
         _ => {}
     }
@@ -823,13 +823,18 @@ mod tests {
         assert!(check_limits(&mut r2, next, 10.0, 0.0).is_none(), "0 = no global cap");
         // Deadline (wall clock).
         assert_eq!(check_limits(&mut r2, next + Duration::hours(25), 0.0, 10.0).unwrap().0, "deadline");
-        // Tokens (local models) and active time.
+        // Tokens (local models).
         r2.spent.tokens = r2.budget.max_tokens;
         assert_eq!(check_limits(&mut r2, next, 0.0, 10.0).unwrap().0, "tokens");
         assert!(check_limits_for(&mut r2, next, 0.0, 10.0, Caps { tokens: false, money: true }).is_none(), "a self-hosted model's tokens aren't capped");
         r2.spent.tokens = 0;
-        r2.spent.active_secs = 240 * 60;
-        assert_eq!(check_limits(&mut r2, next, 0.0, 10.0).unwrap().0, "active_time");
+        // Working time bounds nothing, even in an older run saved with 240 minutes.
+        r2.budget.max_active_minutes = 240;
+        r2.spent.active_secs = 10 * 3600;
+        assert!(check_limits(&mut r2, next, 0.0, 10.0).is_none(), "10 hours of work, no pause");
+        assert!(check_wake(&mut r2, next, 0.0, 10.0).is_none());
+        assert!(preflight(&mut r2, Some(0.01), 10, next, 0.0, 10.0).is_none());
+        assert_eq!(check_limits(&mut r2, next + Duration::hours(25), 0.0, 10.0).unwrap().0, "deadline", "how long still ends it");
     }
 
     #[test]
@@ -876,8 +881,6 @@ mod tests {
         assert!(preflight(&mut r, Some(50.0), 1_000_000, now, 0.0, 0.0).is_none());
         assert_eq!(preflight(&mut r, Some(50.0), 10, now, 9.0, 10.0).unwrap().0, "global_cap", "an explicit cap for all runs still holds");
         assert_eq!(check_limits(&mut r, now + Duration::hours(25), 0.0, 0.0).unwrap().0, "deadline");
-        r.spent.active_secs = r.budget.max_active_minutes as u64 * 60;
-        assert_eq!(check_limits(&mut r, now, 0.0, 0.0).unwrap().0, "active_time");
         // Every model self-hosted: money bounds nothing (the run's, today's, all runs'); time still does.
         let free = Caps { tokens: false, money: false };
         let mut r = run_at(now);
@@ -1103,6 +1106,15 @@ mod tests {
         assert_eq!(r.status, RunStatus::Resting);
         assert!(r.paused.is_none());
         assert_eq!(due_why(&r, now), Some(WakeWhy::Manual), "a resumed run wakes at once");
+        // Paused for working time by an older Prism: it resumes plainly, no cap is added back.
+        let mut r = run_at(now);
+        r.budget.max_active_minutes = 240;
+        r.spent.active_secs = 240 * 60;
+        pause(&mut r, "active_time", "The run worked its time budget (240 minutes).", now);
+        assert!(resume(&mut r, now));
+        assert_eq!((r.status, r.budget.max_active_minutes), (RunStatus::Resting, 240));
+        assert!(r.paused.is_none());
+        assert!(check_wake(&mut r, now, 0.0, 0.0).is_none(), "and nothing stops its next wake");
         // Paused past its deadline: expired.
         let mut r = run_at(now);
         pause(&mut r, "user", "paused", now);
