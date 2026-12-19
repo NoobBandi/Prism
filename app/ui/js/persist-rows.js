@@ -168,8 +168,14 @@ export function verificationHtml(v) {
     </ul>
     ${line ? html`<p class="gp-kw-fin-review" data-ok="${!!v.reviewed}" data-testid="kw-fin-review">${line}</p>` : ''}
     ${unresolved.length ? html`<ul class="gp-kw-fin-issues" data-testid="kw-fin-unresolved">${unresolved.map((x) => html`<li><span class="gp-kw-fin-mark" aria-hidden="true">✗</span><span>${x}</span></li>`)}</ul>` : ''}
-    <p class="gp-kw-fin-rounds" data-testid="kw-fin-rounds">${v.repairs ? t('kw.fin.rounds', { n: v.repairs }) : t('kw.fin.firstTry')}</p>
+    ${roundsLine(v.repairs, unresolved.length > 0)}
   </div>`;
+}
+
+/** How many repair rounds it took; "passed" only when nothing is left unresolved. */
+function roundsLine(repairs, unresolved) {
+  const text = unresolved ? (repairs ? t('kw.fin.roundsTried', { n: repairs }) : '') : repairs ? t('kw.fin.rounds', { n: repairs }) : t('kw.fin.firstTry');
+  return text ? html`<p class="gp-kw-fin-rounds" data-testid="kw-fin-rounds">${text}</p>` : '';
 }
 
 /** What Prism posted when the same failure kept coming back: what it tries,
