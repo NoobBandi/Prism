@@ -5,7 +5,7 @@
 // that wait for the person, "while you were away", and the row above the
 // box with its menu. Clicks are `data-gp="kw-…"`: each view handles them.
 
-import { html, fmtTime } from './util.js';
+import { html, fmtTime, prefersReducedMotion } from './util.js';
 import { icon } from './icons.js';
 import { t, getLang } from './i18n.js';
 import { money, when, whyWord, openPending, statusOf, isActive, span } from './persist.js';
@@ -145,13 +145,89 @@ export function awayHtml(a, view, key) {
 }
 
 
-// ── The row above the box and its menu ─────────────────────────────────────
-// Calm on purpose: one quiet row in the box, like Codex's Goal row and its
-// "Resting" state; nothing animates while resting. The row opens its room at
-// the top of the box as a run starts and folds it as the run ends
-// (data-reveal); when the state changes, the new icon and word fade in.
+// ── The row at the top of the box and its menu ─────────────────────────────
+// The box's header while a run goes (a chat's and a group's room alike):
+// what it was told, where it stands, what it has used. After the session
+// header above a steering box (Copilot's session log, ChatGPT agent), one
+// status line replaced in place (Linear's ephemeral activity), the next
+// check like a scheduled task's next run (ChatGPT Tasks), and its limits as
+// plain words, as Codex's goal footer gives time and tokens. Two lines in
+// every state, so a change of state never changes its height; the new icon
+// and word fade in. It opens its room as a run starts and folds it as the
+// run ends (data-reveal), after a moment of ✓ when it finishes. Nothing
+// moves while it rests; while it works one small dot breathes. Only
+// "needs you" takes a colour.
 
 export const KW_ICON = { working: 'infinity', resting: 'moon', needs_you: 'bell', paused: 'pause', done: 'check', stopped: 'circle', expired: 'circle' };
+
+// The run's limits as words. Small helpers on purpose: the money rules
+// (self-hosted, 無上限) change on their own.
+
+/** Nothing bounds the run by money: every model is self-hosted (`free`), or
+ *  no spending limit was chosen (無上限, `budget.no_spend_limit`). */
+export const kwNoMoney = (run, free) => !!free || !!run?.budget?.no_spend_limit;
+
+/** Money in the row: "$0.42 / $10" (spent of the budget); "已花 $3.18" (無上限:
+ *  spent only); '' (self-hosted: time only). */
+export function kwMoneyText(run, free) {
+  if (free) return '';
+  const cost = +run?.spent?.cost_usd || 0;
+  if (run?.budget?.no_spend_limit) return t('kw.row.spentOnly', { a: money(cost) });
+  return `${money(cost)} / ${money(+run?.budget?.max_cost_usd || 10)}`;
+}
+
+/** Its tooltip: the money in words, with the per-day cap where the run has one. */
+export function kwMoneyTip(run, free) {
+  if (free) return t('kw.lim.free');
+  const cost = +run?.spent?.cost_usd || 0;
+  if (run?.budget?.no_spend_limit) return `${t('kw.row.spentOnly', { a: money(cost) })} · ${t('kw.row.noLimit')}`;
+  const day = +run?.budget?.max_cost_per_day_usd || 0;
+  return [t('kw.row.spent', { a: money(cost), b: money(+run?.budget?.max_cost_usd || 10) }), day > 0 ? t('kw.row.perDay', { n: money(day) }) : ''].filter(Boolean).join(' · ');
+}
+
+/** Time left, as coarse as the row is still (nothing ticks): "還有 3 天",
+ *  "還有 23 小時", "還有 1 小時 20 分", "還有 8 分"; '' once it is up. */
+export function kwTimeLeft(run, now = Date.now()) {
+  const ms = (Date.parse(run?.deadline_at) || 0) - now;
+  if (ms <= 30000) return '';
+  const h = ms / 3600000;
+  return t('kw.row.left', { d: h >= 3 && h < 48 ? span(Math.round(h) * 3600000) : span(ms) });
+}
+
+/** How long a finished run's row stays (its ✓) before it folds away. */
+const DONE_HOLD_MS = 2400;
+const doneTimers = new Set();
+
+/** The run the box's row shows: while it goes or is paused, and for a
+ *  moment after it finishes (only just: a finish seen later folds at once).
+ *  `again()`: draw once more when that moment is over. */
+export function rowRunOf(run, again, now = Date.now()) {
+  if (!run) return null;
+  if (isActive(run) || run.status === 'paused') return run;
+  const at = run.status === 'done' ? Date.parse(run.finished?.at || '') || 0 : 0;
+  if (!at || now - at >= DONE_HOLD_MS || at - now > 5000) return null;
+  const key = `${run.started_at}|${at}`;
+  if (again && !doneTimers.has(key)) {
+    doneTimers.add(key);
+    setTimeout(() => {
+      doneTimers.delete(key);
+      again();
+    }, DONE_HOLD_MS - (now - at) + 40);
+  }
+  return run;
+}
+
+/** "Review": the first request that waits, brought into view (`scope`: the
+ *  chat's stream, the room's thread). The card takes the focus, not its
+ *  buttons, so an Enter never approves by itself. */
+export function reviewPending(scope) {
+  const card = scope?.querySelector('[data-testid="kw-request"]');
+  if (!card) return false;
+  card.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+  if (!card.hasAttribute('tabindex')) card.setAttribute('tabindex', '-1');
+  card.focus({ preventScroll: true });
+  return true;
+}
 
 /** A run may go 7 days from its start at most (the engine's limit). */
 const MAX_SPAN_MS = 7 * 24 * 3600 * 1000;
@@ -165,6 +241,8 @@ const timeMaxed = (run) => (Date.parse(run.deadline_at) || 0) >= (Date.parse(run
  *  is on is self-hosted (the view decides, as the engine does: a chat's
  *  model, or every member of a group), so money doesn't bound it. */
 export function kwMenuHtml(run, threadId, pop, { all = null, free = false } = {}) {
+  // 無上限 (no spending limit chosen): no money to add either.
+  const noMoney = free || !!run.budget?.no_spend_limit;
   const item = (act, ico, label) => html`<button type="button" class="pr-fm-item is-action" role="menuitem" data-gp="kw-act" data-act="${act}" data-thread="${threadId}" data-testid="kw-act-${act}">
       <span class="pr-fm-ico">${icon(ico, 14)}</span><span class="pr-fm-text"><span class="pr-fm-name">${label}</span></span></button>`;
   const allItem = all ? html`<div class="pr-fm-sep"></div>${item('all', all === 'resume' ? 'play' : 'pause', t(all === 'resume' ? 'kw.resumeAll' : 'kw.pauseAll'))}` : '';
@@ -172,53 +250,86 @@ export function kwMenuHtml(run, threadId, pop, { all = null, free = false } = {}
   if (run.status === 'paused') {
     const why = run.paused?.reason || '';
     items = html`${item('resume', 'play', t('kw.act.resume'))}
-      ${/^(cost|cost_day|global_cap)$/.test(why) ? item('resume-cost', 'coins', t('kw.act.resumeCost')) : ''}
+      ${!noMoney && /^(cost|cost_day|global_cap)$/.test(why) ? item('resume-cost', 'coins', t('kw.act.resumeCost')) : ''}
       ${why === 'deadline' && !timeMaxed(run) ? item('resume-time', 'history', t('kw.act.resumeTime')) : ''}
       <div class="pr-fm-sep"></div>${item('stop', 'x', t('kw.act.stop'))}${allItem}`;
   } else if (isActive(run)) {
     items = html`${item('pause', 'pause', t('kw.act.pause'))}
       ${run.status !== 'working' ? item('wake', 'bolt', t('kw.act.wake')) : ''}
       ${timeMaxed(run) ? '' : item('extend-time', 'history', t('kw.act.extendTime'))}
-      ${free ? '' : item('extend-cost', 'coins', t('kw.act.extendCost'))}
+      ${noMoney ? '' : item('extend-cost', 'coins', t('kw.act.extendCost'))}
       <div class="pr-fm-sep"></div>${item('stop', 'x', t('kw.act.stop'))}${allItem}`;
   } else return '';
   return html`<div class="pr-fm gp-pop gp-kw-menu" role="menu" data-exit data-key="kw-menu-${pop}" data-at="${pop}" data-testid="kw-menu">${items}</div>`;
 }
 
-/** The row above the box while a run goes: the order, where it stands, and
- *  its own limits: money spent of its budget and the time left (a free run,
- *  `opts.free`, the time only). `opts`: kwMenuHtml's. */
+/** What follows the state on the row's second line: the next check (resting),
+ *  the done-when (working), what waits for you, how it finished; nothing when
+ *  paused (the state says why). */
+function kwNext(run) {
+  if (run.status === 'needs_you') {
+    const p = openPending(run)[0];
+    return p ? t(p.kind === 'approval' ? 'kw.row.wantsRun' : 'kw.row.asks', { text: clip(p.summary, 120) }) : '';
+  }
+  if (run.status === 'done') return clip(String(run.finished?.summary || '').split('\n')[0].replace(/^[#>\s]+/, '').replace(/`|\*\*/g, ''), 140);
+  if (run.status === 'paused') return '';
+  if (run.status === 'resting' && run.rest?.next_check) return t('kw.row.next', { text: run.rest.next_check });
+  return run.done_when ? t('kw.row.doneWhen', { text: run.done_when }) : '';
+}
+
+/** Paused on a limit that more of it lifts: the way on, named ("多給 $5 並繼續"). */
+function kwRemedy(run, free) {
+  const why = run.paused?.reason || '';
+  if (!kwNoMoney(run, free) && /^(cost|cost_day|global_cap)$/.test(why)) return { act: 'resume-cost', label: t('kw.act.resumeCost') };
+  if (why === 'deadline' && !timeMaxed(run)) return { act: 'resume-time', label: t('kw.act.resumeTime') };
+  return null;
+}
+
+/** The row at the top of the box while a run goes (and for a moment after it
+ *  finishes: rowRunOf). Line one: the order. Line two: where it stands
+ *  (a breathing dot while it works), what comes next, and on the right its
+ *  limits: money spent of the budget and the time left (self-hosted,
+ *  `opts.free`: the time only; 無上限: what was spent). On the right: a named
+ *  way on where there is one (review what waits; more money or time when a
+ *  limit paused it), pause / resume, and the menu. `opts`: kwMenuHtml's. */
 export function keepRowHtml(view, run, pop, opts = {}) {
   const st = statusOf(run);
-  const now = Date.now();
-  const t0 = Date.parse(run.started_at) || now;
-  const t1 = Date.parse(run.deadline_at) || now;
-  const pct = Math.max(0, Math.min(100, ((now - t0) / Math.max(1, t1 - t0)) * 100));
-  const cost = run.spent?.cost_usd || 0;
-  const cap = run.budget?.max_cost_usd || 10;
-  const left = t('kw.row.left', { d: span(Math.max(0, t1 - now)) });
   const free = !!opts.free;
-  const meter = free ? left : `${money(cost)} / ${money(cap)} · ${left}`;
-  // A per-day cap only where the run has one (a group's; a chat's only from config.toml).
-  const day = +run.budget?.max_cost_per_day_usd || 0;
-  const tip = free ? t('kw.lim.free') : [t('kw.row.spent', { a: money(cost), b: money(cap) }), day > 0 ? t('kw.row.perDay', { n: money(day) }) : ''].filter(Boolean).join(' · ');
-  // Paused: the state already says why.
-  const next = run.status === 'paused' ? '' : run.rest?.next_check ? t('kw.row.next', { text: run.rest.next_check }) : run.done_when ? t('kw.row.doneWhen', { text: run.done_when }) : '';
   const paused = run.status === 'paused';
+  const done = run.status === 'done';
+  const next = kwNext(run);
+  // Its limits: money, then time (a narrow box keeps the money only).
+  const cash = kwMoneyText(run, free);
+  const time = done ? '' : kwTimeLeft(run);
+  const fix = paused ? kwRemedy(run, free) : null;
+  const go = run.status === 'needs_you'
+    ? html`<button type="button" class="gp-kw-row-go" data-gp="kw-review" data-key="go-review" data-reveal="x" data-thread="${view.id}" data-testid="kw-row-review">${t('kw.row.review')}</button>`
+    : fix
+      ? html`<button type="button" class="gp-kw-row-go" data-gp="kw-act" data-act="${fix.act}" data-key="go-${fix.act}" data-reveal="x" data-thread="${view.id}" data-testid="kw-row-${fix.act}">${fix.label}</button>`
+      : '';
+  const toggle = t(paused ? 'kw.act.resume' : 'kw.act.pause');
   return html`<div class="gp-kw-row" data-state="${st.state}" data-key="kw-row" data-reveal data-testid="kw-row">
-    <span class="gp-kw-row-ico" aria-hidden="true"><span class="gp-kw-row-glyph" data-key="ico-${st.state}" data-reveal="fade">${icon(KW_ICON[st.state], 14)}</span></span>
+    <span class="gp-kw-row-ico" aria-hidden="true"><span class="gp-kw-row-glyph" data-key="ico-${st.state}" data-reveal="fade">${icon(KW_ICON[st.state], 15)}</span></span>
     <div class="gp-kw-row-main">
       <div class="gp-kw-row-order" title="${run.order}">${run.order.split('\n')[0]}</div>
-      <div class="gp-kw-row-sub"><span class="gp-kw-row-state" data-key="st-${st.state}" data-reveal="fade" data-kw-text>${st.text}</span>${next ? html`<span class="gp-kw-row-next">${next}</span>` : ''}</div>
+      <div class="gp-kw-row-sub">
+        ${st.state === 'working' ? html`<span class="gp-kw-live" data-key="live" data-reveal="x" aria-hidden="true"></span>` : ''}
+        <span class="gp-kw-row-state" data-key="st-${st.state}" data-reveal="fade" data-kw-text>${st.text}</span>
+        ${next ? html`<span class="gp-kw-row-next" data-key="next" title="${next}">${next}</span>` : ''}
+        ${cash || time
+          ? html`<span class="gp-kw-row-lim" data-key="lim" title="${kwMoneyTip(run, free)}" data-testid="kw-row-meter">${cash ? html`<span class="gp-kw-row-cash">${cash}</span>` : ''}${time ? html`<span class="gp-kw-row-time">${time}</span>` : ''}</span>`
+          : ''}
+      </div>
     </div>
-    <div class="gp-kw-row-meter" title="${tip}" data-testid="kw-row-meter">
-      <span class="gp-kw-bar" aria-hidden="true"><i style="width:${pct.toFixed(1)}%"></i></span>
-      <small>${meter}</small>
+    <div class="gp-kw-row-act">
+      ${go}
+      ${done
+        ? ''
+        : html`<button type="button" class="gp-icon-btn gp-kw-row-btn" data-key="toggle" data-reveal="x" data-gp="kw-act" data-act="${paused ? 'resume' : 'pause'}" data-thread="${view.id}" title="${toggle}" aria-label="${toggle}" data-testid="kw-row-${paused ? 'resume' : 'pause'}"><span class="gp-kw-row-glyph" data-key="${paused ? 'play' : 'pause'}" data-reveal="fade">${icon(paused ? 'play' : 'pause', 14)}</span></button>
+          <span class="gp-kw-pillwrap" data-key="more" data-reveal="x">
+            <button type="button" class="gp-icon-btn gp-kw-row-btn" data-gp="kw-pop" data-which="row" aria-haspopup="menu" aria-expanded="${pop === 'row'}" title="${t('kw.act.more')}" aria-label="${t('kw.act.more')}" data-testid="kw-row-more">${icon('more', 14)}</button>
+            ${pop === 'row' ? kwMenuHtml(run, view.id, pop, opts) : ''}
+          </span>`}
     </div>
-    <button type="button" class="gp-icon-btn gp-kw-row-btn" data-gp="kw-act" data-act="${paused ? 'resume' : 'pause'}" data-thread="${view.id}" title="${t(paused ? 'kw.act.resume' : 'kw.act.pause')}" aria-label="${t(paused ? 'kw.act.resume' : 'kw.act.pause')}" data-testid="kw-row-${paused ? 'resume' : 'pause'}"><span class="gp-kw-row-glyph" data-key="${paused ? 'play' : 'pause'}" data-reveal="fade">${icon(paused ? 'play' : 'pause', 14)}</span></button>
-    <span class="gp-kw-pillwrap">
-      <button type="button" class="gp-icon-btn gp-kw-row-btn" data-gp="kw-pop" data-which="row" aria-haspopup="menu" aria-expanded="${pop === 'row'}" title="${t('kw.act.more')}" aria-label="${t('kw.act.more')}" data-testid="kw-row-more">${icon('more', 14)}</button>
-      ${pop === 'row' ? kwMenuHtml(run, view.id, pop, opts) : ''}
-    </span>
   </div>`;
 }

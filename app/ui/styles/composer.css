@@ -80,6 +80,8 @@
 .ag-v2-stage .pr-sendpill.is-running .pr-sp-key { font-size: 10px; letter-spacing: .02em; background: color-mix(in srgb, var(--foreground) 8%, transparent); box-shadow: none; }
 .ag-v2-stage .pr-sendpill.is-running:hover { background: color-mix(in srgb, var(--foreground) 12%, var(--surface-3)); }
 .pr-sp-stop { width: 9px; height: 9px; border-radius: 2.5px; background: currentColor; }
+/* A Keep-working run's wake: Stop pauses the run, and the key says so (two bars). */
+.pr-sp-pause { width: 9px; height: 10px; border-radius: 1px; background: linear-gradient(90deg, currentColor 0 3px, transparent 3px 6px, currentColor 6px 9px); }
 
 /* ── Plan dock: a sheet that rises out of the composer ───────────────────── */
 .ag-v2-stage .pr-plan-dock { position: relative; z-index: 0; margin: 0 0 -20px; padding: 0; border-radius: 0; background: none; box-shadow: none;

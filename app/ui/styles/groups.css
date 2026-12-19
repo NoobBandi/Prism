@@ -494,6 +494,8 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-send:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 2px; }
 .gp-composer:not(:has(.pp-start-input:not(:placeholder-shown))) .gp-send:not(.is-stop) { opacity: .35; }
 .gp-stop-sq { width: 10px; height: 10px; border-radius: 2.5px; background: currentColor; }
+/* A Keep-working run's wake: stopping it pauses the run (two bars). */
+.gp-stop-sq.is-pause { width: 10px; border-radius: 1px; background: linear-gradient(90deg, currentColor 0 3.5px, transparent 3.5px 6.5px, currentColor 6.5px 10px); }
 .gp-send-ico { display: grid; place-items: center; }
 
 /* The info panel (g-profile): everything about the group, edited where it is

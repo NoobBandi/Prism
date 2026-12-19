@@ -31,7 +31,7 @@ import { mentionables } from './groups.js';
 import { pending, readFile, readPath, compose, parseMessage, clipIcon, imageIcon, MAX_FILES } from './attachments.js';
 import { attachedIds, hostById, statusOf, toneOf, stateText, labelOf, toggleAttached, connectHost, disconnectHost, hostState } from './hosts.js';
 import { isActive, kwAct } from './persist.js';
-import { keepRowHtml } from './persist-rows.js';
+import { keepRowHtml, rowRunOf, reviewPending } from './persist-rows.js';
 import { keepChipHtml, openKeepPop, closeKeepPop, isKeepPopOpen, syncKeepPop, chatLimitDefaults, limitsChipText } from './keep-chip.js';
 
 const POLICIES = ['always_ask', 'dangerous_only', 'full_auto'];
@@ -245,6 +245,9 @@ export function initComposer(root, { onSend, onStop }) {
         renderKeep();
         break;
       }
+      case 'kw-review':
+        reviewPending(document.getElementById('stream'));
+        break;
       default:
     }
   });
@@ -626,7 +629,10 @@ function renderRight() {
   const cost = view?.usage?.cost_usd;
   // Send ⇄ plan ⇄ stop: the pill keeps its node; a new face settles in and
   // the width follows it (Stop's "esc" key is wider than ↵).
-  const sig = running ? 'stop' : planMode ? 'plan' : 'send';
+  // A Keep-working run's wake: Stop pauses the run (the engine's "paused by
+  // you"), so the key says so, as the row's pause does.
+  const pauses = running && runGoing();
+  const sig = running ? (pauses ? 'pause' : 'stop') : planMode ? 'plan' : 'send';
   const turned = pillSig !== null && pillSig !== sig;
   const w0 = turned ? els.right.querySelector('.pr-sendpill')?.offsetWidth : 0;
   morph(
@@ -642,9 +648,9 @@ function renderRight() {
       ${running && hasText
         ? html`<button type="button" class="pr-interject-btn" data-key="interject" data-reveal="x" data-action="send" title="${t('composer.interject')}">${icon('arrow-up-launch', 13)}<span>${t('composer.interject')}</span></button>`
         : ''}
-      <button type="button" class="pr-sendpill ${running ? 'is-running' : ''}" data-key="send" data-mode="${planMode ? 'plan' : 'build'}" data-testid="${running ? 'composer-stop' : 'composer-send'}" data-action="${running ? 'stop' : 'send'}" aria-label="${running ? t('composer.stop') : t('composer.send')}" title="${running ? t('composer.stopHint') : t('composer.sendHint')}" ${running || hasText ? '' : 'disabled'}>
+      <button type="button" class="pr-sendpill ${running ? 'is-running' : ''}" data-key="send" data-mode="${planMode ? 'plan' : 'build'}" data-testid="${running ? 'composer-stop' : 'composer-send'}" data-action="${running ? 'stop' : 'send'}" data-pauses="${pauses}" aria-label="${running ? t(pauses ? 'kw.act.pause' : 'composer.stop') : t('composer.send')}" title="${running ? t(pauses ? 'kw.foot.pauseHint' : 'composer.stopHint') : t('composer.sendHint')}" ${running || hasText ? '' : 'disabled'}>
         ${running
-          ? html`<span class="pr-sp-stop" aria-hidden="true"></span><span class="pr-sp-label">${t('composer.stop')}</span><kbd class="pr-sp-key">esc</kbd>`
+          ? html`<span class="${pauses ? 'pr-sp-pause' : 'pr-sp-stop'}" aria-hidden="true"></span><span class="pr-sp-label">${t(pauses ? 'kw.act.pause' : 'composer.stop')}</span><kbd class="pr-sp-key">esc</kbd>`
           : html`<span class="pr-sp-label">${planMode ? t('composer.sendPlan') : t('composer.send')}</span><kbd class="pr-sp-key" aria-hidden="true">↵</kbd>`}
       </button>`,
   );
@@ -852,15 +858,16 @@ function keepFree() {
   return !!state.config?.runs_locally?.[current().provider];
 }
 
-/** The top of the box: the run's row while it goes (Keep working's own chip
- *  sits in the toolbar, renderLeft). */
+/** The top of the box: the run's row while it goes, and its ✓ for a moment
+ *  once it finishes (Keep working's own chip sits in the toolbar, renderLeft). */
 function renderKeep() {
   if (!els.kw) return;
   const view = activeView();
   const run = runOfView();
   if (!run && kwPop) kwPop = null;
-  paint(() => morph(els.kw, run && view ? keepRowHtml(view, run, kwPop, { all: state.persist?.stopped ? 'resume' : 'pause', free: keepFree() }) : html``));
-  els.box.dataset.kw = run ? 'run' : keepWanted() ? 'order' : '';
+  const shown = keepHere() ? rowRunOf(view?.persistent, renderKeep) : null;
+  paint(() => morph(els.kw, shown && view ? keepRowHtml(view, shown, kwPop, { all: state.persist?.stopped ? 'resume' : 'pause', free: keepFree() }) : html``));
+  els.box.dataset.kw = shown ? 'run' : keepWanted() ? 'order' : '';
 }
 
 // ── Attachments ─────────────────────────────────────────────────────────────

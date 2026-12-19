@@ -235,11 +235,13 @@
   box-shadow: 0 10px 30px -14px rgba(0, 0, 0, 0.55), inset 0 0 0 1px var(--border), inset 0 1px 0 var(--specular-color);
   transition: box-shadow var(--ag-dur-2) ease;
 }
+/* The box carries no coloured edge: no spectral rim following the pointer
+   (v2-components.css .ag-prism-rim::before, fed by app.js), no tinted focus
+   ring or halo. Focus is one neutral hairline, a little stronger, the same as
+   a group's room box. */
+.ag-v2-stage #input-box.ag-prism-rim::before { display: none; }
 .ag-v2-stage [data-testid="agent-input-box"]:focus-within {
-  box-shadow:
-    0 10px 30px -14px rgba(0, 0, 0, 0.55),
-    inset 0 0 0 1px color-mix(in srgb, var(--primary) 45%, var(--border)),
-    0 0 0 4px color-mix(in srgb, var(--primary) 10%, transparent);
+  box-shadow: 0 10px 30px -14px rgba(0, 0, 0, 0.55), inset 0 0 0 1px color-mix(in srgb, var(--foreground) 22%, var(--border)), inset 0 1px 0 var(--specular-color);
 }
 .ag-v2-stage textarea.pr-input { padding: 12px 8px 6px; min-height: 54px; font-size: 15px; line-height: 1.6; }
 .ag-v2-stage [data-testid="input-box-bottom-toolbar"] { min-height: 34px; }
@@ -279,7 +281,7 @@
 .ag-v2-stage [data-testid="input-box-bottom-toolbar"] .ag-v2-send-btn:disabled { background: var(--surface-2); color: var(--placeholder); }
 .ag-v2-stage [data-testid="input-box-bottom-toolbar"] .ag-v2-send-btn.is-running { border-radius: 11px; }
 .ag-v2-stage[data-theme="light"] [data-testid="agent-input-box"] { box-shadow: 0 10px 28px -16px rgba(20, 22, 30, 0.28), inset 0 0 0 1px var(--border); }
-.ag-v2-stage[data-theme="light"] [data-testid="agent-input-box"]:focus-within { box-shadow: 0 10px 28px -16px rgba(20, 22, 30, 0.28), inset 0 0 0 1px color-mix(in srgb, var(--primary) 45%, var(--border)), 0 0 0 4px color-mix(in srgb, var(--primary) 10%, transparent); }
+.ag-v2-stage[data-theme="light"] [data-testid="agent-input-box"]:focus-within { box-shadow: 0 10px 28px -16px rgba(20, 22, 30, 0.28), inset 0 0 0 1px color-mix(in srgb, var(--foreground) 22%, var(--border)); }
 /* While the agent works: one steady edge, a little stronger than at rest, and
    nothing that moves. Focus inside it is the same single neutral ring as the
    group room's box (no tint, no halo), so the box never shows two outlines. */

@@ -19,7 +19,7 @@ import { enabledOf, providerLabel } from './providers/core.js';
 import { modelLabel } from './picker.js';
 import { folderLabel, projectFor, recentFolders, shortPath, isScratch } from './projects.js';
 import { roomRows, roomFeedHtml, fillRoom, WINDOW, toggleOpen } from './group-room.js';
-import { KW_ICON, kwMenuHtml, keepRowHtml } from './persist-rows.js';
+import { KW_ICON, kwMenuHtml, keepRowHtml, rowRunOf, reviewPending } from './persist-rows.js';
 import { runOf, isActive, statusOf, pauseAll, openPending, awaySummary, dismissAway, anyActive, groupRun, kwAct as sharedKwAct, answerReq } from './persist.js';
 import { pending, readFile, readPath, compose, fileChipHtml, imageChipHtml, openLightbox, clipIcon, MAX_FILES } from './attachments.js';
 import { togglePlusMenu, ATTACH_KEYS } from './plus-menu.js';
@@ -705,6 +705,8 @@ function composerHtml(g, view, tl, stick) {
   const running = !!view?.running;
   const run = runOf(view);
   const going = isActive(run) || run?.status === 'paused';
+  // The run's row: while it goes or is paused, and its ✓ for a moment once it finishes.
+  const rowRun = rowRunOf(run, () => schedule());
   const keep = !going && keepWanted(g);
   const ph = keep ? t('kw.orderPh', { name: g.name }) : t(view ? 'grp.room.replyPh' : 'grp.startPh', { name: g.name });
   const files = roomFiles.get(g.id) || [];
@@ -713,7 +715,7 @@ function composerHtml(g, view, tl, stick) {
   // While Keep working is on, its chip says so (the limits are in its popover).
   const hint = going ? t('kw.hintRun') : keep ? '' : running ? t('grp.room.interjectHint') : t(`grp.reply.hint.${g.reply || 'auto'}`);
   return html`<form class="gp-composer" data-gp-start data-id="${g.id}" data-running="${running}" data-keep="${keep}" data-run="${run?.status || ''}" data-files="${files.some((f) => f.status === 'ready')}" data-testid="group-composer">
-    ${run && (isActive(run) || run.status === 'paused') ? keepRowHtml(view, run, kwPop, { free: groupFree(g) }) : ''}
+    ${rowRun ? keepRowHtml(view, rowRun, kwPop, { free: groupFree(g) }) : ''}
     <button type="button" class="pr-jump gp-jump" data-gp="jump" data-key="jump" data-show="${!stick}" data-fresh="${missed > 0}" data-testid="group-jump" aria-label="${t('chat.jump')}">${icon('chevron-down', 13)}<span>${t('chat.jump')}</span>${missed ? html`<span class="pr-jump-n">${missed}</span>` : ''}</button>
     <div class="pr-drop-veil gp-drop-veil" aria-hidden="true"><span>${clipIcon(15)}${t('att.drop')}</span></div>
     ${files.length
@@ -728,7 +730,10 @@ function composerHtml(g, view, tl, stick) {
       ${keep ? keepChipHtml(keepDone[g.id], isKeepPopOpen('group')) : ''}
       ${hint ? html`<span class="pp-start-hint"><span>${hint}</span>${callable(g).length > 1 ? html`<span class="pp-dot">·</span><span>${t('grp.room.atHint')}</span>` : ''}</span>` : ''}
       ${running
-        ? html`<button type="button" class="gp-send is-stop" data-gp="stop" data-testid="group-stop" title="${t('composer.stop')}" aria-label="${t('composer.stop')}"><span class="gp-stop-sq" data-key="stop" data-reveal="fade" aria-hidden="true"></span></button>`
+        ? going
+          // A Keep-working run's wake: stopping it pauses the run; the key says so.
+          ? html`<button type="button" class="gp-send is-stop" data-gp="stop" data-testid="group-stop" data-pauses="true" title="${t('kw.foot.pauseHint')}" aria-label="${t('kw.act.pause')}"><span class="gp-stop-sq is-pause" data-key="pause" data-reveal="fade" aria-hidden="true"></span></button>`
+          : html`<button type="button" class="gp-send is-stop" data-gp="stop" data-testid="group-stop" title="${t('composer.stop')}" aria-label="${t('composer.stop')}"><span class="gp-stop-sq" data-key="stop" data-reveal="fade" aria-hidden="true"></span></button>`
         : html`<button type="submit" class="gp-send" data-testid="group-start" title="${t('composer.send')}" aria-label="${t('composer.send')}"><span class="gp-send-ico" data-key="go" data-reveal="fade">${icon('arrow-up', 15)}</span></button>`}
     </div>
     <input type="file" class="gp-file" multiple hidden tabindex="-1" aria-hidden="true" data-morph="skip" />
@@ -2045,6 +2050,9 @@ async function onClick(e) {
       kwPop = null;
       render();
       kwAct(a.dataset.thread, a.dataset.act);
+      break;
+    case 'kw-review':
+      reviewPending($(`.gp-thread[data-thread="${a.dataset.thread}"]`, root) || $('#view-groups', document) || root);
       break;
     case 'kw-wake':
       toggleOpen('wake', a.dataset.k);
