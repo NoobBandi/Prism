@@ -451,6 +451,35 @@ async fn approvals_while_away_wait_and_grant_one_run() {
 }
 
 #[tokio::test]
+async fn deny_and_stop_in_a_group_run_is_a_plain_deny() {
+    // A group's turn isn't the person's to end: Abort denies the step and the
+    // lead goes on (the run is not paused or stopped).
+    let mut p = P::new(
+        team(ApprovalPolicy::AlwaysAsk, "lead"),
+        vec![("lead", vec![step(&[call("w1", "write_file", json!({ "path": "a.md", "content": "x" }))]), Step::Events(text("Not writing it, then.")), rest("r1", 60.0, "waiting")])],
+    );
+    p.start("Write a.md", None);
+    let evs = p.until(|e| matches!(e, Event::ApprovalRequest { .. })).await;
+    let rid = evs.iter().find_map(|e| match e {
+        Event::ApprovalRequest { request_id, .. } => Some(request_id.clone()),
+        _ => None,
+    });
+    p.send(Op::Approval { request_id: rid.unwrap(), decision: ApprovalDecision::Abort });
+    let evs = p.turn().await;
+    let out = evs.iter().find_map(|e| match e {
+        Event::ToolCallEnd { call_id, output, .. } if call_id == "w1" => Some(output.clone()),
+        _ => None,
+    });
+    let out = out.unwrap();
+    assert!(out.contains("denied") && !out.contains("stopped the turn"), "{out}");
+    assert!(p.writer.writes.lock().unwrap().is_empty());
+    assert!(p.reqs("lead").len() >= 2, "the lead went on after the deny");
+    let run = p.run();
+    assert!(run.paused.is_none(), "{:?}", run.paused);
+    assert!(run.status.active(), "{:?}", run.status);
+}
+
+#[tokio::test]
 async fn unanswered_requests_expire_as_denied() {
     let mut g = team(ApprovalPolicy::AlwaysAsk, "lead");
     g.persistent = Some(PersistentDefaults { deadline_hours: 72, ..Default::default() });

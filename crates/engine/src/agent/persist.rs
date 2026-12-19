@@ -154,7 +154,7 @@ impl Thread {
     }
 
     /// The run is working (a wake or the person's round in a run).
-    fn run_working(&self) -> bool {
+    pub(super) fn run_working(&self) -> bool {
         self.run_status() == Some(RunStatus::Working)
     }
 

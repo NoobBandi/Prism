@@ -6,10 +6,13 @@
 // then the answers as a numbered list — 1 允許 · 2 本次對話都允許 (only
 // where it is offered today: not for production hosts, sudo, sensitive reads
 // or a command that reaches another computer) · 3 拒絕，告訴 Prism 怎麼做.
-// The third denies, then the composer takes the focus with a hint: what is
-// typed there reaches the agent as the next message (while the turn runs, as
-// the interjection the engine adds before its next step). Op::Approval has
-// no reason field; the protocol is unchanged.
+// The third, in an ordinary chat, denies and stops the turn there (decision
+// `abort`: the engine closes the rest of the step and makes no further model
+// request, as Stop does), so Prism waits: the composer takes the focus with
+// 「已拒絕並停下，告訴 Prism 要改成怎麼做…」 and the next message starts a new
+// turn. In a group's room or a Keep working run it only denies this step (the
+// work goes on) and the hint is 「告訴 Prism 要改成怎麼做…」: what is typed
+// reaches the agent before its next step.
 //
 // No modal, no backdrop: the conversation stays readable and scrollable.
 // Answered, the box folds away; the next request in the queue takes its place
@@ -34,6 +37,7 @@ import { icon } from './icons.js';
 import { t, getLang } from './i18n.js';
 import { diffHtml } from './diff.js';
 import { hostById } from './hosts.js';
+import { isActive } from './persist.js';
 
 let root;
 let shownId = null;
@@ -42,8 +46,9 @@ let sel = 0; // the highlighted answer
 let leaving = false;
 let pinUntil = 0; // the room's conversation stays at its bottom until then
 let diffOpen = true; // a diff folded once stays folded for the next ones
-/** "Tell Prism": thread id -> its count of the person's messages then; the
- *  composer's hint lasts until the next one is sent (or another request is allowed). */
+/** "Tell Prism": thread id -> { users: its count of the person's messages
+ *  then, stop: whether the turn was stopped }; the composer's hint lasts until
+ *  the next message is sent (or another request is allowed). */
 const hints = new Map();
 
 // An even curve (no sharp middle), its length from the height: the box opens
@@ -66,7 +71,7 @@ export function initApproval() {
   new ResizeObserver(lift).observe(root);
   on('active', () => syncApproval());
   on('blocks', (id) => {
-    if (hints.has(id) && userCount(getView(id)) !== hints.get(id)) {
+    if (hints.has(id) && userCount(getView(id)) !== hints.get(id).users) {
       hints.delete(id);
       emit('approval-hint', id);
     }
@@ -83,8 +88,13 @@ const userCount = (v) => (v?.blocks || []).reduce((n, b) => n + (b.kind === 'use
 
 /** The composer's hint after "拒絕，告訴 Prism 怎麼做" in thread `id` ('' when none). */
 export function approvalHint(id) {
-  return id && hints.has(id) ? t('approval.tellPh') : '';
+  const h = id && hints.get(id);
+  return h ? t(h.stop ? 'approval.stopPh' : 'approval.tellPh') : '';
 }
+
+/** "拒絕，告訴 Prism 怎麼做" also stops the turn: an ordinary chat's (a
+ *  group's room and a Keep working run go on; the engine decides the same). */
+const stops = (view) => !view.group && !isActive(view.persistent);
 
 // ── Where it docks ───────────────────────────────────────────────────────────
 
@@ -160,13 +170,15 @@ function popupOpen() {
 
 // ── Answering ────────────────────────────────────────────────────────────────
 
-async function decide(decision, { tell = false } = {}) {
+async function decide(decision, { tell = false, stop = false } = {}) {
   const cur = current();
   if (!cur) return;
   const { view, req } = cur;
   const place = root.dataset.place;
   const hadFocus = root.contains(document.activeElement) || document.activeElement === document.body;
   view.approvals.shift();
+  // Stopped: the turn ends there, as with Stop; nothing else in it waits.
+  if (stop) view.approvals.length = 0;
   const tool = view.blocks.find((b) => b.kind === 'tool' && b.call_id === req.call_id);
   if (tool) {
     if (req.subagent) {
@@ -184,7 +196,7 @@ async function decide(decision, { tell = false } = {}) {
   }
   // The hint lasts until the next message, or until another request is allowed (you moved on).
   if (tell || hints.has(view.id)) {
-    if (tell) hints.set(view.id, userCount(view));
+    if (tell) hints.set(view.id, { users: userCount(view), stop });
     else if (decision !== 'deny') hints.delete(view.id);
     emit('approval-hint', view.id);
   }
@@ -194,7 +206,7 @@ async function decide(decision, { tell = false } = {}) {
   if (tell) focusComposer(place);
   else if (hadFocus && !view.approvals.length) focusComposer(place);
   try {
-    await transport.call('submit', { thread_id: view.id, op: { type: 'approval', request_id: req.request_id, decision } });
+    await transport.call('submit', { thread_id: view.id, op: { type: 'approval', request_id: req.request_id, decision: stop ? 'abort' : decision } });
   } catch (e) {
     emit('toast', { level: 'error', text: t('err.generic', { e: e.message }) });
   }
@@ -204,7 +216,7 @@ const opts = () => [...root.querySelectorAll('.pr-ap-opt')];
 
 function pick(btn) {
   if (!btn?.dataset.decision || leaving) return;
-  decide(btn.dataset.decision, { tell: btn.hasAttribute('data-tell') });
+  decide(btn.dataset.decision, { tell: btn.hasAttribute('data-tell'), stop: btn.hasAttribute('data-stop') });
 }
 
 function select(i, { focus = true } = {}) {
@@ -437,7 +449,7 @@ function boxHtml(view, req) {
   const prod = REMOTE.has(kind) && !!hostById(a.host)?.production;
   const choices = [{ d: 'approve', label: t('approval.allow') }];
   if (sessionOk(req)) choices.push({ d: 'approve_for_session', label: REMOTE.has(kind) ? t('approval.allowSessionHost', { host: a.host_label || a.host }) : t('approval.allowSession') });
-  choices.push({ d: 'deny', label: t('approval.denyTell'), tell: true });
+  choices.push({ d: 'deny', label: t('approval.denyTell'), tell: true, stop: stops(view) });
   const more = view.approvals.length - 1;
   return html`<section class="pr-approve is-inline" role="group" aria-labelledby="pr-approve-title" data-kind="${kind}" data-prod="${prod}" data-request="${req.request_id}" data-testid="approval-box">
     <div class="pr-ap-head">
@@ -451,8 +463,8 @@ function boxHtml(view, req) {
     <div class="pr-ap-body">${bodyHtml(req)}</div>
     <div class="pr-ap-opts" role="group" aria-label="${t('approval.choices')}">
       ${choices.map(
-        (o, i) => html`<button type="button" class="pr-ap-opt" data-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}" data-decision="${o.d}"${o.tell ? html` data-tell=""` : ''} data-n="${i + 1}" data-testid="approval-option">
-          <span class="pr-ap-n" aria-hidden="true">${i + 1}</span><span class="pr-ap-lb">${o.label}</span><kbd class="pr-ap-key" aria-hidden="true">${o.tell ? 'esc' : '↵'}</kbd>
+        (o, i) => html`<button type="button" class="pr-ap-opt" data-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}" data-decision="${o.d}"${o.tell ? html` data-tell=""` : ''}${o.stop ? html` data-stop=""` : ''} data-n="${i + 1}" data-testid="approval-option">
+          <span class="pr-ap-n" aria-hidden="true">${i + 1}</span><span class="pr-ap-lb">${o.label}${o.stop ? html`<span class="pr-ap-od">${t('approval.stopNote')}</span>` : ''}</span><kbd class="pr-ap-key" aria-hidden="true">${o.tell ? 'esc' : '↵'}</kbd>
         </button>`,
       )}
     </div>

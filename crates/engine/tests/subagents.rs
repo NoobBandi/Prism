@@ -170,6 +170,29 @@ async fn a_subagents_approval_is_asked_and_answered_through_the_conversation() {
 }
 
 #[tokio::test]
+async fn deny_and_stop_on_a_subagents_request_ends_the_turn() {
+    let mut h = start(
+        vec![
+            Step::Events(spawn_calls(&[spawn("s1", "write a", "Write a.txt.", "general")])),
+            Step::Events(calls(&[("w1", "write_file", r#"{"path":"a.txt","content":"x"}"#)])),
+            Step::Events(text("should not be asked")),
+        ],
+        Opts::default(),
+    );
+    h.say("write files");
+    let evs = h.until(|e| matches!(e, Event::ApprovalRequest { subagent: Some(_), .. })).await;
+    let Event::ApprovalRequest { request_id, .. } = evs.last().unwrap().clone() else { unreachable!() };
+    h.send(Op::Approval { request_id, decision: ApprovalDecision::Abort });
+    let (evs, reason) = h.until_turn_complete().await;
+    assert_eq!(reason, TurnEndReason::Interrupted);
+    assert!(h.writer.writes.lock().unwrap().is_empty());
+    let (out, is_error) = end_of(&evs, "s1");
+    assert!(is_error && out.contains("interrupted"), "{out}");
+    assert_eq!(h.provider.requests().len(), 2, "the parent's step and the subagent's; nothing after the stop");
+    assert_history_valid(&h.record().messages);
+}
+
+#[tokio::test]
 async fn interrupting_the_turn_stops_its_subagents() {
     let mut h = start(
         vec![

@@ -21,6 +21,8 @@ use crate::tools::{DynTool, ToolContext, ToolError, ToolOutput};
 /// Result content given to the model for calls that never ran because of an interrupt.
 pub(crate) const CANCELLED_RESULT: &str = "Tool call cancelled: the user interrupted the turn.";
 pub(crate) const DENIED_RESULT: &str = "The user denied this tool call. Do not retry it unchanged; adjust your approach or ask the user.";
+/// The person denied the call and stopped the turn (`ApprovalDecision::Abort`).
+pub(crate) const STOPPED_RESULT: &str = "The user denied this tool call and stopped the turn to tell you what to do instead. Do not retry it; wait for their next message.";
 
 /// Outcome of one streamed model step.
 enum StepOutcome {
@@ -800,7 +802,8 @@ impl Thread {
         let mut results: Vec<Option<Part>> = vec![None; n];
         let mut cancelled = false;
         let mut i = 0;
-        while i < n && !cancelled {
+        // (An approval answered with Abort ends the turn: nothing after it runs.)
+        while i < n && !cancelled && !self.cancel.is_cancelled() {
             let call = calls[i].clone();
             // Keep working: the run's rest, post, finish and schedule (a group's lead, a chat).
             if (self.group.is_some() || self.chat_run.is_some()) && call.invalid.is_none() && crate::persistent::prompt::is_persist_tool(&call.name) {
@@ -918,7 +921,7 @@ impl Thread {
                 })
             })
             .collect();
-        (parts, cancelled)
+        (parts, cancelled || self.cancel.is_cancelled())
     }
 
     /// Returns true if cancelled.
@@ -961,6 +964,19 @@ impl Thread {
                 }
             }
         }
+    }
+
+    /// Whether an approval answer ends the turn here: `Abort` in a turn that
+    /// is the person's own (not a group's turn, a Keep working wake or a
+    /// subagent, where it is a plain deny and the work goes on). When it does,
+    /// the turn is cancelled now, before anything else runs: the calls after
+    /// this one are closed as cancelled and no further model request is made.
+    fn stop_on(&mut self, decision: ApprovalDecision) -> bool {
+        let stop = decision == ApprovalDecision::Abort && self.group.is_none() && self.subagent.is_none() && !self.run_working();
+        if stop {
+            self.cancel.cancel();
+        }
+        stop
     }
 
     /// Approval flow + checkpoint + run for a non-read-only call.
@@ -1046,9 +1062,10 @@ impl Thread {
                             verdict = "approved_session";
                             self.session.record(&call.name, &kind)
                         }
-                        super::persist::Waited::Answered(ApprovalDecision::Deny) => {
+                        super::persist::Waited::Answered(d @ (ApprovalDecision::Deny | ApprovalDecision::Abort)) => {
                             self.audit_remote(call, &kind, "denied", None, None);
-                            return Ok(self.finish_call(call, Ok(ToolOutput::err(DENIED_RESULT)), 0));
+                            let out = if self.stop_on(d) { STOPPED_RESULT } else { DENIED_RESULT };
+                            return Ok(self.finish_call(call, Ok(ToolOutput::err(out)), 0));
                         }
                         super::persist::Waited::Away => {
                             self.audit_remote(call, &kind, "queued", None, None);
@@ -1189,9 +1206,10 @@ impl Thread {
         match decision {
             ApprovalDecision::Approve => {}
             ApprovalDecision::ApproveForSession => self.session.record(&call.name, &ask),
-            ApprovalDecision::Deny => {
+            d @ (ApprovalDecision::Deny | ApprovalDecision::Abort) => {
+                let stop = if self.stop_on(d) { format!("\n{STOPPED_RESULT}") } else { String::new() };
                 return Ok(blocked.map(|mut o| {
-                    o.content = format!("{}\n{}", o.content.trim_end(), crate::sandbox::blocked_note(policy));
+                    o.content = format!("{}\n{}{stop}", o.content.trim_end(), crate::sandbox::blocked_note(policy));
                     o.sandbox_denied = None;
                     o
                 }));

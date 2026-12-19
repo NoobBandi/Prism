@@ -260,6 +260,50 @@ async fn approval_deny_returns_error_to_model() {
 }
 
 #[tokio::test]
+async fn approval_abort_denies_and_ends_the_turn() {
+    // "No, and tell Prism what to do instead": the call is denied, the rest of
+    // the step is closed as cancelled without asking, no further model request
+    // is made, and the person's next message starts a fresh turn.
+    let mut h = start(
+        vec![
+            Step::Events(calls(&[("c1", "write_file", r#"{"path":"a.txt"}"#), ("c2", "write_file", r#"{"path":"b.txt"}"#)])),
+            Step::Events(text("ok, only c.txt then")),
+        ],
+        Opts::default(),
+    );
+    h.say("write both");
+    let evs = h.until(|e| matches!(e, Event::ApprovalRequest { .. })).await;
+    let Event::ApprovalRequest { request_id, call_id, .. } = evs.last().unwrap().clone() else {
+        unreachable!()
+    };
+    assert_eq!(call_id, "c1");
+    h.send(Op::Approval { request_id, decision: ApprovalDecision::Abort });
+    let (evs, reason) = h.until_turn_complete().await;
+    assert_eq!(reason, TurnEndReason::Interrupted);
+    assert!(!evs.iter().any(|e| matches!(e, Event::ApprovalRequest { .. })), "c2 is not asked");
+    let end = |id: &str| evs.iter().find_map(|e| match e {
+        Event::ToolCallEnd { call_id, output, is_error, .. } if call_id == id => Some((output.clone(), *is_error)),
+        _ => None,
+    });
+    let (c1, err1) = end("c1").expect("c1 closed");
+    assert!(err1 && c1.contains("denied") && c1.contains("stopped the turn"), "{c1}");
+    let (c2, err2) = end("c2").expect("c2 closed");
+    assert!(err2 && c2.contains("cancelled"), "{c2}");
+    assert!(h.writer.writes.lock().unwrap().is_empty());
+    assert_eq!(h.provider.requests().len(), 1, "no model request after the stop");
+
+    h.say("only write c.txt");
+    let (_, reason) = h.until_turn_complete().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    let reqs = h.provider.requests();
+    assert_eq!(reqs.len(), 2);
+    let r = tool_results(&reqs[1].messages[2]);
+    assert!(r[0].2 && r[0].1.contains("stopped the turn"));
+    assert!(r[1].2 && r[1].1.contains("cancelled"));
+    assert_eq!(reqs[1].messages[3].text(), "only write c.txt");
+}
+
+#[tokio::test]
 async fn approve_for_session_skips_later_prompts() {
     let mut h = start(
         vec![

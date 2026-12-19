@@ -808,6 +808,19 @@ impl Thread {
             if decision == ApprovalDecision::ApproveForSession {
                 self.session.record(&tool, &kind);
             }
+            // "Deny and stop" in a turn that is the person's own ends the whole
+            // turn: this one stops, its subagents are interrupted and the asking
+            // call is closed as cancelled (nothing is passed on, so no subagent
+            // takes another step first). In a group's turn or a Keep working
+            // wake the work goes on: it is a deny for the subagent.
+            let mut decision = decision;
+            if decision == ApprovalDecision::Abort {
+                if self.group.is_none() && self.subagent.is_none() && !self.run_working() {
+                    self.cancel.cancel();
+                    continue;
+                }
+                decision = ApprovalDecision::Deny;
+            }
             if let Some(ops) = running.get(&key).and_then(|r| r.ops.as_ref()) {
                 let _ = ops.send(submission(Op::Approval { request_id: id, decision }));
             }

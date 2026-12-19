@@ -2114,8 +2114,22 @@ impl MockBridge {
                 request_id,
                 decision,
             } => {
+                // "Deny and stop" (Abort), like the engine: a deny, and in a turn
+                // that is the person's own (not a group's, not a Keep working
+                // round) the turn ends there, as Stop does. Scripts only see Deny.
+                let stop = decision == ApprovalDecision::Abort
+                    && t.record.group.is_none()
+                    && !t.record.run().is_some_and(|r| r.status == prism_protocol::RunStatus::Working);
+                let decision = if decision.denies() { ApprovalDecision::Deny } else { decision };
                 if let Some(tx) = t.approvals.remove(&request_id) {
                     let _ = tx.send(decision);
+                }
+                if stop {
+                    if let Some(c) = t.cancel.take() {
+                        let _ = c.send(true);
+                    }
+                    t.approvals.clear();
+                    t.questions.clear();
                 }
             }
             Op::Answer { request_id, answer, picks } => {

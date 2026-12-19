@@ -36,6 +36,19 @@ pub enum ApprovalDecision {
     /// (same tool; for shell, same command prefix).
     ApproveForSession,
     Deny,
+    /// Deny this call and end the turn there ("No, and tell Prism what to do
+    /// instead"): nothing after it runs and no further model request is made;
+    /// the agent waits for the person's next message, which starts a new turn.
+    /// Where a turn is not the person's to end — a group's turn, a Keep
+    /// working wake, a subagent — it is a plain `Deny` (the work goes on).
+    Abort,
+}
+
+impl ApprovalDecision {
+    /// The call doesn't run (`Deny` or `Abort`).
+    pub fn denies(self) -> bool {
+        matches!(self, ApprovalDecision::Deny | ApprovalDecision::Abort)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -108,4 +121,26 @@ pub enum Op {
 pub struct Submission {
     pub id: String,
     pub op: Op,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn approval_decisions_round_trip() {
+        for (d, wire) in [
+            (ApprovalDecision::Approve, "approve"),
+            (ApprovalDecision::ApproveForSession, "approve_for_session"),
+            (ApprovalDecision::Deny, "deny"),
+            (ApprovalDecision::Abort, "abort"),
+        ] {
+            let op = Op::Approval { request_id: "r1".into(), decision: d };
+            let json = serde_json::to_string(&op).unwrap();
+            assert_eq!(json, format!(r#"{{"type":"approval","request_id":"r1","decision":"{wire}"}}"#));
+            assert_eq!(serde_json::from_str::<Op>(&json).unwrap(), op);
+        }
+        assert!(ApprovalDecision::Abort.denies() && ApprovalDecision::Deny.denies());
+        assert!(!ApprovalDecision::Approve.denies() && !ApprovalDecision::ApproveForSession.denies());
+    }
 }
