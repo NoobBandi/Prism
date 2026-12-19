@@ -184,8 +184,11 @@ export function initComposer(root, { onSend, onStop }) {
     const meta = { title: prompt || ready.find((f) => f.cat !== 'image' || vision !== 'drop')?.name || '', images: msg.images, imageMeta: msg.imageMeta };
     // Keep working: the message is the standing order (a run already going hears it as a message).
     if (keepWanted()) {
-      // The run's own limits travel with it (the engine falls back to its defaults).
-      meta.persistent = { done_when: (keepDone.get(draftKey) || '').trim() || null, ...keepLimits() };
+      // The run's own limits travel with it (the engine falls back to its
+      // defaults). A self-hosted model is bounded by time only, as it was.
+      const lim = keepLimits();
+      if (keepFree()) delete lim.no_spend_limit;
+      meta.persistent = { done_when: (keepDone.get(draftKey) || '').trim() || null, ...lim };
       keepOn.delete(draftKey);
       keepDone.delete(draftKey);
       keepLim.delete(draftKey);

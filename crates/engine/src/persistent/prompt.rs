@@ -239,14 +239,19 @@ pub fn wake_packet(id: &str, why: &WakeWhy, run: &PersistentRun, now: DateTime<U
     let deadline = parse(&run.deadline_at).unwrap_or(now);
     let b = run.budget;
     let sp = &run.spent;
-    // Today's money only where the run has a per-day cap.
-    let today = if b.max_cost_per_day_usd > 0.0 { format!(" (today ${:.2} of ${:.2})", sp.cost_today_usd, b.max_cost_per_day_usd) } else { String::new() };
+    // The run's money: of its budget (and today's, where there is a per-day
+    // cap), or none when the person chose no spending limit.
+    let money = if b.no_spend_limit {
+        format!("spent ${:.2} (no spending limit)", sp.cost_usd)
+    } else if b.max_cost_per_day_usd > 0.0 {
+        format!("spent ${:.2} of ${:.2} (today ${:.2} of ${:.2})", sp.cost_usd, b.max_cost_usd, sp.cost_today_usd, b.max_cost_per_day_usd)
+    } else {
+        format!("spent ${:.2} of ${:.2}", sp.cost_usd, b.max_cost_usd)
+    };
     s.push_str(&format!(
-        "Run: {} of {} · spent ${:.2} of ${:.2}{today} · wake {} · active {} of {} min\n",
+        "Run: {} of {} · {money} · wake {} · active {} of {} min\n",
         dur((now - started).num_seconds()),
         dur((deadline - started).num_seconds()),
-        sp.cost_usd,
-        b.max_cost_usd,
         sp.wakes_total,
         sp.active_secs / 60,
         b.max_active_minutes
@@ -390,6 +395,10 @@ mod tests {
         capped.budget.max_cost_per_day_usd = 3.0;
         let p2 = wake_packet("w3", &WakeWhy::Timer, &capped, now, Memory::Group(None));
         assert!(p2.contains("spent $1.84 of $10.00 (today $0.00 of $3.00)"), "{p2}");
+        let mut open = run.clone();
+        open.budget.no_spend_limit = true;
+        let p3 = wake_packet("w3", &WakeWhy::Timer, &open, now, Memory::Group(None));
+        assert!(p3.contains("spent $1.84 (no spending limit) · wake"), "{p3}");
         assert!(p.contains("26 check(s) were missed"));
         assert!(p.contains("## State\nwaiting"));
         assert!(!p.contains("lots"), "only the state sections");

@@ -17,6 +17,8 @@ export const zhTW = {
   // The run's limits in the popover
   'kw.lim.time': '持續多久',
   'kw.lim.custom': '自訂',
+  'kw.lim.none': '無上限',
+  'kw.lim.noneNote': '不設金額上限；仍受持續時間限制，隨時可暫停。',
   'kw.lim.customAria': '自訂金額（美元）',
   'kw.lim.free': '自架模型不用花錢，只受工作時間限制。',
   'kw.lim.groupEdit': '到群組資訊調整',
@@ -184,6 +186,8 @@ export const en = {
   'kw.hintRun': 'Your message wakes the lead; Keep working goes on',
   'kw.lim.time': 'How long',
   'kw.lim.custom': 'Custom',
+  'kw.lim.none': 'No limit',
+  'kw.lim.noneNote': 'No money limit. How long still applies, and you can pause any time.',
   'kw.lim.customAria': 'Amount in US dollars',
   'kw.lim.free': 'Self-hosted: free, bounded by working time only.',
   'kw.lim.groupEdit': 'Change in group info',

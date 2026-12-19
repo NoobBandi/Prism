@@ -692,6 +692,19 @@ async fn a_group_run_has_no_per_day_cap_unless_config_sets_one() {
 }
 
 #[tokio::test]
+async fn a_group_run_ignores_no_spending_limit() {
+    // Groups don't offer 無上限: asked for anyway, the group's own limits stand.
+    let mut p = P::new(team(ApprovalPolicy::FullAuto, "pricey"), vec![("pricey", vec![Step::Events(text("done"))])]);
+    p.send(Op::Persistent { action: PersistentAction::Start { order: "Do something costly".into(), done_when: None, images: vec![], limits: RunLimits { no_spend_limit: true, ..Default::default() } } });
+    p.turn().await;
+    let run = p.run();
+    assert!(!run.budget.no_spend_limit);
+    assert_eq!(run.budget.max_cost_usd, PersistentDefaults::default().max_cost_usd);
+    assert!(p.reqs("pricey").is_empty(), "paused before the request");
+    assert_eq!(run.paused.as_ref().unwrap().reason, "cost");
+}
+
+#[tokio::test]
 async fn the_global_daily_cap_pauses_a_run() {
     // Off unless config.toml sets it.
     let pcfg = PersistentConfig { global_daily_cap_usd: 10.0, ..Default::default() };

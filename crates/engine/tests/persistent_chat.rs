@@ -324,7 +324,7 @@ async fn the_person_wakes_a_resting_chat_and_spend_carries_on() {
 #[tokio::test]
 async fn a_chat_run_takes_the_limits_chosen_as_it_starts() {
     let mut c = C::new(ApprovalPolicy::FullAuto, "chat", vec![rest("r1", 30.0, "waiting")]);
-    c.start_with("Watch CI", Some("CI is green"), RunLimits { max_cost_usd: Some(20.0), max_cost_per_day_usd: Some(5.0), deadline_hours: Some(72) });
+    c.start_with("Watch CI", Some("CI is green"), RunLimits { max_cost_usd: Some(20.0), max_cost_per_day_usd: Some(5.0), deadline_hours: Some(72), ..Default::default() });
     c.turn().await;
     let run = c.run();
     assert_eq!((run.budget.max_cost_usd, run.budget.max_cost_per_day_usd, run.budget.deadline_hours), (20.0, 5.0, 72));
@@ -348,7 +348,7 @@ async fn limits_left_out_take_the_defaults() {
     // config.toml's; nonsense values are ignored, a deadline past 7 days is cut.
     let pcfg = PersistentConfig { max_cost_usd: 4.0, max_cost_per_day_usd: 2.0, ..Default::default() };
     let mut c = C::with(ApprovalPolicy::FullAuto, "local", vec![rest("r1", 30.0, "waiting")], Config::default(), pcfg);
-    c.start_with("Watch the logs", None, RunLimits { max_cost_usd: Some(-1.0), max_cost_per_day_usd: None, deadline_hours: Some(24 * 30) });
+    c.start_with("Watch the logs", None, RunLimits { max_cost_usd: Some(-1.0), max_cost_per_day_usd: None, deadline_hours: Some(24 * 30), ..Default::default() });
     c.turn().await;
     let run = c.run();
     assert_eq!((run.budget.max_cost_usd, run.budget.max_cost_per_day_usd, run.budget.deadline_hours), (4.0, 2.0, PersistentBudget::MAX_DEADLINE_HOURS));
@@ -394,6 +394,46 @@ async fn a_chat_run_has_no_per_day_cap_unless_config_sets_one() {
     assert_eq!(c.run().budget.max_cost_per_day_usd, 3.0);
     assert!(c.reqs("pricey").is_empty(), "paused before the request");
     assert_eq!(c.run().paused.as_ref().unwrap().reason, "cost_day");
+}
+
+#[tokio::test]
+async fn a_run_without_a_spending_limit_is_bounded_by_time_only() {
+    // 無上限: a step whose worst case is far past $10 goes out (a run with a limit pauses on it,
+    // as the next test shows); then the deadline stops the run.
+    let open = RunLimits { no_spend_limit: true, deadline_hours: Some(1), ..Default::default() };
+    let mut c = C::new(ApprovalPolicy::FullAuto, "pricey", vec![Step::Events(text("done"))]);
+    c.start_with("Do something costly", None, open);
+    c.turn().await;
+    let run = c.run();
+    assert!(run.budget.no_spend_limit);
+    assert_eq!(run.budget.max_cost_usd, PersistentBudget::default().max_cost_usd, "the amount is kept, unused");
+    assert_eq!(c.reqs("pricey").len(), 1, "the request went out");
+    assert!(run.paused.is_none(), "{:?}", run.paused);
+    // Its tokens don't bound it either: far past the token budget, it still goes.
+    let mut over = run.clone();
+    over.spent.tokens = over.budget.max_tokens + 1;
+    assert!(prism_engine::persistent::check_limits(&mut over, t0(), 0.0, 0.0).is_none());
+    // Past its deadline, it stops.
+    c.clock.set(t0() + Duration::hours(2));
+    c.send(Op::Persistent { action: PersistentAction::WakeNow });
+    c.until(|e| matches!(e, Event::Persistent { run: Some(r) } if r.status == RunStatus::Paused)).await;
+    assert_eq!(c.run().paused.as_ref().unwrap().reason, "deadline");
+    assert_eq!(c.reqs("pricey").len(), 1, "no request after the deadline");
+}
+
+#[tokio::test]
+async fn a_spending_limit_left_out_or_invalid_keeps_the_default() {
+    // Zero, negative or not a number is never "no limit": the default ($10) stands, and pauses the pricey step.
+    for amount in [Some(0.0), Some(-5.0), Some(f64::NAN), None] {
+        let mut c = C::new(ApprovalPolicy::FullAuto, "pricey", vec![Step::Events(text("done"))]);
+        c.start_with("Do something costly", None, RunLimits { max_cost_usd: amount, ..Default::default() });
+        c.turn().await;
+        let run = c.run();
+        assert!(!run.budget.no_spend_limit, "{amount:?}");
+        assert_eq!(run.budget.max_cost_usd, 10.0, "{amount:?}");
+        assert!(c.reqs("pricey").is_empty(), "paused before the request ({amount:?})");
+        assert_eq!(run.paused.as_ref().unwrap().reason, "cost");
+    }
 }
 
 #[tokio::test]

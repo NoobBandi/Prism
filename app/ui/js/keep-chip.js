@@ -7,8 +7,8 @@
 // handles them and opens the popover with openKeepPop().
 //
 // The popover: the done-when, then the run's limits. A chat chooses its own
-// (per run and how long; a self-hosted model only how long), each a row that
-// opens its choices under it, like the group panel's property rows. A
+// (per run, or no limit; how long; a self-hosted model only how long), each a
+// row that opens its choices under it, like the group panel's property rows. A
 // group's room shows the group's limits with a way to its panel, where they
 // are set. Enter or Esc closes it and hands the focus back to the message box
 // (Enter never sends; during IME composition it does nothing; Esc first folds
@@ -24,8 +24,9 @@ const oneLine = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 // ── Limits ──────────────────────────────────────────────────────────────────
 
 /** The engine's defaults for a chat's run (no per-day cap unless config.toml
- *  sets one; the popover doesn't offer it). */
-const LIMIT_DEFAULTS = { max_cost_usd: 10, deadline_hours: 24 };
+ *  sets one; the popover doesn't offer it). `no_spend_limit`: 無上限, only
+ *  ever an explicit choice (the engine lifts the run's money and token caps). */
+const LIMIT_DEFAULTS = { max_cost_usd: 10, deadline_hours: 24, no_spend_limit: false };
 const MONEY = [1, 3, 5, 10, 20];
 /** How long a run may go: up to 7 days (the engine's renewable maximum). */
 const HOURS = [6, 12, 24, 48, 72, 168];
@@ -43,15 +44,17 @@ export function chatLimitDefaults(config) {
   return {
     max_cost_usd: pos(p.max_cost_usd, LIMIT_DEFAULTS.max_cost_usd),
     deadline_hours: Math.min(MAX_HOURS, Math.round(pos(p.deadline_hours, LIMIT_DEFAULTS.deadline_hours))),
+    no_spend_limit: false,
   };
 }
 
-/** The chip's few words for the limits that differ from `def` ("$20 · 3 天"),
- *  '' when none do. `free`: a self-hosted model, the time only. */
+/** The chip's few words for the limits that differ from `def` ("$20 · 3 天",
+ *  "無上限 · 3 天"), '' when none do. `free`: a self-hosted model, the time only. */
 export function limitsChipText(lim, def, free = false) {
   if (!lim || !def) return '';
   const bits = [];
-  if (!free && lim.max_cost_usd !== def.max_cost_usd) bits.push(dollars(lim.max_cost_usd));
+  if (!free && lim.no_spend_limit) bits.push(t('kw.lim.none'));
+  else if (!free && lim.max_cost_usd !== def.max_cost_usd) bits.push(dollars(lim.max_cost_usd));
   if (lim.deadline_hours !== def.deadline_hours) bits.push(hoursLabel(lim.deadline_hours));
   return bits.join(' · ');
 }
@@ -203,9 +206,11 @@ function limitsHtml() {
       ${cfg.edit ? html`<button type="button" class="pr-kw-pop-link" data-lim-edit data-testid="kw-lim-edit"><span>${cfg.edit.label}</span>${icon('chevron-right', 11)}</button>` : ''}`;
   }
   const l = cfg.lim;
-  return html`${cfg.free ? '' : rowHtml('cost', t('kw.p.cost'), dollars(l.max_cost_usd), () => moneyChoices('max_cost_usd'))}
+  const none = !cfg.free && !!l.no_spend_limit;
+  return html`${cfg.free ? '' : rowHtml('cost', t('kw.p.cost'), none ? t('kw.lim.none') : dollars(l.max_cost_usd), () => moneyChoices('max_cost_usd'))}
     ${rowHtml('time', t('kw.lim.time'), hoursLabel(l.deadline_hours), hourChoices)}
-    ${cfg.free ? html`<p class="pr-kw-pop-limits" data-key="free" data-testid="kw-free">${t('kw.lim.free')}</p>` : ''}`;
+    ${cfg.free ? html`<p class="pr-kw-pop-limits" data-key="free" data-testid="kw-free">${t('kw.lim.free')}</p>` : ''}
+    ${none ? html`<p class="pr-kw-pop-limits" data-key="none" data-reveal data-testid="kw-unlimited-note">${t('kw.lim.noneNote')}</p>` : ''}`;
 }
 
 /** A limit: its name and value; open, its choices in a row under it. */
@@ -219,10 +224,14 @@ function rowHtml(which, label, value, choices) {
   </div>`;
 }
 
+/** The amounts, then 無上限 and 自訂 on a line of their own (in either language). */
 function moneyChoices(key) {
   const cur = cfg.lim[key];
-  const own = !MONEY.includes(cur);
-  return html`${MONEY.map((v) => html`<button type="button" class="pr-kw-lim-b" role="radio" aria-checked="${cur === v}" data-lim-set="${key}" data-v="${v}">${dollars(v)}</button>`)}
+  const none = !!cfg.lim.no_spend_limit;
+  const own = !none && !MONEY.includes(cur);
+  return html`${MONEY.map((v) => html`<button type="button" class="pr-kw-lim-b" role="radio" aria-checked="${!none && cur === v}" data-lim-set="${key}" data-v="${v}">${dollars(v)}</button>`)}
+    <span class="pr-kw-lim-br" aria-hidden="true"></span>
+    <button type="button" class="pr-kw-lim-b" role="radio" aria-checked="${none}" data-key="none-${key}" data-lim-none data-testid="kw-lim-none">${t('kw.lim.none')}</button>
     ${cfg.own === key
       ? html`<span class="pr-kw-lim-own" data-key="own-${key}"><span aria-hidden="true">$</span><input type="text" inputmode="decimal" maxlength="7" spellcheck="false" autocomplete="off" value="${cur}" data-lim-own-in="${key}" aria-label="${t('kw.lim.customAria')}" data-testid="kw-lim-own-in" /></span>`
       : html`<button type="button" class="pr-kw-lim-b" role="radio" aria-checked="${own}" data-key="ownb-${key}" data-lim-own="${key}" data-testid="kw-lim-own">${own ? dollars(cur) : t('kw.lim.custom')}</button>`}`;
@@ -239,38 +248,37 @@ function paintLimits() {
 
 const headOf = (which) => pop?.querySelector(`[data-lim="${which}"]`);
 
-function setLimit(key, v) {
-  if (!cfg?.lim || !(v > 0)) return;
-  if (cfg.lim[key] !== v) {
-    cfg.lim[key] = v;
-    cfg.onLimits?.({ ...cfg.lim });
-  }
-  const which = ROW_OF[key];
+/** Change the limits (`next`: some of them), fold the row, tell the view and
+ *  the chip. `refocus`: back to the row's head (not when the focus left for
+ *  another control). An amount clears 無上限. */
+function applyLimits(key, next, { refocus = true } = {}) {
+  if (!cfg?.lim) return;
+  const was = JSON.stringify(cfg.lim);
+  Object.assign(cfg.lim, next);
+  if (JSON.stringify(cfg.lim) !== was) cfg.onLimits?.({ ...cfg.lim });
   cfg.open = null;
   cfg.own = null;
   paintLimits();
   paintChip(pop.querySelector('#kw-done-in')?.value || '');
-  headOf(which)?.focus({ preventScroll: true });
+  if (refocus) headOf(ROW_OF[key])?.focus({ preventScroll: true });
 }
 
-/** A custom amount: dollars, more than nothing (cents at most). */
+function setLimit(key, v, opts) {
+  if (!(v > 0)) return;
+  applyLimits(key, key === 'max_cost_usd' ? { max_cost_usd: v, no_spend_limit: false } : { [key]: v }, opts);
+}
+
+/** 無上限: no money limit for the run (its time still bounds it). */
+const setNoLimit = (opts) => applyLimits('max_cost_usd', { no_spend_limit: true }, opts);
+
+/** A custom amount: dollars, more than nothing (cents at most); 0 is 無上限.
+ *  Anything else keeps what was there. */
 function commitOwn(key, raw, { refocus = true } = {}) {
   if (!cfg || cfg.own !== key) return;
-  const n = Math.round(parseFloat(String(raw).replace(/[$,\s]/g, '')) * 100) / 100;
-  if (Number.isFinite(n) && n > 0 && n <= 10000) {
-    if (refocus) setLimit(key, n);
-    else {
-      // Left for another control: keep it, don't take the focus back.
-      cfg.own = null;
-      if (cfg.lim[key] !== n) {
-        cfg.lim[key] = n;
-        cfg.onLimits?.({ ...cfg.lim });
-      }
-      paintLimits();
-      paintChip(pop.querySelector('#kw-done-in')?.value || '');
-    }
-    return;
-  }
+  const typed = parseFloat(String(raw).replace(/[$,\s]/g, ''));
+  const n = Math.round(typed * 100) / 100;
+  if (typed === 0 && key === 'max_cost_usd') return setNoLimit({ refocus });
+  if (Number.isFinite(n) && n > 0 && n <= 10000) return setLimit(key, n, { refocus });
   cfg.own = null;
   paintLimits();
   if (refocus) pop.querySelector(`[data-lim-own="${key}"]`)?.focus({ preventScroll: true });
@@ -290,6 +298,8 @@ function onClick(e) {
     headOf(b.dataset.lim)?.focus({ preventScroll: true });
   } else if (b.dataset.limSet) {
     setLimit(b.dataset.limSet, +b.dataset.v);
+  } else if (b.hasAttribute('data-lim-none')) {
+    setNoLimit();
   } else if (b.dataset.limOwn) {
     cfg.own = b.dataset.limOwn;
     paintLimits();
