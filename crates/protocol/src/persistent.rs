@@ -54,9 +54,9 @@ impl RunStatus {
 }
 
 /// Hard limits of one run. Money limits bound priced models; `max_tokens`
-/// bounds models without prices that aren't self-hosted; the deadline,
-/// `max_active_minutes` (working time, rests excluded) and wakes per day
-/// bound every run. `no_spend_limit` lifts the money and token ones.
+/// bounds models without prices that aren't self-hosted; the deadline (how
+/// long, at most 7 days) and wakes per day bound every run. `no_spend_limit`
+/// lifts the money and token ones.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PersistentBudget {
@@ -65,7 +65,9 @@ pub struct PersistentBudget {
     /// max_cost_per_day_usd` sets one for every run).
     pub max_cost_per_day_usd: f64,
     pub max_tokens: u64,
-    /// Time spent working (rests excluded).
+    /// Unused: working time no longer bounds a run (the deadline is its only
+    /// time limit). Still read so older records load; no longer written.
+    #[serde(skip_serializing)]
     pub max_active_minutes: u32,
     pub max_wakes_per_day: u32,
     /// Shortest rest (anti-spin floor).
@@ -76,8 +78,8 @@ pub struct PersistentBudget {
     pub deadline_hours: u32,
     /// The person chose no spending limit (a chat's 無上限): neither money
     /// (`max_cost_usd`, `max_cost_per_day_usd`) nor `max_tokens` bounds the run;
-    /// its deadline, working time, wakes per day, the stuck guard, Pause all and
-    /// an explicit cap for all runs still do. Only an explicit choice sets it:
+    /// its deadline, wakes per day, the stuck guard, Pause all and an explicit
+    /// cap for all runs still do. Only an explicit choice sets it:
     /// a record without it (every earlier run) keeps its caps.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub no_spend_limit: bool,
@@ -248,7 +250,8 @@ pub struct ProgressGuard {
 }
 
 /// Why a run paused. `reason`: `user` | `cost` | `cost_day` | `tokens` |
-/// `active_time` | `wakes_day` | `deadline` | `no_progress` | `blocked` |
+/// `active_time` (older runs only: working time no longer pauses a run) |
+/// `wakes_day` | `deadline` | `no_progress` | `blocked` |
 /// `errors` | `killed` | `global_cap` | `battery` | `provider`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PersistentPause {
@@ -672,6 +675,8 @@ mod tests {
         let old: PersistentBudget = serde_json::from_str(r#"{"max_cost_usd":10,"max_cost_per_day_usd":3,"max_tokens":20000000,"max_active_minutes":240,"max_wakes_per_day":96,"min_rest_secs":60,"max_rest_secs":43200,"deadline_hours":24}"#).unwrap();
         assert!(!old.no_spend_limit);
         assert!(!serde_json::to_string(&old).unwrap().contains("no_spend_limit"));
+        assert_eq!(old.max_active_minutes, 240, "an older record's working-time budget is still read");
+        assert!(!serde_json::to_string(&old).unwrap().contains("max_active_minutes"), "and no longer written");
         assert!(serde_json::to_string(&b4).unwrap().contains(r#""no_spend_limit":true"#));
         assert!(is_wake_text("[Wake w2] Fri"));
         assert!(!is_wake_text("Wake up"));

@@ -249,12 +249,11 @@ pub fn wake_packet(id: &str, why: &WakeWhy, run: &PersistentRun, now: DateTime<U
         format!("spent ${:.2} of ${:.2}", sp.cost_usd, b.max_cost_usd)
     };
     s.push_str(&format!(
-        "Run: {} of {} · {money} · wake {} · active {} of {} min\n",
+        "Run: {} of {} · {money} · wake {} · worked {} min\n",
         dur((now - started).num_seconds()),
         dur((deadline - started).num_seconds()),
         sp.wakes_total,
-        sp.active_secs / 60,
-        b.max_active_minutes
+        sp.active_secs / 60
     ));
     match why {
         WakeWhy::CatchUp { missed, since } => {

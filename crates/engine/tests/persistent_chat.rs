@@ -332,7 +332,7 @@ async fn a_chat_run_takes_the_limits_chosen_as_it_starts() {
     assert_eq!(run.done_when.as_deref(), Some("CI is green"));
     assert_eq!(run.status, RunStatus::Resting);
     // The other limits keep their defaults.
-    assert_eq!(run.budget.max_active_minutes, PersistentBudget::default().max_active_minutes);
+    assert_eq!(run.budget.max_wakes_per_day, PersistentBudget::default().max_wakes_per_day);
 }
 
 #[tokio::test]
@@ -434,6 +434,60 @@ async fn a_spending_limit_left_out_or_invalid_keeps_the_default() {
         assert!(c.reqs("pricey").is_empty(), "paused before the request ({amount:?})");
         assert_eq!(run.paused.as_ref().unwrap().reason, "cost");
     }
+}
+
+#[tokio::test]
+async fn working_time_no_longer_bounds_a_run_only_its_deadline_does() {
+    let mut c = C::new(ApprovalPolicy::FullAuto, "chat", vec![rest("r1", 30.0, "waiting"), rest("r2", 30.0, "still waiting")]);
+    c.start("Keep an eye on it", None);
+    c.turn().await;
+    // Quit; the saved run (an older Prism's, with its 240-minute budget) has worked 5 hours.
+    c.send(Op::Shutdown);
+    c.until(|e| matches!(e, Event::ShutdownComplete)).await;
+    let mut rec = c.record();
+    let r = rec.persistent.as_mut().unwrap();
+    r.budget.max_active_minutes = 240;
+    r.spent.active_secs = 300 * 60;
+    c.spawn(rec);
+    // Its next wake goes ahead: it works on, it isn't paused.
+    c.wake_when_due().await;
+    let run = c.run();
+    assert!(run.paused.is_none(), "{:?}", run.paused);
+    assert_eq!(c.reqs("chat").len(), 2, "it worked on");
+    assert!(run.spent.active_secs >= 300 * 60);
+    assert!(last_user_text(&c.reqs("chat")[1]).contains("worked 300 min"), "the wake message states the minutes, of nothing");
+    // How long still ends it: past its deadline (24 h) it stops.
+    c.clock.set(t0() + Duration::hours(25));
+    c.send(Op::Persistent { action: PersistentAction::WakeNow });
+    c.until(|e| matches!(e, Event::Persistent { run: Some(r) } if r.status == RunStatus::Paused)).await;
+    assert_eq!(c.run().paused.as_ref().unwrap().reason, "deadline");
+    assert_eq!(c.reqs("chat").len(), 2);
+}
+
+#[tokio::test]
+async fn a_run_an_older_prism_paused_for_working_time_resumes() {
+    let mut c = C::new(ApprovalPolicy::FullAuto, "chat", vec![rest("r1", 30.0, "waiting"), rest("r2", 30.0, "back at it")]);
+    c.start("Keep an eye on it", None);
+    c.turn().await;
+    c.send(Op::Shutdown);
+    c.until(|e| matches!(e, Event::ShutdownComplete)).await;
+    let mut rec = c.record();
+    let r = rec.persistent.as_mut().unwrap();
+    r.budget.max_active_minutes = 240;
+    r.spent.active_secs = 240 * 60;
+    r.status = RunStatus::Paused;
+    r.rest = None;
+    r.paused = Some(PersistentPause { reason: "active_time".into(), message: "The run worked its time budget (240 minutes).".into(), at: prism_engine::persistent::fmt(t0()) });
+    c.spawn(rec);
+    // 繼續: it goes on at once, with no cap added back.
+    c.send(Op::Persistent { action: PersistentAction::Resume { cost_usd: None, hours: None } });
+    c.turn().await;
+    let run = c.run();
+    assert!(run.paused.is_none(), "{:?}", run.paused);
+    assert_eq!(run.status, RunStatus::Resting);
+    assert_eq!(c.reqs("chat").len(), 2, "it worked on");
+    assert_eq!(run.budget.max_active_minutes, 240, "nothing added: it bounds nothing");
+    assert!(notice_codes(&c.record()).contains(&"resumed".to_string()));
 }
 
 #[tokio::test]

@@ -574,7 +574,7 @@ impl Thread {
 
     /// Whether the run's token budget applies to this conversation's model: not
     /// for a self-hosted one (this computer, the LAN or a tailnet), which costs
-    /// nothing per token; its working time, wakes and deadline still bound it.
+    /// nothing per token; its wakes and deadline still bound it.
     fn tokens_capped(&self) -> bool {
         !self.config.providers.get(&self.rec.provider).is_some_and(|p| p.runs_locally())
     }

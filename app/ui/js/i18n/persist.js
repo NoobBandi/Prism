@@ -20,7 +20,7 @@ export const zhTW = {
   'kw.lim.none': '無上限',
   'kw.lim.noneNote': '不設金額上限；仍受持續時間限制，隨時可暫停。',
   'kw.lim.customAria': '自訂金額（美元）',
-  'kw.lim.free': '自架模型不用花錢，只受工作時間限制。',
+  'kw.lim.free': '自架模型不用花錢，只受持續時間限制。',
   'kw.lim.groupEdit': '到群組資訊調整',
   // A chat (one agent)
   'kw.chat.toggleTip': '打開後，這則訊息會成為長期指令：Prism 會一直做下去，等待時休息，不花費用。',
@@ -46,6 +46,7 @@ export const zhTW = {
   'kw.why.cost_day': '今天的預算用完',
   'kw.why.global_cap': '今天的總上限到了',
   'kw.why.tokens': 'token 用完',
+  // Only runs an older Prism paused (working time bounds nothing now); 繼續 resumes them plainly.
   'kw.why.active_time': '工作時數到了',
   'kw.why.wakes_day': '今天醒來次數到了',
   'kw.why.deadline': '期限到了',
@@ -189,7 +190,7 @@ export const en = {
   'kw.lim.none': 'No limit',
   'kw.lim.noneNote': 'No money limit. How long still applies, and you can pause any time.',
   'kw.lim.customAria': 'Amount in US dollars',
-  'kw.lim.free': 'Self-hosted: free, bounded by working time only.',
+  'kw.lim.free': 'Self-hosted: free, bounded by how long only.',
   'kw.lim.groupEdit': 'Change in group info',
   'kw.chat.toggleTip': 'Turn on to make this message a standing order: Prism keeps working on it, resting (at no cost) while it waits.',
   'kw.chat.orderPh': 'Give Prism something to keep working on…',

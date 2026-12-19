@@ -537,9 +537,9 @@ them (no model requests while resting). A group's run is
 (`PersistentRun`: `{id, status:
 "working"|"resting"|"needs_you"|"paused"|"done"|"stopped"|"expired", order,
 done_when?, started_at, deadline_at, budget: {max_cost_usd,
-max_cost_per_day_usd, max_tokens, max_active_minutes, max_wakes_per_day,
-min_rest_secs, max_rest_secs, deadline_hours}, spent: {cost_usd, tokens,
-active_secs, day, cost_today_usd, wakes_today, wakes_total}, rest?: {since,
+max_cost_per_day_usd, max_tokens, max_wakes_per_day, min_rest_secs,
+max_rest_secs, deadline_hours, no_spend_limit?}, spent: {cost_usd, tokens,
+active_secs (working time, shown to the agent; it bounds nothing), day, cost_today_usd, wakes_today, wakes_total}, rest?: {since,
 until?, reason, next_check, watch_jobs, watch_pattern?, then}, pending:
 [PendingRequest], schedules, wakes: [{id, at, why: {kind, …}, steps, cost_usd,
 secs, outcome, posts, files, note}], guard, paused?: {reason, message, at},
