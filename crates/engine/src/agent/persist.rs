@@ -477,6 +477,11 @@ impl Thread {
         // No per-day cap unless config.toml sets one, for groups and chats alike
         // (a group's own stored value is ignored).
         defaults.max_cost_per_day_usd = pcfg.day_cap();
+        // No spending limit is a chat's choice (無上限); groups don't offer it.
+        let mut limits = limits;
+        if self.group.is_some() {
+            limits.no_spend_limit = false;
+        }
         let budget = limits.over(defaults);
         let local = self.uses_local_models().await;
         let text = match &self.group {

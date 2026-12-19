@@ -217,7 +217,8 @@ A group or a chat can keep working toward a standing order for hours or days
 (Keep working in the + menu of the room's or the chat's box, or "Always on" in
 a group's panel). Each run has its own limits, money for the whole run and how
 long it may go: a chat's are chosen in the Keep working chip's popover as the
-run starts, a group's are set in its panel. A run whose every model is self-hosted (this
+run starts (or 無上限, no money limit: neither money nor tokens bound that
+run, its time does), a group's are set in its panel. A run whose every model is self-hosted (this
 computer, the LAN or a tailnet: a chat's model, or every member of a group)
 costs nothing and is bounded by time only; a group with one priced member
 keeps its money limits.
@@ -246,9 +247,9 @@ deadline_hours = 24               # a chat's run: hours from its start (renewabl
 `global_daily_cap_usd` and `max_cost_per_day_usd` are only in this file. Set
 `max_cost_per_day_usd` above 0 to give every run, groups and chats alike, a
 per-day cap of its own (a group's panel doesn't set one; a value an older Prism
-saved with a group is ignored). Set `global_daily_cap_usd` above 0 to pause
-every run once all of them together have spent that much in a day, whatever
-their own limits allow. Neither applies to a run whose every model is
+saved with a group is ignored; a chat run started with 無上限 has none). Set
+`global_daily_cap_usd` above 0 to pause every run once all of them together
+have spent that much in a day, whatever their own limits allow, 無上限 too. Neither applies to a run whose every model is
 self-hosted.
 
 ## Skills

@@ -54,7 +54,9 @@ impl RunStatus {
 }
 
 /// Hard limits of one run. Money limits bound priced models; `max_tokens`
-/// and `max_active_minutes` bound models without prices (local ones).
+/// bounds models without prices that aren't self-hosted; the deadline,
+/// `max_active_minutes` (working time, rests excluded) and wakes per day
+/// bound every run. `no_spend_limit` lifts the money and token ones.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PersistentBudget {
@@ -72,6 +74,13 @@ pub struct PersistentBudget {
     pub max_rest_secs: u32,
     /// From the start; renewable up to [`PersistentBudget::MAX_DEADLINE_HOURS`].
     pub deadline_hours: u32,
+    /// The person chose no spending limit (a chat's 無上限): neither money
+    /// (`max_cost_usd`, `max_cost_per_day_usd`) nor `max_tokens` bounds the run;
+    /// its deadline, working time, wakes per day, the stuck guard, Pause all and
+    /// an explicit cap for all runs still do. Only an explicit choice sets it:
+    /// a record without it (every earlier run) keeps its caps.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_spend_limit: bool,
 }
 
 impl PersistentBudget {
@@ -89,6 +98,7 @@ impl Default for PersistentBudget {
             min_rest_secs: 60,
             max_rest_secs: 12 * 3600,
             deadline_hours: 24,
+            no_spend_limit: false,
         }
     }
 }
@@ -497,8 +507,12 @@ impl PersistentDefaults {
 }
 
 /// Limits the person chose for one run as it starts (a chat's chip popover).
-/// Each one left out, zero or negative keeps the conversation's default (a
-/// chat's `[persistent]` keys, a group's own settings).
+/// Each amount left out, zero, negative or not a number keeps the
+/// conversation's default (a chat's `[persistent]` keys, a group's own
+/// settings): never "no limit". No limit is only ever the explicit
+/// `no_spend_limit: true` (a chat's 無上限), which lifts the run's money and
+/// token budgets ([`PersistentBudget::no_spend_limit`]) and makes
+/// `max_cost_usd` moot. A group's run ignores it (groups don't offer it).
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RunLimits {
@@ -508,6 +522,8 @@ pub struct RunLimits {
     pub max_cost_per_day_usd: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deadline_hours: Option<u32>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_spend_limit: bool,
 }
 
 impl RunLimits {
@@ -516,7 +532,9 @@ impl RunLimits {
     pub fn over(&self, base: PersistentBudget) -> PersistentBudget {
         let money = |v: Option<f64>| v.filter(|c| c.is_finite() && *c > 0.0);
         let mut b = base;
-        if let Some(c) = money(self.max_cost_usd) {
+        if self.no_spend_limit {
+            b.no_spend_limit = true;
+        } else if let Some(c) = money(self.max_cost_usd) {
             b.max_cost_usd = c;
         }
         if let Some(c) = money(self.max_cost_per_day_usd) {
@@ -534,8 +552,9 @@ impl RunLimits {
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum PersistentAction {
     /// Start a run: `order` is the person's message (it shows in the room).
-    /// `max_cost_usd`, `max_cost_per_day_usd`, `deadline_hours` (optional,
-    /// beside the others): this run's own limits.
+    /// `max_cost_usd`, `max_cost_per_day_usd`, `deadline_hours`,
+    /// `no_spend_limit` (optional, beside the others): this run's own limits
+    /// ([`RunLimits`]).
     Start {
         order: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -633,11 +652,27 @@ mod tests {
         let s: PersistentAction = serde_json::from_str(r#"{"action":"start","order":"o","done_when":"green","max_cost_usd":20,"max_cost_per_day_usd":5.5,"deadline_hours":72}"#).unwrap();
         let PersistentAction::Start { done_when, limits, .. } = &s else { panic!("{s:?}") };
         assert_eq!(done_when.as_deref(), Some("green"));
-        assert_eq!(*limits, RunLimits { max_cost_usd: Some(20.0), max_cost_per_day_usd: Some(5.5), deadline_hours: Some(72) });
+        assert_eq!(*limits, RunLimits { max_cost_usd: Some(20.0), max_cost_per_day_usd: Some(5.5), deadline_hours: Some(72), no_spend_limit: false });
         assert_eq!(serde_json::from_str::<PersistentAction>(&serde_json::to_string(&s).unwrap()).unwrap(), s);
-        let b3 = RunLimits { max_cost_usd: Some(20.0), max_cost_per_day_usd: Some(-1.0), deadline_hours: Some(1000) }.over(d.budget());
+        let b3 = RunLimits { max_cost_usd: Some(20.0), max_cost_per_day_usd: Some(-1.0), deadline_hours: Some(1000), no_spend_limit: false }.over(d.budget());
         assert_eq!((b3.max_cost_usd, b3.max_cost_per_day_usd, b3.deadline_hours), (20.0, 0.0, PersistentBudget::MAX_DEADLINE_HOURS));
         assert_eq!(RunLimits::default().over(d.budget()), d.budget());
+        // No limit only when asked for in so many words; a zero, negative, null or missing amount keeps the default.
+        let s: PersistentAction = serde_json::from_str(r#"{"action":"start","order":"o","no_spend_limit":true,"max_cost_usd":5,"deadline_hours":72}"#).unwrap();
+        let PersistentAction::Start { limits, .. } = &s else { panic!("{s:?}") };
+        let b4 = limits.over(d.budget());
+        assert!(b4.no_spend_limit && b4.deadline_hours == 72);
+        assert_eq!(serde_json::from_str::<PersistentAction>(&serde_json::to_string(&s).unwrap()).unwrap(), s);
+        for j in [r#"{"action":"start","order":"o","max_cost_usd":0}"#, r#"{"action":"start","order":"o","max_cost_usd":-3}"#, r#"{"action":"start","order":"o","max_cost_usd":null}"#, r#"{"action":"start","order":"o","no_spend_limit":false}"#, r#"{"action":"start","order":"o"}"#] {
+            let PersistentAction::Start { limits, .. } = serde_json::from_str::<PersistentAction>(j).unwrap() else { panic!() };
+            let b = limits.over(d.budget());
+            assert!(!b.no_spend_limit && b.max_cost_usd == 5.0, "{j}");
+        }
+        // A run saved before keeps its caps; the flag is written only when set.
+        let old: PersistentBudget = serde_json::from_str(r#"{"max_cost_usd":10,"max_cost_per_day_usd":3,"max_tokens":20000000,"max_active_minutes":240,"max_wakes_per_day":96,"min_rest_secs":60,"max_rest_secs":43200,"deadline_hours":24}"#).unwrap();
+        assert!(!old.no_spend_limit);
+        assert!(!serde_json::to_string(&old).unwrap().contains("no_spend_limit"));
+        assert!(serde_json::to_string(&b4).unwrap().contains(r#""no_spend_limit":true"#));
         assert!(is_wake_text("[Wake w2] Fri"));
         assert!(!is_wake_text("Wake up"));
         assert!(RunStatus::NeedsYou.active() && !RunStatus::Paused.active() && RunStatus::Expired.ended());

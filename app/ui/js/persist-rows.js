@@ -165,6 +165,8 @@ const timeMaxed = (run) => (Date.parse(run.deadline_at) || 0) >= (Date.parse(run
  *  is on is self-hosted (the view decides, as the engine does: a chat's
  *  model, or every member of a group), so money doesn't bound it. */
 export function kwMenuHtml(run, threadId, pop, { all = null, free = false } = {}) {
+  // 無上限 (no spending limit chosen): no money to add either.
+  const noMoney = free || !!run.budget?.no_spend_limit;
   const item = (act, ico, label) => html`<button type="button" class="pr-fm-item is-action" role="menuitem" data-gp="kw-act" data-act="${act}" data-thread="${threadId}" data-testid="kw-act-${act}">
       <span class="pr-fm-ico">${icon(ico, 14)}</span><span class="pr-fm-text"><span class="pr-fm-name">${label}</span></span></button>`;
   const allItem = all ? html`<div class="pr-fm-sep"></div>${item('all', all === 'resume' ? 'play' : 'pause', t(all === 'resume' ? 'kw.resumeAll' : 'kw.pauseAll'))}` : '';
@@ -172,14 +174,14 @@ export function kwMenuHtml(run, threadId, pop, { all = null, free = false } = {}
   if (run.status === 'paused') {
     const why = run.paused?.reason || '';
     items = html`${item('resume', 'play', t('kw.act.resume'))}
-      ${/^(cost|cost_day|global_cap)$/.test(why) ? item('resume-cost', 'coins', t('kw.act.resumeCost')) : ''}
+      ${!noMoney && /^(cost|cost_day|global_cap)$/.test(why) ? item('resume-cost', 'coins', t('kw.act.resumeCost')) : ''}
       ${why === 'deadline' && !timeMaxed(run) ? item('resume-time', 'history', t('kw.act.resumeTime')) : ''}
       <div class="pr-fm-sep"></div>${item('stop', 'x', t('kw.act.stop'))}${allItem}`;
   } else if (isActive(run)) {
     items = html`${item('pause', 'pause', t('kw.act.pause'))}
       ${run.status !== 'working' ? item('wake', 'bolt', t('kw.act.wake')) : ''}
       ${timeMaxed(run) ? '' : item('extend-time', 'history', t('kw.act.extendTime'))}
-      ${free ? '' : item('extend-cost', 'coins', t('kw.act.extendCost'))}
+      ${noMoney ? '' : item('extend-cost', 'coins', t('kw.act.extendCost'))}
       <div class="pr-fm-sep"></div>${item('stop', 'x', t('kw.act.stop'))}${allItem}`;
   } else return '';
   return html`<div class="pr-fm gp-pop gp-kw-menu" role="menu" data-exit data-key="kw-menu-${pop}" data-at="${pop}" data-testid="kw-menu">${items}</div>`;
@@ -187,7 +189,8 @@ export function kwMenuHtml(run, threadId, pop, { all = null, free = false } = {}
 
 /** The row above the box while a run goes: the order, where it stands, and
  *  its own limits: money spent of its budget and the time left (a free run,
- *  `opts.free`, the time only). `opts`: kwMenuHtml's. */
+ *  `opts.free`, the time only; 無上限, what was spent and the time left; the
+ *  bar is the time either way). `opts`: kwMenuHtml's. */
 export function keepRowHtml(view, run, pop, opts = {}) {
   const st = statusOf(run);
   const now = Date.now();
@@ -198,10 +201,15 @@ export function keepRowHtml(view, run, pop, opts = {}) {
   const cap = run.budget?.max_cost_usd || 10;
   const left = t('kw.row.left', { d: span(Math.max(0, t1 - now)) });
   const free = !!opts.free;
-  const meter = free ? left : `${money(cost)} / ${money(cap)} · ${left}`;
+  const open = !free && !!run.budget?.no_spend_limit;
+  const meter = free ? left : open ? `${money(cost)} · ${left}` : `${money(cost)} / ${money(cap)} · ${left}`;
   // A per-day cap only where the run has one (a group's; a chat's only from config.toml).
   const day = +run.budget?.max_cost_per_day_usd || 0;
-  const tip = free ? t('kw.lim.free') : [t('kw.row.spent', { a: money(cost), b: money(cap) }), day > 0 ? t('kw.row.perDay', { n: money(day) }) : ''].filter(Boolean).join(' · ');
+  const tip = free
+    ? t('kw.lim.free')
+    : open
+      ? `${t('kw.row.spentOnly', { a: money(cost) })} · ${t('kw.row.noLimit')}`
+      : [t('kw.row.spent', { a: money(cost), b: money(cap) }), day > 0 ? t('kw.row.perDay', { n: money(day) }) : ''].filter(Boolean).join(' · ');
   // Paused: the state already says why.
   const next = run.status === 'paused' ? '' : run.rest?.next_check ? t('kw.row.next', { text: run.rest.next_check }) : run.done_when ? t('kw.row.doneWhen', { text: run.done_when }) : '';
   const paused = run.status === 'paused';

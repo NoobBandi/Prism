@@ -283,6 +283,11 @@ impl MockBridge {
         // As the engine: no per-day cap unless config.toml sets one (a group's own value is ignored).
         let mut defaults = defaults;
         defaults.max_cost_per_day_usd = self.inner.config.lock().unwrap().persistent.day_cap();
+        // No spending limit is a chat's choice (無上限); groups don't offer it.
+        let mut limits = limits;
+        if def.is_some() {
+            limits.no_spend_limit = false;
+        }
         let budget = limits.over(defaults);
         // A chat on a self-hosted model costs nothing (the engine: a model without prices).
         let local = def.is_none() && self.inner.config.lock().unwrap().providers.get(&provider).is_some_and(|p| p.runs_locally());
