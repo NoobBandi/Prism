@@ -83,6 +83,8 @@ struct C {
     dir: tempfile::TempDir,
     home: tempfile::TempDir,
     config: Config,
+    /// The real `shell` (Prism runs check commands for real) instead of the fake one.
+    real_shell: bool,
 }
 
 impl C {
@@ -90,13 +92,22 @@ impl C {
         Self::with(policy, provider, steps, Config::default(), PersistentConfig::default())
     }
 
+    /// With the real `shell`: check commands run for real, in the run's folder.
+    fn with_shell(policy: ApprovalPolicy, provider: &str, steps: Vec<Step>, config: Config) -> Self {
+        Self::build(policy, provider, steps, config, PersistentConfig::default(), true)
+    }
+
     fn with(policy: ApprovalPolicy, provider: &str, steps: Vec<Step>, config: Config, pcfg: PersistentConfig) -> Self {
+        Self::build(policy, provider, steps, config, pcfg, false)
+    }
+
+    fn build(policy: ApprovalPolicy, provider: &str, steps: Vec<Step>, config: Config, pcfg: PersistentConfig, real_shell: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
         let clock = Arc::new(FakeClock::new(t0()));
         let hub = Hub::with_clock(clock.clone(), Some(home.path()), pcfg);
         let mut providers = HashMap::new();
-        for id in ["chat", "pricey", "local"] {
+        for id in ["chat", "pricey", "local", "rev"] {
             providers.insert(id.to_string(), MockProvider::new(vec![]));
         }
         for s in steps {
@@ -107,7 +118,7 @@ impl C {
         let sched = Scheduler::new(hub.clone(), sink.clone(), Some(bg.clone()));
         let (tx, _) = tokio::sync::mpsc::unbounded_channel::<Submission>();
         let (_, rx) = tokio::sync::mpsc::unbounded_channel::<Event>();
-        let mut c = C { providers, clock, hub, sink, sched, events: rx, ops: tx, writer: Arc::new(Writer::default()), bg, dir, home, config };
+        let mut c = C { providers, clock, hub, sink, sched, events: rx, ops: tx, writer: Arc::new(Writer::default()), bg, dir, home, config, real_shell };
         let rec = agent::new_record("t1".into(), c.dir.path(), provider.into(), "m".into(), Effort::Medium, AgentMode::Build, policy);
         c.spawn(rec);
         c
@@ -118,7 +129,13 @@ impl C {
         let env = ThreadEnv {
             config: self.config.clone(),
             services: Arc::new(PS { providers: self.providers.clone(), hub: self.hub.clone() }),
-            tools: registry(self.writer.clone()),
+            tools: if self.real_shell {
+                let mut r = registry(self.writer.clone());
+                r.register(Arc::new(prism_engine::tools::Shell));
+                r
+            } else {
+                registry(self.writer.clone())
+            },
             store: Some(prism_engine::store::ThreadStore::new(self.dir.path())),
             checkpoints: Some(Arc::new(move |_p: &Path| Ok(cps.clone() as Arc<dyn Checkpointer>))),
             skills_home: Some(self.home.path().to_path_buf()),
@@ -222,12 +239,17 @@ async fn a_chat_run_starts_rests_wakes_on_time_and_finishes() {
         ApprovalPolicy::FullAuto,
         "chat",
         vec![
-            step(&[call("u1", "update_plan", json!({ "plan": [] }))]),
+            step(&[
+                call("k1", "set_checks", json!({ "checks": [{ "name": "status.txt says done", "kind": "judgement" }] })),
+                call("u1", "update_plan", json!({ "plan": [] })),
+            ]),
             step(&[
                 call("p1", "post", json!({ "text": "Watching status.txt; it says running.", "notify": true })),
                 call("r1", "rest", json!({ "for_minutes": 1, "reason": "status.txt says running", "next_check": "read status.txt", "notes": "status.txt said running at 02:00." })),
             ]),
             step(&[call("f1", "finish", json!({ "summary": "status.txt says done.", "evidence": "cat status.txt → done" }))]),
+            // The independent review (a read-only subagent on the chat's model).
+            Step::Events(text("Read status.txt: it says done.\nVERDICT: PASS")),
         ],
     );
     c.start("Watch status.txt and tell me when it says done", Some("status.txt says done"));
@@ -860,4 +882,299 @@ async fn editing_the_history_waits_until_the_run_is_paused_or_over() {
     let evs = c.until(|e| matches!(e, Event::Error { .. })).await;
     assert!(evs.iter().any(|e| matches!(e, Event::Error { message, .. } if message.contains("pause or end it"))));
     assert_eq!(c.record().messages.len(), n, "the history stays");
+}
+
+// ── verification: Prism runs the checks, then a review; failures are repairs ──
+
+fn checks(list: serde_json::Value) -> (String, String, String) {
+    call("k1", "set_checks", json!({ "checks": list }))
+}
+
+fn finish_call(id: &str, extra: serde_json::Value) -> (String, String, String) {
+    let mut args = json!({ "summary": "done" });
+    if let (Some(a), Some(x)) = (args.as_object_mut(), extra.as_object()) {
+        a.extend(x.clone());
+    }
+    call(id, "finish", args)
+}
+
+#[tokio::test]
+async fn a_failing_check_rejects_the_finish_and_the_run_repairs_without_asking() {
+    // No done-when: the agent's own checks decide, nobody is asked to confirm.
+    let mut c = C::with_shell(
+        ApprovalPolicy::FullAuto,
+        "chat",
+        vec![
+            step(&[checks(json!([{ "name": "done.txt exists", "kind": "command", "command": "test -f done.txt" }]))]),
+            step(&[finish_call("f1", json!({}))]),
+            step(&[call("s1", "shell", json!({ "command": "echo ok > done.txt" }))]),
+            step(&[finish_call("f2", json!({ "approach": "created done.txt" }))]),
+            Step::Events(text("VERDICT: PASS")),
+        ],
+        Config::default(),
+    );
+    c.start("Make sure done.txt exists", None);
+    let evs = c.turn().await;
+    assert!(!evs.iter().any(|e| matches!(e, Event::Question { .. })), "no confirmation asked");
+    let f1 = output_of(&evs, "f1").unwrap();
+    assert!(f1.contains("Not finished") && f1.contains("c1 done.txt exists — exit 1") && f1.contains("repair attempt 1"), "{f1}");
+    let f2 = output_of(&evs, "f2").unwrap();
+    assert!(f2.starts_with("Verified: 1 check(s) passed; the review passed"), "{f2}");
+    let run = c.run();
+    assert_eq!(run.status, RunStatus::Done);
+    assert_eq!(run.attempts.len(), 1);
+    assert_eq!((run.attempts[0].stage, run.attempts[0].failed.starts_with("c1 done.txt exists: exit 1")), (AttemptStage::Checks, true));
+    assert_eq!(run.verify, Some(VerifyState::Verified));
+    let v = run.finished.unwrap().verification.unwrap();
+    assert!(v.reviewed && v.unresolved.is_empty());
+    assert_eq!((v.repairs, v.rounds), (1, 1));
+    assert!(v.checks[0].last.as_ref().unwrap().passed);
+    // The reviewer had the order, the checks and the summary, in a fresh context.
+    let review = c.reqs("chat").last().cloned().unwrap();
+    let prompt = last_user_text(&review);
+    assert!(prompt.contains("Make sure done.txt exists") && prompt.contains("c1 done.txt exists: command `test -f done.txt`") && prompt.contains("Earlier failed attempts"), "{prompt}");
+    assert!(review.messages.len() == 1, "the reviewer starts fresh");
+    assert!(review.tools.iter().all(|t| matches!(t.name.as_str(), "read_file" | "grep" | "list_dir" | "repo_map")), "read-only: {:?}", review.tools.iter().map(|t| &t.name).collect::<Vec<_>>());
+}
+
+#[tokio::test]
+async fn with_a_done_when_the_evidence_comes_before_any_verification() {
+    let mut c = C::with_shell(
+        ApprovalPolicy::FullAuto,
+        "chat",
+        vec![
+            step(&[checks(json!([{ "name": "it runs", "kind": "command", "command": "true" }]))]),
+            step(&[finish_call("f1", json!({}))]),
+            rest("r1", 5.0, "waiting"),
+        ],
+        Config::default(),
+    );
+    c.start("Add a --version flag", Some("`tool --version` prints the version"));
+    let evs = c.turn().await;
+    assert!(output_of(&evs, "f1").unwrap().contains("say how you verified it (evidence)"));
+    let run = c.run();
+    assert!(run.reviews.is_empty() && run.attempts.is_empty() && run.checks[0].last.is_none(), "nothing ran");
+}
+
+#[tokio::test]
+async fn three_review_rounds_then_the_run_finishes_with_the_issues_unresolved() {
+    let mut c = C::with_shell(
+        ApprovalPolicy::FullAuto,
+        "chat",
+        vec![
+            step(&[checks(json!([{ "name": "it runs", "kind": "command", "command": "true" }, { "name": "the README explains it", "kind": "judgement" }]))]),
+            step(&[finish_call("f1", json!({ "evidence": "ran it" }))]),
+            Step::Events(text("VERDICT: ISSUES\n1. The README wasn't updated\n2. No test for empty input")),
+            step(&[finish_call("f2", json!({ "evidence": "ran it", "answers": "1. Updated the README. 2. Empty input can't happen: the CLI rejects it.", "approach": "README" }))]),
+            Step::Events(text("VERDICT: ISSUES\n1. Still no test for empty input")),
+            step(&[finish_call("f3", json!({ "evidence": "ran it", "approach": "explained empty input" }))]),
+            Step::Events(text("VERDICT: ISSUES\n1. Still no test for empty input")),
+        ],
+        Config::default(),
+    );
+    c.start("Add a --version flag", Some("`tool --version` prints the version"));
+    let evs = c.turn().await;
+    let f1 = output_of(&evs, "f1").unwrap();
+    assert!(f1.contains("review (round 1 of 3) found 2 issue(s)") && f1.contains("1. The README wasn't updated"), "{f1}");
+    let f2 = output_of(&evs, "f2").unwrap();
+    assert!(f2.contains("round 2 of 3") && f2.contains("After the next round the run finishes"), "{f2}");
+    let f3 = output_of(&evs, "f3").unwrap();
+    assert!(f3.contains("1 review issue(s) are listed as unresolved"), "{f3}");
+    let run = c.run();
+    assert_eq!(run.status, RunStatus::Done);
+    assert_eq!(run.reviews.len(), 3);
+    assert_eq!(run.attempts.iter().filter(|a| a.stage == AttemptStage::Review).count(), 2);
+    let v = run.finished.unwrap().verification.unwrap();
+    assert!(!v.reviewed);
+    assert_eq!(v.unresolved, vec!["Still no test for empty input".to_string()]);
+    assert_eq!((v.rounds, v.repairs), (3, 2));
+    // The second review saw the first one's issues and the agent's answers.
+    let reqs = c.reqs("chat");
+    let second = reqs.iter().filter(|r| r.messages.len() == 1 && last_user_text(r).starts_with("Review whether")).nth(1).cloned().unwrap();
+    let p = last_user_text(&second);
+    assert!(p.contains("Issues from the previous review (round 1)") && p.contains("Empty input can't happen"), "{p}");
+}
+
+#[tokio::test]
+async fn checks_are_revised_with_a_reason_and_never_all_dropped() {
+    let mut c = C::new(
+        ApprovalPolicy::FullAuto,
+        "chat",
+        vec![
+            step(&[checks(json!([{ "name": "tests", "kind": "command", "command": "cargo test" }]))]),
+            step(&[call("k2", "set_checks", json!({ "checks": [{ "name": "builds", "kind": "command", "command": "cargo build" }] }))]),
+            step(&[call("k3", "set_checks", json!({ "checks": [], "reason": "nothing works here" }))]),
+            step(&[call("k4", "set_checks", json!({ "checks": [{ "name": "builds", "kind": "command", "command": "cargo build" }], "reason": "the tests need a database" }))]),
+            rest("r1", 5.0, "waiting"),
+        ],
+    );
+    c.start("Fix the build", None);
+    let evs = c.turn().await;
+    assert!(output_of(&evs, "k1").unwrap().starts_with("Checks set (revision 1)"));
+    assert!(output_of(&evs, "k2").unwrap().contains("needs a reason"));
+    assert!(output_of(&evs, "k3").unwrap().contains("Removing every mechanical check needs a judgement check"));
+    assert!(output_of(&evs, "k4").unwrap().starts_with("Checks set (revision 2)"));
+    let run = c.run();
+    assert_eq!(run.check_revisions.len(), 2);
+    assert_eq!(run.check_revisions[1].reason, "the tests need a database");
+    assert_eq!(run.checks[0].name, "builds");
+    // The wake packet of the next wake carries the checks.
+    let packet = prism_engine::persistent::prompt::wake_packet("w2", &WakeWhy::Timer, &run, t0(), prism_engine::persistent::prompt::Memory::Chat(&[]));
+    assert!(packet.contains("Verification (Prism runs these at finish):\n- c1 builds: command `cargo build`"), "{packet}");
+}
+
+#[tokio::test]
+async fn the_same_failure_three_times_posts_a_blocker_and_pauses() {
+    let mut c = C::with_shell(
+        ApprovalPolicy::FullAuto,
+        "chat",
+        vec![
+            step(&[checks(json!([{ "name": "server answers", "kind": "command", "command": "echo 'error: connection refused' >&2; exit 7" }]))]),
+            step(&[finish_call("f1", json!({ "approach": "started the server" }))]),
+            step(&[finish_call("f2", json!({ "approach": "changed the port to 8081" }))]),
+            step(&[finish_call("f3", json!({ "approach": "restarted it with sudo" }))]),
+        ],
+        Config::default(),
+    );
+    c.start("Get the server answering", None);
+    let evs = c.turn().await;
+    assert!(output_of(&evs, "f2").unwrap().contains("Tried and failed so far:\n- attempt 1 (checks)"));
+    let f3 = output_of(&evs, "f3").unwrap();
+    assert!(f3.contains("the run is paused") && f3.contains("Prism posted a summary"), "{f3}");
+    let run = c.run();
+    assert_eq!(run.status, RunStatus::Paused);
+    assert_eq!(run.paused.as_ref().unwrap().reason, "blocked");
+    let b = run.blocker.as_ref().unwrap();
+    assert!(b.text.contains("Trying to: Get the server answering") && b.text.contains("connection refused") && b.text.contains("changed the port to 8081") && b.text.contains("restarted it with sudo"), "{}", b.text);
+    assert!(evs.iter().any(|e| matches!(e, Event::PersistentNotify { kind: NotifyKind::NeedsYou, text, .. } if text.contains("Stuck"))));
+    let codes = notice_codes(&c.record());
+    assert!(codes.contains(&"blocker".to_string()) && codes.contains(&"paused:blocked".to_string()), "{codes:?}");
+    assert_eq!(c.reqs("chat").len(), 4, "the wake ended at the pause (no review, no further step)");
+}
+
+#[tokio::test]
+async fn a_check_command_waits_for_approval_under_the_policy() {
+    let mut c = C::with_shell(
+        ApprovalPolicy::AlwaysAsk,
+        "chat",
+        vec![
+            step(&[checks(json!([{ "name": "lints", "kind": "command", "command": "touch lint.ok" }]))]),
+            step(&[finish_call("f1", json!({}))]),
+            rest("r1", 5.0, "waiting for the person"),
+        ],
+        Config::default(),
+    );
+    c.start("Lint it", None);
+    // The person is here: the check asks, like the model's own command would; they say no.
+    let evs = c.until(|e| matches!(e, Event::ApprovalRequest { .. })).await;
+    let (rid, call_id, approval) = evs
+        .iter()
+        .find_map(|e| match e {
+            Event::ApprovalRequest { request_id, call_id, approval, .. } => Some((request_id.clone(), call_id.clone(), approval.clone())),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(call_id, "f1", "the approval shows with the finish");
+    assert!(matches!(approval, ApprovalKind::Command { ref command, .. } if command == "touch lint.ok"));
+    c.send(Op::Approval { request_id: rid, decision: ApprovalDecision::Deny });
+    let evs = c.turn().await;
+    assert!(output_of(&evs, "f1").unwrap().contains("c1 lints — you denied running it"));
+    assert_eq!(c.run().checks[0].last.as_ref().unwrap().detail, "you denied running it");
+
+    // Away: the same check waits as a pending request instead, not counted as a failure.
+    let mut c = C::with_shell(
+        ApprovalPolicy::AlwaysAsk,
+        "chat",
+        vec![step(&[checks(json!([{ "name": "lints", "kind": "command", "command": "touch lint.ok" }]))]), step(&[finish_call("f1", json!({}))]), rest("r1", 5.0, "waiting for the person")],
+        Config::default(),
+    );
+    c.hub.set_presence(false);
+    c.clock.advance(Duration::seconds(130));
+    c.start("Lint it", None);
+    let evs = c.turn().await;
+    let f1 = output_of(&evs, "f1").unwrap();
+    assert!(f1.contains("is waiting for your approval (r1)"), "{f1}");
+    let run = c.run();
+    assert!(run.attempts.is_empty(), "waiting isn't a failed attempt");
+    assert_eq!((run.pending[0].id.as_str(), run.pending[0].tool.as_deref()), ("r1", Some("shell")));
+    assert!(run.checks[0].last.as_ref().unwrap().pending);
+}
+
+#[tokio::test]
+async fn a_check_command_is_bounded_by_its_timeout() {
+    let mut c = C::with_shell(
+        ApprovalPolicy::FullAuto,
+        "chat",
+        vec![
+            step(&[checks(json!([{ "name": "slow", "kind": "command", "command": "sleep 5", "timeout_secs": 1 }]))]),
+            step(&[finish_call("f1", json!({}))]),
+            rest("r1", 5.0, "waiting"),
+        ],
+        Config::default(),
+    );
+    c.start("Be quick", None);
+    let started = std::time::Instant::now();
+    let evs = c.turn().await;
+    assert!(started.elapsed() < StdDuration::from_secs(4), "killed at its timeout");
+    assert!(output_of(&evs, "f1").unwrap().contains("c1 slow — timed out after 1s"));
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_check_command_runs_in_the_sandbox() {
+    if prism_engine::sandbox::backend().is_none() {
+        return;
+    }
+    let outside = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("kv-outside-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&outside).unwrap();
+    let target = outside.join("x");
+    let mut c = C::with_shell(
+        ApprovalPolicy::FullAuto,
+        "chat",
+        vec![
+            step(&[checks(json!([{ "name": "writes outside", "kind": "command", "command": format!("touch '{}'", target.display()) }]))]),
+            step(&[finish_call("f1", json!({}))]),
+            rest("r1", 5.0, "waiting"),
+        ],
+        Config::default(),
+    );
+    c.start("Touch a file", None);
+    // The sandbox stops it; running it outside the sandbox needs the person, as for any command.
+    let evs = c.until(|e| matches!(e, Event::ApprovalRequest { .. })).await;
+    let rid = evs
+        .iter()
+        .find_map(|e| match e {
+            Event::ApprovalRequest { request_id, approval: ApprovalKind::Command { sandbox_denied: Some(_), .. }, .. } => Some(request_id.clone()),
+            _ => None,
+        })
+        .expect("asked to run it without the sandbox");
+    c.send(Op::Approval { request_id: rid, decision: ApprovalDecision::Deny });
+    let evs = c.turn().await;
+    assert!(!target.exists(), "the sandbox kept it out");
+    assert!(output_of(&evs, "f1").unwrap().contains("Not finished"));
+    let _ = std::fs::remove_dir_all(&outside);
+}
+
+#[tokio::test]
+async fn a_self_hosted_run_verifies_too() {
+    let mut config = Config::default();
+    config.providers.insert("local".into(), prism_engine::config::ProviderConfig { kind: prism_engine::config::ProviderKind::OpenaiCompat, base_url: "http://127.0.0.1:11434/v1".into(), ..Default::default() });
+    let mut c = C::with_shell(
+        ApprovalPolicy::FullAuto,
+        "local",
+        vec![
+            step(&[checks(json!([{ "name": "README there", "kind": "file", "path": "README.md", "expect": "Usage" }]))]),
+            step(&[call("w1", "shell", json!({ "command": "printf '# Tool\\n\\n## Usage\\n' > README.md" }))]),
+            step(&[finish_call("f1", json!({}))]),
+            Step::Events(text("VERDICT: PASS")),
+        ],
+        config,
+    );
+    c.start("Write a README with usage", None);
+    let evs = c.turn().await;
+    assert!(output_of(&evs, "f1").unwrap().starts_with("Verified: 1 check(s) passed"));
+    let run = c.run();
+    assert_eq!(run.status, RunStatus::Done);
+    assert_eq!(run.spent.cost_usd, 0.0, "the review costs nothing on a self-hosted model");
+    assert_eq!(run.finished.unwrap().verification.unwrap().checks[0].last.as_ref().unwrap().detail, "exists and matches");
 }

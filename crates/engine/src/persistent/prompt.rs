@@ -15,9 +15,10 @@ pub const REST_TOOL: &str = "rest";
 pub const POST_TOOL: &str = "post";
 pub const FINISH_TOOL: &str = "finish";
 pub const SCHEDULE_TOOL: &str = "schedule";
+pub const SET_CHECKS_TOOL: &str = "set_checks";
 
 pub fn is_persist_tool(name: &str) -> bool {
-    matches!(name, REST_TOOL | POST_TOOL | FINISH_TOOL | SCHEDULE_TOOL)
+    matches!(name, REST_TOOL | POST_TOOL | FINISH_TOOL | SCHEDULE_TOOL | SET_CHECKS_TOOL)
 }
 
 /// Most characters of the plan carried in a wake packet.
@@ -82,7 +83,8 @@ The person's messages and answers to pending requests always wake you early. sta
                     "next_check": { "type": "string", "description": "What you will check or do when you wake." },
                     "watch_jobs": { "type": "array", "items": { "type": "string" }, "description": "Background job ids (bg1 …) whose end wakes you." },
                     "watch_pattern": { "type": "string", "description": "A regular expression: a new output line of a watched job that matches wakes you." },
-                    "state": { "type": "string", "enum": ["waiting", "blocked"] }
+                    "state": { "type": "string", "enum": ["waiting", "blocked"] },
+                    "approach": { "type": "string", "description": "After a failed verification: one line of what you tried this time (remembered, so you don't repeat it)." }
                 },
                 "required": ["reason", "next_check"]
             }),
@@ -103,15 +105,53 @@ Post only meaningful changes (a result, a decision needed, a blocker), leading w
             }),
         },
         ToolSpec {
+            name: SET_CHECKS_TOOL.into(),
+            description: "Say how completion will be verified, early (in your first wake): concrete checks Prism runs itself when you call finish. \
+kind command: a shell command that must exit 0 in the work folder (expect: optional regex its output must match; timeout_secs ≤ 600). \
+http: GET a public URL (status, default 200; expect: regex the text must match); for a local server use a command such as `curl -fsS`. \
+file: a path in the work folder exists (expect: regex its text must match). judgement: what can't be checked mechanically (name says what the review should judge). \
+Turn the done-when into checks; if there is none, derive them from the order yourself (never ask the person to confirm). Prefer a few strong checks over many weak ones. \
+Changing them later needs a reason (each revision is kept and reviewed); never loosen a check just to pass it."
+                .into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "checks": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": { "type": "string", "description": "What it shows, in a few words." },
+                                "kind": { "type": "string", "enum": ["command", "http", "file", "judgement"] },
+                                "command": { "type": "string" },
+                                "url": { "type": "string" },
+                                "status": { "type": "integer" },
+                                "path": { "type": "string" },
+                                "expect": { "type": "string" },
+                                "timeout_secs": { "type": "integer" }
+                            },
+                            "required": ["name", "kind"]
+                        }
+                    },
+                    "reason": { "type": "string", "description": "Why the checks change (needed for any change after the first set)." }
+                },
+                "required": ["checks"]
+            }),
+        },
+        ToolSpec {
             name: FINISH_TOOL.into(),
-            description: "The standing order is done and verified: end Keep working. summary goes to the room; evidence says how you verified the done-when condition (commands, results, files). \
+            description: "The standing order is done: end Keep working. Prism then runs your checks itself and an independent review looks at the work; only if both pass does the run end. \
+If not, the result says what failed and you keep working on it (a repair attempt). summary goes to the room; evidence says how you verified the done-when condition. \
+approach: after a failed attempt, one line of what you changed this time. answers: your answer to each issue of the last review you didn't fix, with a reason. \
 Never finish because the budget is low or because you are tired of waiting; a pending, running or unchanged result is not completion."
                 .into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
                     "summary": { "type": "string" },
-                    "evidence": { "type": "string" }
+                    "evidence": { "type": "string" },
+                    "approach": { "type": "string" },
+                    "answers": { "type": "string" }
                 },
                 "required": ["summary"]
             }),
@@ -148,7 +188,9 @@ The person switched this room to Keep working. You keep working toward their sta
 Standing order:\n<order>\n{}\n</order>\nDone when: {done_when}\nDeadline: {deadline}\n\n\
 How it works:\n\
 - Each wake starts with a `[Wake …]` message from Prism, not from the person: the time, why you woke, the run's budget and what changed. Re-check the current state before acting on memory.\n\
-- Work toward the order. When it is done and verified against done-when, call `finish` with the evidence. Never finish because the budget is low or because you are stopping.\n\
+- In your first wake, say how completion will be verified with `set_checks` (from the done-when, or from the order when there is none; don't ask the person). \
+When the work is done, call `finish`: Prism runs the checks itself and an independent review looks at the work. A failure comes back as repair work: fix the cause, never loosen a check, and don't repeat an approach listed under 「Tried and failed」. \
+Never finish because the budget is low or because you are stopping.\n\
 - When waiting is useful, call `rest` with a concrete next_check and the soonest time worth checking. Prefer watch_jobs (a background process ending, or printing watch_pattern) over guessing a time. \
 Absent a cadence from the person, use 1–3 minutes for active near-term work and back off when progress is slow. Don't rest long while an earlier check is still due.\n\
 - If you end a wake without `rest` or `finish`, Prism wakes you again soon. Wakes without progress back off, and three in a row pause the run, so rest deliberately.\n\
@@ -159,7 +201,7 @@ Don't repeat an earlier post, question or approval request unless something chan
 - Classify each wake honestly: progress, a deliberate wait (rest with state waiting) or blocked (state blocked). The same blocker three times pauses the run, so ask the person (ask) and rest.\n\
 - Persistence never widens what you may do. Anything new, out of scope or touching the outside world needs the person's approval. While they are away such steps wait as pending requests: keep working on what doesn't depend on them, or rest. An answer wakes you.\n\
 - Before a rest longer than 30 minutes, stop background processes the wait doesn't depend on.\n\
-- Only you rest, post, finish and schedule; members work through `assign` within your wake.\n",
+- Only you set checks, rest, post, finish and schedule; members work through `assign` within your wake.\n",
         run.order.trim()
     )
 }
@@ -174,7 +216,9 @@ The person switched this conversation to Keep working. You keep working toward t
 Standing order:\n<order>\n{}\n</order>\nDone when: {done_when}\nDeadline: {deadline}\n\n\
 How it works:\n\
 - Each wake starts with a `[Wake …]` message from Prism, not from the person: the time, why you woke, the run's budget and what changed. Re-check the current state before acting on memory.\n\
-- Work toward the order. When it is done and verified against done-when, bring your plan up to date, then call `finish` with the evidence. Never finish because the budget is low or because you are stopping.\n\
+- In your first wake, say how completion will be verified with `set_checks` (from the done-when, or from the order when there is none; don't ask the person). \
+When the work is done, bring your plan up to date and call `finish`: Prism runs the checks itself and an independent review looks at the work. A failure comes back as repair work: fix the cause, never loosen a check, and don't repeat an approach listed under 「Tried and failed」. \
+Never finish because the budget is low or because you are stopping.\n\
 - When waiting is useful, call `rest` with a concrete next_check and the soonest time worth checking. Prefer watch_jobs (a background process ending, or printing watch_pattern) over guessing a time. \
 Absent a cadence from the person, use 1–3 minutes for active near-term work and back off when progress is slow. Don't rest long while an earlier check is still due.\n\
 - If you end a wake without `rest` or `finish`, Prism wakes you again soon. Wakes without progress back off, and three in a row pause the run, so rest deliberately.\n\
@@ -304,6 +348,19 @@ pub fn wake_packet(id: &str, why: &WakeWhy, run: &PersistentRun, now: DateTime<U
             s.push_str(&format!("Last wake ({}): {}\n", last.id, last.note));
         }
     }
+    // How completion is verified, and what didn't work.
+    if run.checks.is_empty() {
+        s.push_str("Verification: not set yet. Call set_checks first: how Prism will check that the order is done.\n");
+    } else {
+        s.push_str(&format!("Verification (Prism runs these at finish):\n{}\n", super::verify::check_lines(&run.checks).join("\n")));
+    }
+    let tried = super::verify::tried_lines(run);
+    if !tried.is_empty() {
+        s.push_str(&format!("Tried and failed (don't repeat these):\n{}\n", tried.join("\n")));
+        if let Some(r) = run.reviews.last().filter(|r| !r.passed && !r.issues.is_empty()) {
+            s.push_str(&format!("Open review issues (fix, or answer with a reason in your next finish):\n{}\n", r.issues.iter().enumerate().map(|(i, x)| format!("{}. {x}", i + 1)).collect::<Vec<_>>().join("\n")));
+        }
+    }
     let sched: Vec<String> = run
         .schedules
         .iter()
@@ -403,7 +460,8 @@ mod tests {
         assert!(!p.contains("lots"), "only the state sections");
         let sys = system_section(&run, false);
         assert!(sys.contains("Watch CI on PR #12") && sys.contains("`rest`") && sys.contains("group_plan"));
-        assert_eq!(tool_specs(false).len(), 4);
+        assert_eq!(tool_specs(false).len(), 5);
+        assert!(p.contains("Verification: not set yet"), "a run without checks is told to set them");
     }
 
     #[test]

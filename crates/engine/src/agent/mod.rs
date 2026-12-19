@@ -38,6 +38,7 @@ pub mod persist;
 pub mod prompt;
 pub mod subagent;
 mod turn;
+mod verify;
 
 /// Workspace snapshotting used before mutating tool calls.
 pub trait Checkpointer: Send + Sync {
@@ -45,6 +46,11 @@ pub trait Checkpointer: Send + Sync {
     fn snapshot(&self, label: &str, turn: u32) -> anyhow::Result<CheckpointInfo>;
     /// Blocking.
     fn restore(&self, checkpoint_id: &str) -> anyhow::Result<()>;
+    /// What changed between two snapshots (stat, then the patch), at most
+    /// `max` characters. Blocking.
+    fn diff(&self, _from: &str, _to: &str, _max: usize) -> anyhow::Result<String> {
+        anyhow::bail!("this checkpoint store can't show changes")
+    }
 }
 
 impl Checkpointer for CheckpointStore {
@@ -53,6 +59,9 @@ impl Checkpointer for CheckpointStore {
     }
     fn restore(&self, checkpoint_id: &str) -> anyhow::Result<()> {
         CheckpointStore::restore(self, checkpoint_id)
+    }
+    fn diff(&self, from: &str, to: &str, max: usize) -> anyhow::Result<String> {
+        CheckpointStore::diff(self, from, to, max)
     }
 }
 

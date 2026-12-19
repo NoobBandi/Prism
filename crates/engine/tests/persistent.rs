@@ -146,7 +146,7 @@ impl P {
         let clock = Arc::new(FakeClock::new(t0()));
         let hub = Hub::with_clock(clock.clone(), Some(home.path()), pcfg);
         let mut providers = HashMap::new();
-        for id in ["lead", "coder", "pricey", "local"] {
+        for id in ["lead", "coder", "pricey", "local", "rev"] {
             providers.insert(id.to_string(), MockProvider::new(vec![]));
         }
         for (id, steps) in scripts {
@@ -269,10 +269,13 @@ async fn start_rest_timer_wake_finish() {
             "lead",
             vec![
                 step(&[
+                    call("k1", "set_checks", json!({ "checks": [{ "name": "CI on PR #12 is green", "kind": "judgement" }] })),
                     call("p1", "post", json!({ "text": "Watching CI for PR #12.", "notify": true })),
                     call("r1", "rest", json!({ "for_minutes": 0.5, "reason": "waiting for CI", "next_check": "check gh pr checks 12" })),
                 ]),
                 step(&[call("f1", "finish", json!({ "summary": "CI is green.", "evidence": "gh pr checks 12: all passed" }))]),
+                // The independent review (no review member here: a read-only subagent on the lead's model).
+                Step::Events(text("VERDICT: PASS")),
             ],
         )],
     );
@@ -1011,3 +1014,39 @@ async fn a_schedule_wakes_the_run_every_n_minutes() {
     assert!(last_user_text(&p.reqs("lead")[1]).contains("schedule s1: check the queue"));
 }
 
+
+
+// ── verification: a group's run is reviewed by its review member ───────────
+
+#[tokio::test]
+async fn a_group_run_is_reviewed_by_its_review_member() {
+    let mut g = team(ApprovalPolicy::FullAuto, "lead");
+    let mut rev = member("checker", "rev");
+    rev.name = "審查員".into();
+    rev.permission = MemberPermission::Reviewer;
+    rev.persona = "Reviews code for correctness.".into();
+    g.members.push(rev);
+    let mut p = P::new(
+        g,
+        vec![
+            ("lead", vec![step(&[call("k1", "set_checks", json!({ "checks": [{ "name": "the plan is agreed", "kind": "judgement" }] }))]), step(&[call("f1", "finish", json!({ "summary": "Plan agreed." }))])]),
+            ("rev", vec![Step::Events(text("Read the plan.\nVERDICT: PASS"))]),
+        ],
+    );
+    p.start("Agree on a plan", None);
+    let evs = p.turn().await;
+    let out = evs.iter().find_map(|e| match e {
+        Event::ToolCallEnd { call_id, output, .. } if call_id == "f1" => Some(output.clone()),
+        _ => None,
+    });
+    assert!(out.unwrap().starts_with("Verified: 0 check(s) passed; the review passed"));
+    let run = p.run();
+    assert_eq!(run.status, RunStatus::Done);
+    assert_eq!(run.reviews[0].by, "審查員");
+    // The review member (its own model, its role) reviewed, read-only; not the lead's model.
+    let r = p.reqs("rev");
+    assert_eq!(r.len(), 1);
+    assert!(r[0].system.as_deref().unwrap().contains("審查員") && r[0].system.as_deref().unwrap().contains("Reviews code for correctness."));
+    assert!(r[0].tools.iter().all(|t| matches!(t.name.as_str(), "read_file" | "grep" | "list_dir" | "repo_map")));
+    assert_eq!(p.reqs("lead").len(), 2);
+}

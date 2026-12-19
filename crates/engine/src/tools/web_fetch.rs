@@ -399,6 +399,20 @@ async fn fetch_page(
     )))
 }
 
+/// GET `url` for a Keep working check: its status and readable text (at most
+/// `max_chars`), under web_fetch's own rules (http(s) only, no private or
+/// local addresses on any hop, the redirect limit). Err: why it couldn't.
+pub async fn fetch_status(url: &str, max_chars: usize, cancel: &CancellationToken) -> Result<(u16, String), String> {
+    let url = parse_url(url).map_err(|e| e.to_string())?;
+    let page = match fetch_raw(url, &SystemResolver, cancel).await {
+        Ok(p) => p,
+        Err(FetchError::Message(m)) => return Err(m),
+        Err(FetchError::Error(e)) => return Err(e.to_string()),
+    };
+    let text = if page.is_html { html_to_text(&page.text, Some(&page.url)).0 } else { page.text };
+    Ok((page.status, text.chars().take(max_chars).collect()))
+}
+
 /// Error text for a failed HTTP status: status line plus the first 500
 /// characters of the extracted text.
 fn http_error_message(status: u16, reason: &str, url: &Url, text: &str) -> String {

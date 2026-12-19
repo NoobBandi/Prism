@@ -387,6 +387,24 @@ impl CheckpointStore {
         Ok(CheckpointInfo { id, label: label_line.to_string(), created_at, turn })
     }
 
+    /// What changed in the workspace between two snapshots: a stat line per
+    /// file, then the patch, at most `max` characters. Blocking.
+    pub fn diff(&self, from: &str, to: &str, max: usize) -> anyhow::Result<String> {
+        for id in [from, to] {
+            if id.len() < 4 || id.len() > 64 || !id.chars().all(|c| c.is_ascii_hexdigit()) {
+                bail!("invalid checkpoint id {id:?}");
+            }
+        }
+        let _g = GIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let stat = String::from_utf8_lossy(&self.git_raw(["diff", "--stat", "--no-color", from, to])?).into_owned();
+        let patch = String::from_utf8_lossy(&self.git_raw(["diff", "--no-color", "--no-ext-diff", from, to])?).into_owned();
+        let mut out = format!("{}\n{}", stat.trim_end(), patch);
+        if out.chars().count() > max {
+            out = out.chars().take(max).collect::<String>() + "\n… (diff cut here)";
+        }
+        Ok(out)
+    }
+
     /// Restore workspace files to the snapshot (files created later are removed,
     /// ignored files untouched). Blocking.
     pub fn restore(&self, checkpoint_id: &str) -> anyhow::Result<()> {

@@ -51,6 +51,18 @@ pub(super) struct Call {
     pub(super) invalid: Option<String>,
 }
 
+/// Whether a call may run ([`Thread::approve`]).
+pub(super) enum Gate {
+    /// Yes: how (`auto`, `approved`, `approved_session`; for the SSH audit log).
+    Allowed(&'static str),
+    /// The policy refuses it: why.
+    Refused(String),
+    /// The person said no (`Deny`, or `Abort`: stop the turn where that applies).
+    Denied(ApprovalDecision),
+    /// It waits as a pending request (the person is away): the result to give.
+    Queued(ToolOutput),
+}
+
 /// Tool calls without a plan update after which the model is reminded.
 pub(crate) const PLAN_REMINDER_EVERY: usize = 10;
 
@@ -743,7 +755,7 @@ impl Thread {
         });
     }
 
-    fn tool_context(&self) -> ToolContext {
+    pub(super) fn tool_context(&self) -> ToolContext {
         ToolContext {
             cwd: self.cwd.clone(),
             shell_rules: self.config.shell.clone(),
@@ -807,7 +819,10 @@ impl Thread {
             let call = calls[i].clone();
             // Keep working: the run's rest, post, finish and schedule (a group's lead, a chat).
             if (self.group.is_some() || self.chat_run.is_some()) && call.invalid.is_none() && crate::persistent::prompt::is_persist_tool(&call.name) {
-                results[i] = Some(self.run_persist_tool(&call));
+                match self.run_persist_tool(&call).await {
+                    Ok(part) => results[i] = Some(part),
+                    Err(Cancelled) => cancelled = true,
+                }
                 i += 1;
                 continue;
             }
@@ -1005,77 +1020,16 @@ impl Thread {
             }
         };
 
-        // Keep working while the person is away: stricter (Full auto needs a
-        // sandbox; publishing, pushing, remote hosts and the like always wait).
-        let away = self.persist_away();
-        let level = if away { self.away_policy() } else { self.rec.approval_policy };
-        // Calls on SSH hosts follow the host's rules (policy::remote).
         let remote_host = remote_host(&kind).map(str::to_string);
-        let mut decision = match &remote_host {
-            Some(host) => match self.config.ssh_hosts.get(host) {
-                Some(h) => policy::evaluate_remote(
-                    &call.name,
-                    &kind,
-                    level,
-                    &self.session,
-                    &policy::RemoteRules { global: &self.config.shell, ssh: &self.config.ssh, host_id: host, host: h },
-                ),
-                None => Decision::Reject(format!("the host '{host}' was removed in Settings › Hosts")),
-            },
-            None => policy::evaluate(&call.name, &kind, level, &self.session, &self.config.shell),
+        let verdict = match self.approve(call, &kind).await? {
+            Gate::Allowed(v) => v,
+            Gate::Refused(reason) => return Ok(self.finish_call(call, Ok(ToolOutput::err(format!("Rejected by policy: {reason}"))), 0)),
+            Gate::Denied(d) => {
+                let out = if self.stop_on(d) { STOPPED_RESULT } else { DENIED_RESULT };
+                return Ok(self.finish_call(call, Ok(ToolOutput::err(out)), 0));
+            }
+            Gate::Queued(out) => return Ok(self.finish_call(call, Ok(out), 0)),
         };
-        if away && matches!(decision, Decision::Allow) && (crate::persistent::hard_ask(&kind) || remote_host.is_some()) {
-            decision = Decision::Ask;
-        }
-        let mut verdict = "auto";
-        match decision {
-            Decision::Allow => {}
-            Decision::Reject(reason) => {
-                self.audit_remote(call, &kind, "refused", None, Some(&reason));
-                return Ok(self.finish_call(
-                    call,
-                    Ok(ToolOutput::err(format!("Rejected by policy: {reason}"))),
-                    0,
-                ));
-            }
-            Decision::Ask => {
-                let fp = crate::persistent::fingerprint(&call.name, &kind, &self.rec.cwd);
-                if self.persist_take_grant(&fp) {
-                    // The person approved exactly this while away: once.
-                    verdict = "approved";
-                } else if away {
-                    self.audit_remote(call, &kind, "queued", None, None);
-                    let out = self.queue_approval(call, &kind, fp, None);
-                    return Ok(self.finish_call(call, Ok(out), 0));
-                } else {
-                    let request_id = new_id();
-                    self.emit(Event::ApprovalRequest {
-                        request_id: request_id.clone(),
-                        call_id: call.id.clone(),
-                        tool: call.name.clone(),
-                        approval: kind.clone(),
-                        subagent: None,
-                    });
-                    match self.wait_approval_or_away(&request_id).await? {
-                        super::persist::Waited::Answered(ApprovalDecision::Approve) => verdict = "approved",
-                        super::persist::Waited::Answered(ApprovalDecision::ApproveForSession) => {
-                            verdict = "approved_session";
-                            self.session.record(&call.name, &kind)
-                        }
-                        super::persist::Waited::Answered(d @ (ApprovalDecision::Deny | ApprovalDecision::Abort)) => {
-                            self.audit_remote(call, &kind, "denied", None, None);
-                            let out = if self.stop_on(d) { STOPPED_RESULT } else { DENIED_RESULT };
-                            return Ok(self.finish_call(call, Ok(ToolOutput::err(out)), 0));
-                        }
-                        super::persist::Waited::Away => {
-                            self.audit_remote(call, &kind, "queued", None, None);
-                            let out = self.queue_approval(call, &kind, fp, Some(request_id));
-                            return Ok(self.finish_call(call, Ok(out), 0));
-                        }
-                    }
-                }
-            }
-        }
 
         // Tools that can't change files here (web_fetch, the ssh_* tools)
         // and allow-listed shell commands (ls, git status ...) need no snapshot.
@@ -1123,6 +1077,80 @@ impl Thread {
         Ok(self.finish_call(call, out, ms))
     }
 
+    /// Whether `call` (described as `kind`) may run: the approval level (stricter
+    /// while a Keep working run's person is away), the SSH host's rules, a
+    /// grant from an approved pending request, or the person's answer. While
+    /// the person is away a call that needs approval waits as a pending
+    /// request (`Queued`). Shared by the model's calls and the checks Prism
+    /// runs to verify a Keep working run.
+    pub(super) async fn approve(&mut self, call: &Call, kind: &ApprovalKind) -> Result<Gate, Cancelled> {
+        // Keep working while the person is away: stricter (Full auto needs a
+        // sandbox; publishing, pushing, remote hosts and the like always wait).
+        let away = self.persist_away();
+        let level = if away { self.away_policy() } else { self.rec.approval_policy };
+        // Calls on SSH hosts follow the host's rules (policy::remote).
+        let remote_host = remote_host(kind).map(str::to_string);
+        let mut decision = match &remote_host {
+            Some(host) => match self.config.ssh_hosts.get(host) {
+                Some(h) => policy::evaluate_remote(
+                    &call.name,
+                    kind,
+                    level,
+                    &self.session,
+                    &policy::RemoteRules { global: &self.config.shell, ssh: &self.config.ssh, host_id: host, host: h },
+                ),
+                None => Decision::Reject(format!("the host '{host}' was removed in Settings › Hosts")),
+            },
+            None => policy::evaluate(&call.name, kind, level, &self.session, &self.config.shell),
+        };
+        if away && matches!(decision, Decision::Allow) && (crate::persistent::hard_ask(kind) || remote_host.is_some()) {
+            decision = Decision::Ask;
+        }
+        let mut verdict = "auto";
+        match decision {
+            Decision::Allow => {}
+            Decision::Reject(reason) => {
+                self.audit_remote(call, kind, "refused", None, Some(&reason));
+                return Ok(Gate::Refused(reason));
+            }
+            Decision::Ask => {
+                let fp = crate::persistent::fingerprint(&call.name, kind, &self.rec.cwd);
+                if self.persist_take_grant(&fp) {
+                    // The person approved exactly this while away: once.
+                    verdict = "approved";
+                } else if away {
+                    self.audit_remote(call, kind, "queued", None, None);
+                    return Ok(Gate::Queued(self.queue_approval(call, kind, fp, None)));
+                } else {
+                    let request_id = new_id();
+                    self.emit(Event::ApprovalRequest {
+                        request_id: request_id.clone(),
+                        call_id: call.id.clone(),
+                        tool: call.name.clone(),
+                        approval: kind.clone(),
+                        subagent: None,
+                    });
+                    match self.wait_approval_or_away(&request_id).await? {
+                        super::persist::Waited::Answered(ApprovalDecision::Approve) => verdict = "approved",
+                        super::persist::Waited::Answered(ApprovalDecision::ApproveForSession) => {
+                            verdict = "approved_session";
+                            self.session.record(&call.name, kind)
+                        }
+                        super::persist::Waited::Answered(d @ (ApprovalDecision::Deny | ApprovalDecision::Abort)) => {
+                            self.audit_remote(call, kind, "denied", None, None);
+                            return Ok(Gate::Denied(d));
+                        }
+                        super::persist::Waited::Away => {
+                            self.audit_remote(call, kind, "queued", None, None);
+                            return Ok(Gate::Queued(self.queue_approval(call, kind, fp, Some(request_id))));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(Gate::Allowed(verdict))
+    }
+
     /// One line in the SSH audit log for a call on a host.
     fn audit_remote(&self, call: &Call, kind: &ApprovalKind, decision: &str, extra: Option<&serde_json::Value>, error: Option<&str>) {
         let (Some(ssh), Some(host)) = (&self.ssh, remote_host(kind)) else { return };
@@ -1156,7 +1184,7 @@ impl Thread {
     /// to run it again without the sandbox; run it if allowed, otherwise
     /// return the blocked result with a note for the model.
     #[allow(clippy::too_many_arguments)]
-    async fn offer_unsandboxed(
+    pub(super) async fn offer_unsandboxed(
         &mut self,
         call: &Call,
         tool: DynTool,

@@ -314,6 +314,7 @@ impl MockBridge {
             notified: vec![],
             local,
             notes: String::new(),
+            ..Default::default()
         };
         let busy = self.with_thread(tid, |t| t.running).unwrap_or(false);
         if busy {
@@ -670,7 +671,7 @@ impl MockBridge {
                     }
                     Some(End::Finish(summary, evidence)) => {
                         r.status = RunStatus::Done;
-                        r.finished = Some(prism_protocol::RunFinish { summary, evidence, at: now() });
+                        r.finished = Some(prism_protocol::RunFinish { summary, evidence, at: now(), verification: None });
                         log.note = "finished".into();
                         notice = Some("done".into());
                     }

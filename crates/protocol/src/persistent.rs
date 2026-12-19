@@ -374,10 +374,193 @@ pub struct RunFinish {
     #[serde(default)]
     pub evidence: String,
     pub at: String,
+    /// What Prism verified before it let the run finish (None: a run from
+    /// before verification).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification: Option<Verification>,
+}
+
+// ── Verification ────────────────────────────────────────────────────────────
+// Early in a run the agent says how completion will be verified (`set_checks`):
+// concrete checks Prism itself runs when the agent calls `finish`, then an
+// independent review. Failures come back to the agent as repair work and are
+// remembered on the run, so it doesn't repeat itself.
+
+/// What a check verifies and how.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CheckKind {
+    /// A shell command that must exit 0 (in the run's folder), its output
+    /// optionally matching `expect` (a regular expression).
+    Command {
+        command: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expect: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout_secs: Option<u32>,
+    },
+    /// GET `url`: the response has `status` (200 when left out), its text
+    /// optionally matching `expect`.
+    Http {
+        url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<u16>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expect: Option<String>,
+    },
+    /// `path` exists (in the run's folder), its text optionally matching `expect`.
+    File {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expect: Option<String>,
+    },
+    /// What can't be checked mechanically: only the review judges it.
+    Judgement,
+}
+
+impl CheckKind {
+    /// Prism runs it (everything but a judgement).
+    pub fn mechanical(&self) -> bool {
+        !matches!(self, CheckKind::Judgement)
+    }
+}
+
+/// One check of a run, with its latest result.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunCheck {
+    /// `c1`, `c2` …
+    pub id: String,
+    /// What it shows, in a few words (shown to the person).
+    pub name: String,
+    #[serde(flatten)]
+    pub kind: CheckKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<CheckResult>,
+}
+
+/// How a check went when Prism last ran it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CheckResult {
+    pub passed: bool,
+    pub at: String,
+    /// In a few words: `exit 0`, `exit 101`, `HTTP 503`, `missing`, `no match`,
+    /// `timed out`, `waiting for your approval (r2)` …
+    #[serde(default)]
+    pub detail: String,
+    /// The tail of its output (a command's, a page's start), capped.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub output: String,
+    /// It waits for the person's approval (not a failure of the work).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending: bool,
+}
+
+/// The checks as they were set or changed (the first set, then each change
+/// with its reason), kept so a weakened check shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CheckRevision {
+    /// 1 for the first set.
+    pub rev: u32,
+    pub at: String,
+    /// Why they changed (empty for the first set).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+    /// The checks of this revision (without results).
+    pub checks: Vec<RunCheck>,
+}
+
+/// Where a verification attempt failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttemptStage {
+    Checks,
+    Review,
+}
+
+/// A finish that didn't pass, remembered so the agent doesn't repeat itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VerifyAttempt {
+    /// 1, 2 … over the run.
+    pub n: u32,
+    pub at: String,
+    pub stage: AttemptStage,
+    /// What failed, in a line or two (which check and how; the review's issues).
+    pub failed: String,
+    /// The failing check and its first error lines, normalized: the same
+    /// failure again has the same signature.
+    #[serde(default)]
+    pub signature: String,
+    /// The agent's one line of what it tried before this verification.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub approach: String,
+}
+
+/// One round of the independent review.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReviewRound {
+    /// 1, 2, 3.
+    pub n: u32,
+    pub at: String,
+    pub passed: bool,
+    /// Concrete issues (empty when it passed).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub issues: Vec<String>,
+    /// Who reviewed (a group's review member, or `reviewer`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub by: String,
+    /// It couldn't be done (the reviewer failed): why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<String>,
+}
+
+/// Where verification stands, for the run's row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum VerifyState {
+    /// Prism is running the checks.
+    Checking,
+    /// The checks failed: the agent repairs (`attempt`: the how-manyth).
+    Repairing { attempt: u32 },
+    /// The independent review is running.
+    Reviewing,
+    /// The review found `issues`: the agent fixes them.
+    Fixing { issues: u32 },
+    /// Checks and review passed (or the review's last issues are listed).
+    Verified,
+}
+
+/// What Prism verified before a run finished.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Verification {
+    /// The checks with their final results.
+    pub checks: Vec<RunCheck>,
+    /// The review passed (false: it didn't, or wasn't done; see `unresolved`).
+    pub reviewed: bool,
+    /// Issues the review still had when the run finished (after its last
+    /// round, or near the deadline), listed as unresolved.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unresolved: Vec<String>,
+    /// Finishes it took that didn't pass (checks or review).
+    pub repairs: u32,
+    /// Review rounds done.
+    pub rounds: u32,
+    /// Why there was no review (the deadline was near, the reviewer failed).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// A run that keeps failing the same way: what Prism posted before it paused.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunBlocker {
+    pub at: String,
+    /// The summary posted to the person: what it tries, what was tried, where it fails.
+    pub text: String,
+    pub signature: String,
 }
 
 /// One Keep-working episode of a conversation (a group's room or a chat).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct PersistentRun {
     pub id: String,
     pub status: RunStatus,
@@ -428,6 +611,33 @@ pub struct PersistentRun {
     /// plan. A group's run keeps that in the shared plan instead.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub notes: String,
+    /// How completion is verified: the checks the agent set (Prism runs the
+    /// mechanical ones at `finish`), read-only to the person.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<RunCheck>,
+    /// Every set and change of the checks, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub check_revisions: Vec<CheckRevision>,
+    /// Finishes that didn't pass verification, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attempts: Vec<VerifyAttempt>,
+    /// Review rounds, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reviews: Vec<ReviewRound>,
+    /// Where verification stands (None: not started yet).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify: Option<VerifyState>,
+    /// What the agent last said it tried after a failure (from `rest`), for
+    /// the next attempt that fails.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub approach: String,
+    /// Where the run's changes are measured from (for the review's diff): the
+    /// workspace checkpoint taken as it started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_checkpoint: Option<String>,
+    /// Posted when the same failure came back too often (the run paused).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocker: Option<RunBlocker>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -624,6 +834,43 @@ pub enum NotifyKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verification_round_trips() {
+        let check = |id: &str, kind: CheckKind, last: Option<CheckResult>| RunCheck { id: id.into(), name: format!("check {id}"), kind, last };
+        let passed = CheckResult { passed: true, at: "2026-12-20T02:00:00Z".into(), detail: "exit 0".into(), output: "ok".into(), pending: false };
+        let checks = vec![
+            check("c1", CheckKind::Command { command: "cargo test".into(), expect: Some("test result: ok".into()), timeout_secs: Some(300) }, Some(passed.clone())),
+            check("c2", CheckKind::Http { url: "https://example.com/health".into(), status: None, expect: None }, None),
+            check("c3", CheckKind::File { path: "README.md".into(), expect: None }, None),
+            check("c4", CheckKind::Judgement, None),
+        ];
+        let run = PersistentRun {
+            id: "run-1".into(),
+            order: "Make the tests pass".into(),
+            checks: checks.clone(),
+            check_revisions: vec![CheckRevision { rev: 1, at: "t".into(), reason: String::new(), checks: checks.clone() }],
+            attempts: vec![VerifyAttempt { n: 1, at: "t".into(), stage: AttemptStage::Checks, failed: "c1: exit 101".into(), signature: "c1|cargo test|exit #".into(), approach: "pinned serde".into() }],
+            reviews: vec![ReviewRound { n: 1, at: "t".into(), passed: false, issues: vec!["README not updated".into()], by: "reviewer".into(), unavailable: None }],
+            verify: Some(VerifyState::Repairing { attempt: 2 }),
+            approach: "tried X".into(),
+            base_checkpoint: Some("abc123".into()),
+            blocker: Some(RunBlocker { at: "t".into(), text: "Stuck".into(), signature: "s".into() }),
+            finished: Some(RunFinish { summary: "done".into(), evidence: String::new(), at: "t".into(), verification: Some(Verification { checks, reviewed: false, unresolved: vec!["no test".into()], repairs: 2, rounds: 3, note: None }) }),
+            ..Default::default()
+        };
+        let j = serde_json::to_string(&run).unwrap();
+        assert!(j.contains(r#""kind":"command","command":"cargo test""#) && j.contains(r#""verify":{"state":"repairing","attempt":2}"#), "{j}");
+        assert_eq!(serde_json::from_str::<PersistentRun>(&j).unwrap(), run);
+        assert_eq!(run.for_event().checks.len(), 4, "events carry the checks");
+        // A run saved before verification has none of it.
+        let old: PersistentRun = serde_json::from_str(r#"{"id":"r","status":"done","order":"o","started_at":"t","deadline_at":"t","finished":{"summary":"s","at":"t"}}"#).unwrap();
+        assert!(old.checks.is_empty() && old.verify.is_none() && old.finished.unwrap().verification.is_none());
+        assert!(!serde_json::to_string(&PersistentRun::default()).unwrap().contains("checks"), "nothing written while empty");
+        // A check from a newer kind's sibling fields: a judgement needs only its name.
+        let c: RunCheck = serde_json::from_str(r#"{"id":"c9","name":"reads well","kind":"judgement"}"#).unwrap();
+        assert!(!c.kind.mechanical());
+    }
 
     #[test]
     fn defaults_and_round_trip() {

@@ -351,7 +351,7 @@ fn child_tools(parent: &ToolRegistry, def: &AgentDef) -> ToolRegistry {
 }
 
 /// The subagent's report: the text of its last assistant message that has some.
-fn final_report(messages: &[prism_protocol::Message]) -> Option<String> {
+pub(super) fn final_report(messages: &[prism_protocol::Message]) -> Option<String> {
     messages
         .iter()
         .rev()

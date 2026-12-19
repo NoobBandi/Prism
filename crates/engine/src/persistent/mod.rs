@@ -27,6 +27,7 @@ use prism_protocol::{
 pub mod hub;
 pub mod prompt;
 pub mod scheduler;
+pub mod verify;
 
 pub use hub::{Hub, IndexEntry};
 pub use scheduler::{Scheduler, WakeSink};
@@ -132,6 +133,7 @@ pub fn new_run(id: String, order: &str, done_when: Option<&str>, budget: Persist
         notified: vec![],
         local: false,
         notes: String::new(),
+        ..Default::default()
     }
 }
 

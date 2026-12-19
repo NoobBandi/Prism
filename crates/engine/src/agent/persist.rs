@@ -212,7 +212,7 @@ impl Thread {
     }
 
     /// A notification, if the rate limit allows.
-    fn persist_notify(&self, kind: NotifyKind, text: &str) {
+    pub(super) fn persist_notify(&self, kind: NotifyKind, text: &str) {
         let now = self.clock_now();
         let ok = self.with_run(|r| ps::notify_ok(r, now)).unwrap_or(false);
         if !ok {
@@ -224,7 +224,7 @@ impl Thread {
     }
 
     /// A note in the room (kept with the conversation; never sent to a model).
-    fn persist_notice(&mut self, code: &str) {
+    pub(super) fn persist_notice(&mut self, code: &str) {
         let at = self.rec.messages.len();
         self.rec.notices.push(ThreadNotice { at, kind: prism_protocol::NoticeKind::Persistent, message: code.into(), error: None, created_at: super::now_rfc3339() });
     }
@@ -502,6 +502,8 @@ impl Thread {
             run.local = local;
             *slot = Some(run);
         });
+        // What the review's diff is measured from.
+        self.take_base_checkpoint().await;
         self.persist_notice("started");
         self.start_group_run();
         let id = self.with_run(|r| ps::begin_wake(r, &WakeWhy::Start, now)).unwrap_or_default();
@@ -911,22 +913,25 @@ impl Thread {
         }
     }
 
-    pub(super) fn run_persist_tool(&mut self, call: &Call) -> Part {
+    pub(super) async fn run_persist_tool(&mut self, call: &Call) -> Result<Part, Cancelled> {
         self.emit(Event::ToolCallBegin { call_id: call.id.clone(), name: call.name.clone(), arguments: call.args.clone(), read_only: true });
+        let started = std::time::Instant::now();
         let out = if !self.is_run_root() || !self.run_working() || self.wake.is_none() {
             ToolOutput::err("Keep working is not on in this conversation.")
         } else {
             match call.name.as_str() {
                 pp::REST_TOOL => self.tool_rest(&call.args),
                 pp::POST_TOOL => self.tool_post(&call.args),
-                pp::FINISH_TOOL => self.tool_finish(&call.args),
+                // Prism runs the checks and the review before it lets the run finish.
+                pp::FINISH_TOOL => self.tool_finish(call).await?,
+                pp::SET_CHECKS_TOOL => self.tool_set_checks(&call.args),
                 _ => self.tool_schedule(&call.args),
             }
         };
-        if call.name != pp::SCHEDULE_TOOL && !out.is_error {
+        if call.name != pp::SCHEDULE_TOOL {
             self.emit_persistent();
         }
-        self.finish_call(call, Ok(out), 0)
+        Ok(self.finish_call(call, Ok(out), started.elapsed().as_millis() as u64))
     }
 
     fn tool_rest(&mut self, args: &Value) -> ToolOutput {
@@ -970,6 +975,11 @@ impl Thread {
         let (until, note) = self.with_run(|r| ps::clamp_rest(r, now, wanted)).unwrap_or((now + Duration::minutes(30), None));
         let kind = if str_arg(args, "state") == "blocked" { RestKind::Blocked } else { RestKind::Waiting };
         let rest = Rest { since: ps::fmt(now), until: Some(ps::fmt(until)), reason: reason.clone(), next_check: next_check.clone(), watch_jobs: jobs.clone(), watch_pattern: pattern, then: WakeWhy::Timer };
+        // After a failed verification: what it tried, for the next attempt's record.
+        let approach = str_arg(args, "approach");
+        if !approach.is_empty() {
+            self.with_run(|r| r.approach = approach.chars().take(300).collect());
+        }
         // A chat's notes keep where things stand across context resets (its plan does the rest).
         let notes = str_arg(args, "notes");
         if self.chat() && !notes.is_empty() {
@@ -1020,30 +1030,6 @@ impl Thread {
             self.persist_notify(NotifyKind::Report, &text);
         }
         ToolOutput::ok(if self.chat() { "Posted to the conversation." } else { "Posted to the room." })
-    }
-
-    fn tool_finish(&mut self, args: &Value) -> ToolOutput {
-        let summary = str_arg(args, "summary");
-        let evidence = str_arg(args, "evidence");
-        if summary.is_empty() {
-            return ToolOutput::err("finish needs a summary.");
-        }
-        let needs_evidence = self.with_run(|r| r.done_when.is_some()).unwrap_or(false);
-        if needs_evidence && evidence.is_empty() {
-            return ToolOutput::err("The person set a done-when condition: say how you verified it (evidence), or keep working.");
-        }
-        let now = self.clock_now();
-        self.with_run(|r| {
-            r.status = RunStatus::Done;
-            r.rest = None;
-            r.finished = Some(prism_protocol::RunFinish { summary: summary.clone(), evidence: evidence.clone(), at: ps::fmt(now) });
-        });
-        if let Some(w) = self.wake.as_mut() {
-            w.finished = true;
-        }
-        self.persist_notice("done");
-        self.persist_notify(NotifyKind::Done, &summary);
-        ToolOutput::ok("Keep working is finished. This wake ends now.")
     }
 
     fn tool_schedule(&mut self, args: &Value) -> ToolOutput {
