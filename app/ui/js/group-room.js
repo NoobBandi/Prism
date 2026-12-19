@@ -25,7 +25,7 @@ import { parseMessage, fileChipHtml, imageChipHtml } from './attachments.js';
 import { folderLabel, isScratch } from './projects.js';
 import { openPending } from './persist.js';
 import { parseAnswer, answerRows, answeredHtml } from './ask-card.js';
-import { openQuiet, openSig, restUntil, wakeHtml, restHtml, quietHtml, persistMarkHtml, pendingHtml, awayHtml } from './persist-rows.js';
+import { openQuiet, openSig, restUntil, wakeHtml, restHtml, quietHtml, persistMarkHtml, pendingHtml, awayHtml, verificationFor, verificationHtml } from './persist-rows.js';
 
 export { toggleOpen } from './persist-rows.js';
 
@@ -101,13 +101,13 @@ function itemsOf(view, g) {
       wake = { key: `${id}:w${b.id}`, wake: true, wid: b.wake, log, notes: [], tools: 0, t: Date.parse(log?.at || '') || b.at || 0, thread: id, block: b.id };
       out.push(wake);
     } else if (b.kind === 'persist') {
-      out.push({ key: `${id}:k${b.id}`, persist: b.code, t: b.at || 0 });
+      out.push({ key: `${id}:k${b.id}`, persist: b.code, blocker: b.code === 'blocker' ? view.persistent?.blocker?.text || '' : '', t: b.at || 0 });
     } else if (b.kind === 'text' && wake) {
       if (b.text?.trim()) wake.notes.push(b.text.trim());
     } else if (b.kind === 'tool' && b.name === 'post' && b.args?.text) {
       out.push({ key: `${id}:p${b.id}`, say: lead, text: String(b.args.text), bell: !!b.args.notify, mdKey: `${id}:p${b.id}`, thread: id, block: b.id });
-    } else if (b.kind === 'tool' && b.name === 'finish' && b.args?.summary && b.status !== 'error') {
-      out.push({ key: `${id}:f${b.id}`, say: lead, text: String(b.args.summary), finish: true, evidence: b.args.evidence || '', mdKey: `${id}:f${b.id}`, thread: id, block: b.id });
+    } else if (b.kind === 'tool' && b.name === 'finish' && b.args?.summary && b.status !== 'error' && b.status !== 'running') {
+      out.push({ key: `${id}:f${b.id}`, say: lead, text: String(b.args.summary), finish: true, evidence: b.args.evidence || '', verification: verificationFor(view.persistent, b.args.summary), mdKey: `${id}:f${b.id}`, thread: id, block: b.id });
     } else if (b.kind === 'tool' && b.name === 'rest') {
       if (b.status !== 'error' && b.status !== 'running') out.push({ key: `${id}:r${b.id}`, rest: true, reason: b.args?.reason || '', until: restUntil(b) });
       wake = null;
@@ -290,6 +290,7 @@ function sayHtml(it, first, g) {
           ? html`<div class="gp-bubble is-pics"><div class="pr-gh-thumbs">${it.images.map((p) => html`<span class="pr-gh-thumb" data-thumb="${p}" data-morph="skip" title="${p}"><span class="pr-spin is-xs" aria-hidden="true"></span></span>`)}</div></div>`
           : ''}
         ${it.finish && it.evidence ? html`<p class="gp-kw-evidence">${icon('check-circle', 12)}<span>${t('kw.evidence', { text: clip(it.evidence, 220) })}</span></p>` : ''}
+        ${it.finish ? verificationHtml(it.verification) : ''}
         ${it.streaming
           ? ''
           : html`<div class="gp-msg-meta">${it.when ? html`<time>${hhmm(it.when)}</time>` : ''}${it.bell ? html`<span class="gp-kw-bell" title="${t('kw.notified')}" aria-label="${t('kw.notified')}">${icon('bell', 11)}</span>` : ''}</div>`}

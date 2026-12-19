@@ -22,6 +22,8 @@ const TOOL_ICON = {
   web_search: 'globe',
   web_fetch: 'link',
   group_plan: 'list-checks',
+  set_checks: 'check-circle',
+  finish: 'check-circle',
   ask: 'message',
   ssh_exec: 'terminal',
   ssh_read_file: 'file',
@@ -143,6 +145,11 @@ export function argsSummary(name, args) {
       const n = Array.isArray(a.plan) ? a.plan.length : Array.isArray(a.items) ? a.items.length : 0;
       return n ? `${n} steps` : '';
     }
+    // Keep working: how completion is verified (the checks' names).
+    case 'set_checks':
+      return (Array.isArray(a.checks) ? a.checks : []).map((c) => str(c?.name)).filter(Boolean).join(' · ');
+    case 'finish':
+      return str(a.approach || a.summary).split('\n')[0];
     default: {
       const vals = Object.values(a)
         .filter((v) => typeof v === 'string' || typeof v === 'number')

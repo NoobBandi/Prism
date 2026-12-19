@@ -24,7 +24,7 @@ import { faceHtml } from './faces.js';
 import { isAssign, handoffHtml, handoffKey, fillHandoff, questionsHtml, questionsKey, bindQuestions, handoffRunning } from './groups.js';
 import { openJob, stopJob } from './background.js';
 import { isActive, openPending, awaySummary, dismissAway, answerReq } from './persist.js';
-import { openWakes, openQuiet, toggleOpen, restUntil, wakeHtml, restHtml, quietHtml, persistMarkHtml, pendingHtml, awayHtml } from './persist-rows.js';
+import { openWakes, openQuiet, toggleOpen, restUntil, wakeHtml, restHtml, quietHtml, persistMarkHtml, pendingHtml, awayHtml, verificationFor, verificationHtml } from './persist-rows.js';
 import { parseAnswer, answerRows, answeredHtml, askRevision } from './ask-card.js';
 import { confirmDialog } from './dialogs.js';
 
@@ -922,7 +922,8 @@ function segmentsOf(view) {
     }
     // ── Keep working: marks, wakes (their work folds away), posts, the finish, rests ──
     if (b.kind === 'persist') {
-      segs.push({ key: `k${b.id}`, kw: 'mark', persist: b.code });
+      // A blocker post carries what Prism said (the run's, while it is this one).
+      segs.push({ key: `k${b.id}`, kw: 'mark', persist: b.code, blocker: b.code === 'blocker' ? view.persistent?.blocker?.text || '' : '' });
       continue;
     }
     if (b.kind === 'wake') {
@@ -940,7 +941,7 @@ function segmentsOf(view) {
     }
     if (b.kind === 'tool' && b.name === 'finish' && b.args?.summary && b.status !== 'error') {
       if (b.status === 'running') continue;
-      segs.push({ key: `f${b.id}`, kw: 'finish', b });
+      segs.push({ key: `f${b.id}`, kw: 'finish', b, verification: verificationFor(view.persistent, b.args.summary) });
       continue;
     }
     if (b.kind === 'tool' && b.name === 'rest' && b.status !== 'error') {
@@ -1023,6 +1024,7 @@ function kwPostHtml(seg, view) {
     </div>
     <article class="pr-md pr-kw-post-body pr-selectable" data-md="${seg.key}" data-morph="skip"></article>
     ${finish && b.args?.evidence ? html`<p class="gp-kw-evidence">${icon('check-circle', 12)}<span>${t('kw.evidence', { text: clipLine(b.args.evidence, 220) })}</span></p>` : ''}
+    ${finish ? verificationHtml(seg.verification) : ''}
   </section>`;
 }
 
@@ -1032,7 +1034,7 @@ function kwSeg(seg, view, quiet) {
   const it = { ...seg, quiet };
   switch (seg.kw) {
     case 'mark':
-      return { tpl: persistMarkHtml(it), k: `${seg.persist}|${lang}` };
+      return { tpl: persistMarkHtml(it), k: `${seg.persist}|${seg.blocker?.length || 0}|${lang}` };
     case 'wake': {
       const live = !seg.log && view.persistent?.status === 'working';
       return { tpl: wakeHtml(it, view, { notes: false }), k: `${seg.open}|${seg.log ? `${seg.log.steps}:${seg.log.cost_usd}:${seg.log.why?.kind}` : `live:${live}:${view.persistent?.waking?.kind || ''}`}|${seg.t}|${lang}` };
@@ -1043,7 +1045,7 @@ function kwSeg(seg, view, quiet) {
       return { tpl: quietHtml(it, view, { notes: false }), k: `${seg.open}|${seg.quietN}|${seg.t}|${seg.until}|${lang}` };
     case 'post':
     case 'finish':
-      return { tpl: kwPostHtml(seg, view), k: `${seg.b.rev}|${leadName(view)}|${view.session?.model || ''}|${lang}` };
+      return { tpl: kwPostHtml(seg, view), k: `${seg.b.rev}|${leadName(view)}|${view.session?.model || ''}|${seg.verification ? JSON.stringify(seg.verification).length : 0}|${lang}` };
     case 'answered':
       return { tpl: answeredHtml({ key: seg.key, who: leadName(view) || 'Prism', rows: seg.rows, note: seg.note }), k: `${JSON.stringify(seg.rows)}|${seg.note || ''}|${lang}` };
     case 'away':

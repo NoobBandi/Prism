@@ -114,6 +114,10 @@
 .gp-kw-row[data-state="paused"] .gp-kw-row-state { color: var(--secondary-foreground); }
 .gp-kw-row-next { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--placeholder); }
 .gp-kw-row-next::before { content: "·"; margin-right: 6px; }
+/* Verification (驗證中…, 修復中（第 2 次）, 審查中 …): plain words in the place of what comes next. */
+.gp-kw-row-verify { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--secondary-foreground); }
+.gp-kw-row-verify::before { content: "·"; margin-right: 6px; color: var(--placeholder); }
+.gp-kw-row[data-state="done"] .gp-kw-row-verify { flex: none; }
 /* Its limits: plain words at the end of the line ("$0.42 / $10 · 還有 23 小時"). */
 .gp-kw-row-lim { flex: none; margin-left: auto; padding-left: 14px; font-size: 11.5px; color: var(--placeholder); font-variant-numeric: tabular-nums; }
 .gp-kw-row-cash + .gp-kw-row-time::before { content: "·"; margin: 0 5px; }
@@ -158,6 +162,19 @@
 .gp-kw-menu[data-at="row"] { top: auto; bottom: calc(100% + 6px); left: auto; right: 0; }
 /* No spectral hairline on it (motion.css gives every menu one), as on the chip's popover. */
 .gp-kw-menu::before { display: none; }
+/* 「驗證方式」 at its top: the checks, read-only, with their last results. */
+.gp-kw-menu[data-wide="true"] { width: 320px; max-width: calc(100vw - 32px); }
+.gp-kw-vlist { display: flex; flex-direction: column; gap: 1px; padding: 4px 4px 2px; }
+.gp-kw-vhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 2px 6px 5px; font-size: 11.5px; color: var(--placeholder); }
+.gp-kw-vrev { font-size: 11px; color: var(--placeholder); cursor: default; }
+.gp-kw-vrow { display: flex; align-items: flex-start; gap: 8px; padding: 4px 6px; border-radius: 6px; }
+.gp-kw-vmark { flex: none; width: 12px; text-align: center; font: 600 12px/17px var(--ag-v2-font-sans); color: var(--placeholder); }
+.gp-kw-vrow[data-tone="ok"] .gp-kw-vmark { color: var(--muted-foreground); }
+.gp-kw-vrow[data-tone="bad"] .gp-kw-vmark { color: var(--secondary-foreground); }
+.gp-kw-vtext { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.gp-kw-vname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; line-height: 17px; color: var(--foreground); }
+.gp-kw-vwhat { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 15px; color: var(--placeholder); }
+.gp-kw-vlast { flex: none; max-width: 92px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 17px; color: var(--placeholder); }
 
 /* ── The room ────────────────────────────────────────────────────────────── */
 /* A wake: a quiet line that opens to the lead's work notes. */
@@ -197,6 +214,36 @@
 .gp-kw-evidence { display: flex; align-items: flex-start; gap: 6px; margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
 .gp-kw-evidence svg { flex: none; margin-top: 3px; color: var(--success); }
 .gp-msg[data-finish="true"] .gp-bubble { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--success) 30%, var(--border-etched)); }
+
+/* The finish card's verification: each check ✓ / ✗, the review, the repair rounds. */
+.gp-kw-fin { margin: 10px 0 0; padding: 9px 12px 8px; border-radius: 10px; background: color-mix(in srgb, var(--foreground) 3%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched); }
+.gp-kw-fin-head { margin: 0 0 5px; font-size: 11.5px; color: var(--placeholder); }
+.gp-kw-fin-checks, .gp-kw-fin-issues { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.gp-kw-fin-checks li, .gp-kw-fin-issues li { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12.5px; line-height: 1.45; color: var(--foreground); }
+.gp-kw-fin-mark { flex: none; width: 12px; text-align: center; font-weight: 600; color: var(--placeholder); }
+.gp-kw-fin-checks li[data-tone="ok"] .gp-kw-fin-mark { color: var(--success); }
+.gp-kw-fin-checks li[data-tone="bad"] .gp-kw-fin-mark, .gp-kw-fin-issues .gp-kw-fin-mark { color: var(--danger); }
+.gp-kw-fin-name { flex: 0 1 auto; min-width: 0; }
+.gp-kw-fin-detail { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--placeholder); }
+.gp-kw-fin-review { margin: 7px 0 0; font-size: 12px; line-height: 1.45; color: var(--muted-foreground); }
+.gp-kw-fin-issues { margin-top: 3px; }
+.gp-kw-fin-issues li { color: var(--secondary-foreground); }
+.gp-kw-fin-rounds { margin: 6px 0 0; font-size: 11.5px; color: var(--placeholder); }
+
+/* Stuck on the same failure: what Prism posted (the bell, like 需要你, is the only colour). */
+.gp-kw-blocker { align-self: stretch; max-width: min(640px, 100%); margin: 2px auto; padding: 11px 14px 10px; border-radius: 12px; background: color-mix(in srgb, var(--foreground) 3%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched);
+  animation: ppIn var(--pr-t-in, 220ms) var(--pr-ease-out) both; }
+.gp-kw-blocker[data-quiet="true"] { animation: none; }
+.gp-kw-blocker-head { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--foreground); }
+.gp-kw-blocker-head svg { flex: none; color: var(--warning); }
+.gp-kw-blocker-head b { font-weight: 600; }
+.gp-kw-blocker-sub { margin: 3px 0 0 19px; font-size: 12px; color: var(--muted-foreground); }
+.gp-kw-blocker-dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 9px 0 0 19px; font-size: 12.5px; line-height: 1.5; }
+.gp-kw-blocker-dl dt { color: var(--placeholder); white-space: nowrap; }
+.gp-kw-blocker-dl dd { margin: 0; min-width: 0; color: var(--secondary-foreground); overflow-wrap: anywhere; }
+.gp-kw-blocker-dl dd.pr-mono { font-size: 11.5px; }
+.gp-kw-blocker-dl ul { margin: 0; padding: 0 0 0 14px; }
+.gp-kw-blocker-dl li { margin: 0 0 1px; }
 
 /* Requests that wait for you. */
 .gp-kw-req-cmd { margin: 0; padding: 8px 10px; border-radius: 9px; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--foreground); background: var(--code-bg); }

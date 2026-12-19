@@ -464,6 +464,8 @@ function persistRows(view, old, run) {
     view.blocks.splice(Math.max(0, i - 1), 0, b);
     return;
   }
+  // Stuck on the same failure: what Prism posted, before the pause it leads to.
+  if (run.blocker && run.blocker.at !== old.blocker?.at) view.blocks.push(block('persist', { code: 'blocker', at: now }));
   if (old.status !== run.status) {
     let code = '';
     if (run.status === 'paused') code = `paused:${run.paused?.reason || ''}`;

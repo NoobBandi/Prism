@@ -77,9 +77,120 @@ export function quietHtml(it, active, opts = {}) {
 /** Where the run started, paused, resumed, ended. */
 export function persistMarkHtml(it) {
   const [code, why] = String(it.persist).split(':');
+  if (code === 'blocker') return blockerHtml(it);
   const text = code === 'paused' ? t('kw.notice.paused', { why: whyWord(why) || t('kw.st.paused') }) : t(`kw.notice.${code}`);
   const ico = code === 'started' || code === 'resumed' ? 'infinity' : code === 'done' ? 'check' : code === 'paused' ? 'pause' : 'circle';
   return html`<div class="gp-kw-mark" data-key="${it.key}" data-code="${code}" data-quiet="${it.quiet}" data-testid="kw-mark">${icon(ico, 11)}<span>${text}</span></div>`;
+}
+
+// ── Verification ────────────────────────────────────────────────────────────
+// Prism runs the run's checks when it finishes, then an independent review.
+// The row says where that stands, its menu lists the checks (read-only), the
+// finish card shows how it went, and a run stuck on the same failure posts a
+// blocker. Calm: neutral, with ✓ / ✗ in their colours on the finish card.
+
+/** Where verification stands, for the row's second line ('' when nothing to say). */
+export function kwVerifyText(run) {
+  const v = run?.verify;
+  if (!v || run.status === 'paused' || run.status === 'needs_you') return '';
+  switch (v.state) {
+    case 'checking':
+      return t('kw.v.checking');
+    case 'repairing':
+      return t('kw.v.repairing', { n: v.attempt || 1 });
+    case 'reviewing':
+      return t('kw.v.reviewing');
+    case 'fixing':
+      return t('kw.v.fixing', { n: v.issues || 1 });
+    case 'verified':
+      return run.status === 'done' ? t('kw.v.verified') : '';
+  }
+  return '';
+}
+
+/** What a check runs, in a line (a judgement: who judges it). */
+const checkWhat = (c) => (c.kind === 'command' ? c.command : c.kind === 'http' ? `GET ${c.url}` : c.kind === 'file' ? c.path : t('kw.v.judged'));
+
+/** ✓ ✗ … · for a check: its last result (a judgement: how the review went). */
+function checkTone(c, review) {
+  if (c.kind === 'judgement') return review === true ? 'ok' : review === false ? 'bad' : 'idle';
+  const r = c.last;
+  if (!r) return 'idle';
+  if (r.pending) return 'wait';
+  return r.passed ? 'ok' : 'bad';
+}
+const MARK = { ok: '✓', bad: '✗', wait: '…', idle: '·' };
+
+/** 「驗證方式」 in the run's menu: the checks, read-only, with their last results. */
+function checksMenuHtml(run) {
+  const checks = run.checks || [];
+  if (!checks.length) return '';
+  const revs = Math.max(0, (run.check_revisions || []).length - 1);
+  const last = (run.check_revisions || []).at(-1)?.reason || '';
+  const review = (run.reviews || []).at(-1);
+  return html`<div class="gp-kw-vlist" role="group" aria-label="${t('kw.v.title')}" data-testid="kw-checks">
+      <div class="gp-kw-vhead"><span>${t('kw.v.title')}</span>${revs ? html`<span class="gp-kw-vrev" title="${last ? t('kw.v.lastReason', { text: last }) : ''}" data-testid="kw-checks-revised">${t('kw.v.revised', { n: revs })}</span>` : ''}</div>
+      ${checks.map((c) => {
+        const tone = checkTone(c, review ? review.passed && !review.unavailable : null);
+        const r = c.last;
+        const detail = r?.pending ? t('kw.v.waiting') : r?.detail || '';
+        return html`<div class="gp-kw-vrow" data-tone="${tone}" data-testid="kw-check">
+          <span class="gp-kw-vmark" aria-hidden="true">${MARK[tone]}</span>
+          <span class="gp-kw-vtext"><span class="gp-kw-vname">${c.name}</span><span class="gp-kw-vwhat${c.kind === 'judgement' ? '' : ' pr-mono'}">${checkWhat(c)}</span></span>
+          ${detail ? html`<span class="gp-kw-vlast pr-mono">${clip(detail, 40)}</span>` : ''}
+        </div>`;
+      })}
+    </div>
+    <div class="pr-fm-sep"></div>`;
+}
+
+/** The verification a finish card shows: the run's, when this card is its finish. */
+export function verificationFor(run, summary) {
+  const f = run?.finished;
+  return f && f.verification && f.summary === summary ? f.verification : null;
+}
+
+/** On the finish card: each check ✓ / ✗, the review (passed, or its unresolved
+ *  issues), and how many repair rounds it took. */
+export function verificationHtml(v) {
+  if (!v) return '';
+  const unresolved = v.unresolved || [];
+  const review = v.reviewed ? true : unresolved.length ? false : null;
+  const line = v.reviewed ? t('kw.fin.reviewed') : unresolved.length ? t('kw.fin.unresolved', { n: unresolved.length }) : v.note ? t('kw.fin.notReviewed', { why: v.note }) : '';
+  return html`<div class="gp-kw-fin" data-testid="kw-fin">
+    <div class="gp-kw-fin-head">${t('kw.fin.title')}</div>
+    <ul class="gp-kw-fin-checks">
+      ${(v.checks || []).map((c) => {
+        const tone = checkTone(c, review);
+        const detail = c.kind === 'judgement' ? t('kw.v.judged') : c.last?.detail || '';
+        return html`<li data-tone="${tone}" data-testid="kw-fin-check"><span class="gp-kw-fin-mark" aria-hidden="true">${MARK[tone]}</span><span class="gp-kw-fin-name">${c.name}</span>${detail ? html`<span class="gp-kw-fin-detail${c.kind === 'judgement' ? '' : ' pr-mono'}">${detail}</span>` : ''}</li>`;
+      })}
+    </ul>
+    ${line ? html`<p class="gp-kw-fin-review" data-ok="${!!v.reviewed}" data-testid="kw-fin-review">${line}</p>` : ''}
+    ${unresolved.length ? html`<ul class="gp-kw-fin-issues" data-testid="kw-fin-unresolved">${unresolved.map((x) => html`<li><span class="gp-kw-fin-mark" aria-hidden="true">✗</span><span>${x}</span></li>`)}</ul>` : ''}
+    <p class="gp-kw-fin-rounds" data-testid="kw-fin-rounds">${v.repairs ? t('kw.fin.rounds', { n: v.repairs }) : t('kw.fin.firstTry')}</p>
+  </div>`;
+}
+
+/** What Prism posted when the same failure kept coming back: what it tries,
+ *  where it fails, what was tried (the engine writes it in English lines). */
+function blockerHtml(it) {
+  const lines = String(it.blocker || '').split('\n');
+  const pick = (head) => (lines.find((l) => l.startsWith(head)) || '').slice(head.length).trim();
+  const goal = pick('Trying to:');
+  const fails = pick('Fails at:');
+  const tried = lines.filter((l) => l.startsWith('- ')).map((l) => l.slice(2).replace(/^attempt \d+:\s*/, ''));
+  return html`<section class="gp-kw-blocker" data-key="${it.key}" data-quiet="${it.quiet}" data-testid="kw-blocker">
+    <div class="gp-kw-blocker-head">${icon('bell', 12)}<b>${t('kw.blocker.title')}</b></div>
+    <p class="gp-kw-blocker-sub">${t('kw.blocker.sub')}</p>
+    ${goal || fails || tried.length
+      ? html`<dl class="gp-kw-blocker-dl pr-selectable">
+          ${goal ? html`<dt>${t('kw.blocker.goal')}</dt><dd>${goal}</dd>` : ''}
+          ${fails ? html`<dt>${t('kw.blocker.fails')}</dt><dd class="pr-mono">${fails}</dd>` : ''}
+          ${tried.length ? html`<dt>${t('kw.blocker.tried')}</dt><dd><ul>${tried.map((x) => html`<li>${x}</li>`)}</ul></dd>` : ''}
+        </dl>`
+      : ''}
+  </section>`;
 }
 
 /** Requests that wait for the person (approvals, questions), at the end of the
@@ -265,7 +376,7 @@ export function kwMenuHtml(run, threadId, pop, { all = null, free = false } = {}
       ${noMoney ? '' : item('extend-cost', 'coins', t('kw.act.extendCost'))}
       <div class="pr-fm-sep"></div>${item('stop', 'x', t('kw.act.stop'))}${allItem}`;
   } else return '';
-  return html`<div class="pr-fm gp-pop gp-kw-menu" role="menu" data-exit data-key="kw-menu-${pop}" data-at="${pop}" data-testid="kw-menu">${items}</div>`;
+  return html`<div class="pr-fm gp-pop gp-kw-menu" role="menu" data-exit data-key="kw-menu-${pop}" data-at="${pop}" data-wide="${!!run.checks?.length}" data-testid="kw-menu">${checksMenuHtml(run)}${items}</div>`;
 }
 
 /** What follows the state on the row's second line: the next check (resting),
@@ -303,6 +414,8 @@ export function keepRowHtml(view, run, pop, opts = {}) {
   const paused = run.status === 'paused';
   const done = run.status === 'done';
   const next = kwNext(run);
+  // Verification, while it applies, takes the place of what comes next.
+  const ver = kwVerifyText(run);
   // Its limits: money, then time (a narrow box keeps the money only).
   const cash = kwMoneyText(run, free);
   const time = done ? '' : kwTimeLeft(run);
@@ -320,7 +433,8 @@ export function keepRowHtml(view, run, pop, opts = {}) {
       <div class="gp-kw-row-sub">
         ${st.state === 'working' ? html`<span class="gp-kw-live" data-key="live" data-reveal="x" aria-hidden="true"></span>` : ''}
         <span class="gp-kw-row-state" data-key="st-${st.state}" data-reveal="fade" data-kw-text>${st.text}</span>
-        ${next ? html`<span class="gp-kw-row-next" data-key="next" title="${next}">${next}</span>` : ''}
+        ${ver ? html`<span class="gp-kw-row-verify" data-key="ver-${run.verify.state}" data-reveal="fade" data-v="${run.verify.state}" data-testid="kw-row-verify">${ver}</span>` : ''}
+        ${next && !(ver && !done) ? html`<span class="gp-kw-row-next" data-key="next" title="${next}">${next}</span>` : ''}
         ${cash || time
           ? html`<span class="gp-kw-row-lim" data-key="lim" title="${kwMoneyTip(run, free)}" data-testid="kw-row-meter">${cash ? html`<span class="gp-kw-row-cash">${cash}</span>` : ''}${time ? html`<span class="gp-kw-row-time">${time}</span>` : ''}</span>`
           : ''}
