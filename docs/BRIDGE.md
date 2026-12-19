@@ -543,23 +543,49 @@ active_secs (working time, shown to the agent; it bounds nothing), day, cost_tod
 until?, reason, next_check, watch_jobs, watch_pattern?, then}, pending:
 [PendingRequest], schedules, wakes: [{id, at, why: {kind, …}, steps, cost_usd,
 secs, outcome, posts, files, note}], guard, paused?: {reason, message, at},
-finished?: {summary, evidence, at}, working_since?, waking?, notes?}`), earlier
-runs in `group.past_runs` (a chat's in `past_runs`). `ThreadSummary.persistent`
+finished?: {summary, evidence, at, verification?}, working_since?, waking?, notes?,
+checks?, check_revisions?, attempts?, reviews?, verify?, approach?,
+base_checkpoint?, blocker?}`), earlier
+runs in `group.past_runs` (a chat's in `past_runs`).
+
+Verification: early in a run the agent sets how completion is verified with
+`set_checks {checks: [{name, kind: "command"|"http"|"file"|"judgement",
+command?, url?, status?, path?, expect?, timeout_secs?}], reason?}` (a change
+after the first needs a reason; every revision is kept in `check_revisions`).
+`finish {summary, evidence?, approach?, answers?}` doesn't end the run on the
+agent's word: Prism runs the mechanical checks itself (commands through the
+same approval gate and sandbox as the model's calls, HTTP under web_fetch's
+rules; while the person is away a check needing approval waits as a pending
+request), then a read-only reviewer (a group's review member, else a subagent on
+the conversation's model) looks at the order, the checks, the diff since
+`base_checkpoint` and the summary. A failure is the tool's error result and the
+run goes on; it is recorded in `attempts` (`{n, at, stage: "checks"|"review",
+failed, signature, approach}`) and `reviews` (`{n, at, passed, issues, by,
+unavailable?}`). `checks[].last` is a check's latest result (`{passed, at,
+detail, output, pending}`). `verify` is where it stands for the run's row:
+`{state: "checking"|"repairing"|"reviewing"|"fixing"|"verified", attempt?,
+issues?}`. A finished run's `finished.verification` is `{checks, reviewed,
+unresolved, repairs, rounds, note?}` (after three review rounds, or near the
+deadline, the run finishes with the review's issues in `unresolved`). The same
+check failure three times in a row sets `blocker {at, text, signature}`, adds
+the notice `blocker` and pauses the run (`paused:blocked`). `ThreadSummary.persistent`
 is the run's status. A wake starts with a user-role message beginning
-`[Wake w3] ` (Prism's, not the person's); the `rest`, `post`, `finish` and
-`schedule` calls are ordinary tool calls (a `post`'s `text` is a message in the
+`[Wake w3] ` (Prism's, not the person's); the `rest`, `post`, `finish`,
+`set_checks` and `schedule` calls are ordinary tool calls (a `post`'s `text` is a message in the
 room or the chat). A chat's agent also gets `ask` while its run works
 (`question` events with `from: ""`), and remembers with its own plan
 (`update_plan`) and the `notes` it gives `rest` (`PersistentRun.notes`); a
 group's lead uses the shared plan. Notices of kind `persistent` (`started`,
-`paused:<reason>`, `resumed`, `stopped`, `done`, `expired`) mark the room or
-the chat. Group definitions gain `persistent: {always_on, max_cost_usd,
+`paused:<reason>`, `resumed`, `stopped`, `done`, `expired`, `blocker`) mark the
+room or the chat. Group definitions gain `persistent: {always_on, max_cost_usd,
 max_cost_per_day_usd, deadline_hours}`; a chat's run takes these limits from
 `[persistent]` (`max_cost_usd`, `max_cost_per_day_usd`, `deadline_hours`).
 Editing or rewinding a chat's message is refused while its run is active.
 
 Control a run with `submit` and `{type: "persistent", action: {action: …}}`:
-`start {order, done_when?, images?}` (the order shows as the person's message),
+`start {order, done_when?, images?, max_cost_usd?, max_cost_per_day_usd?,
+deadline_hours?, no_spend_limit?}` (the order shows as the person's message;
+the limits are the run's own),
 `pause`, `resume {cost_usd?, hours?}`, `stop`, `wake_now`, `extend {cost_usd?,
 hours?}`, `edit {order?, done_when?}`, `answer {request_id, approve? | text?}`
 (a pending request: works whether or not the thread is running),

@@ -224,6 +224,12 @@ costs nothing and is bounded by time only; a group with one priced member
 keeps its money limits. How long (the deadline, at most 7 days, which "Add
 12 hours" extends) is a run's only time limit: the time it spends working
 doesn't stop it.
+A run checks its own work: early on the agent sets concrete checks (from the
+done-when, or from the order when there is none), and when it finishes Prism
+runs them itself, under the same approval level and sandbox as the agent's
+commands, then an independent read-only review looks at the work. A failure
+comes back as repair work; the same failure three times in a row pauses the
+run with a summary of what was tried.
 These are the app-wide settings; the switches are also in Settings › General.
 Creating `$PRISM_HOME/persistent/STOP` pauses every run (Pause all does the
 same); `persistent/index.json` lists the runs.
