@@ -102,19 +102,19 @@
   font: 13.5px/1.35 var(--ag-v2-font-sans); color: var(--secondary-foreground); transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
 .pr-ap-opt:hover { background: color-mix(in srgb, var(--foreground) 3.5%, transparent); color: var(--foreground); }
-.pr-ap-opt[aria-selected="true"] { background: color-mix(in srgb, var(--foreground) 6%, transparent); color: var(--foreground); }
-.pr-approve.is-inline:focus-within .pr-ap-opt[aria-selected="true"] { background: color-mix(in srgb, var(--foreground) 8%, transparent); }
+.pr-ap-opt[data-selected="true"] { background: color-mix(in srgb, var(--foreground) 6%, transparent); color: var(--foreground); }
+.pr-approve.is-inline:focus-within .pr-ap-opt[data-selected="true"] { background: color-mix(in srgb, var(--foreground) 8%, transparent); }
 /* The wash is the focus mark (roving: only the highlighted answer takes the focus). */
 .prism-app .pr-ap-opt:focus-visible { outline: none; }
 .pr-ap-n {
   flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 5px; box-sizing: border-box;
   font: 500 11px/1 var(--ag-v2-font-mono); color: var(--placeholder); box-shadow: inset 0 0 0 1px var(--border-etched); font-variant-numeric: tabular-nums;
 }
-.pr-ap-opt[aria-selected="true"] .pr-ap-n { color: var(--secondary-foreground); box-shadow: inset 0 0 0 1px var(--border); }
+.pr-ap-opt[data-selected="true"] .pr-ap-n { color: var(--secondary-foreground); box-shadow: inset 0 0 0 1px var(--border); }
 .pr-ap-lb { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .pr-ap-key { flex: none; padding: 0; background: none; box-shadow: none; font: 500 11px/1 var(--ag-v2-font-mono); color: var(--placeholder); }
 /* ↵ only on the highlighted answer, and only while the box has the focus (Enter picks only then). */
-.pr-ap-opt:not([data-tell]):not([aria-selected="true"]) .pr-ap-key,
+.pr-ap-opt:not([data-tell]):not([data-selected="true"]) .pr-ap-key,
 .pr-approve.is-inline:not(:focus-within) .pr-ap-opt:not([data-tell]) .pr-ap-key { visibility: hidden; }
 
 @media (prefers-reduced-motion: reduce) {

@@ -210,7 +210,7 @@ function select(i, { focus = true } = {}) {
   if (!list.length) return;
   sel = Math.max(0, Math.min(list.length - 1, i));
   list.forEach((b, j) => {
-    b.setAttribute('aria-selected', String(j === sel));
+    b.dataset.selected = String(j === sel);
     b.tabIndex = j === sel ? 0 : -1;
   });
   if (focus) list[sel].focus({ preventScroll: true });
@@ -447,9 +447,9 @@ function boxHtml(view, req) {
       ${queueHtml(more)}
     </div>
     <div class="pr-ap-body">${bodyHtml(req)}</div>
-    <div class="pr-ap-opts" role="listbox" aria-label="${t('approval.choices')}">
+    <div class="pr-ap-opts" role="group" aria-label="${t('approval.choices')}">
       ${choices.map(
-        (o, i) => html`<button type="button" class="pr-ap-opt" role="option" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}" data-decision="${o.d}"${o.tell ? html` data-tell=""` : ''} data-n="${i + 1}" data-testid="approval-option">
+        (o, i) => html`<button type="button" class="pr-ap-opt" data-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}" data-decision="${o.d}"${o.tell ? html` data-tell=""` : ''} data-n="${i + 1}" data-testid="approval-option">
           <span class="pr-ap-n" aria-hidden="true">${i + 1}</span><span class="pr-ap-lb">${o.label}</span><kbd class="pr-ap-key" aria-hidden="true">${o.tell ? 'esc' : '↵'}</kbd>
         </button>`,
       )}
