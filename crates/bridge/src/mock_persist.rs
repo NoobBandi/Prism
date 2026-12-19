@@ -9,11 +9,17 @@
 //! makes the last step a structured question (three items) instead. Pause, resume,
 //! stop, wake now, extend, Pause all and the person's messages work as in
 //! the engine. Events and the record look like the engine's.
+//!
+//! Verification (see `verify_wake`): "驗證"/"verify" in the order sets checks
+//! at the start, then a finish whose check fails (a repair), a finish whose
+//! review finds two issues, and a finish that passes; "未解決"/"unresolved"
+//! has three review rounds with issues and finishes with them listed;
+//! "卡住"/"stuck" fails the same check three times: a blocker post and a pause.
 
 use prism_protocol::{
-    ApprovalKind, Event, FileChangeKind, Message, NotifyKind, Part, PendingAnswer, PendingKind, PendingRequest, PersistentAction,
-    PersistentBudget, PersistentPause, PersistentRun, PersistentSpend, ProgressGuard, Rest, Role, RunSeq, RunStatus, ThreadNotice,
-    TurnEndReason, WakeLog, WakeOutcome, WakeWhy,
+    ApprovalKind, AttemptStage, CheckKind, CheckResult, CheckRevision, Event, FileChangeKind, Message, NotifyKind, Part, PendingAnswer, PendingKind,
+    PendingRequest, PersistentAction, PersistentBudget, PersistentPause, PersistentRun, PersistentSpend, ProgressGuard, Rest, ReviewRound, Role, RunBlocker,
+    RunCheck, RunSeq, RunStatus, ThreadNotice, TurnEndReason, Verification, VerifyAttempt, VerifyState, WakeLog, WakeOutcome, WakeWhy,
 };
 use serde_json::{json, Value};
 use tokio::sync::watch;
@@ -418,14 +424,9 @@ impl MockBridge {
         let budget_demo = order.contains("budget") || order.contains("預算");
         // "選項" / "options" in the order: the last step is a structured question, not an approval.
         let ask_demo = order.contains("選項") || order.contains("options");
+        let demo = Demo::of(&order);
         let mut posts = 0u32;
         let mut files = 0u32;
-        // What the wake ended with.
-        enum End {
-            Rest(Rest),
-            Finish(String, String),
-            Pause(&'static str, String),
-        }
         let k = &format!("{wake_id}-{}", &turn_id[..4]);
         let end: Option<End> = async {
             if !Self::pause(&mut cancel, 400).await {
@@ -442,6 +443,19 @@ impl MockBridge {
                     self.usage(&tid, 9_000, 120);
                     Some(End::Rest(rest("等 CI 跑完", "看 CI 結果", Some(REST_SECS), WakeWhy::Timer)))
                 }
+                (WakeWhy::Start, _) if demo.is_some() => {
+                    let reply = "好，我會持續處理。先定好怎麼驗證完成：測試、本機服務、README，再加一項由審查判斷的手機排版。";
+                    if !self.stream_text(&tid, reply, false, &mut cancel).await {
+                        return None;
+                    }
+                    self.emit(&tid, Event::AssistantMessageComplete { text: reply.into() });
+                    self.record_assistant(&tid, vec![Part::Text { text: reply.into() }]);
+                    self.set_demo_checks(&tid, k);
+                    self.usage(&tid, 8_000, 220);
+                    self.with_thread(&tid, |t| t.pstage = 10);
+                    Some(End::Rest(rest("等開發伺服器啟動", "改程式，然後收尾驗證", Some(REST_SECS), WakeWhy::Timer)))
+                }
+                (_, s) if s >= 10 && demo.is_some() => self.verify_wake(&tid, k, demo.unwrap_or(Demo::Verify), s, &mut cancel, &mut files).await,
                 (WakeWhy::Start, _) => {
                     let reply = "好，我會持續處理：先看 PR #12 的 CI，有結果再修、再回報。等待的時候我會休息，不花費用。";
                     if !self.stream_text(&tid, reply, false, &mut cancel).await {
@@ -638,6 +652,8 @@ impl MockBridge {
                 self.record_tools(&tid, &[(&format!("{k}-fin"), "finish", args, "Keep working is finished.")]);
                 self.persist_notify(&tid, NotifyKind::Done, summary);
             }
+            // A verified finish: its call and result were recorded as it ran (verify_wake).
+            Some(End::Verified(summary, _, _)) => self.persist_notify(&tid, NotifyKind::Done, summary),
             _ => {}
         }
         let spent = 0.012 + if files > 0 { 0.05 } else { 0.0 };
@@ -672,6 +688,13 @@ impl MockBridge {
                     Some(End::Finish(summary, evidence)) => {
                         r.status = RunStatus::Done;
                         r.finished = Some(prism_protocol::RunFinish { summary, evidence, at: now(), verification: None });
+                        log.note = "finished".into();
+                        notice = Some("done".into());
+                    }
+                    Some(End::Verified(summary, evidence, v)) => {
+                        r.status = RunStatus::Done;
+                        r.verify = Some(VerifyState::Verified);
+                        r.finished = Some(prism_protocol::RunFinish { summary, evidence, at: now(), verification: Some(v) });
                         log.note = "finished".into();
                         notice = Some("done".into());
                     }
@@ -732,5 +755,246 @@ fn run_mut(rec: &mut prism_protocol::ThreadRecord) -> Option<&mut PersistentRun>
     match rec.group.as_deref_mut() {
         Some(g) => g.persistent.as_mut(),
         None => rec.persistent.as_mut(),
+    }
+}
+
+/// What a wake of the script ended with.
+enum End {
+    Rest(Rest),
+    Finish(String, String),
+    /// Finished after verification (the call is already in the history).
+    Verified(String, String, Verification),
+    Pause(&'static str, String),
+}
+
+/// Which verification story an order asks for.
+#[derive(Clone, Copy, PartialEq)]
+enum Demo {
+    /// A check fails, then the review finds issues, then it passes.
+    Verify,
+    /// Three review rounds with issues: finished with them listed.
+    Unresolved,
+    /// The same check fails three times: a blocker post and a pause.
+    Stuck,
+}
+
+impl Demo {
+    fn of(order: &str) -> Option<Demo> {
+        if order.contains("卡住") || order.contains("stuck") {
+            Some(Demo::Stuck)
+        } else if order.contains("未解決") || order.contains("unresolved") {
+            Some(Demo::Unresolved)
+        } else if order.contains("驗證") || order.contains("verify") {
+            Some(Demo::Verify)
+        } else {
+            None
+        }
+    }
+}
+
+fn demo_check(id: &str, name: &str, kind: CheckKind) -> RunCheck {
+    RunCheck { id: id.into(), name: name.into(), kind, last: None }
+}
+
+fn demo_checks() -> Vec<RunCheck> {
+    vec![
+        demo_check("c1", "測試全部通過", CheckKind::Command { command: "npm test".into(), expect: None, timeout_secs: Some(300) }),
+        demo_check("c2", "本機服務回應正常", CheckKind::Command { command: "curl -fsS http://localhost:5173/health".into(), expect: Some("ok".into()), timeout_secs: None }),
+        demo_check("c3", "README 有使用說明", CheckKind::File { path: "README.md".into(), expect: Some("## 使用方式".into()) }),
+        demo_check("c4", "首頁在手機上排版正確", CheckKind::Judgement),
+    ]
+}
+
+fn passed(detail: &str, output: &str) -> CheckResult {
+    CheckResult { passed: true, at: now(), detail: detail.into(), output: output.into(), pending: false }
+}
+
+const TEST_FAIL: &str = "> shop@1.4.0 test\n> vitest run\n\n ❯ src/parser.test.ts (12)\n   × parses a blank line between items\n     → expected [ 'a', '', 'b' ] to deeply equal [ 'a', 'b' ]\n\n Test Files  1 failed | 4 passed (5)\n      Tests  1 failed | 47 passed (48)\n[exit code: 1; 3.4s]";
+
+impl MockBridge {
+    /// `set_checks` in the start wake: the call, its result, the checks on the run.
+    fn set_demo_checks(&self, tid: &str, k: &str) {
+        let checks = demo_checks();
+        let args = json!({ "checks": [
+            { "name": "測試全部通過", "kind": "command", "command": "npm test", "timeout_secs": 300 },
+            { "name": "本機服務回應正常", "kind": "command", "command": "curl -fsS http://localhost:5173/health", "expect": "ok" },
+            { "name": "README 有使用說明", "kind": "file", "path": "README.md", "expect": "## 使用方式" },
+            { "name": "首頁在手機上排版正確", "kind": "judgement" }
+        ] });
+        let out = "Checks set (revision 1). Prism runs the mechanical ones itself when you call finish, then an independent review.";
+        let id = format!("{k}-checks");
+        self.emit(tid, Event::ToolCallBegin { call_id: id.clone(), name: "set_checks".into(), arguments: args.clone(), read_only: true });
+        self.emit(tid, Event::ToolCallEnd { call_id: id.clone(), output: out.into(), is_error: false, truncated: false, duration_ms: 0 });
+        self.record_tools(tid, &[(&id, "set_checks", args, out)]);
+        self.with_run(tid, |r| {
+            r.check_revisions = vec![CheckRevision { rev: 1, at: now(), reason: String::new(), checks: checks.clone() }];
+            r.checks = checks;
+        });
+        self.persist_emit(tid);
+    }
+
+    /// A finish's call and its (failed or verified) result, in the history.
+    fn record_finish(&self, tid: &str, id: &str, args: Value, out: &str, is_error: bool) {
+        self.emit(tid, Event::ToolCallEnd { call_id: id.into(), output: out.into(), is_error, truncated: false, duration_ms: 3600 });
+        self.with_thread(tid, |t| {
+            t.record.messages.push(Message { role: Role::Assistant, parts: vec![Part::ToolCall { id: id.into(), name: "finish".into(), arguments: args }] });
+            t.record.messages.push(Message { role: Role::Tool, parts: vec![Part::ToolResult { call_id: id.into(), content: out.into(), is_error }] });
+        });
+    }
+
+    /// The checks' results on the run (c1's as given; c2, c3 passed).
+    fn demo_results(&self, tid: &str, c1: CheckResult) {
+        self.with_run(tid, |r| {
+            for c in r.checks.iter_mut() {
+                c.last = match c.id.as_str() {
+                    "c1" => Some(c1.clone()),
+                    "c2" => Some(passed("exit 0", "ok\n[exit code: 0; 0.1s]")),
+                    "c3" => Some(passed("exists and matches", "")),
+                    _ => None,
+                };
+            }
+        });
+    }
+
+    /// A wake of a verification story: work, then `finish`, which Prism
+    /// verifies (checks, then the review); the run repairs, fixes, finishes
+    /// or is blocked.
+    async fn verify_wake(&self, tid: &str, k: &str, demo: Demo, stage: u32, cancel: &mut watch::Receiver<bool>, files: &mut u32) -> Option<End> {
+        let step = stage - 10;
+        let (note, fix) = match (demo, step) {
+            (Demo::Stuck, 0) => ("先把開發伺服器起來再收尾。", "package.json"),
+            (Demo::Stuck, 1) => ("換一個連接埠試試。", "vite.config.ts"),
+            (Demo::Stuck, _) => ("改用另一種啟動方式。", "package.json"),
+            (_, 0) => ("首頁頂部改好了，收尾驗證。", "src/Hero.tsx"),
+            (_, 1) => ("修好空白行的解析，再驗證一次。", "src/parser.ts"),
+            (_, _) => ("照審查意見補上，再驗證一次。", "README.md"),
+        };
+        if !self.stream_text(tid, note, false, cancel).await {
+            return None;
+        }
+        self.emit(tid, Event::AssistantMessageComplete { text: note.into() });
+        self.record_assistant(tid, vec![Part::Text { text: note.into() }]);
+        let wid = format!("{k}-edit");
+        let wargs = json!({ "path": fix, "content": "…" });
+        self.emit(tid, Event::ToolCallBegin { call_id: wid.clone(), name: "write_file".into(), arguments: wargs.clone(), read_only: false });
+        if !Self::pause(cancel, 400).await {
+            return None;
+        }
+        self.file_changes(tid, &wid, vec![fc(fix, FileChangeKind::Modified, 9, 2)]);
+        self.emit(tid, Event::ToolCallEnd { call_id: wid.clone(), output: format!("Wrote {fix}"), is_error: false, truncated: false, duration_ms: 10 });
+        self.record_tools(tid, &[(&wid, "write_file", wargs, &format!("Wrote {fix}"))]);
+        *files = 1;
+        self.usage(tid, 12_000, 700);
+
+        // finish: Prism verifies.
+        let approach = match step {
+            0 => "",
+            1 => "修好空白行的解析",
+            _ => "照審查意見補上 README 與測試",
+        };
+        let fid = format!("{k}-fin");
+        let fargs = json!({ "summary": "首頁頂部完成：主視覺、標題區與行動按鈕，手機與桌機都排版正確。", "evidence": "npm test 全部通過；/health 回應 ok", "approach": approach });
+        self.emit(tid, Event::ToolCallBegin { call_id: fid.clone(), name: "finish".into(), arguments: fargs.clone(), read_only: true });
+        self.with_run(tid, |r| r.verify = Some(VerifyState::Checking));
+        self.persist_emit(tid);
+        if !Self::pause(cancel, 1800).await {
+            return None;
+        }
+        let checks_fail = demo == Demo::Stuck || (demo == Demo::Verify && step == 0);
+        if checks_fail {
+            let (c1, failed, sig) = if demo == Demo::Stuck {
+                let out = "curl: (7) Failed to connect to localhost port 5173 after 0 ms: Couldn't connect to server\n[exit code: 7; 0.0s]";
+                (CheckResult { passed: false, at: now(), detail: "exit 7".into(), output: out.into(), pending: false }, "c2 本機服務回應正常: exit 7 — curl: (7) Failed to connect to localhost port 5173", "c2|curl -fssS|exit # curl: (#) failed to connect")
+            } else {
+                (CheckResult { passed: false, at: now(), detail: "exit 1".into(), output: TEST_FAIL.into(), pending: false }, "c1 測試全部通過: exit 1 — × parses a blank line between items", "c1|npm test|exit # × parses a blank line")
+            };
+            // Stuck: c2 fails, c1 passes; otherwise c1 fails.
+            let stuck = demo == Demo::Stuck;
+            self.with_run(tid, |r| {
+                for c in r.checks.iter_mut() {
+                    c.last = match c.id.as_str() {
+                        "c1" if stuck => Some(passed("exit 0", "Tests  48 passed (48)\n[exit code: 0; 3.1s]")),
+                        "c1" => Some(c1.clone()),
+                        "c2" if stuck => Some(c1.clone()),
+                        "c2" => Some(passed("exit 0", "ok\n[exit code: 0; 0.1s]")),
+                        "c3" => Some(passed("exists and matches", "")),
+                        _ => None,
+                    };
+                }
+            });
+            let (same, repairs) = self
+                .with_run(tid, |r| {
+                    let n = r.attempts.len() as u32 + 1;
+                    let approach = match (stuck, step) {
+                        (true, 0) => "啟動開發伺服器",
+                        (true, 1) => "改用 5174 連接埠",
+                        (true, _) => "改用 npm run preview 啟動",
+                        _ => "",
+                    };
+                    r.attempts.push(VerifyAttempt { n, at: now(), stage: AttemptStage::Checks, failed: failed.into(), signature: sig.into(), approach: approach.into() });
+                    let repairs = r.attempts.iter().filter(|a| a.stage == AttemptStage::Checks).count() as u32;
+                    r.verify = Some(VerifyState::Repairing { attempt: repairs });
+                    let same = r.attempts.iter().rev().take_while(|a| a.signature == sig).count();
+                    (same, repairs)
+                })
+                .unwrap_or((0, 0));
+            if same >= 3 {
+                let text = "Stuck: the same check failed 3 times in a row.\nTrying to: 把首頁頂部做完並通過驗證\nFails at: c2 本機服務回應正常: exit 7 — curl: (7) Failed to connect to localhost port 5173\nTried:\n- attempt 1: 啟動開發伺服器\n- attempt 2: 改用 5174 連接埠\n- attempt 3: 改用 npm run preview 啟動";
+                self.with_run(tid, |r| r.blocker = Some(RunBlocker { at: now(), text: text.into(), signature: sig.into() }));
+                let out = "Not finished, and the run is paused: The same check failed 3 times in a row. Prism posted a summary for the person (what you're trying, what was tried, where it fails). Stop here; the person will look.";
+                self.record_finish(tid, &fid, fargs, out, true);
+                self.persist_notice(tid, "blocker");
+                self.persist_notify(tid, NotifyKind::NeedsYou, text);
+                return Some(End::Pause("blocked", "The same check failed 3 times in a row. Prism posted what it tried.".into()));
+            }
+            let out = format!("Not finished: Prism ran your checks and 1 of 3 failed.\n✗ {failed}\n\nThis is repair attempt {repairs}. Fix the cause (never loosen a check to pass it), then finish again with `approach`.");
+            self.record_finish(tid, &fid, fargs, &out, true);
+            self.persist_emit(tid);
+            self.with_thread(tid, |t| t.pstage = stage + 1);
+            return Some(End::Rest(rest("等伺服器重新編譯", "修好後再收尾驗證", Some(REST_SECS), WakeWhy::Timer)));
+        }
+
+        // The checks pass; the review.
+        self.demo_results(tid, passed("exit 0", "Tests  48 passed (48)\n[exit code: 0; 3.1s]"));
+        self.with_run(tid, |r| r.verify = Some(VerifyState::Reviewing));
+        self.persist_emit(tid);
+        if !Self::pause(cancel, 1800).await {
+            return None;
+        }
+        let round = self.run_of(tid).map(|r| r.reviews.len() as u32 + 1).unwrap_or(1);
+        let issues: Vec<String> = match (demo, round) {
+            (Demo::Verify, 1) => vec!["README 的「使用方式」只有標題，沒有實際步驟".into(), "src/parser.ts 的空白行修正沒有對應的測試".into()],
+            (Demo::Verify, _) => vec![],
+            (_, 1) => vec!["行動按鈕在 360px 寬時被截掉一半".into(), "主視覺圖缺少替代文字".into()],
+            (_, _) => vec!["行動按鈕在 360px 寬時被截掉一半".into()],
+        };
+        let by = if self.with_thread(tid, |t| t.record.group.is_some()).unwrap_or(false) { "審查員" } else { "reviewer" };
+        self.with_run(tid, |r| r.reviews.push(ReviewRound { n: round, at: now(), passed: issues.is_empty(), issues: issues.clone(), by: by.into(), unavailable: None }));
+        if !issues.is_empty() && round < 3 {
+            let list: Vec<String> = issues.iter().enumerate().map(|(i, x)| format!("{}. {x}", i + 1)).collect();
+            self.with_run(tid, |r| {
+                let n = r.attempts.len() as u32 + 1;
+                r.attempts.push(VerifyAttempt { n, at: now(), stage: AttemptStage::Review, failed: format!("review round {round}: {} issue(s)\n{}", issues.len(), list.join("\n")), signature: format!("review:{round}"), approach: approach.into() });
+                r.verify = Some(VerifyState::Fixing { issues: issues.len() as u32 });
+            });
+            let out = format!("Not finished: the independent review (round {round} of 3) found {} issue(s):\n{}\n\nFix each one, or answer it with a reason in your next finish (`answers`), then finish again.", issues.len(), list.join("\n"));
+            self.record_finish(tid, &fid, fargs, &out, true);
+            self.persist_emit(tid);
+            self.with_thread(tid, |t| t.pstage = stage + 1);
+            return Some(End::Rest(rest("照審查意見修正", "修好後再收尾驗證", Some(REST_SECS), WakeWhy::Timer)));
+        }
+        // Verified (or, after the last round, finished with the issues listed).
+        let v = self
+            .with_run(tid, |r| Verification { checks: r.checks.clone(), reviewed: issues.is_empty(), unresolved: issues.clone(), repairs: r.attempts.len() as u32, rounds: round, note: None })
+            .unwrap_or_default();
+        let out = if issues.is_empty() {
+            "Verified: 3 check(s) passed; the review passed. Keep working is finished. This wake ends now.".to_string()
+        } else {
+            format!("Verified: 3 check(s) passed; {} review issue(s) are listed as unresolved. Keep working is finished. This wake ends now.", issues.len())
+        };
+        let summary = fargs["summary"].as_str().unwrap_or("").to_string();
+        let evidence = fargs["evidence"].as_str().unwrap_or("").to_string();
+        self.record_finish(tid, &fid, fargs, &out, false);
+        Some(End::Verified(summary, evidence, v))
     }
 }
