@@ -173,7 +173,7 @@
 .pr-gt-member { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; grid-template-areas: "dot name state" ". model model"; column-gap: 9px; row-gap: 3px; padding: 8px 0; }
 .pr-gt-member + .pr-gt-member { border-top: 1px solid var(--border-etched); }
 .pr-gt-dot { grid-area: dot; align-self: center; width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--foreground) 22%, transparent); }
-.pr-gt-member[data-state="working"] .pr-gt-dot { background: var(--foreground); animation: ppPulse 1.6s ease-in-out infinite; }
+.pr-gt-member[data-state="working"] .pr-gt-dot { background: var(--foreground); opacity: .7; }
 .pr-gt-member[data-state="queued"] .pr-gt-dot { background: transparent; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--foreground) 40%, transparent); }
 .pr-gt-member[data-state="waiting"] .pr-gt-dot { background: var(--warning); }
 .pr-gt-member[data-state="done"] .pr-gt-dot { background: var(--success); }
@@ -323,9 +323,8 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
   border-radius: 50%; color: var(--secondary-foreground); background: var(--popover-bg, var(--surface-1)); box-shadow: 0 0 0 1.5px var(--gf-ring, var(--background)); }
 .gf-b svg { width: 70%; height: 70%; }
 .gf-b[data-b="lead"] { color: var(--foreground); }
-.gf[data-state="working"]::after { content: ''; position: absolute; inset: -3px; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--gfh) 70%, transparent);
-  border-right-color: transparent; animation: gfSpin 1.1s linear infinite; }
-@keyframes gfSpin { to { transform: rotate(360deg); } }
+/* A member at work: a still, neutral ring round its face (the typing line's dots are the motion). */
+.gf[data-state="working"]::after { content: ''; position: absolute; inset: -3px; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--foreground) 32%, transparent); }
 .gf-stack { display: inline-flex; align-items: center; }
 .gf-stack > .gf { box-shadow: 0 0 0 2px var(--gf-ring, var(--background)); }
 .gf-stack > .gf + .gf { margin-left: calc(var(--gf) * -0.3); }
@@ -441,10 +440,9 @@ button.gp-mrow:hover .gp-mgo { opacity: 1; transform: translateX(2px); }
 .gp-typing { display: flex; align-items: center; gap: 8px; min-height: 30px; font-size: 12.5px; color: var(--muted-foreground); animation: ppIn 220ms var(--pr-ease-out) both; }
 .gp-typing .gf-stack, .gp-typing > .gf { flex: none; }
 .gp-dots { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 8px; border-radius: 999px; background: color-mix(in srgb, var(--foreground) 6%, transparent); }
-.gp-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--muted-foreground); animation: gpDot 1.2s ease-in-out infinite; }
-.gp-dots i:nth-child(2) { animation-delay: .15s; }
-.gp-dots i:nth-child(3) { animation-delay: .3s; }
-@keyframes gpDot { 0%, 60%, 100% { opacity: .3; transform: none; } 30% { opacity: 1; transform: translateY(-2px); } }
+/* The room's one quiet motion while someone works: the three dots breathe together (no bounce). */
+.gp-dots { animation: prCalm 2.4s ease-in-out infinite; }
+.gp-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--muted-foreground); }
 .gp-typing-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gp-typing[data-wait="true"] .gp-typing-text { color: var(--warning); }
 .gp-typing time { flex: none; font-size: 11px; color: var(--placeholder); font-variant-numeric: tabular-nums; }

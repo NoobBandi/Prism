@@ -20,8 +20,8 @@
 .pr-bgp-ico { flex: none; width: 14px; height: 14px; display: grid; place-items: center; color: var(--placeholder); }
 [data-status="awaiting"] > .pr-bgp-ico, .pr-bgp-row[data-status="awaiting"] .pr-bgp-ico { color: var(--warning); }
 .pr-bgp-row[data-status="error"] .pr-bgp-ico, .pr-bgp-job[data-tone="bad"] .pr-bgp-ico { color: var(--danger); }
-@keyframes prBgPulse { 0%, 100% { opacity: 0.9; } 50% { opacity: 0.25; } }
-.pr-bgp-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--foreground); animation: prBgPulse 1.8s ease-in-out infinite; }
+/* A process that runs (for hours, maybe): a still dot; nothing loops for it. */
+.pr-bgp-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--foreground); opacity: .7; }
 .pr-bgp-name {
   flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; font: 13px/1.2 var(--ag-v2-font-sans); color: var(--foreground);
   -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent);
@@ -57,7 +57,7 @@
   background: color-mix(in srgb, var(--foreground) 3%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched);
 }
 .pr-tool-job-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--placeholder); }
-.pr-tool-job-dot[data-tone="live"] { background: var(--foreground); animation: prBgPulse 1.8s ease-in-out infinite; }
+.pr-tool-job-dot[data-tone="live"] { background: var(--foreground); opacity: .7; }
 .pr-tool-job-dot[data-tone="ok"] { background: var(--success); }
 .pr-tool-job-dot[data-tone="bad"] { background: var(--danger); }
 .pr-tool-job-state { font: 12px/1.2 var(--ag-v2-font-sans); color: var(--secondary-foreground); }
@@ -73,7 +73,7 @@
   border-bottom: 1px solid var(--border-etched);
 }
 .pr-wb-job-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--placeholder); }
-.pr-wb-job-dot[data-tone="live"] { background: var(--foreground); animation: prBgPulse 1.8s ease-in-out infinite; }
+.pr-wb-job-dot[data-tone="live"] { background: var(--foreground); opacity: .7; }
 .pr-wb-job-dot[data-tone="ok"] { background: var(--success); }
 .pr-wb-job-dot[data-tone="bad"] { background: var(--danger); }
 .pr-wb-job-cmd { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--foreground); }
@@ -87,7 +87,7 @@
   background: var(--code-bg);
 }
 .pr-wb-job-skip { color: var(--placeholder); font-style: italic; }
-.pr-wb-tab-live { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--foreground); animation: prBgPulse 1.8s ease-in-out infinite; }
+.pr-wb-tab-live { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--foreground); opacity: .7; }
 
 @media (prefers-reduced-motion: reduce) {
   .pr-bgp-dot, .pr-tool-job-dot[data-tone="live"], .pr-wb-job-dot[data-tone="live"], .pr-wb-tab-live { animation: none; }

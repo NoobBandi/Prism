@@ -123,10 +123,9 @@
 @container kwrow (max-width: 470px) { .gp-kw-row-cash + .gp-kw-row-time { display: none; } }
 @container kwrow (max-width: 330px) { .gp-kw-row-lim { display: none; } }
 @container kwrow (max-width: 220px) { .gp-kw-row-next { display: none; } }
-/* Working: the one thing that moves, a small dot that breathes (still when
-   the window is away, in Battery saver, with reduced motion). */
-.gp-kw-live { flex: none; width: 6px; height: 6px; margin: 0 1px 0 0; border-radius: 50%; background: currentColor; color: var(--foreground); opacity: .7; animation: kwBreathe 2.4s ease-in-out infinite; }
-#stage:is([data-focus="false"], [data-power="saver"]) .gp-kw-live { animation: none; }
+/* Working: the still dot of 工作中 (the same as the title bar's and the
+   status line's; that line's dot, in the conversation, is the one motion). */
+.gp-kw-live { flex: none; width: 6px; height: 6px; margin: 0 1px 0 0; border-radius: 50%; background: currentColor; color: var(--foreground); opacity: .7; }
 .gp-kw-row-act { flex: none; display: flex; align-items: center; gap: 2px; }
 .gp-kw-row-btn { flex: none; width: 28px; height: 28px; color: var(--muted-foreground); }
 .gp-kw-row-btn:hover { color: var(--foreground); }
@@ -173,10 +172,9 @@
 .gp-kw-wake-line > svg:last-child, .gp-kw-quiet > svg:last-child { flex: none; opacity: .6; transition: transform var(--pr-t-hover, 120ms) var(--pr-ease-out); }
 .gp-kw-wake[data-open="true"] .gp-kw-wake-line > svg:last-child, .gp-kw-quiet[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
 .gp-kw-tick { flex: none; width: 5px; height: 5px; border-radius: 50%; background: color-mix(in srgb, var(--foreground) 28%, transparent); }
-/* The wake that is running: its dot is solid (the row in the box breathes for
-   it: one moving thing while a run works). */
+/* The wake that is running: its dot is solid (the status line's dot is the
+   one moving thing while a run works). */
 .gp-kw-wake[data-live="true"] .gp-kw-tick { background: var(--foreground); }
-@keyframes kwBreathe { 50% { opacity: .3; } }
 .gp-kw-notes { align-self: stretch; display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; border-radius: 12px; background: color-mix(in srgb, var(--foreground) 3%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched);
   animation: ppIn var(--pr-t-in, 220ms) var(--pr-ease-out) both; }
 .gp-kw-notes p { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--muted-foreground); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -234,7 +232,6 @@
 .gp-kw-seg-b:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .gp-kw-live { animation: none; }
   .gp-kw-row-ico { transition: none; }
   .gp-kw-notes, .gp-kw-away { animation: none; }
   .pr-kw-lim-head svg, .pr-kw-pop-link svg { transition: none; }

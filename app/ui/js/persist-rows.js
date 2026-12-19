@@ -155,7 +155,8 @@ export function awayHtml(a, view, key) {
 // every state, so a change of state never changes its height; the new icon
 // and word fade in. It opens its room as a run starts and folds it as the
 // run ends (data-reveal), after a moment of ✓ when it finishes. Nothing
-// moves while it rests; while it works one small dot breathes. Only
+// moves in it: while it works its dot is the still dot of 工作中 (the
+// status line's dot in the conversation is the one motion). Only
 // "needs you" takes a colour.
 
 export const KW_ICON = { working: 'infinity', resting: 'moon', needs_you: 'bell', paused: 'pause', done: 'check', stopped: 'circle', expired: 'circle' };

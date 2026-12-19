@@ -138,8 +138,7 @@ html[data-shell="tauri"] .pr-set-drag { display: block; }
 .pr-ab-status[data-tone="new"] { color: var(--foreground); }
 .pr-ab-status[data-tone="new"] i { background: var(--primary); }
 .pr-ab-status[data-tone="warn"] i { background: var(--warning); }
-.pr-ab-status[data-tone="busy"] i { background: var(--primary); animation: prAbPulse 1.2s ease-in-out infinite; }
-@keyframes prAbPulse { 50% { opacity: 0.35; } }
+.pr-ab-status[data-tone="busy"] i { background: var(--foreground); animation: prCalm 2.4s ease-in-out infinite; }
 .pr-ab-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 16px; }
 .pr-ab-actions .pr-btn { height: 30px; }
 .pr-ab-link { text-decoration: none; color: var(--secondary-foreground); }

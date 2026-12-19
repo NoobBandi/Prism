@@ -319,6 +319,7 @@ const zhTW = {
   'think.translated': '譯文',
 
   'tool.running': '執行中',
+  'tb.running': '工作中',
   'tool.awaiting': '等待確認',
   'tool.ok': '完成',
   'tool.error': '失敗',
@@ -938,6 +939,7 @@ const en = {
   'think.translated': 'Translation',
 
   'tool.running': 'Running',
+  'tb.running': 'Working',
   'tool.awaiting': 'Awaiting approval',
   'tool.ok': 'Done',
   'tool.error': 'Failed',

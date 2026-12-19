@@ -100,10 +100,10 @@
 .pr-pd-head:hover { background: var(--hover-wash); }
 .pr-pd-ico { flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--muted-foreground); }
 .pr-pd-ico.is-done { color: var(--success); animation: pdPop 380ms var(--pr-ease-out) both; }
-.pr-pd-ring { width: 11px; height: 11px; box-sizing: border-box; border-radius: 50%; border: 1.8px solid color-mix(in srgb, var(--foreground) 22%, transparent); border-top-color: color-mix(in srgb, var(--foreground) 90%, transparent); animation: pdSpin .9s linear infinite; }
+/* The step being worked on: a still dot (the status line's dot is the motion). */
+.pr-pd-ring { width: 6px; height: 6px; border-radius: 50%; background: var(--foreground); opacity: .7; }
 .pr-pd-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 12.5px/1.3 var(--ag-v2-font-sans); color: var(--secondary-foreground); animation: pdText 260ms var(--pr-ease-out) both; }
-.pr-pd-text.is-live { color: transparent; background: linear-gradient(90deg, var(--muted-foreground) 0%, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%, var(--muted-foreground) 100%);
-  background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; animation: pdText 260ms var(--pr-ease-out) both, pdShimmer 2.4s linear infinite; }
+.pr-pd-text.is-live { color: var(--foreground); }
 .pr-pd-pips { flex: none; display: inline-flex; gap: 3px; margin-left: auto; }
 .pr-pd-pips i { width: 12px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--foreground) 14%, transparent); transition: background 300ms ease; }
 .pr-pd-pips i[data-status="completed"] { background: color-mix(in srgb, var(--foreground) 62%, transparent); }
@@ -117,8 +117,6 @@
 .pr-plan-dock[data-open="false"] .pr-pd-head .pr-plan-chev { transform: none; }
 .pr-pd-list { max-height: 220px; overflow-y: auto; padding: 2px 14px 12px; }
 .pr-pd-list .pr-plan-item[data-status="completed"] .pr-plan-ico svg { animation: pdPop 380ms var(--pr-ease-out) both; }
-@keyframes pdSpin { to { transform: rotate(360deg); } }
-@keyframes pdShimmer { from { background-position: 120% 0; } to { background-position: -120% 0; } }
 @keyframes pdText { from { opacity: 0; transform: translateY(5px); filter: blur(2px); } }
 @keyframes pdPop { 0% { transform: scale(.4); opacity: 0; } 60% { transform: scale(1.15); opacity: 1; } 100% { transform: none; } }
 @media (prefers-reduced-motion: reduce) {
@@ -146,7 +144,7 @@
 .pr-pcard-badge { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 19px; padding: 0 7px 0 5px; border-radius: 6px; font: 600 10.5px/1 var(--ag-v2-font-sans);
   color: var(--muted-foreground); background: color-mix(in srgb, var(--foreground) 7%, transparent); }
 .pr-pcard-badge .pr-plan-live { width: 6px; height: 6px; box-shadow: none; }
-.pr-pcard-badge[data-state="active"] { color: var(--foreground); background: color-mix(in srgb, var(--primary) 16%, transparent); }
+.pr-pcard-badge[data-state="active"] { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 9%, transparent); }
 .pr-pcard-badge[data-state="done"] { color: var(--success); background: color-mix(in srgb, var(--success) 13%, transparent); }
 .pr-pcard-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 13px/1.35 var(--ag-v2-font-sans); color: var(--foreground); }
 .pr-pcard-count { flex: none; font-size: 11px; color: var(--muted-foreground); }
@@ -156,7 +154,7 @@
 .pr-dot-sep { color: var(--placeholder); }
 .pr-pcard-bar { height: 3px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--foreground) 8%, transparent); }
 .pr-pcard-bar i { display: block; height: 100%; border-radius: inherit; background: color-mix(in srgb, var(--foreground) 45%, transparent); transition: width 400ms var(--pr-ease-out); }
-.pr-pcard[data-state="active"] .pr-pcard-bar i { background: linear-gradient(90deg, var(--p1), var(--p2)); }
+.pr-pcard[data-state="active"] .pr-pcard-bar i { background: color-mix(in srgb, var(--foreground) 60%, transparent); }
 .pr-pcard[data-state="done"] .pr-pcard-bar i { background: var(--success); }
 .pr-pcard-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 260ms var(--pr-ease-out); }
 .pr-pcard[data-open="true"] .pr-pcard-body { grid-template-rows: 1fr; }

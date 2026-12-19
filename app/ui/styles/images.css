@@ -40,9 +40,7 @@
 .ig-batch:hover .ig-head-acts, .ig-head-acts:focus-within { opacity: 1; }
 .ig-bar { position: relative; height: 2px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, var(--foreground) 7%, transparent); margin-top: 2px; }
 .ig-bar i { position: absolute; inset: 0; transform-origin: left; transform: scaleX(var(--p, 0)); transition: transform 400ms linear;
-  background: linear-gradient(90deg, var(--p1), var(--p2), var(--p3), var(--p4)); }
-.ig-bar[data-long="true"] i::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255,255,255,.7), transparent); animation: ig-barglint 2.4s ease-in-out infinite; }
-@keyframes ig-barglint { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+  background: color-mix(in srgb, var(--foreground) 50%, transparent); }
 
 .ig-grid { display: grid; gap: 10px; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); }
 .ig-grid[data-n="1"] { --cols: 1; max-width: 520px; }
@@ -59,34 +57,18 @@
 .ig-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; cursor: zoom-in; }
 .ig-card[data-state="broken"]::after { content: "⚠"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--placeholder); }
 
-/* pending layers */
-.ig-leak { position: absolute; inset: -35%; animation: ig-drift 16s var(--pr-ease-io) infinite alternate; animation-delay: calc(var(--i) * -3.7s); }
-.ig-leak i { position: absolute; inset: 0; filter: blur(30px); opacity: var(--leak-a, .62); animation: ig-breathe 5.2s ease-in-out infinite alternate;
-  background:
-    radial-gradient(40% 35% at 30% 35%, color-mix(in srgb, var(--p1) 92%, transparent), transparent 72%),
-    radial-gradient(35% 40% at 70% 40%, color-mix(in srgb, var(--p2) 85%, transparent), transparent 72%),
-    radial-gradient(45% 35% at 55% 75%, color-mix(in srgb, var(--p3) 75%, transparent), transparent 72%),
-    radial-gradient(30% 30% at 25% 80%, color-mix(in srgb, var(--p4) 70%, transparent), transparent 72%); }
-@keyframes ig-drift { 0% { transform: translate(-6%, -4%) rotate(0) scale(1); } 50% { transform: translate(5%, 3%) rotate(25deg) scale(1.08); } 100% { transform: translate(-3%, 6%) rotate(-15deg); } }
-@keyframes ig-breathe { from { opacity: calc(var(--leak-a, .62) * .65); } to { opacity: var(--leak-a, .62); } }
-.ig-frost { position: absolute; inset: 0; background: color-mix(in srgb, var(--surface-2) 22%, transparent); }
-.ig-grain { position: absolute; inset: -50%; opacity: .16; mix-blend-mode: overlay; animation: ig-grain .9s steps(1) infinite;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E") 0 0 / 160px; }
-@keyframes ig-grain { 0% { transform: translate(0, 0); } 20% { transform: translate(-8%, 4%); } 40% { transform: translate(6%, -6%); } 60% { transform: translate(-4%, 8%); } 80% { transform: translate(8%, 2%); } }
-.ig-spec { position: absolute; inset: 0; transform: translateX(-100%); animation: ig-glint 4.8s var(--pr-ease-io) infinite; animation-delay: calc(1.2s + var(--i) * .4s);
-  background: linear-gradient(105deg, transparent 40%, rgba(255, 255, 255, .10) 50%, transparent 60%); }
-@keyframes ig-glint { 0% { transform: translateX(-100%); } 35%, 100% { transform: translateX(100%); } }
+/* pending: a calm, still card (a faint frost over the surface; no light
+   leak, grain or glint): its stage in words, the time, a neutral hairline
+   that grows. The arrival keeps its blur-to-focus, without a spectral sheen
+   or a coloured flash. */
+.ig-frost { position: absolute; inset: 0; background: color-mix(in srgb, var(--foreground) 3%, transparent); }
 .ig-hud { position: absolute; inset: auto 12px 10px; z-index: 2; display: flex; justify-content: space-between; align-items: baseline;
   font: 500 12px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); }
-.ig-stage { display: inline-block; background: linear-gradient(90deg, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%);
-  background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: prShimmerInk 1.6s linear infinite; }
+.ig-stage { display: inline-block; color: var(--secondary-foreground); }
 .ig-time { font: 11.5px var(--ag-v2-font-mono); font-variant-numeric: tabular-nums; color: var(--placeholder); opacity: 0; transition: opacity .4s; }
 .ig-time.on { opacity: .9; }
-.ig-card[data-state="done"] > :is(.ig-leak, .ig-frost, .ig-grain, .ig-spec, .ig-hud) { display: none; }
+.ig-card[data-state="done"] > :is(.ig-frost, .ig-hud) { display: none; }
 
-/* reveal sheen */
-.ig-sheen { position: absolute; inset: 0; z-index: 2; pointer-events: none; mix-blend-mode: screen; opacity: .55;
-  background: linear-gradient(105deg, transparent 35%, var(--p1) 45%, var(--p2) 50%, var(--p3) 55%, var(--p4) 60%, transparent 70%); }
 
 /* hover actions */
 .ig-acts { position: absolute; top: 8px; right: 8px; z-index: 3; display: flex; gap: 4px; opacity: 0; transform: translateY(-2px);
@@ -165,14 +147,8 @@
 .pr-img-thumb[data-pending="true"] > * { opacity: 0; }
 
 /* ── Light theme + reduced motion ────────────────────────────────────────── */
-.ag-v2-stage[data-theme="light"] .ig-card { --leak-a: .4; }
-.ag-v2-stage[data-theme="light"] .ig-grain { opacity: .1; mix-blend-mode: soft-light; }
-.ag-v2-stage[data-theme="light"] .ig-sheen { mix-blend-mode: soft-light; opacity: .7; }
 .ag-v2-stage[data-theme="light"] .ig-menu { background: #fff; }
-@media (prefers-reduced-motion: reduce) {
-  .ig-leak, .ig-leak i, .ig-grain, .ig-spec, .pr-img-thumb::before { animation: none !important; }
-}
-#stage[data-motion="off"] :is(.ig-leak, .ig-leak i, .ig-grain, .ig-spec) { animation: none !important; }
+@media (prefers-reduced-motion: reduce) { .pr-img-thumb::before { animation: none !important; } }
 
 /* ── Home-style empty state (shares the chat home's language) ────────────── */
 .pr-view-images[data-empty="true"] .ig-feed { display: flex; }
@@ -192,5 +168,3 @@
 
 /* Composer: same glass + pointer-following prism rim as the chat input */
 .ig-composer.ag-prism-rim { position: relative; }
-/* Generating: the soft aura the chat shows while the agent works */
-#stage[data-view="images"][data-ig-busy="true"] .pr-aura { opacity: 1; }

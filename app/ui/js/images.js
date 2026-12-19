@@ -3,11 +3,11 @@
 // images — and a later prompt can refine an image used as a reference.
 // History lives in the sidebar's chat list, mixed with conversations.
 //
-// Motion (researched from ChatGPT, Midjourney, LobeChat, Firefly…, made
-// Prism-native): while waiting, each aspect-correct card shows a slow spectral
-// light leak under frosted grain with honest stage words + elapsed time and an
-// asymptotic hairline that never passes 90% on its own; when the images arrive
-// they "develop" from blur/grey into focus with a spectral sheen, staggered.
+// Motion (calm, like the rest of Prism's working signals): while waiting,
+// each aspect-correct card is a still, faintly frosted surface with honest
+// stage words + elapsed time and an asymptotic neutral hairline that never
+// passes 90% on its own; when the images arrive they "develop" from
+// blur/grey into focus, staggered.
 
 import { state, emit } from './state.js';
 import { transport } from './transport.js';
@@ -225,7 +225,7 @@ function batchHead(g, pending) {
 function pendingCard(i, r) {
   return html`
     <figure class="ig-card" data-state="pending" style="--ar:${r.w}/${r.h};--i:${i}" aria-busy="true">
-      <div class="ig-leak"><i></i></div><div class="ig-frost"></div><div class="ig-grain"></div><div class="ig-spec"></div>
+      <div class="ig-frost"></div>
       <figcaption class="ig-hud"><span class="ig-stage" aria-hidden="true">${t('ig.s.compose')}</span><time class="ig-time"></time></figcaption>
     </figure>`;
 }
@@ -303,11 +303,6 @@ function develop(card, img, i) {
     ],
     { duration: 900, delay: d, easing: 'cubic-bezier(.23,1,.32,1)', fill: 'backwards' },
   );
-  const sheen = document.createElement('i');
-  sheen.className = 'ig-sheen';
-  card.appendChild(sheen);
-  sheen.animate({ transform: ['translateX(-110%)', 'translateX(110%)'] }, { duration: 700, delay: d + 200, easing: 'cubic-bezier(.77,0,.175,1)', fill: 'both' }).finished.then(() => sheen.remove());
-  card.animate({ boxShadow: ['0 0 0 1px rgba(155,114,203,.0)', '0 0 0 1px rgba(155,114,203,.55)', '0 0 0 1px rgba(155,114,203,.0)'] }, { duration: 900, delay: d + 300 });
 }
 
 function renderFeed() {

@@ -57,16 +57,15 @@
 }
 @keyframes prEdgeIn { from { transform: scaleY(0.2); opacity: 0; } }
 
-/* ── 2. Spectral thinking shimmer ────────────────────────────────────────── */
-.pr-shimmer, .pr-run-label {
-  background:
-    linear-gradient(90deg, transparent 0%, transparent 38%, var(--p1) 44%, var(--p2) 49%, var(--p3) 54%, var(--p4) 59%, transparent 65%, transparent 100%) no-repeat,
-    linear-gradient(var(--muted-foreground), var(--muted-foreground));
-  background-size: 260% 100%, auto;
-  -webkit-background-clip: text; background-clip: text; color: transparent !important;
-  animation: prShimmer 1.9s linear infinite;
-}
-@keyframes prShimmer { from { background-position: 100% 0, 0 0; } to { background-position: 0% 0, 0 0; } }
+/* ── 2. Working, calmly ──────────────────────────────────────────────────── */
+/* While an agent works, one thing moves: the status line's dot breathes
+   (prCalm; the thinking glyph while the status line is hidden, a group's
+   typing line in its room). Words that say what it does ("執行中 · shell",
+   "思考中", the plan's step) stand still in plain neutral type: no spectral
+   or shimmering text, no spinning ring beside them. It stops in the
+   background, in Battery saver and with reduced motion (below). */
+@keyframes prCalm { 50% { opacity: .3; } }
+.pr-shimmer, .pr-run-label { color: var(--muted-foreground); }
 
 /* ── 3. Live surfaces ────────────────────────────────────────────────────── */
 /* The composer and its Stop key carry no moving border while the agent works:
@@ -75,22 +74,15 @@
    (chat.css). The rotating angle is left for the pending image thumbnail
    (images.css). */
 @keyframes prBeam { to { --prism-a: 360deg; } }
-/* running tool: its label shimmers like the thinking label */
-.pr-tool[data-status="running"] .pr-tool-label {
-  background-image: linear-gradient(90deg, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%);
-  background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
-  animation: prShimmerInk 1.4s linear infinite;
-}
+/* A running tool: its label in plain type (the status line says it runs). */
+.pr-tool[data-status="running"] .pr-tool-label { color: var(--secondary-foreground); }
 
-/* ── 4. Streaming text: blur-to-focus tail + spectral caret ──────────────── */
+/* ── 4. Streaming text: blur-to-focus tail + a still neutral caret ──────── */
 .pr-stream-tail { filter: blur(1px); opacity: 0.6; transition: filter 160ms ease, opacity 160ms ease; }
 .ag-v2-stage .ag-v2-stream-caret {
   width: 2px; height: 1.05em; margin-left: 2px; border-radius: 2px;
-  background: linear-gradient(180deg, var(--p1), var(--p2) 40%, var(--p3) 75%, var(--p4));
-  box-shadow: 0 0 6px color-mix(in srgb, var(--p2) 55%, transparent);
-  animation: prCaret 1.1s ease-in-out infinite;
+  background: color-mix(in srgb, var(--foreground) 45%, transparent); box-shadow: none; animation: none;
 }
-@keyframes prCaret { 50% { opacity: 0.35; } }
 
 /* ── 5. Message enter (only for blocks created after the view is shown) ──── */
 .pr-enter-user { animation: prRise 300ms var(--pr-ease-out) both; }
@@ -168,14 +160,11 @@
 }
 @keyframes prSweep { to { transform: translateX(350%); } }
 
-/* ── 11. Toasts: spectral type bar + lifetime line ───────────────────────── */
+/* ── 11. Toasts: a neutral lifetime line (the icon says what kind) ───────── */
 .pr-toast { position: relative; overflow: hidden; border-radius: 12px; padding-left: 16px; }
-.pr-toast::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--p1); }
-.pr-toast[data-level="success"]::before { background: linear-gradient(180deg, var(--p4), var(--success)); }
-.pr-toast[data-level="error"]::before { background: var(--p3); }
 .pr-toast::after {
   content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1.5px; transform-origin: left;
-  background: linear-gradient(90deg, var(--pr-spectrum)); opacity: 0.5;
+  background: color-mix(in srgb, var(--foreground) 30%, transparent);
   animation: prLife var(--toast-life, 2600ms) linear forwards;
 }
 @keyframes prLife { from { transform: scaleX(1); } to { transform: scaleX(0); } }
@@ -254,9 +243,9 @@
 
 /* ── Power ──────────────────────────────────────────────────────────────────
    js/power.js sets #stage[data-focus] (false while the window is unfocused or
-   hidden) and #stage[data-power="saver"] (Battery saver). Purely ambient
-   loops stand still then; live status (spinners, the running-tool shimmer,
-   the streaming caret) keeps moving so a glance still tells the truth. */
+   hidden) and #stage[data-power="saver"] (Battery saver). Every loop stands
+   still then, the one quiet working motion included; the still words and
+   dots still tell the truth at a glance. */
 #stage:is([data-focus="false"], [data-power="saver"]) [data-testid="conversation-row-sidebar"],
 #stage:is([data-focus="false"], [data-power="saver"]) [data-testid="conversation-row-sidebar"]::before,
 #stage:is([data-focus="false"], [data-power="saver"]) [data-testid="status-loading-spinner"] [data-agent-state-dot] { animation-play-state: paused !important; }
@@ -264,3 +253,7 @@
    repaints a conic gradient: it stands still in the background or in Battery
    saver (the status line still says it runs). */
 #stage:is([data-focus="false"], [data-power="saver"]) .pr-img-thumb::before { animation-play-state: paused !important; }
+/* The one quiet motion while something works (prCalm, and the in-app
+   browser's loading segment) stands still too. */
+#stage:is([data-focus="false"], [data-power="saver"]) :is(.pr-run-status .ag-v2-live-dot, .pr-think-glyph, .gp-dots, .pr-hc-dot, .pr-ab-status i),
+#stage:is([data-focus="false"], [data-power="saver"]) .pr-br-progress::before { animation-play-state: paused !important; }

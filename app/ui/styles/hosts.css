@@ -27,9 +27,9 @@
 .pr-host-chip .pr-fc-name { font-weight: 500; }
 .pr-hc-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: transparent; box-shadow: inset 0 0 0 1.25px var(--placeholder); transition: background var(--ag-dur-2) ease, box-shadow var(--ag-dur-2) ease; }
 .pr-hc-dot[data-tone="ok"] { background: var(--success); box-shadow: none; }
-.pr-hc-dot[data-tone="busy"] { background: var(--warning); box-shadow: none; animation: prHostPulse 1.4s ease-in-out infinite; }
+/* Connecting: neutral, breathing quietly (only while it connects). */
+.pr-hc-dot[data-tone="busy"] { background: var(--foreground); box-shadow: none; animation: prCalm 2.4s ease-in-out infinite; }
 .pr-hc-dot[data-tone="bad"], .pr-hc-dot[data-tone="missing"] { background: var(--danger); box-shadow: none; }
-@keyframes prHostPulse { 50% { opacity: 0.35; } }
 #stage[data-motion="off"] .pr-hc-dot { animation: none; }
 @media (prefers-reduced-motion: reduce) { .pr-hc-dot { animation: none; } }
 .pr-host-chip[data-prod="true"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 45%, transparent); }

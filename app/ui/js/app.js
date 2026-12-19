@@ -203,7 +203,7 @@ function renderTitlebar() {
       <div class="ag-v2-titlebar-left" data-tauri-drag-region>
         <span class="pr-tb-title" data-tauri-drag-region>
           <span class="ag-v2-session-title" data-tauri-drag-region>${title}</span>
-          ${v?.running ? html`<span class="pr-run-chip"><span class="ag-v2-live-dot" data-tone="live"></span>RUNNING</span>` : ''}
+          ${v?.running ? html`<span class="pr-run-chip" data-testid="title-running"><span class="ag-v2-live-dot" data-tone="live"></span>${t('tb.running')}</span>` : ''}
         </span>
       </div>
       <div class="ag-v2-titlebar-actions">
