@@ -100,6 +100,12 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
     own events (`session_configured`, `text_delta`, `tool_call_begin`,
     `file_changes`, `token_usage`, `turn_complete` …). The `spawn_agent` call's
     own `tool_call_end` carries the subagent's report.
+  - `token_usage` may carry `"reply":{first_token_ms, first_text_ms, total_ms,
+    input_tokens, output_tokens, tokens_per_sec, tool_calls, continuations}`:
+    the request finished an assistant reply (one model response, its
+    automatic continuations merged in). The same numbers are kept on the
+    message (`Message.stats`) in `get_thread`. `session_configured` carries the
+    conversation's `extra_prompt` pick (absent: the model's own).
   - `approval_request` with `approval.kind == "command"` may carry
     `"sandbox_denied":"touch: /Users/me/x: Operation not permitted"`: the
     sandbox stopped the command (those are the output lines that show it), and
@@ -429,7 +435,7 @@ show as `supports_tools` + `verified: true` in `ModelInfo`.
 
 | cmd | args | result |
 | --- | --- | --- |
-| `create_thread` | `ThreadOptions` (`cwd`, optional `provider`, `model`, `effort`, `mode`, `approval_policy`, `ssh_hosts`) | `{ thread_id }` (events start flowing). Without provider/model: the default model, else the provider's first enabled model |
+| `create_thread` | `ThreadOptions` (`cwd`, optional `provider`, `model`, `effort`, `mode`, `approval_policy`, `ssh_hosts`, `extra_prompt`: `{type:"off"}` or `{type:"preset", id}`) | `{ thread_id }` (events start flowing). Without provider/model: the default model, else the provider's first enabled model |
 | `resume_thread` | `{ thread_id }` | `{ thread_id }` |
 | `submit` | `{ thread_id, op }` (`op` = `prism_protocol::Op` JSON) | `null`. `set_model` always rebuilds the provider connection |
 | `list_threads` | – | `ThreadSummary[]` |
