@@ -173,6 +173,32 @@ pub struct Quirks {
     /// `false`: never send `stream_options.include_usage`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stream_usage: Option<bool>,
+    /// Which sampling fields a Chat Completions endpoint takes (see
+    /// [`SamplingQuirks`]); replaced as a whole by an override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sampling: Option<SamplingQuirks>,
+}
+
+/// Sampling fields of a Chat Completions endpoint beyond OpenAI's standard
+/// ones (`temperature`, `top_p`, `presence_penalty`, `frequency_penalty`,
+/// `seed`, max tokens).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SamplingQuirks {
+    /// Extra fields it takes: any of `top_k`, `min_p`, `repetition_penalty`.
+    /// Unset: a self-hosted server or a custom endpoint takes all three, any
+    /// other preset none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extras: Option<Vec<String>>,
+    /// Standard fields it rejects (never sent).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drop: Vec<String>,
+    /// Name of the seed field (`random_seed` on Mistral).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed_field: Option<String>,
+    /// Name of the repetition-penalty field (`repeat_penalty` on Ollama,
+    /// LM Studio and llama.cpp).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repetition_field: Option<String>,
 }
 
 impl Quirks {
@@ -192,12 +218,15 @@ impl Quirks {
                 .clone()
                 .or_else(|| self.reasoning_echo.clone()),
             stream_usage: over.stream_usage.or(self.stream_usage),
+            sampling: over.sampling.clone().or_else(|| self.sampling.clone()),
         }
     }
 }
 
-/// Manual corrections of a model's capabilities (`/models` rarely reports them).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Manual corrections of a model's capabilities (`/models` rarely reports
+/// them), plus the user's per-model request settings: sampling parameters and
+/// an extra system prompt.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModelOverride {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -212,12 +241,47 @@ pub struct ModelOverride {
     pub context: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output: Option<u64>,
+    /// Sampling parameters (each unset = the model's / server's default).
+    #[serde(default, skip_serializing_if = "prism_protocol::Sampling::is_empty")]
+    pub sampling: prism_protocol::Sampling,
+    /// 「額外系統提示詞」: added after Prism's own system prompt (never
+    /// replacing it) in conversations that don't pick another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<String>,
 }
 
 impl ModelOverride {
     pub fn is_empty(&self) -> bool {
         *self == ModelOverride::default()
     }
+
+    /// Trim the extra prompt (blank = none) and bring sampling values into
+    /// the ranges every API accepts (adapters narrow them further).
+    pub fn normalize(&mut self) {
+        self.system_prompt = self
+            .system_prompt
+            .as_ref()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        normalize_sampling(&mut self.sampling);
+    }
+}
+
+/// Clamp sampling values to the widest ranges APIs accept; drop values that
+/// are not numbers or mean "off" (`top_k` 0, `max_tokens` 0).
+pub fn normalize_sampling(s: &mut prism_protocol::Sampling) {
+    fn clamp(v: &mut Option<f64>, lo: f64, hi: f64) {
+        *v = v.filter(|x| x.is_finite()).map(|x| x.clamp(lo, hi));
+    }
+    clamp(&mut s.temperature, 0.0, 2.0);
+    clamp(&mut s.top_p, 0.0, 1.0);
+    clamp(&mut s.min_p, 0.0, 1.0);
+    clamp(&mut s.repetition_penalty, 0.01, 10.0);
+    clamp(&mut s.presence_penalty, -2.0, 2.0);
+    clamp(&mut s.frequency_penalty, -2.0, 2.0);
+    s.top_k = s.top_k.filter(|k| *k > 0);
+    s.max_tokens = s.max_tokens.filter(|n| *n > 0);
+    s.seed = s.seed.map(|n| n.min(i64::MAX as u64));
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -527,6 +591,59 @@ pub struct Config {
     pub ssh_hosts: BTreeMap<String, SshHost>,
     #[serde(default, skip_serializing_if = "PersistentConfig::is_default")]
     pub persistent: PersistentConfig,
+    /// Named extra system prompts (`[[system_prompts]]`) a conversation can
+    /// pick from its model menu.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub system_prompts: Vec<PromptPreset>,
+}
+
+/// A named extra system prompt (「繁中技術寫作」, 「精簡回答」…).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptPreset {
+    /// Stable id (conversations refer to it).
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub text: String,
+}
+
+impl Config {
+    /// The extra system prompt for a conversation on `provider`/`model`:
+    /// its own pick (`choice`), else the model's 「額外系統提示詞」. A preset
+    /// deleted since falls back to the model's; `Off` gives none. Blank
+    /// texts count as none.
+    pub fn extra_prompt(
+        &self,
+        provider: &str,
+        model: &str,
+        choice: Option<&prism_protocol::ExtraPrompt>,
+    ) -> Option<String> {
+        use prism_protocol::ExtraPrompt;
+        let model_own = || {
+            self.providers
+                .get(provider)
+                .and_then(|p| p.model_override(model))
+                .and_then(|o| o.system_prompt)
+        };
+        let text = match choice {
+            Some(ExtraPrompt::Off) => None,
+            Some(ExtraPrompt::Preset { id }) => match self.system_prompts.iter().find(|p| &p.id == id) {
+                Some(p) => Some(p.text.clone()),
+                None => model_own(),
+            },
+            None => model_own(),
+        };
+        text.map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+    }
+
+    /// The sampling settings of `provider`/`model` (all unset when none).
+    pub fn sampling(&self, provider: &str, model: &str) -> prism_protocol::Sampling {
+        self.providers
+            .get(provider)
+            .and_then(|p| p.model_override(model))
+            .map(|o| o.sampling)
+            .unwrap_or_default()
+    }
 }
 
 /// Keep working (`[persistent]`): conversations (groups and chats) that go on
@@ -818,6 +935,7 @@ impl Default for Config {
             ssh: SshConfig::default(),
             ssh_hosts: BTreeMap::new(),
             persistent: PersistentConfig::default(),
+            system_prompts: Vec::new(),
         }
     }
 }
@@ -1045,6 +1163,12 @@ impl Config {
     pub fn validate(&mut self) -> Result<Vec<ConfigWarning>> {
         self.migrate();
         let mut warnings = Vec::new();
+        let mut seen_prompts = std::collections::HashSet::new();
+        self.system_prompts.retain_mut(|pp| {
+            pp.id = pp.id.trim().to_string();
+            pp.name = pp.name.trim().to_string();
+            !pp.id.is_empty() && !pp.name.is_empty() && seen_prompts.insert(pp.id.clone())
+        });
         for (id, p) in self.providers.iter_mut() {
             if !valid_provider_id(id) {
                 return Err(invalid(
@@ -1070,6 +1194,9 @@ impl Config {
                 .map(|m| m.trim().to_string())
                 .filter(|m| !m.is_empty() && seen.insert(m.clone()))
                 .collect();
+            for o in p.model_overrides.values_mut() {
+                o.normalize();
+            }
             p.model_overrides.retain(|_, o| !o.is_empty());
             if p.server
                 .as_deref()

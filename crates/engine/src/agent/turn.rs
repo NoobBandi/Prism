@@ -7,11 +7,12 @@ use std::time::Instant;
 use futures::stream::FuturesUnordered;
 use futures::StreamExt;
 use prism_protocol::{
-    AgentMode, ApprovalDecision, ApprovalKind, Event, Message, ModelRequest, Part, Role,
-    StopReason, StreamEvent, TurnEndReason, Usage,
+    AgentMode, ApprovalDecision, ApprovalKind, Event, Message, ModelRequest, Part, ReplyStats,
+    Role, StopReason, StreamEvent, TurnEndReason, Usage,
 };
 use tokio_util::sync::CancellationToken;
 
+use super::reply::{ContinueCtx, Reply, StepTiming, CUT_OFF_CALL};
 use super::{new_id, prompt, Cancelled, Thread};
 use crate::context;
 use crate::policy::{self, Decision};
@@ -25,12 +26,13 @@ pub(crate) const DENIED_RESULT: &str = "The user denied this tool call. Do not r
 pub(crate) const STOPPED_RESULT: &str = "The user denied this tool call and stopped the turn to tell you what to do instead. Do not retry it; wait for their next message.";
 
 /// Outcome of one streamed model step.
-enum StepOutcome {
+pub(super) enum StepOutcome {
     Done {
         message: Message,
         usage: Option<Usage>,
         /// Why the provider stopped (`None` if it didn't say).
         stop: Option<StopReason>,
+        timing: StepTiming,
     },
     Cancelled {
         partial: Option<Message>,
@@ -120,7 +122,7 @@ pub(crate) fn plan_reminder(plan: &[prism_protocol::PlanItem], messages: &[Messa
 
 /// Builds the assistant message from stream events, keeping part order.
 #[derive(Default)]
-struct Assembler {
+pub(super) struct Assembler {
     parts: Vec<APart>,
     /// The provider's own blocks by index (`StreamEvent::NativeBlock`), kept
     /// as [`Part::Native`] so the message goes back to it unchanged.
@@ -142,7 +144,7 @@ enum APart {
 }
 
 impl Assembler {
-    fn text(&mut self, t: &str) {
+    pub(super) fn text(&mut self, t: &str) {
         if let Some(APart::Text(s)) = self.parts.last_mut() {
             s.push_str(t);
         } else {
@@ -242,6 +244,7 @@ impl Assembler {
         Message {
             role: Role::Assistant,
             parts,
+            stats: None,
         }
     }
 
@@ -392,7 +395,7 @@ impl Thread {
             && !self.rec.messages.iter().any(|m| m.role == Role::User)
     }
 
-    fn build_request(&self) -> ModelRequest {
+    pub(super) fn build_request(&self) -> ModelRequest {
         let agents_md = context::load_agents_md(&self.cwd);
         let date = prompt::conversation_date(&self.rec.created_at);
         let mut system = match &self.subagent {
@@ -405,7 +408,12 @@ impl Thread {
         if let Some((name, ins)) = prism_config::projects::project_instructions(&self.cwd) {
             prompt::push_project_instructions(&mut system, &name, &ins);
         }
+        let extra = self.config.extra_prompt(&self.rec.provider, &self.rec.model, self.rec.extra_prompt.as_ref());
         let mut messages = self.rec.messages.clone();
+        // A reply's numbers are for the UI, never for the model.
+        for m in &mut messages {
+            m.stats = None;
+        }
         self.strip_unseen_images(&mut messages);
         if let Some(home) = &self.skills_home {
             let set = crate::skills::discover(&self.cwd, home, dirs::home_dir().as_deref(), &self.config.skills.disabled);
@@ -427,17 +435,31 @@ impl Thread {
         }
         tools.extend(self.group_tool_specs());
         tools.extend(self.persist_tool_specs());
+        // The user's own prompt for this model (or the one picked for the
+        // conversation) goes last: Prism's instructions stay as they are.
+        if let Some(extra) = extra {
+            prompt::push_extra_prompt(&mut system, &extra);
+        }
+        let mut sampling = self.config.sampling(&self.rec.provider, &self.rec.model);
+        let temperature = sampling.temperature.take();
+        sampling.max_tokens = None;
+        let max_output_tokens = match (self.max_output_tokens(), self.output_boost) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
         ModelRequest {
             model: self.rec.model.clone(),
             system: Some(system),
             messages,
             tools,
             effort: self.effective_effort(),
-            max_output_tokens: self.max_output_tokens(),
-            temperature: None,
+            max_output_tokens,
+            temperature,
             reasoning: self.model_info.as_ref().and_then(|m| m.reasoning.clone()),
             compat: self.model_info.as_ref().and_then(|m| m.compat.clone()),
             web_search: self.config.web.native_search && !self.native_search_refused,
+            sampling,
+            continue_final: false,
         }
     }
 
@@ -451,14 +473,16 @@ impl Thread {
         }
     }
 
-    /// Output budget from the catalog, capped (adapters use their own default when None).
+    /// Output budget per request: the user's setting for this model (never
+    /// above the model's limit), else the catalog's limit capped. None: the
+    /// adapter's / server's default.
     pub(super) fn max_output_tokens(&self) -> Option<u32> {
         const CAP: u64 = 32_768;
-        self.model_info
-            .as_ref()
-            .and_then(|m| m.max_output_tokens)
-            .filter(|&n| n > 0)
-            .map(|n| n.min(CAP) as u32)
+        let limit = self.model_limit();
+        match self.config.sampling(&self.rec.provider, &self.rec.model).max_tokens {
+            Some(n) => Some(limit.map_or(n as u64, |l| (n as u64).min(l)).min(u32::MAX as u64) as u32),
+            None => limit.map(|n| n.min(CAP) as u32),
+        }
     }
 
     /// Estimated tokens currently in context (last reported usage + messages added since).
@@ -475,6 +499,7 @@ impl Thread {
 
     pub(super) async fn turn_loop(&mut self) -> TurnEndReason {
         let mut steps = 0u32;
+        self.output_boost = None;
         let mut retried_overflow = false;
         // The model was asked once this turn to bring its plan up to date.
         let mut plan_nudged = false;
@@ -510,17 +535,19 @@ impl Thread {
                     return TurnEndReason::Error;
                 }
             };
-            let req = self.build_request();
+            let mut req = self.build_request();
             let asked_search = req.web_search;
             let req_estimate =
                 context::estimate_request_tokens(req.system.as_deref(), &req.tools, &req.messages);
+            req.max_output_tokens = self.fit_max_tokens(req.max_output_tokens, req_estimate);
+            let req_max = req.max_output_tokens;
             // Keep working: pause before a request that could cross a cap.
             if let Some(end) = self.persist_preflight(req_estimate) {
                 return end;
             }
 
-            let (message, usage, stop) = match self.stream_step(provider, req).await {
-                StepOutcome::Done { message, usage, stop } => (message, usage, stop),
+            let (message, usage, stop, timing) = match self.stream_step(provider.clone(), req, None).await {
+                StepOutcome::Done { message, usage, stop, timing } => (message, usage, stop, timing),
                 StepOutcome::Cancelled { partial } => {
                     self.push_partial(partial);
                     return TurnEndReason::Interrupted;
@@ -555,8 +582,14 @@ impl Thread {
                 }
             };
 
+            // A reply the output limit cut off while writing text goes on
+            // where it stopped, merged into the same message (each request
+            // counted for cost, budgets and Keep-working caps).
+            let Reply { mut message, stop, stats, end } =
+                self.finish_reply(&provider, message, usage, stop, timing, req_estimate).await;
+
             let text = message.text();
-            let calls: Vec<Call> = message
+            let mut calls: Vec<Call> = message
                 .tool_calls()
                 .map(|(id, name, args)| Call {
                     id: id.to_string(),
@@ -565,12 +598,25 @@ impl Thread {
                     invalid: invalid_args_reason(args),
                 })
                 .collect();
-            let output_estimate = context::estimate_message_tokens(&message);
+            // Tool calls the output limit cut off are never run: the model is
+            // told to split the work, and the rest of the turn gets a larger
+            // budget (once) when the model allows one.
+            if stop == Some(StopReason::MaxTokens) && calls.iter().any(|c| c.invalid.is_some()) {
+                for c in calls.iter_mut().filter(|c| c.invalid.is_some()) {
+                    c.invalid = Some(CUT_OFF_CALL.into());
+                }
+                if self.output_boost.is_none() {
+                    self.output_boost = self.bigger_max_tokens(req_max);
+                }
+            }
+            message.stats = Some(stats);
             self.rec.messages.push(message);
+            self.msgs_at_usage = self.rec.messages.len();
             self.emit(Event::AssistantMessageComplete { text });
-            let cost_before = self.cost.unwrap_or(0.0);
-            self.account_usage(usage, req_estimate, output_estimate);
-            self.group_step(cost_before);
+            if let Some(end) = end {
+                self.save();
+                return end;
+            }
 
             if calls.is_empty() {
                 // The provider paused its own tool loop (a long hosted search):
@@ -582,7 +628,7 @@ impl Thread {
                 // steps (often the last one): ask once to update it.
                 if !plan_nudged && plan_left_open(&self.rec.plan, &self.rec.messages) {
                     plan_nudged = true;
-                    self.rec.messages.push(Message { role: Role::Tool, parts: vec![Part::Text { text: PLAN_END_REMINDER.to_string() }] });
+                    self.rec.messages.push(Message { role: Role::Tool, parts: vec![Part::Text { text: PLAN_END_REMINDER.to_string() }], stats: None });
                     continue;
                 }
                 return TurnEndReason::Completed;
@@ -600,6 +646,7 @@ impl Thread {
             self.rec.messages.push(Message {
                 role: Role::Tool,
                 parts: results,
+                stats: None,
             });
             self.save();
             if cancelled {
@@ -620,19 +667,9 @@ impl Thread {
         }
     }
 
-    pub(crate) fn account_usage(
-        &mut self,
-        usage: Option<Usage>,
-        input_estimate: u64,
-        output_estimate: u64,
-    ) {
-        let mut last = usage.unwrap_or_default();
-        if last.input_tokens == 0 {
-            last.input_tokens = input_estimate;
-        }
-        if last.output_tokens == 0 {
-            last.output_tokens = output_estimate;
-        }
+    /// Record one request's usage (totals, cost, context) and announce it;
+    /// `reply` on the request that finished a reply.
+    pub(crate) fn account_usage(&mut self, last: Usage, reply: Option<ReplyStats>) {
         self.rec.total_usage.add(&last);
         if let Some(c) = context::cost_usd(&last, self.model_info.as_ref()) {
             self.cost = Some(self.cost.unwrap_or(0.0) + c);
@@ -640,10 +677,15 @@ impl Thread {
         self.last_usage = last;
         self.rec.context_tokens = last.input_tokens + last.output_tokens;
         self.msgs_at_usage = self.rec.messages.len();
-        self.emit_token_usage();
+        self.emit_token_usage_with(reply);
     }
 
-    async fn stream_step(&mut self, provider: Arc<dyn Provider>, req: ModelRequest) -> StepOutcome {
+    /// Stream one model request into an assistant message, timing it. `cont`:
+    /// the request continues a cut-off reply — its reasoning isn't shown
+    /// (the reply goes on as one text), and with a server that continues the
+    /// final message whatever comes is text.
+    pub(super) async fn stream_step(&mut self, provider: Arc<dyn Provider>, req: ModelRequest, cont: Option<ContinueCtx>) -> StepOutcome {
+        let mut timing = StepTiming::start();
         let mut stream = match self.drive(provider.stream(req)).await {
             Err(Cancelled) => return StepOutcome::Cancelled { partial: None },
             Ok(Err(error)) => {
@@ -658,9 +700,13 @@ impl Thread {
         let mut usage: Option<Usage> = None;
         let mut stop: Option<StopReason> = None;
         let mut searches: HashMap<String, (Instant, String)> = HashMap::new();
+        let prefill = cont.as_ref().is_some_and(|c| c.prefill);
+        let tail = cont.as_ref().map(|c| c.tail.clone()).unwrap_or_default();
+        let mut held: Option<String> = cont.as_ref().filter(|c| !c.prefill).map(|_| String::new());
         loop {
             let next = match self.drive(stream.next()).await {
                 Err(Cancelled) => {
+                    self.step_text(&mut asm, &mut held, &tail, String::new(), true);
                     return StepOutcome::Cancelled {
                         partial: asm.partial(),
                     }
@@ -670,41 +716,57 @@ impl Thread {
             match next {
                 None => break,
                 Some(Err(error)) => {
+                    self.step_text(&mut asm, &mut held, &tail, String::new(), true);
                     return StepOutcome::Failed {
                         error,
                         partial: asm.partial(),
                     }
                 }
-                Some(Ok(ev)) => match ev {
-                    StreamEvent::TextDelta { text } => {
-                        asm.text(&text);
-                        self.emit(Event::TextDelta { delta: text });
+                Some(Ok(ev)) => {
+                    if matches!(ev, StreamEvent::TextDelta { .. } | StreamEvent::ReasoningDelta { .. } | StreamEvent::ToolCallStart { .. } | StreamEvent::ToolCallArgsDelta { .. }) {
+                        timing.first_token.get_or_insert_with(tokio::time::Instant::now);
                     }
-                    StreamEvent::ReasoningDelta { text } => {
-                        asm.reasoning(&text);
-                        self.emit(Event::ReasoningDelta { delta: text });
+                    match ev {
+                        StreamEvent::TextDelta { text } => {
+                            timing.first_text.get_or_insert_with(tokio::time::Instant::now);
+                            self.step_text(&mut asm, &mut held, &tail, text, false);
+                        }
+                        // Continuing the final message: it is all the reply's text.
+                        StreamEvent::ReasoningDelta { text } if prefill => {
+                            timing.first_text.get_or_insert_with(tokio::time::Instant::now);
+                            self.step_text(&mut asm, &mut held, &tail, text, false);
+                        }
+                        StreamEvent::ReasoningDelta { text } => {
+                            asm.reasoning(&text);
+                            if cont.is_none() {
+                                self.emit(Event::ReasoningDelta { delta: text });
+                            }
+                        }
+                        StreamEvent::ReasoningSignature { signature } => asm.signature(signature),
+                        StreamEvent::ToolCallStart { id, name } => asm.call_start(id, name),
+                        StreamEvent::ToolCallArgsDelta { id, delta } => asm.call_args(&id, &delta),
+                        StreamEvent::ToolCallEnd { .. } => {}
+                        StreamEvent::Usage { usage: u } => context::merge_usage(&mut usage, &u),
+                        StreamEvent::Done { stop_reason } => stop = Some(stop_reason),
+                        StreamEvent::NativeBlock { provider, origin, index, block } => asm.native(provider, origin, index, block),
+                        // The API set aside reasoning it could no longer use; the reply goes on.
+                        StreamEvent::ThinkingDropped { reason, path } => {
+                            tracing::warn!(thread = %self.rec.id, %reason, %path, "provider dropped an earlier thinking block");
+                        }
+                        StreamEvent::WebSearch { id, query, done, sources, error } => {
+                            self.on_web_search(&mut searches, id, query, done, sources, error);
+                        }
                     }
-                    StreamEvent::ReasoningSignature { signature } => asm.signature(signature),
-                    StreamEvent::ToolCallStart { id, name } => asm.call_start(id, name),
-                    StreamEvent::ToolCallArgsDelta { id, delta } => asm.call_args(&id, &delta),
-                    StreamEvent::ToolCallEnd { .. } => {}
-                    StreamEvent::Usage { usage: u } => context::merge_usage(&mut usage, &u),
-                    StreamEvent::Done { stop_reason } => stop = Some(stop_reason),
-                    StreamEvent::NativeBlock { provider, origin, index, block } => asm.native(provider, origin, index, block),
-                    // The API set aside reasoning it could no longer use; the reply goes on.
-                    StreamEvent::ThinkingDropped { reason, path } => {
-                        tracing::warn!(thread = %self.rec.id, %reason, %path, "provider dropped an earlier thinking block");
-                    }
-                    StreamEvent::WebSearch { id, query, done, sources, error } => {
-                        self.on_web_search(&mut searches, id, query, done, sources, error);
-                    }
-                },
+                }
             }
         }
+        self.step_text(&mut asm, &mut held, &tail, String::new(), true);
+        timing.ended = tokio::time::Instant::now();
         StepOutcome::Done {
             message: asm.finish(),
             usage,
             stop,
+            timing,
         }
     }
 
@@ -1309,6 +1371,7 @@ mod tests {
         Message {
             role: Role::Assistant,
             parts: names.iter().enumerate().map(|(i, n)| Part::ToolCall { id: format!("c{i}"), name: n.to_string(), arguments: serde_json::json!({}) }).collect(),
+            stats: None,
         }
     }
 
@@ -1329,7 +1392,7 @@ mod tests {
         assert_eq!(plan_reminder(&open, &msgs), None);
         // Once reminded, the next one comes ten calls later.
         let mut msgs = vec![asst_calls(&["update_plan"]), asst_calls(&["shell"; 12])];
-        msgs.push(Message { role: Role::Tool, parts: vec![Part::Text { text: PLAN_REMINDER.into() }] });
+        msgs.push(Message { role: Role::Tool, parts: vec![Part::Text { text: PLAN_REMINDER.into() }], stats: None });
         msgs.push(asst_calls(&["shell"; 9]));
         assert_eq!(plan_reminder(&open, &msgs), None);
         msgs.push(asst_calls(&["shell"]));

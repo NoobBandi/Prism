@@ -145,6 +145,7 @@ fn native_assistant(origin: &str) -> Message {
             Part::ToolCall { id: "toolu_9".into(), name: "read_file".into(), arguments: json!({"path": "a.md"}) },
             Part::Native { provider: "anthropic".into(), origin: origin.into(), content: expected_blocks() },
         ],
+        stats: None,
     }
 }
 
@@ -152,7 +153,7 @@ fn convo(origin: &str) -> Vec<Message> {
     vec![
         Message::user_text("is rust fast?"),
         native_assistant(origin),
-        Message { role: Role::Tool, parts: vec![Part::ToolResult { call_id: "toolu_9".into(), content: "# A".into(), is_error: false }] },
+        Message { role: Role::Tool, parts: vec![Part::ToolResult { call_id: "toolu_9".into(), content: "# A".into(), is_error: false }], stats: None },
     ]
 }
 
@@ -278,9 +279,9 @@ fn compaction_drops_reasoning_it_invalidates() {
     let mut msgs = vec![
         Message::user_text("start"),
         native_assistant("h"),
-        Message { role: Role::Tool, parts: vec![Part::ToolResult { call_id: "toolu_9".into(), content: big.clone(), is_error: false }] },
+        Message { role: Role::Tool, parts: vec![Part::ToolResult { call_id: "toolu_9".into(), content: big.clone(), is_error: false }], stats: None },
         native_assistant("h"),
-        Message { role: Role::Tool, parts: vec![Part::ToolResult { call_id: "toolu_9".into(), content: "short".into(), is_error: false }] },
+        Message { role: Role::Tool, parts: vec![Part::ToolResult { call_id: "toolu_9".into(), content: "short".into(), is_error: false }], stats: None },
     ];
     let before_first = msgs[1].clone();
     assert!(cc::trim_old_tool_outputs(&mut msgs, 10));

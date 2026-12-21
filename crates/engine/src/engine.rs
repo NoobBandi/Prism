@@ -65,6 +65,9 @@ pub struct ThreadOptions {
     /// SSH hosts attached from the start (ids from `[ssh_hosts]`).
     #[serde(default)]
     pub ssh_hosts: Vec<String>,
+    /// The conversation's extra system prompt (None: the model's own).
+    #[serde(default)]
+    pub extra_prompt: Option<prism_protocol::ExtraPrompt>,
 }
 
 /// Handle to a running thread task. Destructure to move `events` into a forwarding task.
@@ -959,6 +962,7 @@ impl Engine {
         );
         let mut seen = HashSet::new();
         record.ssh_hosts = opts.ssh_hosts.into_iter().filter(|h| !h.is_empty() && seen.insert(h.clone())).collect();
+        record.extra_prompt = opts.extra_prompt;
         Ok(agent::spawn_thread(self.thread_env(), record))
     }
 
@@ -975,6 +979,7 @@ impl Engine {
             approval_policy: Some(group.approval_policy),
             // Groups don't reach SSH hosts (yet).
             ssh_hosts: vec![],
+            extra_prompt: None,
         };
         let cfg = self.config();
         let cwd = if opts.cwd.as_os_str().is_empty() { std::env::current_dir()? } else { opts.cwd.clone() };

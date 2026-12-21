@@ -370,6 +370,7 @@ async fn open_thread(engine: &Engine, cli: &Cli) -> Result<ThreadHandle> {
             approval_policy: cli.approval.map(Into::into),
             // The CLI has no dialog for ssh's login prompts: no hosts here.
             ssh_hosts: Vec::new(),
+            extra_prompt: None,
         })
         .await
 }

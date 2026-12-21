@@ -62,26 +62,73 @@ pub enum Part {
 pub struct Message {
     pub role: Role,
     pub parts: Vec<Part>,
+    /// An assistant reply's numbers (time to first token, speed, tokens,
+    /// automatic continuations), kept so the conversation still shows them
+    /// when reopened. Never sent to a model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats: Option<ReplyStats>,
+}
+
+/// What one assistant reply (one model response, with its automatic
+/// continuations merged in) took. Times are milliseconds from the moment the
+/// request was sent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ReplyStats {
+    /// Request sent → the first streamed delta of any kind (reasoning included).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_token_ms: Option<u64>,
+    /// Request sent → the first delta of visible text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_text_ms: Option<u64>,
+    /// Request sent → the reply finished (continuations included).
+    pub total_ms: u64,
+    /// Prompt tokens of the (first) request.
+    #[serde(default)]
+    pub input_tokens: u64,
+    /// Tokens the model produced (continuations included).
+    #[serde(default)]
+    pub output_tokens: u64,
+    /// Decode speed: output tokens over the time after the first token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_per_sec: Option<f64>,
+    /// Tool calls the reply made.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub tool_calls: u32,
+    /// Times the reply was cut off by the output limit and continued automatically.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub continuations: u32,
+}
+
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
+}
+
+impl ReplyStats {
+    /// Decode speed from the output tokens and the time after the first
+    /// token. `None` when there is too little to measure (under 50 ms, or no
+    /// output).
+    pub fn decode_rate(output_tokens: u64, first_token_ms: Option<u64>, total_ms: u64) -> Option<f64> {
+        let decode_ms = total_ms.saturating_sub(first_token_ms.unwrap_or(0));
+        if output_tokens == 0 || decode_ms < 50 {
+            return None;
+        }
+        Some(output_tokens as f64 * 1000.0 / decode_ms as f64)
+    }
 }
 
 impl Message {
+    /// A message with these parts and no stats.
+    pub fn new(role: Role, parts: Vec<Part>) -> Self {
+        Self { role, parts, stats: None }
+    }
     pub fn user_text(text: impl Into<String>) -> Self {
-        Self {
-            role: Role::User,
-            parts: vec![Part::Text { text: text.into() }],
-        }
+        Self::new(Role::User, vec![Part::Text { text: text.into() }])
     }
     pub fn system_text(text: impl Into<String>) -> Self {
-        Self {
-            role: Role::System,
-            parts: vec![Part::Text { text: text.into() }],
-        }
+        Self::new(Role::System, vec![Part::Text { text: text.into() }])
     }
     pub fn assistant_text(text: impl Into<String>) -> Self {
-        Self {
-            role: Role::Assistant,
-            parts: vec![Part::Text { text: text.into() }],
-        }
+        Self::new(Role::Assistant, vec![Part::Text { text: text.into() }])
     }
     /// Concatenated text of all `Part::Text` parts.
     pub fn text(&self) -> String {
@@ -248,6 +295,40 @@ pub struct ToolSpec {
     pub parameters: serde_json::Value,
 }
 
+/// Sampling settings of a model (Settings › Providers › a model's 取樣參數).
+/// Every field is optional: unset means the model's or the server's default,
+/// and is never sent. Adapters send only what their API takes (see each
+/// adapter's notes) and drop the rest, so a setting never causes a 400.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct Sampling {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_p: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_k: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_p: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repetition_penalty: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presence_penalty: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frequency_penalty: Option<f64>,
+    /// Output tokens per reply (the engine clamps it to the model's limit and
+    /// the context left; requests carry it as `max_output_tokens`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u64>,
+}
+
+impl Sampling {
+    pub fn is_empty(&self) -> bool {
+        *self == Sampling::default()
+    }
+}
+
 /// A single request to a model, already in neutral form.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ModelRequest {
@@ -263,7 +344,19 @@ pub struct ModelRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output_tokens: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub temperature: Option<f32>,
+    pub temperature: Option<f64>,
+    /// The other sampling settings (top_p, top_k, min_p, penalties, seed).
+    /// `temperature` and `max_output_tokens` above carry those two; the
+    /// engine leaves them unset here.
+    #[serde(default, skip_serializing_if = "Sampling::is_empty")]
+    pub sampling: Sampling,
+    /// The last message is a partial assistant reply to continue as it is
+    /// (a server that continues the final message, e.g. vLLM
+    /// `continue_final_message`). Adapters that can't ignore it; the engine
+    /// only sets it for providers that say they can (the engine's
+    /// `Provider::continues_final_message`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub continue_final: bool,
     /// The model's reasoning controls (set by the engine; adapters use it to pick
     /// the parameter shape and clamp budgets). `effort` is already snapped to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -468,4 +561,32 @@ pub struct ModelInfo {
     /// Per-model wire quirks (not shown in the UI).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compat: Option<ModelCompat>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Unset sampling fields are never written; a request without any has no
+    /// `sampling` key, and `continue_final` only appears when set.
+    #[test]
+    fn sampling_serializes_only_what_is_set() {
+        assert_eq!(serde_json::to_string(&Sampling::default()).unwrap(), "{}");
+        let s = Sampling { top_k: Some(20), min_p: Some(0.05), ..Default::default() };
+        assert_eq!(serde_json::to_string(&s).unwrap(), r#"{"top_k":20,"min_p":0.05}"#);
+        let r = ModelRequest { model: "m".into(), ..Default::default() };
+        let json = serde_json::to_string(&r).unwrap();
+        assert!(!json.contains("sampling") && !json.contains("continue_final"), "{json}");
+        let r = ModelRequest { model: "m".into(), sampling: s.clone(), continue_final: true, ..Default::default() };
+        let back: ModelRequest = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+        assert_eq!(back.sampling, s);
+        assert!(back.continue_final);
+    }
+
+    #[test]
+    fn decode_rate_needs_output_and_time() {
+        assert_eq!(ReplyStats::decode_rate(100, Some(500), 1_500), Some(100.0));
+        assert_eq!(ReplyStats::decode_rate(0, Some(500), 1_500), None);
+        assert_eq!(ReplyStats::decode_rate(10, Some(1_000), 1_020), None);
+    }
 }

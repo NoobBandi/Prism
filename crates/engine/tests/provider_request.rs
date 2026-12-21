@@ -57,6 +57,7 @@ fn conversation() -> Vec<Message> {
                     arguments: json!({"city": "Taipei"}),
                 },
             ],
+            stats: None,
         },
         Message {
             role: Role::Tool,
@@ -65,6 +66,7 @@ fn conversation() -> Vec<Message> {
                 content: "24C rain".into(),
                 is_error: false,
             }],
+            stats: None,
         },
         Message {
             role: Role::User,
@@ -77,6 +79,7 @@ fn conversation() -> Vec<Message> {
                     data: "AAAA".into(),
                 },
             ],
+            stats: None,
         },
     ]
 }
@@ -92,6 +95,8 @@ fn request(effort: Option<Effort>) -> ModelRequest {
         temperature: Some(0.2),
         reasoning: None,
         compat: None,
+        sampling: Default::default(),
+        continue_final: false,
     }
 }
 
@@ -141,6 +146,7 @@ fn openai_compat_multiple_tool_results_and_tool_only_assistant() {
                     arguments: json!({}),
                 },
             ],
+            stats: None,
         },
         Message {
             role: Role::Tool,
@@ -156,6 +162,7 @@ fn openai_compat_multiple_tool_results_and_tool_only_assistant() {
                     is_error: false,
                 },
             ],
+            stats: None,
         },
     ];
     let m = openai_compat::convert_messages(None, &msgs, None);
@@ -353,6 +360,7 @@ fn anthropic_redacted_thinking_roundtrip_and_same_role_merge() {
                 },
                 Part::Text { text: "hi".into() },
             ],
+            stats: None,
         },
         Message::system_text("extra rule"),
     ];
@@ -635,6 +643,7 @@ fn image_only_user_message_all_adapters() {
                 data: "UklG".into(),
             },
         ],
+        stats: None,
     };
     let r = ModelRequest {
         messages: vec![msg],

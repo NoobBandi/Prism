@@ -83,6 +83,7 @@ fn assemble(evs: &[StreamEvent]) -> Message {
     Message {
         role: Role::Assistant,
         parts,
+        stats: None,
     }
 }
 

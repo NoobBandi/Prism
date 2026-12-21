@@ -26,6 +26,13 @@
 //! other shape is required, the request is resent once in that shape and the
 //! choice is remembered for the model.
 //!
+//! ## Sampling parameters
+//! The Messages API takes `temperature` (0–1, clamped), `top_p` and `top_k`;
+//! everything else (`min_p`, penalties, `seed`) is dropped (it rejects
+//! unknown fields). Adaptive-shape models get none (see above), and the
+//! budget shape none while thinking is on. Claude models reject
+//! `temperature` together with `top_p`: `top_p` is left out when both are set.
+//!
 //! ## Reasoning round-trip
 //! `thinking` blocks stream as `ReasoningDelta` + `ReasoningSignature`. When sent
 //! back, a `Part::Reasoning` becomes a `thinking` block only if it carries a
@@ -473,15 +480,30 @@ pub fn build_request_body_with(req: &ModelRequest, base_url: &str, style: Thinki
                     }
                 }
             }
-            if let Some(t) = req.temperature {
-                if !thinking_on {
-                    body.insert("temperature".into(), json!(t));
-                }
+            if !thinking_on {
+                apply_sampling(&mut body, req);
             }
         }
     }
     body.insert("max_tokens".into(), json!(max_tokens));
     Value::Object(body)
+}
+
+/// `temperature` (clamped to the API's 0–1), `top_p` and `top_k`; Claude
+/// models get `top_p` only without `temperature` (they reject both).
+fn apply_sampling(body: &mut Map<String, Value>, req: &ModelRequest) {
+    if let Some(t) = req.temperature {
+        body.insert("temperature".into(), json!(t.clamp(0.0, 1.0)));
+    }
+    let claude = req.model.to_ascii_lowercase().contains("claude");
+    if let Some(p) = req.sampling.top_p {
+        if !(claude && req.temperature.is_some()) {
+            body.insert("top_p".into(), json!(p));
+        }
+    }
+    if let Some(k) = req.sampling.top_k {
+        body.insert("top_k".into(), json!(k));
+    }
 }
 
 /// [`Part::Native`] provider name for this adapter.

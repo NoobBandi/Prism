@@ -22,6 +22,9 @@ pub enum Step {
     EventsThenHang(Vec<StreamEvent>),
     /// Emit the first event, wait `ms`, then emit the rest.
     Delayed(Vec<StreamEvent>, u64),
+    /// Wait `before` ms (the time to the first token), emit the first event,
+    /// wait `after` ms, then emit the rest.
+    Timed(Vec<StreamEvent>, u64, u64),
     ContextOverflow,
     HttpError,
 }
@@ -30,11 +33,13 @@ pub enum Step {
 pub struct MockProvider {
     pub scripts: Mutex<VecDeque<Step>>,
     pub requests: Mutex<Vec<ModelRequest>>,
+    /// Says it continues a final assistant message (like vLLM).
+    pub prefill: bool,
 }
 
 impl MockProvider {
     pub fn new(steps: Vec<Step>) -> Arc<Self> {
-        Arc::new(Self { scripts: Mutex::new(steps.into()), requests: Mutex::new(vec![]) })
+        Arc::new(Self { scripts: Mutex::new(steps.into()), requests: Mutex::new(vec![]), prefill: false })
     }
     pub fn push(&self, s: Step) {
         self.scripts.lock().unwrap().push_back(s);
@@ -48,6 +53,9 @@ impl MockProvider {
 impl Provider for MockProvider {
     fn id(&self) -> &str {
         "mock"
+    }
+    fn continues_final_message(&self) -> bool {
+        self.prefill
     }
     async fn stream(&self, request: ModelRequest) -> Result<EventStream, ProviderError> {
         self.requests.lock().unwrap().push(request);
@@ -65,6 +73,20 @@ impl Provider for MockProvider {
                 })
                 .filter_map(|_| async { None });
                 Ok(first.chain(delay).chain(futures::stream::iter(rest.into_iter().map(Ok))).boxed())
+            }
+            Step::Timed(mut evs, before, after) => {
+                let rest = evs.split_off(1.min(evs.len()));
+                let wait = |ms: u64| {
+                    futures::stream::once(async move {
+                        tokio::time::sleep(Duration::from_millis(ms)).await;
+                    })
+                    .filter_map(|_| async { None })
+                };
+                Ok(wait(before)
+                    .chain(futures::stream::iter(evs.into_iter().map(Ok)))
+                    .chain(wait(after))
+                    .chain(futures::stream::iter(rest.into_iter().map(Ok)))
+                    .boxed())
             }
             Step::ContextOverflow => Err(ProviderError::ContextLengthExceeded("too long".into())),
             Step::HttpError => Err(ProviderError::Http { status: 400, body: "bad request".into() }),
@@ -339,11 +361,13 @@ pub struct Opts {
     /// SSH hosts (a manager, usually over the fake transport) and the ones attached.
     pub ssh: Option<std::sync::Arc<prism_engine::ssh::SshManager>>,
     pub ssh_hosts: Vec<String>,
+    /// The provider continues a final assistant message (vLLM-like).
+    pub prefill: bool,
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Self { policy: ApprovalPolicy::AlwaysAsk, mode: AgentMode::Build, window: 100_000, config: Config::default(), messages: vec![], live_config: None, extra_tools: None, background: None, notices: vec![], repo_map: false, files: vec![], ssh: None, ssh_hosts: vec![] }
+        Self { policy: ApprovalPolicy::AlwaysAsk, mode: AgentMode::Build, window: 100_000, config: Config::default(), messages: vec![], live_config: None, extra_tools: None, background: None, notices: vec![], repo_map: false, files: vec![], ssh: None, ssh_hosts: vec![], prefill: false }
     }
 }
 
@@ -354,7 +378,7 @@ pub fn start(steps: Vec<Step>, o: Opts) -> Harness {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, text).unwrap();
     }
-    let provider = MockProvider::new(steps);
+    let provider = Arc::new(MockProvider { scripts: Mutex::new(steps.into()), requests: Mutex::new(vec![]), prefill: o.prefill });
     let writer = Arc::new(Writer::default());
     let checkpoints = Arc::new(MockCheckpoints::default());
     let cps = checkpoints.clone();

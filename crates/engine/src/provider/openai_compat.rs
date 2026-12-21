@@ -37,6 +37,23 @@
 //! Fragments are assembled by `index`, else by `id`, else by position in the
 //! chunk; a whole call in one chunk (Ollama) is accepted.
 //!
+//! ## Sampling parameters
+//! Only the ones set are sent, and only those the endpoint takes
+//! ([`SamplingRules`], from the preset's `quirks.sampling`):
+//!
+//! | field | sent to |
+//! |---|---|
+//! | `temperature`, `top_p` | every endpoint, except OpenAI's reasoning models (o-series, gpt-5…, which reject them) |
+//! | `presence_penalty`, `frequency_penalty` | every endpoint, except OpenAI's and xAI's reasoning models and presets that list them in `drop` (Cerebras) |
+//! | `seed` | every endpoint (`random_seed` on Mistral) |
+//! | `top_k`, `min_p`, `repetition_penalty` | self-hosted servers (vLLM, Ollama, LM Studio …), custom endpoints and presets that list them (OpenRouter, DashScope, Together …); `repeat_penalty` on Ollama, LM Studio and llama.cpp |
+//!
+//! ## Continuing a cut-off reply
+//! vLLM continues the final assistant message (`continue_final_message:
+//! true`, `add_generation_prompt: false`); the engine asks for that only when
+//! [`Provider::continues_final_message`] says so, else it adds a short user
+//! nudge after the partial reply.
+//!
 //! ## `stream_options`
 //! `stream_options.include_usage` is sent unless the preset says otherwise;
 //! when an endpoint rejects it with a 400 (some Azure deployments) the request
@@ -60,6 +77,66 @@ use super::common::{
 };
 use super::{EventStream, Provider, ProviderError};
 
+/// Which sampling fields an endpoint takes (see the module notes).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SamplingRules {
+    /// Extra fields it takes: `top_k`, `min_p`, `repetition_penalty`.
+    pub extras: Vec<String>,
+    /// Standard fields it rejects.
+    pub drop: Vec<String>,
+    pub seed_field: String,
+    pub repetition_field: String,
+    /// OpenAI's own API (or Azure OpenAI): reasoning models reject
+    /// `temperature`, `top_p` and the penalties.
+    pub openai: bool,
+    /// xAI: reasoning models reject the penalties.
+    pub xai: bool,
+}
+
+/// The extra sampling fields self-hosted servers and custom endpoints take.
+pub const SAMPLING_EXTRAS: [&str; 3] = ["top_k", "min_p", "repetition_penalty"];
+
+impl Default for SamplingRules {
+    /// A custom endpoint: every field, standard names.
+    fn default() -> Self {
+        Self {
+            extras: SAMPLING_EXTRAS.iter().map(|s| s.to_string()).collect(),
+            drop: vec![],
+            seed_field: "seed".into(),
+            repetition_field: "repetition_penalty".into(),
+            openai: false,
+            xai: false,
+        }
+    }
+}
+
+impl SamplingRules {
+    pub fn from_config(cfg: &ProviderConfig) -> Self {
+        let q = cfg.effective_quirks().sampling.unwrap_or_default();
+        let host = common::host_of(&cfg.base_url);
+        let preset = cfg.preset.as_deref().unwrap_or("");
+        let generic = cfg.server.is_some() || cfg.preset.is_none();
+        let extras = match q.extras {
+            Some(list) => list,
+            None if generic => Self::default().extras,
+            None => vec![],
+        };
+        Self {
+            extras,
+            drop: q.drop,
+            seed_field: q.seed_field.unwrap_or_else(|| "seed".into()),
+            repetition_field: q.repetition_field.unwrap_or_else(|| "repetition_penalty".into()),
+            openai: matches!(preset, "openai" | "azure-openai") || host == "api.openai.com" || host.ends_with(".openai.azure.com"),
+            xai: preset == "xai" || host == "api.x.ai",
+        }
+    }
+
+    /// OpenAI's own API only: just the standard fields.
+    pub fn openai() -> Self {
+        Self { extras: vec![], openai: true, ..Self::default() }
+    }
+}
+
 /// Per-provider request options (from the preset quirks + config overrides).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct CompatOptions {
@@ -68,6 +145,9 @@ pub struct CompatOptions {
     pub reasoning_echo: Option<String>,
     /// Send `stream_options.include_usage` (default true).
     pub stream_usage: bool,
+    pub sampling: SamplingRules,
+    /// The server continues a final assistant message (vLLM).
+    pub continue_final: bool,
 }
 
 impl CompatOptions {
@@ -85,7 +165,14 @@ impl CompatOptions {
             max_tokens_field: q.max_tokens_field,
             reasoning_echo: q.reasoning_echo,
             stream_usage: q.stream_usage.unwrap_or(true),
+            sampling: SamplingRules::from_config(cfg),
+            continue_final: cfg.server.as_deref() == Some("vllm") && cfg.location != Some(prism_config::Location::Cloud),
         }
+    }
+
+    pub fn with_sampling(mut self, rules: SamplingRules) -> Self {
+        self.sampling = rules;
+        self
     }
 
     pub fn with_param(mut self, p: ReasoningParam) -> Self {
@@ -371,11 +458,61 @@ pub fn build_request_body(req: &ModelRequest, opts: &CompatOptions) -> Value {
             .unwrap_or("max_tokens");
         body.insert(key.into(), json!(n));
     }
-    if let Some(t) = req.temperature {
-        body.insert("temperature".into(), json!(t));
-    }
+    apply_sampling(&mut body, req, &opts.sampling);
     apply_effort(&mut body, opts, req.effort, req.reasoning.as_ref());
+    if req.continue_final && opts.continue_final {
+        body.insert("continue_final_message".into(), json!(true));
+        body.insert("add_generation_prompt".into(), json!(false));
+    }
     Value::Object(body)
+}
+
+/// A reasoning model by its id (OpenAI / xAI naming) or its reasoning levels.
+fn is_reasoning_model(req: &ModelRequest) -> bool {
+    let m = req.model.rsplit('/').next().unwrap_or(&req.model).to_ascii_lowercase();
+    let by_id = ["o1", "o3", "o4", "gpt-5", "codex", "grok-4", "grok-3-mini"].iter().any(|p| m.starts_with(p));
+    by_id || req.reasoning.as_ref().is_some_and(|c| c.levels.iter().any(|e| *e != Effort::Off) || c.budget)
+}
+
+/// The sampling settings this endpoint takes (only those set).
+fn apply_sampling(body: &mut Map<String, Value>, req: &ModelRequest, rules: &SamplingRules) {
+    let s = &req.sampling;
+    let reasoning = is_reasoning_model(req);
+    let mut put = |key: &str, v: Value| {
+        if !rules.drop.iter().any(|d| d == key) {
+            body.insert(key.to_string(), v);
+        }
+    };
+    let no_sampling = rules.openai && reasoning;
+    if !no_sampling {
+        if let Some(t) = req.temperature {
+            put("temperature", json!(t));
+        }
+        if let Some(v) = s.top_p {
+            put("top_p", json!(v));
+        }
+    }
+    if !no_sampling && !(rules.xai && reasoning) {
+        if let Some(v) = s.presence_penalty {
+            put("presence_penalty", json!(v));
+        }
+        if let Some(v) = s.frequency_penalty {
+            put("frequency_penalty", json!(v));
+        }
+    }
+    if let Some(v) = s.seed {
+        put(&rules.seed_field, json!(v));
+    }
+    let takes = |k: &str| rules.extras.iter().any(|e| e == k);
+    if let Some(v) = s.top_k.filter(|_| takes("top_k")) {
+        put("top_k", json!(v));
+    }
+    if let Some(v) = s.min_p.filter(|_| takes("min_p")) {
+        put("min_p", json!(v));
+    }
+    if let Some(v) = s.repetition_penalty.filter(|_| takes("repetition_penalty")) {
+        put(&rules.repetition_field, json!(v));
+    }
 }
 
 pub(crate) fn parse_usage(u: &Value) -> Usage {
@@ -909,6 +1046,11 @@ impl OpenAiCompatProvider {
         format!("{}@{}", self.id, self.base_url)
     }
 
+    /// The options requests are built with.
+    pub fn options(&self) -> &CompatOptions {
+        &self.opts
+    }
+
     fn request(
         &self,
         client: &reqwest::Client,
@@ -948,6 +1090,10 @@ impl OpenAiCompatProvider {
 impl Provider for OpenAiCompatProvider {
     fn id(&self) -> &str {
         &self.id
+    }
+
+    fn continues_final_message(&self) -> bool {
+        self.opts.continue_final
     }
 
     async fn stream(&self, request: ModelRequest) -> Result<EventStream, ProviderError> {

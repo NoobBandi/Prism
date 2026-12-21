@@ -402,6 +402,7 @@ impl Renderer {
                 context_tokens,
                 context_window,
                 cost_usd,
+                ..
             } => {
                 self.last_usage =
                     Some((*last, *total, *context_tokens, *context_window, *cost_usd));
