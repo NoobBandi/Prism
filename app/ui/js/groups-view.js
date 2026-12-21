@@ -2076,7 +2076,7 @@ async function onClick(e) {
     case 'zh': {
       // Either half of the 原文 / 繁體 toggle: switch only when it isn't the one shown.
       if (a.getAttribute('aria-pressed') !== 'true') {
-        toggleZh(a.dataset.md);
+        toggleZh(a.dataset.zhKey);
         render();
       }
       break;

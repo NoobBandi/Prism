@@ -305,8 +305,8 @@ function sayHtml(it, first, g) {
           ? ''
           : html`<div class="gp-msg-meta">${it.when ? html`<time>${hhmm(it.when)}</time>` : ''}${it.bell ? html`<span class="gp-kw-bell" title="${t('kw.notified')}" aria-label="${t('kw.notified')}">${icon('bell', 11)}</span>` : ''}${it.stats ? statsLine(it.stats, { cls: 'gp-rstats', compact: true })?.tpl || '' : ''}${it.text && it.mdKey && zhOn() && isSimplified(it.text)
               ? html`<span class="pr-zh-seg is-room" role="group" data-tip="${t('zh.toggleTip')}" data-testid="room-zh-toggle">
-                  <button type="button" data-gp="zh" data-md="${it.mdKey}" aria-pressed="${zhOriginal.has(it.mdKey)}">${t('zh.original')}</button>
-                  <button type="button" data-gp="zh" data-md="${it.mdKey}" aria-pressed="${!zhOriginal.has(it.mdKey)}">${t('zh.converted')}</button>
+                  <button type="button" data-gp="zh" data-zh-key="${it.mdKey}" aria-pressed="${zhOriginal.has(it.mdKey)}">${t('zh.original')}</button>
+                  <button type="button" data-gp="zh" data-zh-key="${it.mdKey}" aria-pressed="${!zhOriginal.has(it.mdKey)}">${t('zh.converted')}</button>
                 </span>`
               : ''}</div>`}
       </div>
