@@ -3633,6 +3633,7 @@ dependencies = [
  "prism-engine",
  "prism-protocol",
  "quick-xml",
+ "regex",
  "serde",
  "serde_json",
  "tempfile",

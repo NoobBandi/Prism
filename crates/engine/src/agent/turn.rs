@@ -544,6 +544,10 @@ impl Thread {
                         }
                         continue;
                     }
+                    if partial.is_some() {
+                        // The answer stopped part way: say so in the log too.
+                        tracing::warn!(target: "prism::provider", thread = %self.rec.id, "the stream failed after part of the answer had arrived");
+                    }
                     self.push_partial(partial);
                     let info = crate::provider::contextualize(
                         error.info(),
@@ -781,7 +785,10 @@ impl Thread {
         let (content, is_error, changes) = match out {
             Ok(o) => (o.content, o.is_error, o.changes),
             Err(ToolError::Cancelled) => (CANCELLED_RESULT.to_string(), true, vec![]),
-            Err(e) => (format!("Error: {e}"), true, vec![]),
+            Err(e) => {
+                log_tool_failure(&call.name, &e);
+                (format!("Error: {e}"), true, vec![])
+            }
         };
         let (output, truncated) = context::truncate_output(&content, self.config.tool_output_limit);
         self.drain_tool_events();
@@ -1396,5 +1403,18 @@ mod tests {
             }]
         );
         assert!(Assembler::default().partial().is_none());
+    }
+}
+
+/// A tool that failed on Prism's side (it couldn't start a process, read or
+/// write a file …) goes to Prism's log. The model's own mistakes (bad
+/// arguments, a path outside the workspace, a patch that doesn't match) and
+/// commands that exit non-zero are ordinary results, not logged.
+fn log_tool_failure(tool: &str, e: &ToolError) {
+    if let ToolError::Failed(m) = e {
+        if !m.starts_with("Patch NOT applied") {
+            let m: String = m.chars().take(300).collect();
+            tracing::warn!(target: "prism::tool", tool, "tool failed: {m}");
+        }
     }
 }

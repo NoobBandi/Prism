@@ -17,6 +17,7 @@
 pub mod documents;
 pub mod files;
 pub mod hosts;
+pub mod logging;
 pub mod mock;
 pub mod mock_hosts;
 pub mod preview;
@@ -31,6 +32,8 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use prism_config::Config;
+/// Prism's folder (`$PRISM_HOME` or `~/.prism`), for the desktop shell.
+pub use prism_config::prism_home;
 #[cfg(feature = "engine")]
 use prism_engine::{Engine, ThreadHandle, ThreadOptions};
 use prism_protocol::Event;

@@ -57,9 +57,17 @@ async fn prism_call(
         let on = args.as_ref().and_then(|a| a.get("on")).and_then(Value::as_bool).unwrap_or(false);
         return keep::autostart(on);
     }
+    if cmd == prism_bridge::logging::CLIENT_ERROR_CMD {
+        prism_bridge::logging::client_error(args.as_ref().unwrap_or(&Value::Null));
+        return Ok(Value::Null);
+    }
     let handler = state.0.clone();
     let _awake = LONG_CALLS.contains(&cmd.as_str()).then(|| work.hold());
-    handler.call(&cmd, args.unwrap_or(Value::Null)).await
+    let out = handler.call(&cmd, args.unwrap_or(Value::Null)).await;
+    if let Err(e) = &out {
+        prism_bridge::logging::call_failed(&cmd, e);
+    }
+    out
 }
 
 #[tauri::command]
@@ -147,6 +155,9 @@ fn dev_eval(app: tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Warnings, errors and panics to <PRISM_HOME>/logs/prism.log (debug
+    // builds also print to stderr).
+    prism_bridge::logging::init(&prism_bridge::prism_home(), cfg!(debug_assertions));
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -175,7 +186,8 @@ pub fn run() {
                 } else {
                     real_handler(sink)
                 }
-            })?;
+            })
+            .inspect_err(|e| prism_bridge::logging::app_warning("startup", &format!("the engine could not start: {e:#}")))?;
             app.manage(BridgeState(handler));
             notify::init(app.handle());
             // Keep working: settings, the power source, and a login-item start stays hidden.

@@ -1280,7 +1280,7 @@ impl Provider for AnthropicProvider {
             Err(ProviderError::Http { status: 400, body }) if search_needs_direct(&body) && request.web_search => {
                 let new = self.basic_search.lock().map(|mut s| s.insert(request.model.clone())).unwrap_or(false);
                 if new {
-                    tracing::info!(provider = %self.id, model = %request.model, "dynamic web search refused; using the plain search");
+                    tracing::warn!(provider = %self.id, model = %request.model, "dynamic web search refused; using the plain search");
                     self.send_stream(&request, style).await
                 } else {
                     Err(ProviderError::Http { status: 400, body })
@@ -1320,7 +1320,7 @@ impl Provider for AnthropicProvider {
                 if known {
                     Err(ProviderError::Http { status: 400, body })
                 } else {
-                    tracing::info!(provider = %self.id, model = %request.model, "thinking block binding refused; sending without it");
+                    tracing::warn!(provider = %self.id, model = %request.model, "thinking block binding refused; sending without it");
                     if let Ok(mut s) = self.no_binding.lock() {
                         s.insert(request.model.clone());
                     }
@@ -1346,7 +1346,7 @@ impl Provider for AnthropicProvider {
             Err(ProviderError::Http { status: 400, body }) if request.effort.is_some() => {
                 match style_from_error(&body, style) {
                     Some(next) => {
-                        tracing::info!(provider = %self.id, model = %request.model, ?next, "switching thinking request shape after 400");
+                        tracing::warn!(provider = %self.id, model = %request.model, ?next, "switching thinking request shape after 400");
                         let res = self.send_stream(&request, next).await;
                         if res.is_ok() {
                             if let Ok(mut m) = self.learned.lock() {

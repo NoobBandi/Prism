@@ -15,6 +15,7 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 /// check or install leaves its reason somewhere to look at later.
 fn log_failure(what: &str, err: &str) {
     eprintln!("update {what} failed: {err}");
+    prism_bridge::logging::app_warning("updater", &format!("update {what} failed: {err}"));
     let home = std::env::var("PRISM_HOME")
         .ok()
         .filter(|h| !h.is_empty())

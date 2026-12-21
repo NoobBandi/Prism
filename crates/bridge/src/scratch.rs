@@ -44,6 +44,7 @@ pub fn paths() -> Value {
     json!({
         "home": home,
         "threads": home.join("threads"),
+        "logs": crate::logging::dir(&home),
         "scratch": root(),
     })
 }

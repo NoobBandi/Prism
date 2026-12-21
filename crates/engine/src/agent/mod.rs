@@ -344,9 +344,26 @@ impl Thread {
     }
 
     fn warn(&self, message: impl Into<String>) {
-        self.emit(Event::Warning {
-            message: message.into(),
-        });
+        let message = message.into();
+        tracing::warn!(target: "prism::turn", thread = %self.rec.id, "{message}");
+        self.emit(Event::Warning { message });
+    }
+
+    /// A provider failure for Prism's log: where (conversation, provider,
+    /// model), the code, HTTP status and retry hint, and the raw error cut
+    /// short (no message text is in it).
+    fn log_provider_error(&self, what: &str, info: &ProviderErrorInfo) {
+        let detail: String = info.detail.as_deref().unwrap_or(&info.message).chars().take(600).collect();
+        tracing::warn!(
+            target: "prism::provider",
+            thread = %self.rec.id,
+            provider = %info.provider.as_deref().unwrap_or(&self.rec.provider),
+            model = %self.rec.model,
+            code = %info.code,
+            status = ?info.status,
+            retry_after = ?info.retry_after_secs,
+            "{what}: {detail}"
+        );
     }
 
     fn context_window(&self) -> u64 {
@@ -436,12 +453,14 @@ impl Thread {
 
     /// Emit a provider failure as a structured error event.
     pub(crate) fn emit_provider_error(&self, info: ProviderErrorInfo) {
+        self.log_provider_error("provider error", &info);
         self.emit(Event::provider_error(info));
     }
 
     /// The error that ends a turn: shown now, and kept in the record at this
     /// point of the history so the conversation still shows it when reopened.
     pub(crate) fn turn_error(&mut self, message: String, info: ProviderErrorInfo) {
+        self.log_provider_error("the turn ended with an error", &info);
         self.rec.notices.push(prism_protocol::ThreadNotice::error(
             self.rec.messages.len(),
             &message,
@@ -755,8 +774,14 @@ impl Thread {
                 self.emit(Event::CheckpointRestored { checkpoint_id });
                 self.save();
             }
-            Ok(Err(e)) => self.emit(Event::error(format!("restore checkpoint failed: {e:#}"))),
-            Err(e) => self.emit(Event::error(format!("restore checkpoint failed: {e}"))),
+            Ok(Err(e)) => {
+                tracing::warn!(target: "prism::checkpoint", thread = %self.rec.id, "restore checkpoint failed: {e:#}");
+                self.emit(Event::error(format!("restore checkpoint failed: {e:#}")))
+            }
+            Err(e) => {
+                tracing::warn!(target: "prism::checkpoint", thread = %self.rec.id, "restore checkpoint failed: {e}");
+                self.emit(Event::error(format!("restore checkpoint failed: {e}")))
+            }
         }
     }
 

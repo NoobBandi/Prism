@@ -65,9 +65,9 @@ async fn main() -> anyhow::Result<()> {
     if let Some(code) = prism_bridge::askpass_helper() {
         std::process::exit(code);
     }
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
-        .init();
+    // Warnings and errors to <PRISM_HOME>/logs/prism.log, everything at
+    // `RUST_LOG` (default info) to stderr.
+    prism_bridge::logging::init(&prism_config::prism_home(), true);
     let args = parse_args();
     let (events, _) = broadcast::channel::<Value>(4096);
     let tx = events.clone();
@@ -170,10 +170,18 @@ async fn client(socket: WebSocket, state: AppState) {
             let id = req.get("id").cloned().unwrap_or(Value::Null);
             let cmd = req.get("cmd").and_then(Value::as_str).unwrap_or("").to_string();
             let args = req.get("args").cloned().unwrap_or(Value::Null);
+            if cmd == prism_bridge::logging::CLIENT_ERROR_CMD {
+                prism_bridge::logging::client_error(&args);
+                let _ = out.send(json!({ "id": id, "ok": null }).to_string());
+                return;
+            }
             let fut = std::panic::AssertUnwindSafe(handler.call(&cmd, args));
             let reply = match fut.catch_unwind().await {
                 Ok(Ok(v)) => json!({ "id": id, "ok": v }),
-                Ok(Err(e)) => json!({ "id": id, "err": e }),
+                Ok(Err(e)) => {
+                    prism_bridge::logging::call_failed(&cmd, &e);
+                    json!({ "id": id, "err": e })
+                }
                 Err(_) => json!({ "id": id, "err": format!("internal error (panic) in '{cmd}'") }),
             };
             let _ = out.send(reply.to_string());

@@ -962,7 +962,7 @@ impl Provider for OpenAiCompatProvider {
         let body = build_request_body(&request, &opts);
         match self.send(&body).await {
             Err(e) if opts.stream_usage && rejects_stream_options(&e) => {
-                tracing::info!(provider = %self.id, "endpoint rejected stream_options; resending without it");
+                tracing::warn!(provider = %self.id, "endpoint rejected stream_options; resending without it");
                 if let Ok(mut s) = no_stream_usage().lock() {
                     s.insert(key);
                 }
