@@ -993,8 +993,12 @@ function segmentsOf(view) {
       // Under a reply: its stats (or, while it streams, a live speed).
       if (b.kind === 'text' && (b.stats || !b.done)) segs.push({ key: `s${b.id}`, rstats: true, b, latest: b.id === latestStats });
     }
-    // An opened wake's work: marked so it reads as the wake's, not a reply.
-    if (wake) segs[segs.length - 1].inWake = true;
+    // An opened wake's work: marked so it reads as the wake's, not a reply
+    // (a text's stats line goes with it).
+    if (wake) {
+      segs[segs.length - 1].inWake = true;
+      if (segs[segs.length - 1].rstats) segs[segs.length - 2].inWake = true;
+    }
   }
   closeTurn(!view.running);
   const out = view.persistent ? collapseQuiet(segs) : segs;

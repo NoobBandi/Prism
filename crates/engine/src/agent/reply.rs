@@ -290,6 +290,11 @@ impl Thread {
             if let Some(u) = pending.take() {
                 self.account_request(u, None);
             }
+            // Stopped before the next continuation: the reply ends here.
+            if self.cancel.is_cancelled() {
+                end = Some(TurnEndReason::Interrupted);
+                break;
+            }
             let mut prefill = provider.continues_final_message() && !self.prefill_refused;
             let mut req = self.continuation_request(&message, prefill);
             let est = context::estimate_request_tokens(req.system.as_deref(), &req.tools, &req.messages);
@@ -319,12 +324,13 @@ impl Thread {
                     pending = Some(u);
                 }
                 StepOutcome::Cancelled { partial } => {
-                    // Counted on estimates: the provider never said.
-                    let out = partial.as_ref().map(context::estimate_message_tokens).unwrap_or(0);
+                    // What streamed counts on estimates (the provider never
+                    // said); nothing streamed, nothing to count.
                     if let Some(p) = partial {
+                        let out = context::estimate_message_tokens(&p);
                         merge_continuation(&mut message, p);
+                        pending = Some(usage_or_estimate(None, est, out));
                     }
-                    pending = Some(usage_or_estimate(None, est, out));
                     end = Some(TurnEndReason::Interrupted);
                     break;
                 }
