@@ -291,6 +291,22 @@ fn reasoning_field_variants() {
             TextDelta { text: "b".into() }
         ]
     );
+    // vLLM sending both fields with the same text: once, not twice
+    // ("II need need respond respond" in real conversations).
+    let evs = parse(&[
+        delta(json!({"reasoning_content": "I need", "reasoning": "I need"})),
+        delta(json!({"reasoning_content": " to answer", "reasoning": " to answer"})),
+        delta(json!({"content": "c"})),
+        finish("stop"),
+    ]);
+    assert_eq!(
+        &evs[..3],
+        &[
+            ReasoningDelta { text: "I need".into() },
+            ReasoningDelta { text: " to answer".into() },
+            TextDelta { text: "c".into() }
+        ]
+    );
     // `<think>` in content, split across chunks (local R1-style models)
     let evs = parse(&[
         delta(json!({"content": "<thi"})),

@@ -713,16 +713,15 @@ impl SseParser for OpenAiCompatParser {
                 }
                 // Some servers (Ollama non-stream fallbacks) send `message` instead of `delta`.
                 if let Some(delta) = choice.get("delta").or_else(|| choice.get("message")) {
-                    let mut saw_reasoning_text = false;
-                    for key in ["reasoning_content", "reasoning"] {
-                        if let Some(t) = delta.get(key).and_then(|x| x.as_str()) {
-                            if !t.is_empty() {
-                                saw_reasoning_text = true;
-                                out.push(StreamEvent::ReasoningDelta {
-                                    text: t.to_string(),
-                                });
-                            }
-                        }
+                    // Some servers (vLLM while it renames the field) send the
+                    // same text in both `reasoning_content` and `reasoning`:
+                    // take the first one present, or every token shows twice.
+                    let reasoning = ["reasoning_content", "reasoning"]
+                        .into_iter()
+                        .find_map(|key| delta.get(key).and_then(|x| x.as_str()).filter(|t| !t.is_empty()));
+                    let saw_reasoning_text = reasoning.is_some();
+                    if let Some(t) = reasoning {
+                        out.push(StreamEvent::ReasoningDelta { text: t.to_string() });
                     }
                     if let Some(items) = delta.get("reasoning_details").and_then(|x| x.as_array()) {
                         if !saw_reasoning_text {
