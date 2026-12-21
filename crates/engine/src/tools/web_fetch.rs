@@ -59,7 +59,10 @@ impl Tool for WebFetch {
          articles, API references or any URL the user mentions. Only public internet addresses are \
          allowed: localhost, private, link-local and cloud-metadata addresses are refused, and files \
          on disk cannot be read with this tool. It does not run JavaScript and refuses non-text \
-         responses such as PDFs and images. `max_chars` (default 40000) caps the returned text."
+         responses such as PDFs and images. `max_chars` (default 40000) caps the returned text. \
+         Don't guess deep links (made-up paths usually don't exist): when you don't know the exact \
+         URL, fetch a search page such as https://html.duckduckgo.com/html/?q=your+terms or the \
+         site's front page, and follow the links it gives."
     }
     fn parameters(&self) -> serde_json::Value {
         json!({
@@ -413,11 +416,23 @@ pub async fn fetch_status(url: &str, max_chars: usize, cancel: &CancellationToke
     Ok((page.status, text.chars().take(max_chars).collect()))
 }
 
-/// Error text for a failed HTTP status: status line plus the first 500
-/// characters of the extracted text.
+/// Error text for a failed HTTP status: status line, the first 500
+/// characters of the extracted text, and what to do next.
 fn http_error_message(status: u16, reason: &str, url: &Url, text: &str) -> String {
     let snippet: String = text.trim().chars().take(500).collect();
-    format!("HTTP {status} {reason} from {url}\n{snippet}")
+    let next = match status {
+        // Most 404s in real conversations were guessed URLs, tried one after another.
+        404 | 410 => "This address doesn't exist. Don't guess another URL: search for the page \
+            (https://html.duckduckgo.com/html/?q=your+terms) or open the site's front page and follow its links.",
+        429 => "The site is limiting requests: don't retry it right away; wait, or use another source.",
+        401 | 403 => "The site refuses this request (it may need a login or block automated readers): use another source.",
+        _ => "",
+    };
+    if next.is_empty() {
+        format!("HTTP {status} {reason} from {url}\n{snippet}")
+    } else {
+        format!("HTTP {status} {reason} from {url}\n{snippet}\n\n{next}")
+    }
 }
 
 async fn fetch_raw(
@@ -2192,6 +2207,9 @@ mod tests {
         let m = http_error_message(404, "Not Found", &url, &body);
         assert!(m.starts_with("HTTP 404 Not Found from https://example.com/missing\n"), "{m}");
         assert_eq!(m.lines().nth(1).unwrap().chars().count(), 500);
+        assert!(m.ends_with("follow its links."), "a 404 says to search, not guess: {m}");
+        let m = http_error_message(429, "Too Many Requests", &url, "");
+        assert!(m.contains("don't retry it right away"), "{m}");
         let m = http_error_message(500, "Internal Server Error", &url, "<html><body>boom</body></html>");
         assert!(m.contains("boom"), "{m}");
         // The message the tool shows for a binary response.

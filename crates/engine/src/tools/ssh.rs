@@ -122,13 +122,16 @@ pub fn tools(mgr: &Arc<SshManager>, attached: &[String], conversation: &str) -> 
     ]
 }
 
-/// `- staging: Staging web (deploy@203.0.113.10), Ubuntu 24.04 x86_64, bash; access: ask; dir /srv/app`
+/// `- staging: Staging web (deploy@203.0.113.10), Ubuntu 24.04 x86_64; commands run in /bin/sh …; access: ask; dir /srv/app`
 fn host_list(mgr: &SshManager, hosts: &[String]) -> String {
     hosts
         .iter()
         .filter_map(|id| {
             let h = mgr.host(id)?;
-            let facts = mgr.facts(id).map(|f| format!(", {}", f.summary())).unwrap_or_default();
+            let facts = mgr.facts(id);
+            let system = facts.as_ref().map(|f| f.pretty.clone().unwrap_or_else(|| f.os.clone()) + " " + &f.arch).map(|s| s.trim().to_string());
+            let login = facts.as_ref().map(|f| f.shell.rsplit('/').next().unwrap_or("").to_string()).filter(|s| !s.is_empty());
+            let facts = format!("{}; {}", system.filter(|s| !s.is_empty()).map(|s| format!(", {s}")).unwrap_or_default(), command_shell(h.login_shell, login.as_deref()));
             let access = match h.access {
                 HostAccess::ReadOnly => "read only (reads and read commands only)",
                 HostAccess::Ask => "ask (changes need the user's approval)",
@@ -141,6 +144,19 @@ fn host_list(mgr: &SshManager, hosts: &[String]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Which shell runs a host's commands, for the host list. Without the
+/// host's "login shell" setting it is `/bin/sh` whatever the login shell is
+/// (dash on Debian and Ubuntu): models that read "bash" there wrote `<(…)`
+/// and arrays, and got `Syntax error: "(" unexpected`.
+fn command_shell(login_shell: bool, login: Option<&str>) -> String {
+    match (login_shell, login) {
+        (true, Some(sh)) => format!("commands run in the login shell ({sh})"),
+        (true, None) => "commands run in the login shell".into(),
+        (false, Some("sh")) | (false, None) => "commands run in /bin/sh (POSIX: no arrays, `<(…)` or `[[ ]]`)".into(),
+        (false, Some(sh)) => format!("commands run in /bin/sh, not the login shell {sh} (POSIX: no arrays, `<(…)` or `[[ ]]`; wrap in `{sh} -c '…'` for {sh} syntax)"),
+    }
 }
 
 fn host_param(hosts: &[String]) -> Value {
@@ -1055,4 +1071,18 @@ pub async fn restore(mgr: &SshManager, conversation: &str, backup: &str, expect:
     fc.host = Some(meta.host);
     fc.backup = Some(undo.id);
     Ok(fc)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::command_shell;
+
+    #[test]
+    fn the_host_list_names_the_shell_that_runs_commands() {
+        let s = command_shell(false, Some("bash"));
+        assert!(s.starts_with("commands run in /bin/sh, not the login shell bash"), "{s}");
+        assert!(s.contains("`<(…)`") && s.contains("bash -c"), "{s}");
+        assert_eq!(command_shell(true, Some("zsh")), "commands run in the login shell (zsh)");
+        assert!(command_shell(false, None).starts_with("commands run in /bin/sh (POSIX"));
+    }
 }
