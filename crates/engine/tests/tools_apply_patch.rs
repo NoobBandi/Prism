@@ -258,3 +258,61 @@ async fn describe_mismatch_is_actionable() {
         other => panic!("{other:?}"),
     }
 }
+
+/// A Go import block where the hunk left out the blank line between the
+/// groups (as in a real conversation): applied in its one place, the
+/// file's blank line kept.
+#[tokio::test]
+async fn blank_lines_added_or_missing_still_match() {
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), "main.go", "package main\n\nimport (\n\t\"log\"\n\n\t\"bpu/internal/bpu\"\n\t\"bpu/internal/store\"\n)\n\nfunc main() {}\n");
+    let patch = "*** Begin Patch\n*** Update File: main.go\n@@\n import (\n \t\"log\"\n+\t\"os\"\n \t\"bpu/internal/bpu\"\n \t\"bpu/internal/store\"\n )\n*** End Patch";
+    let out = apply(d.path(), patch).await;
+    assert!(!out.is_error, "{}", out.content);
+    assert_eq!(read(d.path(), "main.go"), "package main\n\nimport (\n\t\"log\"\n\t\"os\"\n\n\t\"bpu/internal/bpu\"\n\t\"bpu/internal/store\"\n)\n\nfunc main() {}\n");
+    // A blank line the hunk has but the file doesn't, and a deletion.
+    write(d.path(), "b.txt", "one\ntwo\nthree\n");
+    let out = apply(d.path(), "*** Begin Patch\n*** Update File: b.txt\n one\n \n-two\n three\n*** End Patch").await;
+    assert!(!out.is_error, "{}", out.content);
+    assert_eq!(read(d.path(), "b.txt"), "one\nthree\n");
+    // Two places it could go: not guessed.
+    write(d.path(), "c.txt", "a\n\nb\nx\na\nb\n");
+    let out = apply(d.path(), "*** Begin Patch\n*** Update File: c.txt\n a\n-b\n+B\n*** End Patch").await;
+    assert!(!out.is_error, "{}", out.content);
+    assert_eq!(read(d.path(), "c.txt"), "a\n\nb\nx\na\nB\n", "the exact match wins");
+    write(d.path(), "e.txt", "a\n\nb\nx\na\n\n\nb\n");
+    let out = apply(d.path(), "*** Begin Patch\n*** Update File: e.txt\n a\n-b\n+B\n*** End Patch").await;
+    assert!(out.is_error, "{}", out.content);
+}
+
+/// A hunk with a line the file doesn't have: the error shows the closest
+/// lines of the file with numbers and the first difference.
+#[tokio::test]
+async fn mismatch_shows_the_real_lines() {
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), "models.js", "import * as THREE from 'three';\n\nconst tempObject = new THREE.Object3D();\nconst tempColor = new THREE.Color();\n");
+    let patch = "*** Begin Patch\n*** Update File: models.js\n@@\n import * as THREE from 'three';\n import { RailRoute } from './track.js';\n+import { loadSurface } from './materials.js';\n*** End Patch";
+    let out = apply(d.path(), patch).await;
+    assert!(out.is_error, "{}", out.content);
+    let m = &out.content;
+    assert!(m.contains("NOT applied") && m.contains("closest part of the file is lines 1-4"), "{m}");
+    assert!(m.contains("   1\timport * as THREE from 'three';") && m.contains("   3\tconst tempObject"), "{m}");
+    assert!(m.contains("First difference: hunk line 2 is `import { RailRoute } from './track.js';` but line 2 of the file is ``"), "{m}");
+    // Nothing alike at all.
+    let out = apply(d.path(), "*** Begin Patch\n*** Update File: models.js\n-nothing like this\n+x\n*** End Patch").await;
+    assert!(out.is_error && out.content.contains("None of these lines are in the file (4 lines)"), "{}", out.content);
+}
+
+/// The `*** Begin Patch` envelope left out (seen in a real conversation),
+/// and an unknown format answered with an example of the right one.
+#[tokio::test]
+async fn missing_envelope_and_unknown_format() {
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), "a.txt", "keep\nold\n");
+    let out = apply(d.path(), "*** Update File: a.txt\n@@\n keep\n-old\n+new\n").await;
+    assert!(!out.is_error, "{}", out.content);
+    assert_eq!(read(d.path(), "a.txt"), "keep\nnew\n");
+    let out = apply(d.path(), "please change old to new in a.txt").await;
+    assert!(out.is_error, "{}", out.content);
+    assert!(out.content.contains("unrecognized patch format") && out.content.contains("*** Begin Patch\n*** Update File: path/to/file"), "{}", out.content);
+}

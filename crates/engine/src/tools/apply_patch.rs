@@ -86,11 +86,28 @@ pub fn parse_patch(text: &str) -> Result<Vec<FileOp>, String> {
         parse_search_replace(&text)
     } else if text.lines().any(|l| l.starts_with("+++ ")) && text.lines().any(|l| l.starts_with("--- ")) {
         parse_unified(&text)
+    } else if text.lines().any(is_file_header) {
+        // The envelope left out (models do): the file sections are enough.
+        parse_codex(&format!("*** Begin Patch\n{text}\n*** End Patch"))
     } else {
-        Err("unrecognized patch format: expected '*** Begin Patch' ... '*** End Patch', \
-             SEARCH/REPLACE blocks, or a unified diff"
-            .into())
+        Err(format!("unrecognized patch format. {FORMAT_EXAMPLE}"))
     }
+}
+
+/// A short example of the expected format, for errors about the format.
+const FORMAT_EXAMPLE: &str = "Send it like this (context lines start with a space, removed lines with '-', added lines with '+'):\n\
+*** Begin Patch\n\
+*** Update File: path/to/file\n\
+@@\n\
+\x20an unchanged line before the change\n\
+-the old line\n\
++the new line\n\
+*** End Patch\n\
+(or SEARCH/REPLACE blocks: the file path on its own line, then <<<<<<< SEARCH, the exact old lines, =======, the new lines, >>>>>>> REPLACE)";
+
+/// `*** Update File: x` / `*** Add File: x` / `*** Delete File: x`.
+fn is_file_header(l: &str) -> bool {
+    ["*** Update File:", "*** Add File:", "*** Delete File:"].iter().any(|p| l.trim_start().starts_with(p))
 }
 
 fn header_value<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
@@ -429,6 +446,144 @@ fn preview(lines: &[String]) -> String {
     s
 }
 
+/// One step of matching a hunk to the file with blank lines not counted.
+#[derive(Debug, Clone, Copy)]
+enum Step {
+    /// Hunk line `0` is file line `1`.
+    Both(usize, usize),
+    /// A blank hunk line the file doesn't have there.
+    HunkOnly(usize),
+    /// A blank file line the hunk doesn't have.
+    FileOnly(usize),
+}
+
+/// Match `pat` at `start` with blank lines on either side not counted (the
+/// other lines compared without surrounding whitespace). The steps and the
+/// end of the matched region.
+fn align_ignoring_blanks(lines: &[String], pat: &[String], start: usize) -> Option<(Vec<Step>, usize)> {
+    let blank = |s: &str| s.trim().is_empty();
+    let mut steps = Vec::new();
+    let mut j = start;
+    for (i, p) in pat.iter().enumerate() {
+        if blank(p) {
+            if j < lines.len() && blank(&lines[j]) {
+                steps.push(Step::Both(i, j));
+                j += 1;
+            } else {
+                steps.push(Step::HunkOnly(i));
+            }
+            continue;
+        }
+        // Blank file lines between matched lines (not before the first).
+        while j < lines.len() && blank(&lines[j]) && steps.iter().any(|s| matches!(s, Step::Both(..))) {
+            steps.push(Step::FileOnly(j));
+            j += 1;
+        }
+        if j < lines.len() && lines[j].trim() == p.trim() {
+            steps.push(Step::Both(i, j));
+            j += 1;
+        } else {
+            return None;
+        }
+    }
+    Some((steps, j))
+}
+
+/// Apply a hunk whose lines are in the file with blank lines added or
+/// missing in between, if they are in exactly one place. The region
+/// replaced (start, length) and its new lines: the file's own lines where
+/// the hunk keeps them, its blank lines kept, the hunk's additions in place.
+fn apply_ignoring_blank_lines(lines: &[String], old: &[String], new: &[String]) -> Option<(usize, usize, Vec<String>)> {
+    if old.iter().filter(|l| !l.trim().is_empty()).count() < 2 {
+        return None;
+    }
+    let mut found = (0..lines.len()).filter(|&s| !lines[s].trim().is_empty()).filter_map(|s| align_ignoring_blanks(lines, old, s).map(|a| (s, a)));
+    let (start, (steps, end)) = found.next()?;
+    if found.next().is_some() {
+        return None; // more than one place: don't guess
+    }
+    // What the hunk does to its own lines: which it keeps, what it adds
+    // right after each (`after[i]`: after hunk line i-1), and what replaces
+    // a removed line where it was (`instead[i]`).
+    let mut kept = vec![false; old.len()];
+    let mut after: Vec<Vec<String>> = vec![Vec::new(); old.len() + 1];
+    let mut instead: Vec<Vec<String>> = vec![Vec::new(); old.len()];
+    for op in similar::capture_diff_slices(similar::Algorithm::Myers, old, new) {
+        match op {
+            similar::DiffOp::Equal { old_index, len, .. } => kept[old_index..old_index + len].iter_mut().for_each(|k| *k = true),
+            similar::DiffOp::Delete { .. } => {}
+            similar::DiffOp::Insert { old_index, new_index, new_len } => after[old_index].extend_from_slice(&new[new_index..new_index + new_len]),
+            similar::DiffOp::Replace { old_index, new_index, new_len, .. } => {
+                instead[old_index].extend_from_slice(&new[new_index..new_index + new_len])
+            }
+        }
+    }
+    let mut out = std::mem::take(&mut after[0]);
+    for step in steps {
+        match step {
+            Step::Both(i, _) | Step::HunkOnly(i) => {
+                out.append(&mut instead[i]);
+                if let (Step::Both(_, j), true) = (step, kept[i]) {
+                    out.push(lines[j].clone());
+                }
+                out.append(&mut after[i + 1]);
+            }
+            Step::FileOnly(j) => out.push(lines[j].clone()),
+        }
+    }
+    Some((start, end - start, out))
+}
+
+/// For a hunk that doesn't match: the part of the file that comes closest,
+/// with line numbers, and the first line that differs — so the next try can
+/// copy the real lines without reading the file again.
+fn mismatch_hint(lines: &[String], pat: &[String]) -> String {
+    const MAX_SHOWN: usize = 16;
+    let clip = |s: &str| match s.char_indices().nth(200) {
+        Some((i, _)) => format!("{}…", &s[..i]),
+        None => s.to_string(),
+    };
+    let same = |a: &str, b: &str| !b.trim().is_empty() && a.trim() == b.trim();
+    if lines.is_empty() {
+        return "The file is empty.\n".into();
+    }
+    // Where the most hunk lines line up with the file.
+    let score = |start: usize| pat.iter().enumerate().filter(|(i, p)| lines.get(start + i).is_some_and(|l| same(l, p))).count();
+    let (mut best, mut best_score) = (0usize, 0usize);
+    for start in 0..lines.len() {
+        let s = score(start);
+        if s > best_score {
+            (best, best_score) = (start, s);
+        }
+    }
+    if best_score == 0 {
+        return format!(
+            "None of these lines are in the file ({} lines); it may have changed. Read it again before patching.\n",
+            lines.len()
+        );
+    }
+    let from = best.saturating_sub(2);
+    let to = (best + pat.len() + 2).min(lines.len()).min(from + MAX_SHOWN);
+    let width = to.to_string().len().max(4);
+    let mut out = format!("The closest part of the file is lines {}-{}:\n", from + 1, to);
+    for (k, l) in lines[from..to].iter().enumerate() {
+        out.push_str(&format!("{:>width$}\t{}\n", from + k + 1, clip(l)));
+    }
+    if let Some((i, p)) = pat.iter().enumerate().find(|(i, p)| lines.get(best + i).is_none_or(|l| l.trim() != p.trim())) {
+        match lines.get(best + i) {
+            Some(l) => out.push_str(&format!(
+                "First difference: hunk line {} is `{}` but line {} of the file is `{}`.\n",
+                i + 1,
+                clip(p.trim()),
+                best + i + 1,
+                clip(l.trim())
+            )),
+            None => out.push_str(&format!("First difference: hunk line {} is `{}` but the file ends at line {}.\n", i + 1, clip(p.trim()), lines.len())),
+        }
+    }
+    out
+}
+
 /// Apply Codex-style chunks to `content`.
 pub fn apply_chunks(content: &str, chunks: &[Chunk], rel: &str) -> Result<String, String> {
     let mut f = TextFile::parse(content);
@@ -461,12 +616,23 @@ pub fn apply_chunks(content: &str, chunks: &[Chunk], rel: &str) -> Result<String
             }
             found = seek_sequence(&f.lines, &old, cursor, chunk.eof).or_else(|| seek_sequence(&f.lines, &old, 0, chunk.eof));
         }
+        if found.is_none() {
+            // The same lines with blank lines added or missing in between
+            // (a Go import block, a blank line between functions): only
+            // when that fits in exactly one place.
+            if let Some((idx, len, lines)) = apply_ignoring_blank_lines(&f.lines, &chunk.old, &chunk.new) {
+                replacements.push((idx, len, lines));
+                cursor = idx + len;
+                continue;
+            }
+        }
         let idx = found.ok_or_else(|| {
             format!(
-                "{rel}: hunk {} does not match the file. Expected these lines (context and '-' lines):\n{}\
-                 Re-read the file and retry with exact current content.",
+                "{rel}: hunk {} does not match the file. The hunk expects these lines (context and '-' lines):\n{}{}\
+                 Copy the lines exactly as the file has them and send the patch again.",
                 n + 1,
-                preview(&chunk.old)
+                preview(&chunk.old),
+                mismatch_hint(&f.lines, &chunk.old)
             )
         })?;
         replacements.push((idx, old.len(), new));
@@ -510,9 +676,10 @@ pub fn apply_search_replace(content: &str, search: &str, replace: &str, rel: &st
     let pat: Vec<String> = search.lines().map(|l| l.to_string()).collect();
     let idx = seek_sequence(&f.lines, &pat, 0, false).ok_or_else(|| {
         format!(
-            "{rel}: SEARCH block not found. It must match existing lines exactly:\n{}\
-             Re-read the file and retry with exact current content.",
-            preview(&pat)
+            "{rel}: SEARCH block not found. It must match existing lines exactly:\n{}{}\
+             Copy the lines exactly as the file has them and send the patch again.",
+            preview(&pat),
+            mismatch_hint(&f.lines, &pat)
         )
     })?;
     let new: Vec<String> = replace.lines().map(|l| l.to_string()).collect();
