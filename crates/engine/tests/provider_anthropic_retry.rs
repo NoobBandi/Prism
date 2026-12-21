@@ -80,6 +80,7 @@ fn req() -> ModelRequest {
             parts: vec![Part::Text {
                 text: "hello".into(),
             }],
+            stats: None,
         }],
         tools: vec![],
         effort: Some(Effort::High),
@@ -88,6 +89,8 @@ fn req() -> ModelRequest {
         reasoning: None,
         compat: None,
         web_search: false,
+        sampling: Default::default(),
+        continue_final: false,
     }
 }
 

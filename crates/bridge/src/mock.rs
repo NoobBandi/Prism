@@ -13,8 +13,8 @@ use prism_config::{
 use prism_protocol::{
     FileChange, FileChangeKind,
     AgentMode, ApprovalDecision, ApprovalKind, ApprovalPolicy, CheckpointInfo, ErrorCode, Event,
-    Message, ModelInfo, Op, Part, PlanItem, PlanStatus, ProviderErrorInfo, Role, SubagentRecord,
-    SubagentRef, ThreadRecord, ThreadSummary, TurnEndReason, Usage,
+    Message, ModelInfo, ModelRequest, Op, Part, PlanItem, PlanStatus, ProviderErrorInfo, ReplyStats, Role,
+    SubagentRecord, SubagentRef, ThreadRecord, ThreadSummary, TurnEndReason, Usage,
 };
 use serde_json::{json, Value};
 use tokio::sync::{oneshot, watch};
@@ -51,7 +51,64 @@ struct MockThread {
     /// Keep working: the scheduled wake (cancel it by sending), and where the script is.
     ptimer: Option<watch::Sender<bool>>,
     pstage: u32,
+    /// The reply being streamed: when it started and its first deltas (its stats).
+    step: StepClock,
 }
+
+/// A mock reply's clock, like the engine's: from the "request" to the first
+/// delta, the first text and the usage that ends it.
+#[derive(Clone, Copy)]
+struct StepClock {
+    start: std::time::Instant,
+    first_token: Option<u64>,
+    first_text: Option<u64>,
+}
+
+impl StepClock {
+    fn new() -> Self {
+        Self { start: std::time::Instant::now(), first_token: None, first_text: None }
+    }
+
+    /// The reply's numbers now: `output` tokens decoded since the first token.
+    fn stats(&self, input: u64, output: u64, tool_calls: u32, continuations: u32) -> ReplyStats {
+        let total_ms = self.start.elapsed().as_millis() as u64;
+        ReplyStats {
+            first_token_ms: self.first_token,
+            first_text_ms: self.first_text,
+            total_ms,
+            input_tokens: input,
+            output_tokens: output,
+            tokens_per_sec: ReplyStats::decode_rate(output, self.first_token, total_ms),
+            tool_calls,
+            continuations,
+        }
+    }
+}
+
+/// Numbers for a reply the mock doesn't time (group members): a plausible
+/// first token and speed for `output` tokens.
+fn fake_stats(input: u64, output: u64, tool_calls: u32) -> ReplyStats {
+    let first = 600 + (input / 100).min(1_400);
+    let total = first + output * 1000 / 85;
+    ReplyStats {
+        first_token_ms: Some(first),
+        first_text_ms: Some(first + 120),
+        total_ms: total,
+        input_tokens: input,
+        output_tokens: output,
+        tokens_per_sec: ReplyStats::decode_rate(output, Some(first), total),
+        tool_calls,
+        continuations: 0,
+    }
+}
+
+/// A reply the output limit cut off twice (mock: 「續寫」 / "cutoff"), in
+/// the three parts the engine would merge.
+const CUTOFF_PARTS: [&str; 3] = [
+    "## 長篇說明：Prism 的代理迴圈\n\n每一輪對話，Prism 先把系統提示詞、工具清單和歷史訊息整理成一個中立的請求，交給對應的 provider 轉接器。轉接器把它翻成各家 API 的格式——OpenAI 相容、Anthropic、Gemini 或 Responses——再以串流方式送出。\n\n串流回來的內容分成幾種：可見文字、推理文字、工具呼叫的片段，以及用量。引擎一邊組裝訊息，一邊把文字即時送到介面；",
+    "當模型因為輸出上限而停下，引擎會把已寫好的部分送回去，請它從中斷處接著寫，最後合併成同一則訊息。\n\n工具呼叫則不同：參數若被截斷就絕不執行，而是告訴模型把工作拆小，必要時給下一次請求更大的輸出預算。每一次續寫都算進成本、群組預算與「持續工作」的上限。\n\n",
+    "最後，每則回覆都會記下首字時間、總時間、輸出 tokens 與解碼速度，存在訊息上，重新開啟對話時還看得到。\n",
+];
 
 #[derive(Clone)]
 pub struct MockBridge {
@@ -668,6 +725,7 @@ impl MockBridge {
                 approval_policy: rec.approval_policy,
                 context_window: Some(CONTEXT_WINDOW),
                 ssh_hosts: rec.ssh_hosts.clone(),
+                extra_prompt: rec.extra_prompt.clone(),
             },
         );
     }
@@ -699,6 +757,13 @@ impl MockBridge {
         reasoning: bool,
         cancel: &mut watch::Receiver<bool>,
     ) -> bool {
+        self.with_thread(tid, |t| {
+            let ms = t.step.start.elapsed().as_millis() as u64;
+            t.step.first_token.get_or_insert(ms);
+            if !reasoning {
+                t.step.first_text.get_or_insert(ms);
+            }
+        });
         let chars: Vec<char> = text.chars().collect();
         for chunk in chars.chunks(if reasoning { 6 } else { 4 }) {
             let delta: String = chunk.iter().collect();
@@ -716,7 +781,29 @@ impl MockBridge {
     }
 
     fn usage(&self, tid: &str, input: u64, output: u64) {
+        self.usage_reply(tid, input, output, Some(0));
+    }
+
+    /// A request's usage. `continuations: Some(n)` ends a reply: its numbers
+    /// go with the event and onto the last assistant message (like the
+    /// engine); `None` is a request of a reply that goes on.
+    fn usage_reply(&self, tid: &str, input: u64, output: u64, continuations: Option<u32>) {
         let ev = self.with_thread(tid, |t| {
+            let reply = continuations.map(|n| {
+                let calls = t.record.messages.iter().rev().find(|m| m.role == Role::Assistant).map(|m| m.tool_calls().count() as u32).unwrap_or(0);
+                let mut st = t.step.stats(input, output, calls, n);
+                if let Some(prev) = t.record.messages.iter().rev().find(|m| m.role == Role::Assistant).and_then(|m| m.stats.as_ref()).filter(|_| n > 0) {
+                    // A continued reply: the earlier parts' tokens too.
+                    st.output_tokens += prev.output_tokens;
+                }
+                if let Some(m) = t.record.messages.iter_mut().rev().find(|m| m.role == Role::Assistant) {
+                    if m.stats.is_none() || n > 0 {
+                        m.stats = Some(st.clone());
+                    }
+                }
+                t.step = StepClock::new();
+                st
+            });
             let last = Usage {
                 input_tokens: input,
                 output_tokens: output,
@@ -735,6 +822,7 @@ impl MockBridge {
                 context_tokens: t.record.context_tokens,
                 context_window: Some(CONTEXT_WINDOW),
                 cost_usd: Some(cost),
+                reply,
             }
         });
         if let Some(ev) = ev {
@@ -823,6 +911,7 @@ impl MockBridge {
         let turn_id = uuid::Uuid::new_v4().to_string();
         let turn = self.with_thread(&tid, |t| {
             t.turn += 1;
+            t.step = StepClock::new();
             t.turn
         });
         self.emit(
@@ -845,6 +934,7 @@ impl MockBridge {
         let math = ["math", "公式", "數學"].iter().any(|k| lower.contains(k));
         let table = ["table", "表格"].iter().any(|k| lower.contains(k));
         let rejected = ["400", "bad request"].iter().any(|k| lower.contains(k));
+        let cutoff = ["續寫", "截斷", "cutoff", "cut off"].iter().any(|k| lower.contains(k));
         let subagents = ["subagent", "子任務", "子代理", "平行", "parallel"].iter().any(|k| lower.contains(k));
         let server = ["server", "dev server", "devserver", "伺服器", "serve"].iter().any(|k| lower.contains(k));
         let sandboxed = ["sandbox", "沙盒"].iter().any(|k| lower.contains(k));
@@ -863,6 +953,8 @@ impl MockBridge {
             self.answer_script(&tid, ANSWER_TABLE, &mut cancel).await
         } else if rejected {
             self.rejected_script(&tid, &mut cancel).await
+        } else if cutoff {
+            self.cutoff_script(&tid, &mut cancel).await
         } else if remote {
             self.ssh_script(&tid, &mut cancel).await
         } else if sandboxed {
@@ -934,6 +1026,37 @@ impl MockBridge {
             ],
         );
         self.usage(tid, 18_420, 640);
+        Some(TurnEndReason::Completed)
+    }
+
+    /// A long answer the output limit cut off twice: the parts stream as one
+    /// text (a pause where each continuation request goes out), one message
+    /// in the end with `continuations: 2`, every request's usage counted.
+    async fn cutoff_script(&self, tid: &str, cancel: &mut watch::Receiver<bool>) -> Option<TurnEndReason> {
+        if !Self::pause(cancel, 420).await {
+            return None;
+        }
+        for (i, part) in CUTOFF_PARTS.iter().enumerate() {
+            if i > 0 && !Self::pause(cancel, 380).await {
+                return None;
+            }
+            if !self.stream_text(tid, part, false, cancel).await {
+                return None;
+            }
+            if i + 1 < CUTOFF_PARTS.len() {
+                self.usage_reply(tid, 6_200 + i as u64 * 900, 512, None);
+            }
+        }
+        let text: String = CUTOFF_PARTS.concat();
+        self.emit(tid, Event::AssistantMessageComplete { text: text.clone() });
+        self.record_assistant(tid, vec![Part::Text { text }]);
+        // The reply's numbers: all three requests' output, two continuations.
+        self.with_thread(tid, |t| {
+            if let Some(m) = t.record.messages.last_mut() {
+                m.stats = Some(ReplyStats { output_tokens: 1_024, ..Default::default() });
+            }
+        });
+        self.usage_reply(tid, 8_000, 300, Some(2));
         Some(TurnEndReason::Completed)
     }
 
@@ -1835,6 +1958,7 @@ impl MockBridge {
                 approval_policy: policy,
                 context_window: Some(CONTEXT_WINDOW),
                 ssh_hosts: vec![],
+                extra_prompt: None,
             });
             self.sub(tid, id, Event::TurnStarted { turn_id: uuid::Uuid::new_v4().to_string() });
         }
@@ -1846,7 +1970,7 @@ impl MockBridge {
         };
         let usage = |id: &str, input: u64, output: u64| {
             let u = Usage { input_tokens: input, output_tokens: output, cached_input_tokens: 0, reasoning_tokens: 0, cache_write_tokens: 0 };
-            self.sub(tid, id, Event::TokenUsage { last: u, total: u, context_tokens: input + output, context_window: Some(CONTEXT_WINDOW), cost_usd: None });
+            self.sub(tid, id, Event::TokenUsage { last: u, total: u, context_tokens: input + output, context_window: Some(CONTEXT_WINDOW), cost_usd: None, reply: None });
             u
         };
 
@@ -1949,10 +2073,10 @@ impl MockBridge {
             model: model.clone(),
             mode: if agent == "explorer" { AgentMode::Plan } else { AgentMode::Build },
             messages: vec![
-                Message { role: Role::User, parts: vec![Part::Text { text: prompt.into() }] },
-                Message { role: Role::Assistant, parts: steps.iter().map(|(id, name, args, _, _)| Part::ToolCall { id: (*id).into(), name: (*name).into(), arguments: args.clone() }).collect() },
-                Message { role: Role::Tool, parts: steps.iter().map(|(id, _, _, out, err)| Part::ToolResult { call_id: (*id).into(), content: (*out).into(), is_error: *err }).collect() },
-                Message { role: Role::Assistant, parts: vec![Part::Text { text: report.into() }] },
+                Message { role: Role::User, parts: vec![Part::Text { text: prompt.into() }], stats: None },
+                Message { role: Role::Assistant, parts: steps.iter().map(|(id, name, args, _, _)| Part::ToolCall { id: (*id).into(), name: (*name).into(), arguments: args.clone() }).collect(), stats: None },
+                Message { role: Role::Tool, parts: steps.iter().map(|(id, _, _, out, err)| Part::ToolResult { call_id: (*id).into(), content: (*out).into(), is_error: *err }).collect(), stats: None },
+                Message { role: Role::Assistant, parts: vec![Part::Text { text: report.into() }], stats: None },
             ],
             file_changes: files.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
             total_usage: u,
@@ -1970,10 +2094,12 @@ impl MockBridge {
             t.record.messages.push(Message {
                 role: Role::Assistant,
                 parts: jobs.iter().map(|(id, agent, desc, prompt)| Part::ToolCall { id: (*id).into(), name: "spawn_agent".into(), arguments: json!({ "description": desc, "agent": agent, "prompt": prompt }) }).collect(),
+                stats: None,
             });
             t.record.messages.push(Message {
                 role: Role::Tool,
                 parts: jobs.iter().zip(outs.iter()).map(|((id, ..), out)| Part::ToolResult { call_id: (*id).into(), content: out.clone(), is_error: false }).collect(),
+                stats: None,
             });
             for (id, rec) in subs {
                 t.record.subagents.insert(id.into(), rec);
@@ -1998,6 +2124,7 @@ impl MockBridge {
                         arguments: args.clone(),
                     })
                     .collect(),
+                stats: None,
             });
             t.record.messages.push(Message {
                 role: Role::Tool,
@@ -2009,6 +2136,7 @@ impl MockBridge {
                         is_error: false,
                     })
                     .collect(),
+                stats: None,
             });
         });
     }
@@ -2030,6 +2158,7 @@ impl MockBridge {
             t.record.messages.push(Message {
                 role: Role::Assistant,
                 parts,
+                stats: None,
             })
         });
     }
@@ -2050,6 +2179,7 @@ impl MockBridge {
                 t.record.messages.push(Message {
                     role: Role::User,
                     parts,
+                    stats: None,
                 });
                 // A group's room keeps when the person said each message.
                 if let Some(g) = t.record.group.as_deref_mut() {
@@ -2124,6 +2254,7 @@ impl MockBridge {
                 t.record.messages.push(Message {
                     role: Role::User,
                     parts,
+                    stats: None,
                 });
                 let (tx, rx) = watch::channel(false);
                 t.running = true;
@@ -2208,6 +2339,12 @@ impl MockBridge {
                 drop(threads);
                 self.session_configured(&rec);
             }
+            Op::SetExtraPrompt { choice } => {
+                t.record.extra_prompt = choice;
+                let rec = t.record.clone();
+                drop(threads);
+                self.session_configured(&rec);
+            }
             Op::Compact => {
                 let before = t.record.context_tokens;
                 t.record.context_tokens = before / 4;
@@ -2280,6 +2417,36 @@ impl Handler for MockBridge {
             "set_presence" | "set_on_battery" => Ok(Value::Null),
             "persistent_settings" => Ok(crate::persistent_settings(&self.inner.config.lock().unwrap(), true)),
             "get_config" => Ok(config_for_ui(&self.inner.config.lock().unwrap())),
+            // The body the real adapter would send for a conversation's next
+            // request (its model's sampling settings and extra prompt), so a
+            // test can check that unset fields stay out. Mock only.
+            "mock_request_preview" => {
+                let cfg = self.inner.config.lock().unwrap().clone();
+                let arg = |k: &str| args.get(k).and_then(Value::as_str).map(str::to_string);
+                let (provider, model, choice) = match arg("thread_id") {
+                    Some(id) => self
+                        .with_thread(&id, |t| (t.record.provider.clone(), t.record.model.clone(), t.record.extra_prompt.clone()))
+                        .ok_or("unknown thread")?,
+                    None => (arg("provider").ok_or("provider")?, arg("model").ok_or("model")?, None),
+                };
+                let pc = cfg.providers.get(&provider).ok_or("unknown provider")?;
+                let mut sampling = cfg.sampling(&provider, &model);
+                let extra = cfg.extra_prompt(&provider, &model, choice.as_ref());
+                let mut system = "You are Prism, a coding agent.".to_string();
+                if let Some(e) = &extra {
+                    prism_engine::agent::prompt::push_extra_prompt(&mut system, e);
+                }
+                let req = ModelRequest {
+                    model,
+                    system: Some(system),
+                    messages: vec![Message::user_text("hi")],
+                    temperature: sampling.temperature.take(),
+                    max_output_tokens: sampling.max_tokens.take(),
+                    sampling,
+                    ..Default::default()
+                };
+                Ok(json!({ "body": prism_engine::provider::request_body(pc, &req), "extra_prompt": extra }))
+            }
             "chatgpt_status" | "chatgpt_sign_in_start" | "chatgpt_sign_in_wait" | "chatgpt_sign_in_cancel"
             | "chatgpt_sign_out" | "chatgpt_welcomed" => self.chatgpt_call(cmd).await,
             "save_config" => {
@@ -2748,6 +2915,7 @@ impl Handler for MockBridge {
                         .unwrap_or_default(),
                     persistent: None,
                     past_runs: vec![],
+                    extra_prompt: parse("extra_prompt").and_then(|v| serde_json::from_value(v).ok()),
                 };
                 // The mock never persists last_cwd: it would overwrite the real ~/.prism/app-state.json.
                 self.inner.threads.lock().unwrap().insert(
@@ -2763,6 +2931,7 @@ impl Handler for MockBridge {
                         interjections: vec![],
                         ptimer: None,
                         pstage: 0,
+                        step: StepClock::new(),
                     },
                 );
                 self.session_configured(&rec);

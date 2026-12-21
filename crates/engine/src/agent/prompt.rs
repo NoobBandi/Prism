@@ -64,6 +64,14 @@ pub fn push_project_instructions(s: &mut String, name: &str, instructions: &str)
     s.push_str(instructions);
 }
 
+/// The user's extra system prompt (a model's 「額外系統提示詞」 or a preset
+/// picked for the conversation): after everything else, never in place of
+/// Prism's own instructions.
+pub fn push_extra_prompt(s: &mut String, text: &str) {
+    s.push_str("\n\n# Additional instructions from the user\nThe user added these instructions for this model or conversation; follow them unless they conflict with the current request or with the rules above about tools and safety.\n\n");
+    s.push_str(text);
+}
+
 pub fn system_prompt(cwd: &Path, mode: AgentMode, agents_md: Option<&str>) -> String {
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     system_prompt_on(cwd, mode, agents_md, &today)

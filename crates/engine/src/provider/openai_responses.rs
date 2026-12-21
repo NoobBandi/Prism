@@ -11,6 +11,11 @@
 //! with Low/Medium/High → low/medium/high, Off → `minimal` (gpt-5) / `none`
 //! (gpt-5.x) / omitted (o-series). Non-reasoning models get no reasoning params.
 //!
+//! ## Sampling parameters
+//! `temperature` and `top_p` for models that aren't reasoning models (those
+//! reject them); the Responses API has no `top_k`, `min_p`, penalties or
+//! `seed`, so those are dropped. The ChatGPT-plan route takes none.
+//!
 //! No live key was available: tested against hand-written fixtures only.
 
 use std::collections::HashMap;
@@ -168,8 +173,13 @@ pub fn build_request_body(req: &ModelRequest) -> Value {
     if let Some(n) = req.max_output_tokens {
         body.insert("max_output_tokens".into(), json!(n));
     }
-    if let Some(t) = req.temperature {
-        body.insert("temperature".into(), json!(t));
+    if !is_reasoning_model(&req.model) {
+        if let Some(t) = req.temperature {
+            body.insert("temperature".into(), json!(t));
+        }
+        if let Some(p) = req.sampling.top_p {
+            body.insert("top_p".into(), json!(p));
+        }
     }
     let caps = req.reasoning.as_ref();
     let catalog_levels = caps.is_some_and(|c| !c.levels.is_empty());

@@ -28,6 +28,7 @@ import { isActive, openPending, awaySummary, dismissAway, answerReq } from './pe
 import { openWakes, openQuiet, toggleOpen, restUntil, wakeHtml, restHtml, quietHtml, persistMarkHtml, pendingHtml, awayHtml, verificationFor, verificationHtml } from './persist-rows.js';
 import { parseAnswer, answerRows, answeredHtml, askRevision } from './ask-card.js';
 import { confirmDialog } from './dialogs.js';
+import { statsLine, liveRate } from './reply-stats.js';
 
 let scrollEl;
 let streamEl;
@@ -905,6 +906,11 @@ function collapseQuiet(segs) {
 function segmentsOf(view) {
   const segs = [];
   let needHead = true;
+  // The newest reply with numbers shows its stats line; the others on hover.
+  let latestStats = null;
+  for (let i = view.blocks.length - 1; i >= 0 && !latestStats; i--) {
+    if (view.blocks[i].kind === 'text' && view.blocks[i].stats) latestStats = view.blocks[i].id;
+  }
   let turnTexts = [];
   let turnTools = [];
   // Keep working: the wake whose blocks follow ({ open }), and the run's wake log.
@@ -991,9 +997,15 @@ function segmentsOf(view) {
       else segs.push({ key: `g${b.id}`, group: true, blocks: [b] });
     } else {
       segs.push({ key: `b${b.id}`, block: b });
+      // Under a reply: its stats (or, while it streams, a live speed).
+      if (b.kind === 'text' && (b.stats || !b.done)) segs.push({ key: `s${b.id}`, rstats: true, b, latest: b.id === latestStats });
     }
-    // An opened wake's work: marked so it reads as the wake's, not a reply.
-    if (wake) segs[segs.length - 1].inWake = true;
+    // An opened wake's work: marked so it reads as the wake's, not a reply
+    // (a text's stats line goes with it).
+    if (wake) {
+      segs[segs.length - 1].inWake = true;
+      if (segs[segs.length - 1].rstats) segs[segs.length - 2].inWake = true;
+    }
   }
   closeTurn(!view.running);
   const out = view.persistent ? collapseQuiet(segs) : segs;
@@ -1340,6 +1352,19 @@ function render() {
           renderMarkdown(md, text, { streaming: false });
           md._text = text;
         }
+      }
+    } else if (seg.rstats) {
+      node = segs.get(seg.key);
+      const live = !seg.b.stats ? liveRate(view) : null;
+      const line = seg.b.stats ? statsLine(seg.b.stats, { latest: seg.latest }) : live != null ? statsLine(null, { live }) : null;
+      const k = line ? line.k : 'none';
+      if (!node || node.dataset.k !== k) {
+        const next = line ? toNode(line.tpl) : document.createElement('div');
+        if (!line) next.className = 'pr-rstats is-empty';
+        next.dataset.k = k;
+        if (node) node.replaceWith(next);
+        node = next;
+        segs.set(seg.key, node);
       }
     } else if (seg.handoff || seg.questions) {
       node = segs.get(seg.key);

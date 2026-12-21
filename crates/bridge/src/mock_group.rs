@@ -166,12 +166,14 @@ fn envelope(g: &Group, a: &Assignment, from: &str, read_only: bool, plan_rev: u6
 type Step = (&'static str, &'static str, Value, String, bool);
 
 fn history(envelope: String, steps: &[Step], report: &str) -> Vec<Message> {
-    let mut out = vec![Message { role: Role::User, parts: vec![Part::Text { text: envelope }] }];
+    let mut out = vec![Message { role: Role::User, parts: vec![Part::Text { text: envelope }], stats: None }];
     for (id, name, args, output, err) in steps {
-        out.push(Message { role: Role::Assistant, parts: vec![Part::ToolCall { id: (*id).into(), name: (*name).into(), arguments: args.clone() }] });
-        out.push(Message { role: Role::Tool, parts: vec![Part::ToolResult { call_id: (*id).into(), content: output.clone(), is_error: *err }] });
+        out.push(Message { role: Role::Assistant, parts: vec![Part::ToolCall { id: (*id).into(), name: (*name).into(), arguments: args.clone() }], stats: None });
+        out.push(Message { role: Role::Tool, parts: vec![Part::ToolResult { call_id: (*id).into(), content: output.clone(), is_error: *err }], stats: None });
     }
-    out.push(Message { role: Role::Assistant, parts: vec![Part::Text { text: report.into() }] });
+    // The member's reply with its numbers (like the engine keeps them).
+    let output = (report.chars().count() as u64 / 2).max(20);
+    out.push(Message { role: Role::Assistant, parts: vec![Part::Text { text: report.into() }], stats: Some(super::fake_stats(6_200, output, 0)) });
     out
 }
 
@@ -231,6 +233,7 @@ impl MockBridge {
             approval_policy: prism_protocol::ApprovalPolicy::FullAuto,
             context_window: Some(CONTEXT_WINDOW),
             ssh_hosts: vec![],
+            extra_prompt: None,
         });
         self.mem(tid, call, &m.id, Event::TurnStarted { turn_id: uuid::Uuid::new_v4().to_string() });
     }
@@ -247,7 +250,7 @@ impl MockBridge {
     fn mem_done(&self, tid: &str, call: &str, member: &str, input: u64, output: u64) -> Usage {
         let u = Usage { input_tokens: input, output_tokens: output, cached_input_tokens: 0, reasoning_tokens: 0, cache_write_tokens: 0 };
         let cost = (input as f64 * 1.2 + output as f64 * 6.0) / 1_000_000.0;
-        self.mem(tid, call, member, Event::TokenUsage { last: u, total: u, context_tokens: input + output, context_window: Some(CONTEXT_WINDOW), cost_usd: Some(cost) });
+        self.mem(tid, call, member, Event::TokenUsage { last: u, total: u, context_tokens: input + output, context_window: Some(CONTEXT_WINDOW), cost_usd: Some(cost), reply: Some(super::fake_stats(input, output, 0)) });
         self.mem(tid, call, member, Event::TurnComplete { turn_id: String::new(), reason: TurnEndReason::Completed });
         self.group_update(tid, |g| {
             g.run.steps += 2;
@@ -278,7 +281,7 @@ impl MockBridge {
     }
 
     fn record_parts(&self, tid: &str, role: Role, parts: Vec<Part>) {
-        self.with_thread(tid, |t| t.record.messages.push(Message { role, parts }));
+        self.with_thread(tid, |t| t.record.messages.push(Message { role, parts, stats: None }));
     }
 
     /// Ask the person; waits for the answer (None: stopped).

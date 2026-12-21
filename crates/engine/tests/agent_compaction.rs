@@ -20,6 +20,7 @@ fn long_history(turns: usize, output_chars: usize) -> Vec<Message> {
                 name: "echo".into(),
                 arguments: json!({"text": "x"}),
             }],
+            stats: None,
         });
         v.push(Message {
             role: Role::Tool,
@@ -28,6 +29,7 @@ fn long_history(turns: usize, output_chars: usize) -> Vec<Message> {
                 content: "y".repeat(output_chars),
                 is_error: false,
             }],
+            stats: None,
         });
         v.push(Message::assistant_text(format!("done {i}")));
     }

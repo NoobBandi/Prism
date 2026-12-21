@@ -195,6 +195,12 @@ pub trait Provider: Send + Sync {
     /// Implementations retry transient failures (429/5xx/network) that happen
     /// *before* the first event is produced.
     async fn stream(&self, request: ModelRequest) -> Result<EventStream, ProviderError>;
+    /// The server continues a final (partial) assistant message as it is
+    /// (`ModelRequest::continue_final`). Otherwise the engine continues a
+    /// cut-off reply by adding a short user message after it.
+    fn continues_final_message(&self) -> bool {
+        false
+    }
     /// Models available from this endpoint. Never falls back to configured
     /// models: a failed listing is an error (issue #5).
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError>;
@@ -218,6 +224,25 @@ pub fn build_provider(
         ProviderKind::OpenaiResponses => Arc::new(openai_responses::OpenAiResponsesProvider::new(
             id, &cfg, api_key,
         )),
+    }
+}
+
+/// The JSON body the adapter for `cfg` would send for `req` (tests, and
+/// the mock bridge's request preview). Mirrors each adapter's `stream`
+/// (without the retries that change a body after an error).
+pub fn request_body(cfg: &ProviderConfig, req: &ModelRequest) -> serde_json::Value {
+    let mut cfg = cfg.clone();
+    cfg.base_url = cfg.request_base();
+    match cfg.kind {
+        ProviderKind::OpenaiCompat => {
+            openai_compat::build_request_body(req, &openai_compat::CompatOptions::from_config(&cfg))
+        }
+        ProviderKind::Anthropic => anthropic::build_request_body(req, &cfg.base_url),
+        ProviderKind::Gemini => gemini::build_request_body(req),
+        ProviderKind::OpenaiResponses if cfg.auth == Some(prism_config::AuthType::Chatgpt) => {
+            openai_responses::plan_request_body(req)
+        }
+        ProviderKind::OpenaiResponses => openai_responses::build_request_body(req),
     }
 }
 

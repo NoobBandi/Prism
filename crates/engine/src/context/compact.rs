@@ -189,6 +189,8 @@ pub fn summary_request(model: &str, old: &[Message], max_transcript_chars: usize
         reasoning: None,
         compat: None,
         web_search: false,
+        sampling: Default::default(),
+        continue_final: false,
     }
 }
 
@@ -227,6 +229,7 @@ mod tests {
                 name: "read_file".into(),
                 arguments: json!({"path": "a"}),
             }],
+            stats: None,
         }
     }
     fn result(id: &str, content: &str) -> Message {
@@ -237,6 +240,7 @@ mod tests {
                 content: content.into(),
                 is_error: false,
             }],
+            stats: None,
         }
     }
 

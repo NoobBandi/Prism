@@ -87,6 +87,10 @@ pub struct ThreadRecord {
     /// A chat's earlier runs, newest last (at most 20).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub past_runs: Vec<crate::persistent::RunSummary>,
+    /// The extra system prompt picked for this conversation (None: the
+    /// model's own, see [`crate::ExtraPrompt`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_prompt: Option<crate::ExtraPrompt>,
 }
 
 impl ThreadRecord {
@@ -215,6 +219,66 @@ mod tests {
         assert!(rec.plan.is_empty() && rec.checkpoints.is_empty());
         assert!(matches!(&rec.messages[0].parts[0], crate::Part::Image { mime, .. } if mime == "image/png"));
         assert!(rec.notices.is_empty());
+    }
+
+    /// A reply's numbers and the conversation's extra prompt survive a
+    /// save and load; records without them (older Prism) still load, and
+    /// nothing is written when they are unset.
+    #[test]
+    fn reply_stats_and_extra_prompt_round_trip() {
+        let stats = crate::ReplyStats {
+            first_token_ms: Some(812),
+            first_text_ms: Some(1_420),
+            total_ms: 12_300,
+            input_tokens: 9_800,
+            output_tokens: 1_234,
+            tokens_per_sec: Some(98.5),
+            tool_calls: 3,
+            continuations: 1,
+        };
+        let mut m = crate::Message::assistant_text("answer");
+        m.stats = Some(stats.clone());
+        let json = serde_json::to_value(&m).unwrap();
+        assert_eq!(json["stats"]["first_token_ms"], 812);
+        assert_eq!(json["stats"]["continuations"], 1);
+        let back: crate::Message = serde_json::from_value(json).unwrap();
+        assert_eq!(back.stats, Some(stats));
+        // Unset: no key at all; zero counts are left out.
+        let plain = serde_json::to_string(&crate::Message::assistant_text("x")).unwrap();
+        assert!(!plain.contains("stats"), "{plain}");
+        let few = serde_json::to_string(&crate::ReplyStats { total_ms: 5, ..Default::default() }).unwrap();
+        assert_eq!(few, r#"{"total_ms":5,"input_tokens":0,"output_tokens":0}"#);
+
+        let json = r#"{
+            "id": "t1", "title": "t", "cwd": "/tmp", "provider": "p", "model": "m",
+            "effort": "medium", "mode": "build", "approval_policy": "always_ask",
+            "created_at": "2026-12-01T00:00:00Z", "updated_at": "2026-12-01T00:00:00Z",
+            "messages": [{"role": "assistant", "parts": [{"type": "text", "text": "a"}]}],
+            "extra_prompt": {"type": "preset", "id": "p1"}
+        }"#;
+        let rec: ThreadRecord = serde_json::from_str(json).unwrap();
+        assert_eq!(rec.extra_prompt, Some(crate::ExtraPrompt::Preset { id: "p1".into() }));
+        assert!(rec.messages[0].stats.is_none());
+        let again: ThreadRecord = serde_json::from_str(&serde_json::to_string(&rec).unwrap()).unwrap();
+        assert_eq!(again, rec);
+    }
+
+    /// The reply's numbers ride on the usage event; old events (no `reply`) parse.
+    #[test]
+    fn token_usage_carries_the_reply() {
+        let ev = crate::Event::TokenUsage {
+            last: crate::Usage::default(),
+            total: crate::Usage::default(),
+            context_tokens: 10,
+            context_window: Some(100),
+            cost_usd: None,
+            reply: Some(crate::ReplyStats { total_ms: 1_000, output_tokens: 50, tokens_per_sec: Some(50.0), ..Default::default() }),
+        };
+        let json = serde_json::to_string(&ev).unwrap();
+        assert!(json.contains(r#""reply":{"total_ms":1000"#), "{json}");
+        assert_eq!(serde_json::from_str::<crate::Event>(&json).unwrap(), ev);
+        let old = r#"{"type":"token_usage","last":{"input_tokens":1,"output_tokens":2},"total":{"input_tokens":1,"output_tokens":2},"context_tokens":3,"context_window":null,"cost_usd":null}"#;
+        assert!(matches!(serde_json::from_str::<crate::Event>(old).unwrap(), crate::Event::TokenUsage { reply: None, .. }));
     }
 
     /// Stored errors keep their place, cap their long texts, survive a

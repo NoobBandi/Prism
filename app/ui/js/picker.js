@@ -19,7 +19,8 @@ import { transport } from './transport.js';
 import { html, raw, setHtml, morph, $, fmtTokens, modelBrand, lsGet, lsSet } from './util.js';
 import { icon, modelLogo, modelFamily, FAMILY_NAME, shortModelName } from './icons.js';
 import { t } from './i18n.js';
-import { current, setModel, setEffort } from './session.js';
+import { current, setModel, setEffort, setExtraPrompt } from './session.js';
+import { presets as promptPresets, modelPrompt, choiceLabel } from './prompts.js';
 import { mountEffortSlider, effortLabel, reasoningMode } from './effort.js';
 import { levelsFor, GENERIC_LEVELS, modelInfo as modelInfoOf } from './reasoning.js';
 import { glideTo } from './motion.js';
@@ -29,7 +30,8 @@ import { planProviderId, isPlanProvider, USAGE_URL } from './providers/chatgpt.j
 
 let pop = null;
 let mini = null; // compact menu
-let sub = null; // its effort flyout
+let sub = null; // its flyout (effort levels or extra prompts)
+let subKind = null; // 'effort' | 'prompt'
 let miniAnchor = null;
 let slider = null;
 let query = '';
@@ -362,6 +364,7 @@ function miniHtml() {
           <span class="pr-mini-val">${eff.value}</span>
           <span class="pr-mini-chev">${eff.mode === 'fixed' ? '' : icon('chevron-right', 13)}</span>
         </button>`}
+    ${promptRowHtml(cur)}
     <button type="button" class="pr-mini-row is-nav" data-mini="more" aria-haspopup="dialog">
       <span class="pr-mini-ico">${icon('list', 14)}</span>
       <span class="pr-mini-name">${t('pk.more')}</span>
@@ -371,6 +374,42 @@ function miniHtml() {
     ${isPlanProvider(cur.provider)
       ? html`<div class="pr-mini-plan" data-testid="plan-in-use"><span class="pr-mini-ico">${modelLogo(cur.provider, 'gpt', 14)}</span><span>${t('cg.usingPlanChip')}</span><a href="${USAGE_URL}">${t('cg.manageUsage')}</a></div>`
       : ''}
+  </div>`;
+}
+
+/** 「系統提示詞 ›」: the conversation's extra system prompt (a flyout of choices). */
+function promptRowHtml(cur) {
+  const lb = choiceLabel(cur.extra_prompt, cur.provider, cur.model);
+  return html`<button type="button" class="pr-mini-row is-nav" data-mini="prompt" aria-haspopup="menu" aria-expanded="${subKind === 'prompt'}" data-testid="prompt-row">
+    <span class="pr-mini-ico">${icon('message', 14)}</span>
+    <span class="pr-mini-name">${t('pk.prompt')}</span>
+    <span class="pr-mini-val" data-testid="prompt-value">${lb.name}</span>
+    <span class="pr-mini-chev">${icon('chevron-right', 13)}</span>
+  </button>`;
+}
+
+/** One line of a prompt, for the flyout. */
+const firstLine = (s, n = 46) => {
+  const one = String(s || '').replace(/\s+/g, ' ').trim();
+  return one.length > n ? `${one.slice(0, n)}…` : one;
+};
+
+function promptSubHtml() {
+  const cur = current();
+  const ch = cur.extra_prompt || null;
+  const own = modelPrompt(cur.provider, cur.model);
+  const item = (key, name, desc, sel) => html`<button type="button" class="pr-mini-row pr-mini-level" role="menuitemradio" data-prompt="${key}" data-selected="${sel}" aria-checked="${sel}">
+      <span class="pr-mini-lv"><span class="pr-mini-name">${name}</span><span class="pr-mini-desc">${desc}</span></span>
+      <span class="pr-mini-check">${sel ? icon('check', 13) : ''}</span>
+    </button>`;
+  const gone = ch?.type === 'preset' && !promptPresets().some((p) => p.id === ch.id);
+  return html`<div class="ag-v2-popover-inner" data-testid="prompt-sub">
+    <div class="pr-mini-label">${t('pk.prompt')}</div>
+    ${item('model', t('pk.promptModel'), gone ? t('pk.promptGone') : own ? firstLine(own) : t('pk.promptModelNone'), !ch || gone)}
+    ${item('off', t('pk.promptOff'), t('pk.promptOffDesc'), ch?.type === 'off')}
+    ${promptPresets().map((p) => item(`preset:${p.id}`, p.name, firstLine(p.text) || '—', ch?.type === 'preset' && ch.id === p.id))}
+    <div class="pr-mini-sep"></div>
+    <button type="button" class="pr-mini-row" data-prompt="manage"><span class="pr-mini-ico">${icon('sliders-tune', 13)}</span><span class="pr-mini-name">${t('pk.promptManage')}</span></button>
   </div>`;
 }
 
@@ -429,6 +468,9 @@ function openMini(anchorWrap) {
     } else if (e.key === 'ArrowRight' && document.activeElement?.dataset.mini === 'effort') {
       e.preventDefault();
       openSub(true);
+    } else if (e.key === 'ArrowRight' && document.activeElement?.dataset.mini === 'prompt') {
+      e.preventDefault();
+      openSub(true, 'prompt');
     } else if (e.key === 'ArrowRight' && document.activeElement?.dataset.mini === 'more') {
       e.preventDefault();
       showFull();
@@ -444,14 +486,16 @@ function openMini(anchorWrap) {
     const k = row.dataset.mini;
     if (k === 'model') chooseKey(row.dataset.key);
     else if (k === 'more') showFull();
-    else if (k === 'effort' && row.getAttribute('aria-disabled') !== 'true') (sub ? closeSub() : openSub(e.detail === 0));
+    else if (k === 'effort' && row.getAttribute('aria-disabled') !== 'true') (sub && subKind === 'effort' ? closeSub() : openSub(e.detail === 0, 'effort'));
+    else if (k === 'prompt') (sub && subKind === 'prompt' ? closeSub() : openSub(e.detail === 0, 'prompt'));
   });
   let hoverT = 0;
   mini.addEventListener('pointerover', (e) => {
     const row = e.target.closest('.pr-mini-row');
     if (!row) return;
     clearTimeout(hoverT);
-    if (row.dataset.mini === 'effort' && row.getAttribute('aria-disabled') !== 'true') hoverT = setTimeout(() => openSub(false), 90);
+    if (row.dataset.mini === 'effort' && row.getAttribute('aria-disabled') !== 'true') hoverT = setTimeout(() => openSub(false, 'effort'), 90);
+    else if (row.dataset.mini === 'prompt') hoverT = setTimeout(() => openSub(false, 'prompt'), 90);
     else if (sub) hoverT = setTimeout(closeSub, 160);
   });
   requestAnimationFrame(() => {
@@ -463,27 +507,38 @@ function openMini(anchorWrap) {
   emit('picker-toggle', true);
 }
 
-function openSub(focus) {
+function openSub(focus, kind = 'effort') {
   if (!mini || !miniAnchor) return;
   const eff = effortInfo();
-  if (eff.mode !== 'levels') return;
-  const row = mini.querySelector('.pr-mini-row[data-mini="effort"]');
+  if (kind === 'effort' && eff.mode !== 'levels') return;
+  const row = mini.querySelector(`.pr-mini-row[data-mini="${kind}"]`);
   if (!row) return;
+  if (sub && subKind !== kind) closeSub({ fade: false });
+  subKind = kind;
   if (!sub) {
     sub = document.createElement('div');
     sub.className = 'ag-v2-popover pr-picker pr-mini-sub';
     sub.setAttribute('role', 'menu');
     miniAnchor.appendChild(sub);
     sub.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-level]');
+      const b = e.target.closest('[data-level], [data-prompt]');
       if (!b) return;
-      setEffort(b.dataset.level);
+      const back = subKind;
+      if (b.dataset.level) setEffort(b.dataset.level);
+      else if (b.dataset.prompt === 'manage') {
+        closePicker();
+        emit('open-settings', 'general');
+        return;
+      } else {
+        const v = b.dataset.prompt;
+        setExtraPrompt(v === 'model' ? null : v === 'off' ? { type: 'off' } : { type: 'preset', id: v.slice('preset:'.length) });
+      }
       closeSub();
       renderMini();
-      mini?.querySelector('.pr-mini-row[data-mini="effort"]')?.focus();
+      mini?.querySelector(`.pr-mini-row[data-mini="${back}"]`)?.focus();
     });
     sub.addEventListener('keydown', (e) => {
-      const items = [...sub.querySelectorAll('[data-level]')];
+      const items = [...sub.querySelectorAll('[data-level], [data-prompt]')];
       const i = items.indexOf(document.activeElement);
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
@@ -491,19 +546,21 @@ function openSub(focus) {
       } else if (e.key === 'ArrowLeft' || e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        const back = subKind;
         closeSub();
-        mini?.querySelector('.pr-mini-row[data-mini="effort"]')?.focus();
+        mini?.querySelector(`.pr-mini-row[data-mini="${back}"]`)?.focus();
       }
     });
   }
-  setHtml(sub, html`<div class="ag-v2-popover-inner">
+  setHtml(sub, kind === 'prompt' ? promptSubHtml() : html`<div class="ag-v2-popover-inner">
     <div class="pr-mini-label">${t('effort.title')}</div>
     ${eff.levels.map((lv) => html`<button type="button" class="pr-mini-row pr-mini-level" role="menuitemradio" data-level="${lv}" data-selected="${lv === eff.cur}" aria-checked="${lv === eff.cur}">
       <span class="pr-mini-lv"><span class="pr-mini-name">${effortLabel(lv, eff.levels)}</span><span class="pr-mini-desc">${t(`effort.d.${lv}`)}</span></span>
       <span class="pr-mini-check">${lv === eff.cur ? icon('check', 13) : ''}</span>
     </button>`)}
   </div>`);
-  // Beside the compact menu, bottom-aligned with the effort row (or on the
+  sub.dataset.kind = kind;
+  // Beside the compact menu, bottom-aligned with its row (or on the
   // left when there's no room on the right).
   const a = miniAnchor.getBoundingClientRect();
   const m = mini.getBoundingClientRect();
@@ -513,7 +570,7 @@ function openSub(focus) {
   sub.style.left = `${(right ? m.right + 6 : m.left - 6 - w) - a.left}px`;
   sub.style.bottom = `${a.bottom - r.bottom - 6}px`;
   row.setAttribute('aria-expanded', 'true');
-  if (focus) requestAnimationFrame(() => (sub?.querySelector('[data-selected="true"]') || sub?.querySelector('[data-level]'))?.focus());
+  if (focus) requestAnimationFrame(() => (sub?.querySelector('[data-selected="true"]') || sub?.querySelector('[data-level], [data-prompt]'))?.focus());
 }
 
 // It leaves like the menu does (is-closing); `fade: false` when the whole
@@ -526,7 +583,8 @@ function closeSub({ fade = true } = {}) {
     setTimeout(() => s.remove(), 140);
   } else s.remove();
   sub = null;
-  mini?.querySelector('.pr-mini-row[data-mini="effort"]')?.setAttribute('aria-expanded', 'false');
+  mini?.querySelector(`.pr-mini-row[data-mini="${subKind || 'effort'}"]`)?.setAttribute('aria-expanded', 'false');
+  subKind = null;
 }
 
 async function chooseKey(key) {

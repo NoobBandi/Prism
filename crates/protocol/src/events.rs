@@ -215,6 +215,9 @@ pub enum Event {
         /// SSH hosts attached to the conversation (see `Op::SetHosts`).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         ssh_hosts: Vec<String>,
+        /// The conversation's extra system prompt (None: the model's own).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        extra_prompt: Option<crate::ExtraPrompt>,
     },
     TurnStarted {
         turn_id: String,
@@ -318,6 +321,10 @@ pub enum Event {
         context_window: Option<u64>,
         /// Cumulative cost in USD if prices are known.
         cost_usd: Option<f64>,
+        /// Set on the usage of a request that finished an assistant reply:
+        /// the reply's numbers (also kept on the message, `Message::stats`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply: Option<crate::message::ReplyStats>,
     },
     /// Context was compacted.
     Compacted {

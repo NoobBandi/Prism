@@ -25,6 +25,7 @@ import { parseMessage, fileChipHtml, imageChipHtml } from './attachments.js';
 import { folderLabel, isScratch } from './projects.js';
 import { openPending } from './persist.js';
 import { parseAnswer, answerRows, answeredHtml } from './ask-card.js';
+import { statsLine } from './reply-stats.js';
 import { openQuiet, openSig, restUntil, wakeHtml, restHtml, quietHtml, persistMarkHtml, pendingHtml, awayHtml, verificationFor, verificationHtml } from './persist-rows.js';
 
 export { toggleOpen } from './persist-rows.js';
@@ -118,7 +119,7 @@ function itemsOf(view, g) {
       else if (wake) wake.tools++;
     } else if (b.kind === 'tool' && wake && !isAssign(b)) {
       wake.tools++;
-    } else if (b.kind === 'text' && b.text?.trim() && !(b.done && isPass(b.text))) out.push({ key: `${id}:t${b.id}`, say: lead, text: b.text, streaming: !b.done, mdKey: `${id}:t${b.id}`, thread: id, block: b.id });
+    } else if (b.kind === 'text' && b.text?.trim() && !(b.done && isPass(b.text))) out.push({ key: `${id}:t${b.id}`, say: lead, text: b.text, streaming: !b.done, mdKey: `${id}:t${b.id}`, thread: id, block: b.id, stats: b.stats || null });
     else if (isAssign(b)) {
       const fromOf = (r) => (r.a?.requester === 'user' ? null : memberOf(view, r.a?.requester) || lead);
       for (const r of rowsOf(b, view)) {
@@ -141,7 +142,7 @@ function itemsOf(view, g) {
         const rep = reportOf(r, st, view);
         if (!rep) continue;
         if (rep.note) out.push({ key: `${id}:n${b.id}-${r.key}`, note: rep.note, level: 'warning' });
-        else if (rep.images?.length || !isPass(rep.text)) out.push({ ...base, ask: st === 'asking', text: rep.text, images: rep.images });
+        else if (rep.images?.length || !isPass(rep.text)) out.push({ ...base, ask: st === 'asking', text: rep.text, images: rep.images, stats: lastText(r.sub)?.stats || null });
       }
     } else if (b.kind === 'notice' && (b.key === 'msg.summary' || b.key === 'notice.compacted')) {
       // Where the lead's memory was summarized: everything stays in the room.
@@ -293,7 +294,7 @@ function sayHtml(it, first, g) {
         ${it.finish ? verificationHtml(it.verification) : ''}
         ${it.streaming
           ? ''
-          : html`<div class="gp-msg-meta">${it.when ? html`<time>${hhmm(it.when)}</time>` : ''}${it.bell ? html`<span class="gp-kw-bell" title="${t('kw.notified')}" aria-label="${t('kw.notified')}">${icon('bell', 11)}</span>` : ''}</div>`}
+          : html`<div class="gp-msg-meta">${it.when ? html`<time>${hhmm(it.when)}</time>` : ''}${it.bell ? html`<span class="gp-kw-bell" title="${t('kw.notified')}" aria-label="${t('kw.notified')}">${icon('bell', 11)}</span>` : ''}${it.stats ? statsLine(it.stats, { cls: 'gp-rstats', compact: true })?.tpl || '' : ''}</div>`}
       </div>
     </div>
   </div>`;

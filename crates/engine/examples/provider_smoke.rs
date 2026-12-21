@@ -40,7 +40,7 @@ impl Collected {
         for (id, name, args) in &self.calls {
             parts.push(Part::ToolCall { id: id.clone(), name: name.clone(), arguments: parse_tool_args(args) });
         }
-        Message { role: Role::Assistant, parts }
+        Message { role: Role::Assistant, parts, stats: None }
     }
 }
 
@@ -149,6 +149,7 @@ async fn smoke(p: &dyn Provider, model: &str) -> Result<()> {
             content: json!({"city": "Taipei", "temp_c": 24, "condition": "light rain"}).to_string(),
             is_error: false,
         }],
+        stats: None,
     });
     let c = run(p, req(messages)).await?;
     println!("    final: {:?}", short(&c.text, 120));

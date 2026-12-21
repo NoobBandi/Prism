@@ -36,6 +36,7 @@ mod compact;
 pub(crate) mod group;
 pub mod persist;
 pub mod prompt;
+mod reply;
 pub mod subagent;
 mod turn;
 mod verify;
@@ -162,6 +163,7 @@ pub fn new_record(
         ssh_hosts: vec![],
         persistent: None,
         past_runs: vec![],
+        extra_prompt: None,
     }
 }
 
@@ -238,6 +240,12 @@ pub(crate) struct Thread {
     msgs_at_usage: usize,
     /// The provider refused its hosted web search once; don't ask again.
     native_search_refused: bool,
+    /// The server refused to continue a final assistant message (its chat
+    /// template can't): continue cut-off replies with a user nudge instead.
+    prefill_refused: bool,
+    /// A larger output budget for the rest of the turn, after a tool call
+    /// the output limit cut off.
+    output_boost: Option<u32>,
     /// Set when this thread is a subagent of another one.
     subagent: Option<subagent::SubagentRole>,
     background: Option<Arc<crate::tools::Background>>,
@@ -305,6 +313,8 @@ impl Thread {
             checkpointer: None,
             checkpoints_disabled: false,
             native_search_refused: false,
+            prefill_refused: false,
+            output_boost: None,
             subagent: None,
             background: env.background,
             ssh: env.ssh,
@@ -384,16 +394,23 @@ impl Thread {
             approval_policy: self.rec.approval_policy,
             context_window: Some(self.context_window()),
             ssh_hosts: self.rec.ssh_hosts.clone(),
+            extra_prompt: self.rec.extra_prompt.clone(),
         });
     }
 
     fn emit_token_usage(&self) {
+        self.emit_token_usage_with(None);
+    }
+
+    /// Token usage, with the numbers of the reply that just finished.
+    fn emit_token_usage_with(&self, reply: Option<prism_protocol::ReplyStats>) {
         self.emit(Event::TokenUsage {
             last: self.last_usage,
             total: self.rec.total_usage,
             context_tokens: self.rec.context_tokens,
             context_window: Some(self.context_window()),
             cost_usd: self.cost,
+            reply,
         });
     }
 
@@ -629,7 +646,7 @@ impl Thread {
         }
     }
 
-    /// SetModel / SetEffort / SetMode / SetApprovalPolicy / SetHosts / ReloadGroup.
+    /// SetModel / SetEffort / SetMode / SetApprovalPolicy / SetExtraPrompt / SetHosts / ReloadGroup.
     async fn apply_setting(&mut self, op: Op) {
         match op {
             Op::SetModel { provider, model } => {
@@ -658,6 +675,7 @@ impl Thread {
             Op::SetEffort { effort } => self.rec.effort = effort,
             Op::SetMode { mode } => self.rec.mode = mode,
             Op::SetApprovalPolicy { policy } => self.rec.approval_policy = policy,
+            Op::SetExtraPrompt { choice } => self.rec.extra_prompt = choice,
             Op::ReloadGroup => {
                 if !self.reload_group_definition() {
                     return;
@@ -903,5 +921,6 @@ fn user_message(text: String, images: Vec<prism_protocol::ImageInput>) -> Messag
     Message {
         role: prism_protocol::Role::User,
         parts,
+        stats: None,
     }
 }

@@ -1049,7 +1049,9 @@ async fn native_blocks_are_saved_and_sent_back() {
     }
     let reqs = h.provider.requests();
     assert_eq!(reqs.len(), 2);
-    assert_eq!(reqs[1].messages[1], *a);
+    // Sent back unchanged (the reply's stats stay in the record).
+    assert_eq!(reqs[1].messages[1].parts, a.parts);
+    assert!(reqs[1].messages[1].stats.is_none() && a.stats.is_some());
 }
 
 /// A plan left with open steps while the model keeps working: after ten tool

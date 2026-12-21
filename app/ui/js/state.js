@@ -2,6 +2,7 @@
 // events (live) or from persisted ThreadRecords (resume).
 
 import { lsGet } from './util.js';
+import { estTokens } from './reply-stats.js';
 
 const bus = new Map();
 
@@ -64,6 +65,8 @@ export const state = {
     sidebarCollapsed: lsGet('sidebarCollapsed', false),
     inspectorOpen: lsGet('inspectorOpen', false),
     inspectorTab: lsGet('inspectorTab', 'plan'),
+    /** Settings › 外觀: the stats line under replies. */
+    replyStats: lsGet('replyStats', true),
   },
 };
 
@@ -87,6 +90,11 @@ export function newView(id) {
     /** output-token throughput estimate */
     rate: null,
     streamChars: 0,
+    /** The reply streaming now: estimated tokens and when its first delta came (live tok/s). */
+    liveTokens: 0,
+    liveStart: 0,
+    /** Index in `blocks` where the current reply began (its stats go on its text). */
+    stepFrom: 0,
     /** Group conversation: the latest GroupStatus (members, run, budgets…). */
     group: null,
     /** Every hand-off of the conversation by id (all runs; GroupStatus has the current one). */
@@ -204,6 +212,7 @@ export function applyEvent(view, ev) {
         approval_policy: ev.approval_policy,
         context_window: ev.context_window,
         ssh_hosts: ev.ssh_hosts || [],
+        extra_prompt: ev.extra_prompt ?? null,
       };
       if (ev.context_window && view.usage) view.usage.context_window ??= ev.context_window;
       // A conversation that moved to another folder (a group's new work
@@ -223,6 +232,9 @@ export function applyEvent(view, ev) {
       view.turnStartedAt = Date.now();
       view.streamChars = 0;
       view.rate = null;
+      view.liveTokens = 0;
+      view.liveStart = 0;
+      view.stepFrom = view.blocks.length;
       hint.running = true;
       hint.blocks = false;
       break;
@@ -236,6 +248,8 @@ export function applyEvent(view, ev) {
       b.text += ev.delta;
       view.streamChars += ev.delta.length;
       view.stepStart ||= Date.now();
+      view.liveTokens += estTokens(ev.delta);
+      view.liveStart ||= Date.now();
       touch(b);
       break;
     }
@@ -249,6 +263,8 @@ export function applyEvent(view, ev) {
       b.text += ev.delta;
       view.streamChars += ev.delta.length;
       view.stepStart ||= Date.now();
+      view.liveTokens += estTokens(ev.delta);
+      view.liveStart ||= Date.now();
       touch(b);
       break;
     }
@@ -375,6 +391,22 @@ export function applyEvent(view, ev) {
       const elapsed = (Date.now() - since) / 1000;
       if (ev.last && since && elapsed > 0.3 && ev.last.output_tokens > 0) view.rate = ev.last.output_tokens / elapsed;
       view.stepStart = 0;
+      view.liveTokens = 0;
+      view.liveStart = 0;
+      // A finished reply: its numbers go on its text (the newest text since it began).
+      if (ev.reply) {
+        view.lastReply = ev.reply;
+        for (let i = view.blocks.length - 1; i >= (view.stepFrom || 0); i--) {
+          const b = view.blocks[i];
+          if (b.kind === 'text' && b.text?.trim()) {
+            b.stats = ev.reply;
+            touch(b);
+            hint.blocks = true;
+            break;
+          }
+        }
+        view.stepFrom = view.blocks.length;
+      }
       view.usage = {
         last: ev.last,
         total: ev.total,
@@ -383,7 +415,7 @@ export function applyEvent(view, ev) {
         cost_usd: ev.cost_usd,
       };
       hint.usage = true;
-      hint.blocks = false;
+      if (!ev.reply) hint.blocks = false;
       break;
     }
     case 'compacted':
@@ -517,6 +549,7 @@ export function loadRecord(view, rec, opts = {}) {
     approval_policy: rec.approval_policy,
     context_window: view.session?.context_window ?? null,
     ssh_hosts: rec.ssh_hosts || [],
+    extra_prompt: rec.extra_prompt ?? null,
   };
   view.plan = rec.plan || [];
   view.checkpoints = rec.checkpoints || [];
@@ -562,6 +595,7 @@ export function loadRecord(view, rec, opts = {}) {
     const meta = images.map((im) => ({ name: '', size: Math.round((im.data.length * 3) / 4) }));
     const imageBlock = images.length ? block('user', { text: '', images, imageMeta: meta }) : null;
     let userBubbles = 0;
+    const firstBlock = blocks.length;
     if (wake) {
       // Keep working: Prism's wake message, not the person's words.
       blocks.push(block('wake', { wake: wakeIdOf(wake.text), text: wake.text }));
@@ -608,6 +642,15 @@ export function loadRecord(view, rec, opts = {}) {
       }
     }
     if (imageBlock && !userBubbles) blocks.push(imageBlock);
+    // A reply's numbers (Message.stats) go on its last text.
+    if (msg.role === 'assistant' && msg.stats) {
+      for (let j = blocks.length - 1; j >= firstBlock; j--) {
+        if (blocks[j].kind === 'text') {
+          blocks[j].stats = msg.stats;
+          break;
+        }
+      }
+    }
   }
   noticesUpTo(Infinity);
   view.blocks = blocks;
