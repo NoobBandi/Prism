@@ -7,8 +7,14 @@
 // down, under the speaker's. Tool calls are one quiet line each
 // ("> - 執行 `cargo test`"); thinking is left out. Pictures are a placeholder
 // line (yours) or a link to the file (a group's image member), never base64.
+//
+// Export as JSON: the conversation's thread record as the bridge returns it
+// (`get_thread`), pretty-printed. Keys are never part of a thread record; as a
+// second line of defence any field named like a secret (api_key, password,
+// access_token …) is left out.
 
 import { state, getView, on, emit } from './state.js';
+import { transport } from './transport.js';
 import { t } from './i18n.js';
 import { parseMessage } from './attachments.js';
 import { toolVerb, argsSummary } from './tools.js';
@@ -23,6 +29,7 @@ let loadThread = null;
 export function initExport(fns) {
   loadThread = fns.loadThread;
   on('export-conversation', (ev) => exportConversation(ev.id));
+  on('export-conversation-json', (ev) => exportConversationJson(ev.id));
   on('export-group', (ev) => exportGroup(ev.id));
 }
 
@@ -54,6 +61,37 @@ export async function exportConversation(id) {
     return null;
   }
   return saveText(fileName(convTitle(id), 'md'), md, MD);
+}
+
+const JSON_FILE = { mime: 'application/json', ext: 'json', label: 'JSON' };
+
+/** Field names that would hold a secret (never in a thread record; dropped if one ever is). */
+const SECRET = /^(api[_-]?key|apikey|secret|client[_-]?secret|password|passwd|access[_-]?token|refresh[_-]?token|id[_-]?token|authorization|bearer|cookie)$/i;
+
+/** `v` without fields named like secrets, at any depth. */
+export function withoutSecrets(v) {
+  if (Array.isArray(v)) return v.map(withoutSecrets);
+  if (!v || typeof v !== 'object') return v;
+  const out = {};
+  for (const [k, x] of Object.entries(v)) if (!SECRET.test(k)) out[k] = withoutSecrets(x);
+  return out;
+}
+
+/** Export the conversation `id` as its thread record (JSON, pretty-printed). */
+export async function exportConversationJson(id) {
+  if (!id) return null;
+  let rec = null;
+  try {
+    rec = await transport.call('get_thread', { thread_id: id });
+  } catch {
+    rec = null;
+  }
+  // A brand-new conversation is saved after its first message.
+  if (!rec?.messages?.length) {
+    emit('toast', { level: 'info', text: t('exp.empty') });
+    return null;
+  }
+  return saveText(fileName(convTitle(id), 'json'), `${JSON.stringify(withoutSecrets(rec), null, 2)}\n`, JSON_FILE);
 }
 
 /** Export a group's room: all of its threads, oldest first. */

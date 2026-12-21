@@ -445,3 +445,101 @@ async fn mock_hosts_connect_with_a_prompt() {
     let old = m.call("ssh_test", json!({ "id": "old-box" })).await.unwrap();
     assert_eq!(old["error"]["code"], "host_key_changed");
 }
+
+/// ⌘K content search, pins and their clean-up on the real bridge: the
+/// search reads the saved thread files (and again after one changes).
+#[tokio::test]
+async fn search_and_pins_on_the_real_bridge() {
+    setup();
+    let home = tempfile::tempdir().unwrap();
+    let (sink, _events) = sink();
+    let engine = prism_engine::Engine::with_home(Config::default(), home.path().to_path_buf());
+    let store = prism_engine::store::ThreadStore::new(home.path());
+    let mut rec = prism_engine::agent::new_record("s1".into(), home.path(), "p".into(), "m".into(), Default::default(), Default::default(), Default::default());
+    rec.title = "部署".into();
+    rec.messages = vec![prism_protocol::Message::user_text("怎麼設定 Tailscale？"), prism_protocol::Message::assistant_text("先在兩台機器上登入 Tailscale，再用 100.x 的位址連線。")];
+    store.save(&rec).unwrap();
+    let b = prism_bridge::Bridge::new(engine, sink);
+
+    let hits = b.call("search_threads", json!({ "query": "tailscale" })).await.unwrap();
+    let hits = hits.as_array().unwrap();
+    assert_eq!(hits.len(), 2, "{hits:?}");
+    assert_eq!(hits[0]["thread_id"], "s1");
+    assert_eq!(hits[0]["role"], "user");
+    assert_eq!(hits[1]["message_index"], 1);
+    let snip: Vec<char> = hits[0]["snippet"].as_str().unwrap().chars().collect();
+    let (at, len) = (hits[0]["mark_start"].as_u64().unwrap() as usize, hits[0]["mark_len"].as_u64().unwrap() as usize);
+    assert_eq!(snip[at..at + len].iter().collect::<String>(), "Tailscale");
+    // A changed file is read again.
+    rec.messages.push(prism_protocol::Message::user_text("還有 vLLM 的連接埠"));
+    store.save(&rec).unwrap();
+    let hits = b.call("search_threads", json!({ "query": "vllm", "limit": 5 })).await.unwrap();
+    assert_eq!(hits.as_array().unwrap().len(), 1);
+    assert_eq!(b.call("search_threads", json!({ "query": "  " })).await.unwrap(), json!([]));
+    assert!(b.call("search_threads", json!({})).await.is_err());
+
+    // Pins: newest first, kept on disk, invalid ids refused, unpinned on delete.
+    assert_eq!(b.call("list_pins", json!({})).await.unwrap(), json!([]));
+    b.call("set_pinned", json!({ "thread_id": "x1", "pinned": true })).await.unwrap();
+    let l = b.call("set_pinned", json!({ "thread_id": "s1", "pinned": true })).await.unwrap();
+    assert_eq!(l, json!(["s1", "x1"]));
+    assert!(prism_config::prism_home().join("pins.json").exists());
+    assert!(b.call("set_pinned", json!({ "thread_id": "../etc", "pinned": true })).await.is_err());
+    assert_eq!(b.call("set_pinned", json!({ "thread_id": "x1", "pinned": false })).await.unwrap(), json!(["s1"]));
+    b.call("delete_thread", json!({ "thread_id": "s1" })).await.unwrap();
+    assert_eq!(b.call("list_pins", json!({})).await.unwrap(), json!([]));
+    assert_eq!(b.call("search_threads", json!({ "query": "tailscale" })).await.unwrap(), json!([]), "a deleted conversation is gone from the index");
+}
+
+/// The mock answers again like the engine: the old answer is kept as a
+/// version, the switcher swaps it back, search and pins work in memory.
+#[tokio::test]
+async fn mock_regenerate_search_and_pins() {
+    setup();
+    let (sink, events) = sink();
+    let m = MockBridge::new(sink);
+    let id = m.call("create_thread", json!({ "cwd": "/tmp" })).await.unwrap()["thread_id"].as_str().unwrap().to_string();
+    let turns = |events: &Arc<Mutex<Vec<Value>>>| events.lock().unwrap().iter().filter(|e| e["event"]["type"] == "turn_complete").count();
+    let wait = |n: usize| {
+        let events = events.clone();
+        async move {
+            for _ in 0..400 {
+                if turns(&events) >= n {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+            panic!("no turn_complete #{n}");
+        }
+    };
+    m.call("submit", json!({ "thread_id": id, "op": { "type": "user_message", "text": "用简体回答" } })).await.unwrap();
+    wait(1).await;
+    let rec = m.call("get_thread", json!({ "thread_id": id })).await.unwrap();
+    let first = rec["messages"][1]["parts"][1]["text"].as_str().unwrap().to_string();
+    assert!(first.contains("数据库"), "a Simplified Chinese answer: {first}");
+
+    m.call("submit", json!({ "thread_id": id, "op": { "type": "regenerate", "original": "用简体回答", "adjust": "concise" } })).await.unwrap();
+    wait(2).await;
+    let rec = m.call("get_thread", json!({ "thread_id": id })).await.unwrap();
+    assert_eq!(rec["messages"].as_array().unwrap().len(), 2, "no extra user message");
+    assert_eq!(rec["replies"][0]["current"], json!({ "n": 2, "adjust": "concise", "created_at": rec["replies"][0]["current"]["created_at"] }));
+    assert_eq!(rec["replies"][0]["others"][0]["n"], 1);
+    assert_ne!(rec["messages"][1]["parts"][1]["text"].as_str().unwrap(), first);
+
+    m.call("submit", json!({ "thread_id": id, "op": { "type": "select_reply", "original": "用简体回答", "version": 1 } })).await.unwrap();
+    let rec = m.call("get_thread", json!({ "thread_id": id })).await.unwrap();
+    assert_eq!(rec["messages"][1]["parts"][1]["text"].as_str().unwrap(), first);
+    assert!(m.call("submit", json!({ "thread_id": id, "op": { "type": "select_reply", "original": "x", "version": 7 } })).await.is_err());
+
+    m.call("submit", json!({ "thread_id": id, "op": { "type": "save_user_message", "from_end": 0, "original": "用简体回答", "text": "用簡體回答" } })).await.unwrap();
+    let rec = m.call("get_thread", json!({ "thread_id": id })).await.unwrap();
+    assert_eq!(rec["messages"][0]["parts"][0]["text"], "用簡體回答");
+    assert_eq!(rec["messages"].as_array().unwrap().len(), 2);
+
+    let hits = m.call("search_threads", json!({ "query": "数据库" })).await.unwrap();
+    assert_eq!(hits[0]["thread_id"], json!(id));
+    assert_eq!(hits[0]["message_index"], 1);
+    assert_eq!(m.call("set_pinned", json!({ "thread_id": id, "pinned": true })).await.unwrap(), json!([id]));
+    m.call("delete_thread", json!({ "thread_id": id })).await.unwrap();
+    assert_eq!(m.call("list_pins", json!({})).await.unwrap(), json!([]));
+}

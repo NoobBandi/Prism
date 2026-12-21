@@ -44,6 +44,8 @@ impl Thread {
                         for n in &mut self.rec.notices {
                             n.at = n.at - boundary + head;
                         }
+                        self.rec.shift_replies(boundary, head);
+                        self.adjust = self.adjust.and_then(|(at, a)| (at >= boundary).then(|| (at - boundary + head, a)));
                     }
                     Ok(_) => self.warn("compaction summary was empty; kept history"),
                     Err(e) => self.warn(format!("compaction summary failed: {e}")),

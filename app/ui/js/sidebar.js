@@ -17,6 +17,7 @@ import { imageThumb, cachedThumb } from './images.js';
 import { updateState, installUpdate, hideUpdateCard } from './updater.js';
 import { writeClipboard } from './contextmenu.js';
 import { runStatusOf } from './persist.js';
+import { transport } from './transport.js';
 
 const PREVIEW = 5;
 let root;
@@ -28,6 +29,9 @@ const storedOpen = lsGet('openProjects', null);
 const openProjects = new Set(Array.isArray(storedOpen) ? storedOpen : []);
 const showAll = new Set();
 let seededOpen = Array.isArray(storedOpen);
+// Select mode: checkboxes on the conversation rows, deleting several at once.
+let selecting = false;
+const selected = new Set();
 
 function persistOpen() {
   lsSet('openProjects', [...openProjects]);
@@ -47,6 +51,55 @@ function threadAction(act, id) {
   else if (act === 'copy-id') writeClipboard(id, t('sidebar.copiedId'));
   else if (act === 'copy-path') writeClipboard(transcriptPath(id), t('sidebar.copiedPath'));
   else if (act === 'export-md') emit('export-conversation', { id });
+  else if (act === 'export-json') emit('export-conversation-json', { id });
+  else if (act === 'pin' || act === 'unpin') setPinned(id, act === 'pin');
+  else if (act === 'select') startSelect(id);
+}
+
+/** Pin a conversation to the top (「釘選」) or take it off; kept by the bridge. */
+async function setPinned(id, on) {
+  try {
+    state.pins = (await transport.call('set_pinned', { thread_id: id, pinned: on })) || [];
+    emit('threads');
+  } catch (e) {
+    emit('toast', { level: 'error', text: t('pin.failed', { e: e.message }) });
+  }
+}
+
+export const isPinned = (id) => (state.pins || []).includes(id);
+
+const isRunning = (id) => !!state.views.get(id)?.running;
+
+function startSelect(id = null) {
+  selecting = true;
+  selected.clear();
+  if (id && !isRunning(id)) selected.add(id);
+  render();
+}
+
+function endSelect() {
+  selecting = false;
+  selected.clear();
+  render();
+}
+
+/** Delete the selected conversations, after a confirmation with their count. */
+async function deleteSelected() {
+  const ids = [...selected].filter((id) => !isRunning(id) && state.threads.some((th) => th.id === id));
+  if (!ids.length) return;
+  const ok = await confirmDialog({
+    title: t('sel.confirmTitle', { n: ids.length }),
+    body: t('sel.confirmBody', { n: ids.length }),
+    confirm: t('sel.delete'),
+    danger: true,
+  });
+  if (!ok) return;
+  const failed = await actions.deleteThreads(ids);
+  for (const id of ids) if (!failed.some((f) => f.id === id)) selected.delete(id);
+  if (failed.length) emit('toast', { level: 'error', text: t('sel.partial', { n: failed.length, e: failed[0].error }) });
+  else emit('toast', { level: 'success', text: t('sel.deleted', { n: ids.length }) });
+  if (!selected.size) selecting = false;
+  render();
 }
 
 export function initSidebar(el, acts) {
@@ -90,6 +143,33 @@ export function initSidebar(el, acts) {
       case 'open':
         if (e.target.closest('[data-action="delete"], [data-action="copy-id"]')) return;
         actions.openThread(a.dataset.id);
+        break;
+      case 'toggle-select': {
+        const id = a.dataset.id;
+        if (!id || isRunning(id)) break;
+        if (selected.has(id)) selected.delete(id);
+        else selected.add(id);
+        renderSessions();
+        break;
+      }
+      case 'select-group': {
+        const ids = (a.dataset.ids || '').split(',').filter((id) => id && !isRunning(id));
+        const all = ids.length && ids.every((id) => selected.has(id));
+        for (const id of ids) {
+          if (all) selected.delete(id);
+          else selected.add(id);
+        }
+        renderSessions();
+        break;
+      }
+      case 'select-start':
+        startSelect();
+        break;
+      case 'select-done':
+        endSelect();
+        break;
+      case 'select-delete':
+        deleteSelected();
         break;
       case 'copy-id':
         e.stopPropagation();
@@ -190,6 +270,8 @@ export function initSidebar(el, acts) {
     if (menuFor && e.key === 'Escape') {
       menuFor = null;
       renderSessions();
+    } else if (selecting && e.key === 'Escape' && !document.querySelector('.pr-modal-layer') && !e.target.closest?.('input, textarea')) {
+      endSelect();
     }
   });
   on('threads', render);
@@ -289,7 +371,8 @@ function mainLevelHtml() {
       <span class="pr-panel-title">Prism</span>
     </div>
     ${navHtml()}
-    <div class="ag-v2-scroll ag-v2-sidebar-sessions" data-glide-host>${sessionsHtml()}</div>
+    <div class="ag-v2-scroll ag-v2-sidebar-sessions" data-glide-host data-selecting="${selecting}">${sessionsHtml()}</div>
+    <div class="pr-sel-bar-slot">${selectBarHtml()}</div>
     ${updateCardHtml()}
     ${footHtml()}`;
 }
@@ -373,7 +456,16 @@ function rowHtml(th) {
   const running = !!state.views.get(th.id)?.running;
   const kw = runStatusOf(th.id, th.persistent);
   const mark = !running && KW_ROW[kw];
-  return html`<button type="button" data-testid="conversation-row-sidebar" data-glide-row data-action="open" data-id="${th.id}" data-active="${active}" data-running="${running}" data-kw="${mark ? kw : ''}" title="${th.cwd}">
+  if (selecting) {
+    // A checkbox instead of the row's buttons; a running one can't be picked.
+    const on = selected.has(th.id);
+    return html`<button type="button" data-testid="conversation-row-sidebar" data-glide-row data-action="toggle-select" data-id="${th.id}" data-selecting="true" data-selected="${on}" data-running="${running}" role="checkbox" aria-checked="${on}" ${running ? html`aria-disabled="true" title="${t('sel.running')}"` : html`title="${th.title || ''}"`}>
+      <span class="pr-sel-box" aria-hidden="true">${on ? icon('check', 11) : ''}</span>
+      <span class="ag-v2-row-title">${th.title || t('sidebar.untitled')}</span>
+      ${running ? html`<span class="ag-v2-row-spinner-wrap"><span data-testid="status-loading-spinner"><span data-agent-state-dot></span><span data-agent-state-dot></span><span data-agent-state-dot></span></span></span>` : ''}
+    </button>`;
+  }
+  return html`<button type="button" data-testid="conversation-row-sidebar" data-glide-row data-action="open" data-id="${th.id}" data-active="${active}" data-running="${running}" data-kw="${mark ? kw : ''}" data-pinned="${isPinned(th.id)}" title="${th.cwd}">
     ${active ? html`<span class="ag-v2-glide-bg" aria-hidden="true"></span>` : ''}
     <span class="ag-v2-row-title">${th.title || t('sidebar.untitled')}</span>
     ${mark ? html`<span class="pr-row-kw" data-kw="${kw}" data-testid="sidebar-kw" title="${t(mark[1])}" aria-label="${t(mark[1])}">${icon(mark[0], 11)}</span>` : ''}
@@ -402,10 +494,12 @@ function projectHtml(p, q) {
         ${running ? html`<span class="pr-proj-live" aria-hidden="true"></span>` : ''}
         <span class="pr-proj-count">${all.length || ''}</span>
       </button>
-      <span class="pr-proj-actions">
+      ${selecting
+        ? selectAllHtml(all, 'pr-proj-selall')
+        : html`<span class="pr-proj-actions">
         <button type="button" class="pr-icon-btn" data-action="proj-chat" data-pid="${p.id}" title="${t('proj.newChat')}" aria-label="${t('proj.newChat')}">${icon('sparkles-pen', 13)}</button>
         <button type="button" class="pr-icon-btn" data-action="proj-menu" data-pid="${p.id}" title="${t('proj.more')}" aria-label="${t('proj.more')}" aria-expanded="${menuFor === p.id}">${icon('more', 13)}</button>
-      </span>
+      </span>`}
       ${menuFor === p.id
         ? html`<div class="pr-proj-menu" role="menu" data-exit data-glide-host>
             <button type="button" role="menuitem" data-glide-row data-action="proj-chat" data-pid="${p.id}">${icon('sparkles-pen', 13)}<span>${t('proj.newChat')}</span></button>
@@ -435,8 +529,11 @@ function sessionsHtml() {
     if (cur) openProjects.add(cur.id);
     seededOpen = true;
   }
+  // Pinned conversations sit at the top (most recently pinned first), not in the date groups.
+  const pinned = (state.pins || []).map((id) => state.threads.find((th) => th.id === id)).filter((th) => th && !isGroupThread(th) && matches(th, q));
+  const pinnedIds = new Set(pinned.map((th) => th.id));
   const loose = state.threads
-    .filter((th) => !isGroupThread(th) && !projectFor(th.cwd) && matches(th, q))
+    .filter((th) => !isGroupThread(th) && !projectFor(th.cwd) && !pinnedIds.has(th.id) && matches(th, q))
     .sort((a, b) => String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at)));
   const imgs = imageRows(q).sort((a, b) => String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at)));
   const projHtml = projects.map((p) => projectHtml(p, q)).filter(Boolean);
@@ -444,18 +541,24 @@ function sessionsHtml() {
   for (const th of loose) groups[group(th.updated_at || th.created_at)].push(th);
   const imgGroups = { today: [], week: [], older: [] };
   for (const s of imgs) imgGroups[group(s.updated_at || s.created_at)].push(s);
-  const dateGroups = (gs) => ['today', 'week', 'older'].map((g) =>
+  const dateGroups = (gs, chats = false) => ['today', 'week', 'older'].map((g) =>
     gs[g].length
       ? html`<div class="ag-v2-sidebar-group">
-          <div class="ag-v2-sidebar-group-head"><span>${t(`sidebar.${g}`)}</span></div>
+          <div class="ag-v2-sidebar-group-head"><span>${t(`sidebar.${g}`)}</span>${chats && selecting ? selectAllHtml(gs[g]) : ''}</div>
           <div class="ag-v2-sidebar-group-collapse"><div class="ag-v2-sidebar-group-rows">${gs[g].map(rowHtml)}</div></div>
         </div>`
       : '',
   );
-  if (q && !projHtml.length && !loose.length && !imgs.length) {
+  if (q && !projHtml.length && !loose.length && !imgs.length && !pinned.length) {
     return html`<div class="ag-v2-sidebar-empty"><span>${t('sidebar.noMatch', { q })}</span><button type="button" class="ag-v2-sidebar-empty-reset" data-action="clear-search">${t('sidebar.clear')}</button></div>`;
   }
   return html`
+    ${pinned.length
+      ? html`<section class="pr-sb-sec" data-key="sec-pinned" data-testid="sidebar-pinned">
+          <div class="pr-sb-sec-head"><span class="pr-sb-sec-title">${icon('pin', 11)}${t('pin.section')}</span>${selecting ? selectAllHtml(pinned) : ''}</div>
+          <div class="ag-v2-sidebar-group-rows">${pinned.map(rowHtml)}</div>
+        </section>`
+      : ''}
     ${projHtml.length
       ? html`<section class="pr-sb-sec" data-key="sec-projects">
           <div class="pr-sb-sec-head"><span class="pr-sb-sec-title">${t('proj.section')}</span></div>
@@ -463,11 +566,15 @@ function sessionsHtml() {
         </section>`
       : ''}
     ${loose.length || !q
-      ? html`<section class="pr-sb-sec">
-          <div class="pr-sb-sec-head"><span class="pr-sb-sec-title">${t('proj.chats')}</span></div>
+      ? html`<section class="pr-sb-sec" data-key="sec-chats">
+          <div class="pr-sb-sec-head"><span class="pr-sb-sec-title">${t('proj.chats')}</span>
+            ${!selecting && state.threads.some((th) => !isGroupThread(th))
+              ? html`<button type="button" class="pr-icon-btn pr-sb-sec-act" data-action="select-start" data-testid="sidebar-select" title="${t('sel.startTip')}" aria-label="${t('sel.start')}">${icon('check', 12)}</button>`
+              : ''}
+          </div>
           ${!loose.length
             ? html`<div class="pr-proj-empty is-flat">${t('sidebar.empty')}</div>`
-            : dateGroups(groups)}
+            : dateGroups(groups, true)}
         </section>`
       : ''}
     ${imgs.length || !q
@@ -478,9 +585,30 @@ function sessionsHtml() {
       : ''}`;
 }
 
+/** 「全選」 for a section's conversations (the running ones can't be picked). */
+function selectAllHtml(list, cls = '') {
+  const ids = list.filter((th) => !isRunning(th.id)).map((th) => th.id);
+  if (!ids.length) return '';
+  const all = ids.every((id) => selected.has(id));
+  return html`<button type="button" class="pr-sel-all ${cls}" data-action="select-group" data-ids="${ids.join(',')}" data-testid="select-all">${all ? t('sel.none') : t('sel.all')}</button>`;
+}
+
+/** Select mode's bar at the foot of the list: the count, 刪除, 完成. */
+function selectBarHtml() {
+  if (!selecting) return '';
+  const n = [...selected].filter((id) => state.threads.some((th) => th.id === id)).length;
+  return html`<div class="pr-sel-bar" data-testid="select-bar" role="toolbar" aria-label="${t('sel.start')}">
+    <span class="pr-sel-count" data-testid="select-count">${t('sel.count', { n })}</span>
+    <button type="button" class="pr-btn is-danger-ghost pr-sel-del" data-action="select-delete" data-testid="select-delete" ${n ? '' : 'disabled'}>${icon('trash', 12)}<span>${t('sel.delete')}</span></button>
+    <button type="button" class="pr-btn pr-sel-done" data-action="select-done" data-testid="select-done">${t('sel.done')}</button>
+  </div>`;
+}
+
 function renderSessions() {
   const el = $('.ag-v2-sidebar-sessions', root);
   if (el) morph(el, sessionsHtml());
+  const bar = $('.pr-sel-bar-slot', root);
+  if (bar) morph(bar, selectBarHtml());
   hydrateThumbs();
 }
 

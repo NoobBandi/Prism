@@ -163,6 +163,8 @@ pub fn new_record(
         ssh_hosts: vec![],
         persistent: None,
         past_runs: vec![],
+        replies: vec![],
+        turn_checkpoint: None,
         extra_prompt: None,
     }
 }
@@ -279,6 +281,9 @@ pub(crate) struct Thread {
     approvals: HashMap<String, ApprovalDecision>,
     deferred: VecDeque<Op>,
     shutdown: bool,
+    /// Answering a prompt again with an adjustment (`Op::Regenerate`): the
+    /// prompt's index and what to add to it, for this turn's requests only.
+    adjust: Option<(usize, prism_protocol::Adjust)>,
 }
 
 impl Thread {
@@ -345,6 +350,7 @@ impl Thread {
             approvals: HashMap::new(),
             deferred: VecDeque::new(),
             shutdown: false,
+            adjust: None,
         }
         .with_group()
     }
@@ -592,11 +598,22 @@ impl Thread {
                 }
                 self.save();
             }
-            Op::RestoreCheckpoint { checkpoint_id } => self.restore_checkpoint(checkpoint_id).await,
+            Op::RestoreCheckpoint { checkpoint_id } => {
+                self.restore_checkpoint(checkpoint_id).await;
+            }
             // A Keep-working run builds on the history: pause or end it before rewriting it.
-            Op::EditUserMessage { .. } | Op::RewindToUserMessage { .. } if self.is_run_root() && self.run_active() => {
+            Op::EditUserMessage { .. } | Op::RewindToUserMessage { .. } | Op::SaveUserMessage { .. } | Op::Regenerate { .. } | Op::SelectReply { .. }
+                if self.is_run_root() && self.run_active() =>
+            {
                 self.emit(Event::error("Keep working is on in this conversation: pause or end it before editing or rewinding a message."));
             }
+            // A group's answers come from several members: not in this version.
+            Op::Regenerate { .. } | Op::SelectReply { .. } if self.is_group_root() => {
+                self.emit(Event::error("answering again is not available in a group conversation"));
+            }
+            Op::SaveUserMessage { from_end, original, text } => self.save_user_message(from_end, &original, text),
+            Op::Regenerate { original, adjust, restore_checkpoint } => self.regenerate(&original, adjust, restore_checkpoint).await,
+            Op::SelectReply { original, version } => self.select_reply(&original, version),
             Op::EditUserMessage {
                 from_end,
                 original,
@@ -637,11 +654,12 @@ impl Thread {
             }
             op @ (Op::Compact | Op::RestoreCheckpoint { .. } | Op::Wake { .. }) => self.deferred.push_back(op),
             Op::Persistent { action } => self.persistent_action_in_turn(action),
-            Op::EditUserMessage { .. } | Op::RewindToUserMessage { .. } => {
+            Op::EditUserMessage { .. } | Op::RewindToUserMessage { .. } | Op::SaveUserMessage { .. } | Op::SelectReply { .. } => {
                 self.emit(Event::error(
                     "cannot edit a message while a turn is running",
                 ));
             }
+            Op::Regenerate { .. } => self.emit(Event::error("cannot answer again while a turn is running")),
             other => self.apply_setting(other).await,
         }
     }
@@ -714,8 +732,62 @@ impl Thread {
     fn rewind_to_user_message(&mut self, from_end: usize, original: &str) {
         let Some(idx) = self.checked_prompt(from_end, original) else { return };
         self.rec.messages.truncate(idx);
+        self.rec.drop_replies_from(idx);
+        self.rec.turn_checkpoint = None;
         self.prune_file_changes();
         self.save();
+    }
+
+    /// 「只儲存」: the prompt's words change, nothing after it does.
+    fn save_user_message(&mut self, from_end: usize, original: &str, text: String) {
+        let Some(idx) = self.checked_prompt(from_end, original) else { return };
+        let parts = &mut self.rec.messages[idx].parts;
+        let mut text = Some(text);
+        // The first text part takes the new words; other text parts go (images stay).
+        parts.retain_mut(|p| match p {
+            Part::Text { text: t } => match text.take() {
+                Some(new) => {
+                    *t = new;
+                    true
+                }
+                None => false,
+            },
+            _ => true,
+        });
+        self.save();
+    }
+
+    /// 「重新生成」: the latest prompt's answer is kept as an earlier version
+    /// and the prompt is answered again (with `adjust` for this run). A
+    /// checkpoint to restore first must restore, or nothing changes.
+    async fn regenerate(&mut self, original: &str, adjust: Option<prism_protocol::Adjust>, restore: Option<String>) {
+        let Some(idx) = self.checked_prompt(0, original) else { return };
+        if let Some(cp) = restore {
+            if !self.rec.checkpoints.iter().any(|c| c.id == cp) {
+                self.emit(Event::error("that checkpoint is not in this conversation"));
+                return;
+            }
+            if !self.restore_checkpoint(cp).await {
+                return;
+            }
+        }
+        let prompt = self.rec.messages[idx].clone();
+        self.rec.set_aside_reply(idx, adjust, &now_rfc3339());
+        // The prompt goes back in as the turn's message (run_turn adds it).
+        self.rec.messages.truncate(idx);
+        self.adjust = adjust.filter(|a| a.instruction().is_some()).map(|a| (idx, a));
+        self.save();
+        self.run_turn(prompt).await;
+        self.adjust = None;
+    }
+
+    /// The ‹ 1/2 › switcher: another kept answer of the latest prompt becomes the one in the conversation.
+    fn select_reply(&mut self, original: &str, version: u32) {
+        let Some(idx) = self.checked_prompt(0, original) else { return };
+        match self.rec.select_reply(idx, version) {
+            Ok(()) => self.save(),
+            Err(e) => self.emit(Event::error(e)),
+        }
     }
 
     /// Drop line counts, subagent records and notices that belonged to the
@@ -750,19 +822,21 @@ impl Thread {
             })
             .collect();
         self.rec.messages.truncate(idx);
+        self.rec.drop_replies_from(idx);
         self.prune_file_changes();
         self.save();
         self.run_turn(user_message(text, images)).await;
     }
 
-    async fn restore_checkpoint(&mut self, checkpoint_id: String) {
+    /// Restore the files to a checkpoint; whether it worked (failures are emitted).
+    async fn restore_checkpoint(&mut self, checkpoint_id: String) -> bool {
         let cp = match self.open_checkpointer().await {
             Some(cp) => cp,
             None => {
                 self.emit(Event::error(
                     "checkpoints are not available for this workspace",
                 ));
-                return;
+                return false;
             }
         };
         if let Some(cfg) = self.services.current_config() {
@@ -791,14 +865,17 @@ impl Thread {
             Ok(Ok(())) => {
                 self.emit(Event::CheckpointRestored { checkpoint_id });
                 self.save();
+                true
             }
             Ok(Err(e)) => {
                 tracing::warn!(target: "prism::checkpoint", thread = %self.rec.id, "restore checkpoint failed: {e:#}");
-                self.emit(Event::error(format!("restore checkpoint failed: {e:#}")))
+                self.emit(Event::error(format!("restore checkpoint failed: {e:#}")));
+                false
             }
             Err(e) => {
                 tracing::warn!(target: "prism::checkpoint", thread = %self.rec.id, "restore checkpoint failed: {e}");
-                self.emit(Event::error(format!("restore checkpoint failed: {e}")))
+                self.emit(Event::error(format!("restore checkpoint failed: {e}")));
+                false
             }
         }
     }

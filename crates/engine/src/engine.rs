@@ -237,6 +237,8 @@ struct Inner {
     persistent: Arc<crate::persistent::Hub>,
     /// SSH hosts: connections, prompts, audit log.
     ssh: Arc<crate::ssh::SshManager>,
+    /// What was said in the saved conversations, for ⌘K.
+    search: crate::store::search::SearchIndex,
 }
 
 fn probe_key(provider: &str, model: &str) -> String {
@@ -672,6 +674,7 @@ impl Engine {
                 background: crate::tools::Background::new(),
                 persistent,
                 ssh: crate::ssh::SshManager::with_openssh(&home, &config_ssh.0, &config_ssh.1),
+                search: crate::store::search::SearchIndex::new(),
             }),
         };
         engine.inner.load_probes();
@@ -1005,6 +1008,13 @@ impl Engine {
 
     pub fn list_threads(&self) -> anyhow::Result<Vec<ThreadSummary>> {
         self.inner.store.list()
+    }
+
+    /// Search what was said in the saved conversations (messages and
+    /// answers, not tool output): newest conversations first, at most
+    /// `limit` hits. Blocking (reads the thread files changed since the last search).
+    pub fn search_threads(&self, query: &str, limit: usize) -> Vec<prism_protocol::search::SearchHit> {
+        self.inner.search.search(self.inner.store.dir(), query, limit)
     }
 
     pub fn get_thread(&self, thread_id: &str) -> anyhow::Result<ThreadRecord> {

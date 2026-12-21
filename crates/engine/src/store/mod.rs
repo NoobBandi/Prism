@@ -2,6 +2,7 @@
 //! (tools/policy implementer).
 
 pub mod checkpoint;
+pub mod search;
 pub mod threads;
 
 pub use threads::ThreadStore;

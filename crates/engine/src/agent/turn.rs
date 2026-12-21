@@ -346,6 +346,8 @@ impl Thread {
         self.turn_index += 1;
         self.cancel = CancellationToken::new();
         self.in_turn = true;
+        // The new turn's own checkpoint is the first one it takes.
+        self.rec.turn_checkpoint = None;
         let turn_id = new_id();
         self.emit(Event::TurnStarted {
             turn_id: turn_id.clone(),
@@ -415,6 +417,7 @@ impl Thread {
             m.stats = None;
         }
         self.strip_unseen_images(&mut messages);
+        self.add_adjust(&mut messages);
         if let Some(home) = &self.skills_home {
             let set = crate::skills::discover(&self.cwd, home, dirs::home_dir().as_deref(), &self.config.skills.disabled);
             if let Some(sec) = crate::skills::prompt_section(&set, &messages) {
@@ -460,6 +463,16 @@ impl Thread {
             web_search: self.config.web.native_search && !self.native_search_refused,
             sampling,
             continue_final: false,
+        }
+    }
+
+    /// Answering again with an adjustment: its instruction goes after the
+    /// prompt's words in this turn's requests (never into the history).
+    fn add_adjust(&self, messages: &mut [Message]) {
+        let Some((at, adjust)) = self.adjust else { return };
+        let (Some(m), Some(ins)) = (messages.get_mut(at), adjust.instruction()) else { return };
+        if m.role == Role::User {
+            m.parts.push(Part::Text { text: format!("\n\n[{ins}]") });
         }
     }
 
@@ -1341,6 +1354,7 @@ impl Thread {
             .await?
         {
             Ok(Ok(info)) => {
+                self.rec.turn_checkpoint.get_or_insert_with(|| info.id.clone());
                 self.rec.checkpoints.push(info.clone());
                 self.emit(Event::CheckpointCreated { checkpoint: info });
             }

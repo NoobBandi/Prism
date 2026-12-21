@@ -336,9 +336,12 @@ impl MockBridge {
             seen.push(format!("{images} 張圖"));
         }
         let rest = if seen.is_empty() { rest } else if rest.trim().is_empty() { format!("（附件：{}）", seen.join("、")) } else { format!("{rest}（附件：{}）", seen.join("、")) };
-        // A table asked for ("表格" / "table"): the lead answers with one in the room.
-        if ["table", "表格"].iter().any(|k| prompt.to_lowercase().contains(k)) {
-            let say = super::ANSWER_TABLE;
+        // A table asked for ("表格" / "table"): the lead answers with one in the room;
+        // Simplified Chinese asked for ("简体" / "簡體" / "simplified"): the lead answers in it.
+        let table = ["table", "表格"].iter().any(|k| prompt.to_lowercase().contains(k));
+        let simplified = ["简体", "簡體", "simplified"].iter().any(|k| prompt.to_lowercase().contains(k));
+        if table || simplified {
+            let say = if table { super::ANSWER_TABLE } else { super::ANSWER_SIMPLIFIED };
             if !Self::pause(cancel, 250).await || !self.stream_text(tid, say, false, cancel).await {
                 return None;
             }

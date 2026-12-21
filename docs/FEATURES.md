@@ -53,7 +53,9 @@ The full feature list. For what changed in each version, see the [release notes]
 - File tool calls show their `+/−` line counts, and a turn that wrote files ends with an "Edited N files" card.
 - **Background processes** show as a chip under the input box ("1 background process running"; it says when one exited with an error): open it for the list — command, state, address with Open, last line — and Stop. A process's output opens in the workbench as a tab that follows it until it ends, with Follow and Stop. The `shell` row that started it shows its state and links to the output.
 - **Subagent cards**: each subagent gets a card with its type, task, what it is doing right now, its steps, tokens and time; subagents started together share a group ("3 subagents · 2 working"). Unfold a card to read its task, every step and its report. An approval a subagent needs names the subagent, and its edits count in the turn's file card. Reopened conversations show the subagents' steps too.
-- Your messages can be copied, edited, or rewound to (which removes everything after them).
+- Your messages can be copied, edited, or rewound to (which removes everything after them). Editing offers **Save only** (just the words change) or **Save and answer again**.
+- **Regenerate** under the latest reply, with a menu of adjustments (shorter, more detailed, more formal, more casual, say it differently, in English, in Traditional Chinese) that apply to that run only. A turn that changed files first offers to restore its checkpoint. Every answer is kept: a ‹ 1/2 › switcher brings an earlier one back (on the latest turn the conversation continues from the one shown; on earlier turns it is for reading).
+- **Simplified Chinese shown as Taiwan Traditional** (OpenCC s2twp, Taiwan phrasing) for replies, thinking and group-room bubbles, with a 原文 / 繁體 toggle per reply. Code, paths, URLs and commands stay as written, and what is saved or exported is the original. **Settings › General › Language**; on by default in Traditional Chinese.
 - **Plan dock**: rises out of the composer while the agent works through a plan.
 
 ### Composer
@@ -77,6 +79,8 @@ A panel beside the conversation:
 ### Everything else
 
 - **Window layout**: one titlebar band with the macOS window controls, then a sidebar that collapses away entirely: new chat (⌘N) and the other places (images, projects, garden) at the top, the conversations, and Settings at the foot. Search (⌘K) opens from the title bar.
+- **Search (⌘K)** finds conversations by title, folder and model, and what was said in them (your messages and the answers): a snippet with the match and the date; choosing one opens the conversation at that message.
+- **Conversations**: pin them to the top of the sidebar, delete several at once in select mode (a running one has to be stopped first), and export one as Markdown or as its JSON record.
 - **Settings** open as a dialog over the app (⌘,), like Claude's: sections on the left with a search box that finds a setting by name and outlines it, the section on the right. Esc or a click outside closes it.
 - **Settings → Providers**: cloud and self-hosted providers side by side with status and model count. Enable models, see and override their context and capabilities, and preview a model sync before applying it. Add providers from a ⌘K palette.
 - **Inspector panel**: plan history grouped by run, checkpoints and run details.

@@ -42,6 +42,8 @@ import { initProjectsView, showProjects, projectsTitle } from './projects-view.j
 import { initGroupsView, showGroups, groupsTitle, loadGroups, groupFolder } from './groups-view.js';
 import { groupStatusOf } from './state.js';
 import { openSearch } from './search.js';
+import { attachReplies, syncReplies } from './regen.js';
+import { revealFind } from './chat.js';
 
 const stage = document.getElementById('stage');
 if (transport.kind === 'tauri') document.documentElement.dataset.shell = 'tauri';
@@ -90,7 +92,7 @@ const main = $('.ag-v2-main', stage);
 initComposer($('#composer-dock'), { onSend: send, onStop: stop });
 initChat({ scroll: $('#conversation'), stream: $('#stream'), planDock: $('#plan-dock') });
 initWorkbench($('#workbench'), $('#stage'));
-initSidebar($('#sidebar'), { newChat, openThread, deleteThread, openSettings, newImage, openImage, deleteImage, newGarden });
+initSidebar($('#sidebar'), { newChat, openThread, deleteThread, deleteThreads, openSettings, newImage, openImage, deleteImage, newGarden });
 initImages($('#view-images'));
 initGarden($('#view-garden'));
 initProjectsView($('#view-projects'), { openThread, startChat: startChatIn });
@@ -343,6 +345,8 @@ transport.on((payload) => {
   if (hint.turnComplete) {
     emit('turn-complete', { id, reason: hint.turnComplete });
     refreshThreads();
+    // An answer made again: its prompt's kept answers, as the engine numbered them.
+    if (view.regenFor) syncReplies(view, { errorText });
   }
   if (ev.type === 'tool_call_end' && !ev.is_error && isActive) {
     const b = view.blocks.find((x) => x.kind === 'tool' && x.call_id === ev.call_id);
@@ -387,7 +391,7 @@ async function boot() {
       emit('session');
       setView(state.activeId ? 'chat' : 'home');
     }
-    await Promise.all([loadThreads(), loadProjects(), loadImageSessions(), loadChatgpt(), loadAllJobs(), loadGroups(), loadHosts()]);
+    await Promise.all([loadThreads(), loadPins(), loadProjects(), loadImageSessions(), loadChatgpt(), loadAllJobs(), loadGroups(), loadHosts()]);
     booted = true;
     maybeWelcome();
     renderTitlebar();
@@ -407,6 +411,16 @@ async function loadThreads() {
     state.threads = (await transport.call('list_threads')) || [];
   } catch (e) {
     state.threads = [];
+  }
+  emit('threads');
+}
+
+/** Pinned conversations (the sidebar's 「釘選」), most recently pinned first. */
+async function loadPins() {
+  try {
+    state.pins = (await transport.call('list_pins')) || [];
+  } catch {
+    state.pins = [];
   }
   emit('threads');
 }
@@ -530,6 +544,8 @@ async function openThread(id, opts = {}) {
   await loadThread(id);
   scrollToBottom();
   focusComposer();
+  // A message search result: that message, scrolled to and marked.
+  if (opts.find) revealFind(view, opts.find);
   if (opts.reveal != null) {
     const b = view.blocks.find((x) => x.id === opts.reveal);
     if (b && opts.member) {
@@ -547,8 +563,10 @@ async function loadThread(id) {
     try {
       const rec = await transport.call('get_thread', { thread_id: id });
       // Live events may already have arrived for a running thread; keep them.
-      if (!view.blocks.length) loadRecord(view, rec, { errorText });
-      else view.loaded = true;
+      if (!view.blocks.length) {
+        loadRecord(view, rec, { errorText });
+        attachReplies(view, rec, { errorText });
+      } else view.loaded = true;
       emit('active');
       emit('session', id);
       fillContextWindow(view);
@@ -565,11 +583,29 @@ async function deleteThread(id) {
   try {
     await transport.call('delete_thread', { thread_id: id });
     state.views.delete(id);
+    state.pins = (state.pins || []).filter((x) => x !== id);
     if (state.activeId === id) newChat();
     await loadThreads();
   } catch (e) {
     toast({ level: 'error', text: t('err.generic', { e: e.message }) });
   }
+}
+
+/** Delete several conversations (select mode); the ones that failed, with why. */
+async function deleteThreads(ids) {
+  const failed = [];
+  for (const id of ids) {
+    try {
+      await transport.call('delete_thread', { thread_id: id });
+      state.views.delete(id);
+      state.pins = (state.pins || []).filter((x) => x !== id);
+    } catch (e) {
+      failed.push({ id, error: e.message || String(e) });
+    }
+  }
+  if (ids.includes(state.activeId) && !failed.some((f) => f.id === state.activeId)) newChat();
+  await loadThreads();
+  return failed;
 }
 
 function openSettings(tab) {

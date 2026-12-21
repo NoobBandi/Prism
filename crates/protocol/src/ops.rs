@@ -51,6 +51,47 @@ impl ApprovalDecision {
     }
 }
 
+/// How an answer made again (`Op::Regenerate`) should differ from the one it
+/// replaces. The engine words the instruction; it is part of that one run
+/// only (never stored in the history, never shown as a message).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Adjust {
+    /// 更簡潔
+    Concise,
+    /// 更詳細
+    Detailed,
+    /// 更正式
+    Formal,
+    /// 更口語
+    Casual,
+    /// 換個說法
+    Rephrase,
+    /// 改用英文
+    English,
+    /// 改用繁體中文 (Taiwan)
+    TraditionalChinese,
+    /// A kind written by a newer Prism: kept in the file, no instruction.
+    #[serde(other)]
+    Other,
+}
+
+impl Adjust {
+    /// The instruction added to the prompt for the run that answers again.
+    pub fn instruction(self) -> Option<&'static str> {
+        Some(match self {
+            Adjust::Concise => "Answer the message above again, more concisely: keep what matters, drop the rest, and keep the same language.",
+            Adjust::Detailed => "Answer the message above again in more detail: explain more, add steps or examples where they help, and keep the same language.",
+            Adjust::Formal => "Answer the message above again in a more formal, professional tone, in the same language.",
+            Adjust::Casual => "Answer the message above again in a more casual, conversational tone, in the same language.",
+            Adjust::Rephrase => "Answer the message above again, saying it differently: new wording and structure, the same substance, the same language.",
+            Adjust::English => "Answer the message above again, this time entirely in English.",
+            Adjust::TraditionalChinese => "Answer the message above again, this time entirely in Traditional Chinese as used in Taiwan (繁體中文，台灣用語).",
+            Adjust::Other => return None,
+        })
+    }
+}
+
 /// Which extra system prompt a conversation adds after Prism's own
 /// (Settings › Providers: a model's 「額外系統提示詞」, Settings › General:
 /// named presets). A conversation without a choice (`None` where this is
@@ -126,6 +167,30 @@ pub enum Op {
     /// conversation, without answering again ("Rewind to here"). Same
     /// `from_end` / `original` rules as `EditUserMessage`. Only valid while idle.
     RewindToUserMessage { from_end: usize, original: String },
+    /// Change the text of an earlier user prompt in place and keep everything
+    /// after it, without answering again (「只儲存」). Same `from_end` /
+    /// `original` rules as `EditUserMessage`; its images are kept. Only valid
+    /// while idle.
+    SaveUserMessage { from_end: usize, original: String, text: String },
+    /// Answer the latest user prompt again (「重新生成」). Its current answer
+    /// is kept as an earlier version (`ThreadRecord::replies`), then a new
+    /// turn runs from the same prompt; `adjust` adds a short instruction for
+    /// that run only. `original` must match the prompt's text.
+    /// `restore_checkpoint`: restore the files to this checkpoint first (the
+    /// turn's own, `ThreadRecord::turn_checkpoint`); if that fails nothing
+    /// else happens. Only valid while idle, not in a group or a Keep-working run.
+    Regenerate {
+        original: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        adjust: Option<Adjust>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        restore_checkpoint: Option<String>,
+    },
+    /// Make another kept answer of the latest user prompt the one in the
+    /// conversation (the ‹ 1/2 › switcher); the current one is kept in its
+    /// place. `version` is its `ReplyMeta::n`. Files are not touched. Only
+    /// valid while idle.
+    SelectReply { original: String, version: u32 },
     /// Restore workspace files to a checkpoint.
     RestoreCheckpoint { checkpoint_id: String },
     /// Keep working: start, pause, resume, stop, answer … (group conversations).
@@ -162,6 +227,45 @@ mod tests {
         }
         assert!(ApprovalDecision::Abort.denies() && ApprovalDecision::Deny.denies());
         assert!(!ApprovalDecision::Approve.denies() && !ApprovalDecision::ApproveForSession.denies());
+    }
+
+    #[test]
+    fn regenerate_ops_round_trip() {
+        // Plain: no adjust, no restore (the optional fields stay off the wire).
+        let op = Op::Regenerate { original: "hi".into(), adjust: None, restore_checkpoint: None };
+        let json = serde_json::to_string(&op).unwrap();
+        assert_eq!(json, r#"{"type":"regenerate","original":"hi"}"#);
+        assert_eq!(serde_json::from_str::<Op>(&json).unwrap(), op);
+        // Every adjustment, with a checkpoint to restore first.
+        for (a, wire) in [
+            (Adjust::Concise, "concise"),
+            (Adjust::Detailed, "detailed"),
+            (Adjust::Formal, "formal"),
+            (Adjust::Casual, "casual"),
+            (Adjust::Rephrase, "rephrase"),
+            (Adjust::English, "english"),
+            (Adjust::TraditionalChinese, "traditional_chinese"),
+        ] {
+            let op = Op::Regenerate { original: "hi".into(), adjust: Some(a), restore_checkpoint: Some("cp1".into()) };
+            let json = serde_json::to_string(&op).unwrap();
+            assert_eq!(json, format!(r#"{{"type":"regenerate","original":"hi","adjust":"{wire}","restore_checkpoint":"cp1"}}"#));
+            assert_eq!(serde_json::from_str::<Op>(&json).unwrap(), op);
+            assert!(a.instruction().is_some_and(|s| !s.is_empty()));
+        }
+        // A kind from a newer Prism still parses (and asks for nothing).
+        let op: Op = serde_json::from_str(r#"{"type":"regenerate","original":"hi","adjust":"poetic"}"#).unwrap();
+        assert!(matches!(op, Op::Regenerate { adjust: Some(Adjust::Other), .. }));
+        assert_eq!(Adjust::Other.instruction(), None);
+
+        let op = Op::SelectReply { original: "hi".into(), version: 2 };
+        let json = serde_json::to_string(&op).unwrap();
+        assert_eq!(json, r#"{"type":"select_reply","original":"hi","version":2}"#);
+        assert_eq!(serde_json::from_str::<Op>(&json).unwrap(), op);
+
+        let op = Op::SaveUserMessage { from_end: 1, original: "a".into(), text: "b".into() };
+        let json = serde_json::to_string(&op).unwrap();
+        assert_eq!(json, r#"{"type":"save_user_message","from_end":1,"original":"a","text":"b"}"#);
+        assert_eq!(serde_json::from_str::<Op>(&json).unwrap(), op);
     }
 
     #[test]

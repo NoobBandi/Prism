@@ -173,6 +173,23 @@ SOFTWARE.
   fallbacks removed from its `@font-face` rules (2026-12-10). Renders math in chat messages
   (`app/ui/js/math.js`). The KaTeX fonts are under the same MIT license.
 
+### 3.9 opencc-js 1.4.2 (with OpenCC dictionary data)
+- **Repository**: <https://github.com/nk2028/opencc-js> (npm `opencc-js` by the nk2028 Project;
+  tarball `opencc-js-1.4.2.tgz`, integrity
+  `sha512-EdcspgdROiCCZDM+jZR6Pa670xW+EW2QhctPBQ8gRjg6lrx4IHEl+2s+kt5izk/TkxVRgdWuFgaGkaEdIUfdaw==`)
+- **Copyright**: Copyright (c) 2020-2021 The nk2028 Project
+- **License**: the code is MIT — full text in `app/ui/vendor/opencc/LICENSE`; the dictionary
+  data is generated from `opencc-data` (OpenCC, <https://github.com/BYVoid/OpenCC>) and is
+  under the Apache License 2.0 — full text in `app/ui/vendor/opencc/LICENSE-Apache-2.0.txt`,
+  with the package's own `THIRD_PARTY_LICENSES.md` next to it
+- **Used in**: `app/ui/vendor/opencc/` — unmodified `dist/esm-lib/core.js` and only the seven
+  `dist/esm-lib/dict/*.js` files the s2twp conversion uses (CJK_Compatibility_Ideographs,
+  STPhrases, STPhrases_GeneratedFromRegionalPhrases, STCharacters, TWPhrases,
+  TWVariantsPhrases, TWVariants; ≈1.1 MB). `app/ui/js/opencc-s2twp.js` (Prism's) builds the
+  s2twp converter from them, following opencc-js's own `s2twp` configuration; it is loaded
+  only when a Simplified Chinese reply is shown with 「把簡體中文回覆顯示為台灣繁體」 on
+  (`app/ui/js/zh.js`).
+
 ## 4. OpenAI Codex (Apache-2.0, GPL-3.0 compatible)
 
 - **Repository**: <https://github.com/openai/codex> (taken at commit `c618b1008b55`, 2026-12-15)

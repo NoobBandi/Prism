@@ -45,6 +45,47 @@ export function confirmDialog({ title, body, confirm, danger = false }) {
   });
 }
 
+/**
+ * A question with more than one way forward: `choices` = [{ id, label,
+ * primary? }] (the primary one takes Enter). Resolves to the chosen id, or
+ * null when cancelled (Cancel, Escape, the scrim).
+ */
+export function choiceDialog({ title, body, note = '', choices }) {
+  return new Promise((resolve) => {
+    const el = layer();
+    setHtml(
+      el,
+      html`<div class="pr-modal-scrim" data-close></div>
+        <div class="pr-modal pr-confirm" role="dialog" aria-modal="true" data-testid="choice-dialog">
+          <div class="pr-confirm-title">${icon('info', 15)}<span>${title}</span></div>
+          <div class="pr-confirm-body">${body}${note ? html`<div class="pr-confirm-note">${note}</div>` : ''}</div>
+          <div class="pr-confirm-actions">
+            <button type="button" class="pr-btn" data-close>${t('common.cancel')}</button>
+            ${choices.map((c) => html`<button type="button" class="pr-btn ${c.primary ? 'is-primary' : ''}" data-choice="${c.id}">${c.label}</button>`)}
+          </div>
+        </div>`,
+    );
+    const done = (v) => {
+      document.removeEventListener('keydown', onKey, true);
+      el.dataset.closing = '1';
+      setTimeout(() => el.remove(), 150);
+      resolve(v);
+    };
+    const primary = choices.find((c) => c.primary) || choices[choices.length - 1];
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.stopPropagation(); done(null); }
+      if (e.key === 'Enter' && !e.target.closest?.('[data-choice], [data-close]')) { e.preventDefault(); e.stopPropagation(); done(primary.id); }
+    };
+    document.addEventListener('keydown', onKey, true);
+    el.addEventListener('click', (e) => {
+      const c = e.target.closest('[data-choice]');
+      if (c) done(c.dataset.choice);
+      else if (e.target.closest('[data-close]')) done(null);
+    });
+    requestAnimationFrame(() => $(`[data-choice="${primary.id}"]`, el)?.focus());
+  });
+}
+
 export function promptDialog({ title, body, value = '', placeholder = '', confirm }) {
   return new Promise((resolve) => {
     const el = layer();

@@ -356,6 +356,75 @@ fn write_app_state(v: Value) {
     let _ = std::fs::write(path, v.to_string());
 }
 
+/// Pinned conversations (the sidebar's 「釘選」), most recently pinned first.
+/// Kept apart from the thread files (a running conversation rewrites its own
+/// file), in `$PRISM_HOME/pins.json`: `{"pinned": ["<thread id>", …]}`.
+#[cfg(feature = "engine")]
+fn pins_path() -> PathBuf {
+    prism_config::prism_home().join("pins.json")
+}
+
+#[cfg(feature = "engine")]
+pub fn load_pins() -> Vec<String> {
+    std::fs::read_to_string(pins_path())
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| serde_json::from_value::<Vec<String>>(v.get("pinned")?.clone()).ok())
+        .unwrap_or_default()
+}
+
+#[cfg(feature = "engine")]
+fn store_pins(ids: &[String]) -> Result<(), String> {
+    let path = pins_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(err)?;
+    }
+    let tmp = path.with_extension(format!("json.{}.tmp", uuid::Uuid::new_v4().simple()));
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&json!({ "pinned": ids })).map_err(err)?).map_err(err)?;
+    std::fs::rename(&tmp, &path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        err(e)
+    })
+}
+
+/// Pin `id` (to the top) or unpin it in `list`. Thread ids only.
+pub fn set_pin(list: &mut Vec<String>, id: &str, on: bool) -> Result<(), String> {
+    if id.is_empty() || id.len() > 128 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(format!("invalid thread id '{id}'"));
+    }
+    list.retain(|x| x != id);
+    if on {
+        list.insert(0, id.to_string());
+    }
+    Ok(())
+}
+
+/// `set_pinned { thread_id, pinned }` on the stored list; the list afterwards.
+#[cfg(feature = "engine")]
+fn pin_call(args: &Value) -> Result<Value, String> {
+    let id = str_arg(args, "thread_id")?;
+    let on = args.get("pinned").and_then(Value::as_bool).unwrap_or(true);
+    let mut list = load_pins();
+    set_pin(&mut list, id, on)?;
+    store_pins(&list)?;
+    Ok(json!(list))
+}
+
+/// Unpin a deleted conversation (nothing when it wasn't pinned).
+#[cfg(feature = "engine")]
+fn unpin_deleted(id: &str) {
+    let mut list = load_pins();
+    if list.iter().any(|x| x == id) {
+        list.retain(|x| x != id);
+        let _ = store_pins(&list);
+    }
+}
+
+/// `search_threads { query, limit? }`: how many hits at most (default 40, at most 100).
+pub fn search_limit(args: &Value) -> usize {
+    args.get("limit").and_then(Value::as_u64).map(|n| n.clamp(1, 100) as usize).unwrap_or(40)
+}
+
 /// `create_thread` args: `scratch: true` gives the conversation its own
 /// scratch folder instead of `cwd`. Returns the folder to use, if any.
 /// `remember`: start the next conversation without a folder too.
@@ -1086,6 +1155,16 @@ impl Handler for Bridge {
             "list_threads" => {
                 Ok(serde_json::to_value(self.engine.list_threads().map_err(err)?).map_err(err)?)
             }
+            "list_pins" => Ok(json!(load_pins())),
+            "set_pinned" => pin_call(&args),
+            "search_threads" => {
+                let query = str_arg(&args, "query")?.to_string();
+                let limit = search_limit(&args);
+                // Off the async workers: it may read thread files.
+                let engine = self.engine.clone();
+                let hits = tokio::task::spawn_blocking(move || engine.search_threads(&query, limit)).await.map_err(err)?;
+                Ok(serde_json::to_value(hits).map_err(err)?)
+            }
             "get_thread" => {
                 let id = str_arg(&args, "thread_id")?.to_string();
                 // Off the async workers: checking its checkpoints runs git.
@@ -1122,6 +1201,7 @@ impl Handler for Bridge {
                 }
                 let cwd = self.engine.get_thread(id).ok().map(|r| PathBuf::from(r.cwd));
                 self.engine.delete_thread(id).map_err(err)?;
+                unpin_deleted(id);
                 if let Some(dir) = cwd {
                     tokio::task::spawn_blocking(move || scratch::remove(&dir));
                 }
