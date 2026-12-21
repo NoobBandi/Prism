@@ -120,6 +120,17 @@ function block(kind, props) {
 // call…"); a tool's own "permission denied" error is still an error.
 const DENIED = /\buser denied\b|使用者拒絕/i;
 
+/** A shell / ssh_exec result that is only a non-zero exit — the command ran
+ *  and said no (grep found nothing, a test failed): its exit code, else null.
+ *  The model still gets it as an error; the row shows the code instead of
+ *  「失敗」 and doesn't fold open. Timeouts, refusals and tool failures stay
+ *  failures. */
+export function exitOnly(name, output) {
+  const out = String(output || '');
+  const m = name === 'shell' ? out.match(/\[exit code: (\d+);[^\]\n]*\]\s*$/) : name === 'ssh_exec' ? out.match(/^\[[^\]\n]+\] exit (\d+) · /) : null;
+  return m && m[1] !== '0' ? Number(m[1]) : null;
+}
+
 function touch(b) {
   b.rev++;
 }
@@ -274,7 +285,7 @@ export function applyEvent(view, ev) {
         b.output = ev.output;
         b.truncated = ev.truncated;
         b.duration_ms = ev.duration_ms;
-        if (ev.is_error && !denied) b.open = true;
+        if (ev.is_error && !denied && exitOnly(b.name, ev.output) == null) b.open = true;
         touch(b);
       }
       break;

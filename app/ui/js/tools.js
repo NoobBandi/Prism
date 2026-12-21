@@ -7,6 +7,7 @@ import { t } from './i18n.js';
 import { statHtml, totals } from './changes.js';
 import { jobState } from './background.js';
 import { labelOf, hostById } from './hosts.js';
+import { exitOnly } from './state.js';
 
 const TOOL_ICON = {
   read_file: 'file',
@@ -214,10 +215,10 @@ function sourcesHtml(b, list) {
 }
 
 /** Leading glyph of a row: the tool's icon, or the state when it matters. */
-function slotIcon(b) {
+function slotIcon(b, exit) {
   if (b.status === 'running') return raw('<span class="pr-spin is-sm" aria-hidden="true"></span>');
   if (b.status === 'awaiting') return icon('shield-alert', 13);
-  if (b.status === 'error') return icon('x-circle', 13);
+  if (b.status === 'error' && exit == null) return icon('x-circle', 13);
   if (b.status === 'denied') return icon('ban', 13);
   return icon(toolIcon(b.name), 13);
 }
@@ -234,11 +235,14 @@ export function toolCardHtml(b) {
   const web = b.name === 'web_search' || b.name === 'web_fetch';
   const sources = web ? webSources(b) : [];
   const hostedSearch = b.name === 'web_search' && b.status === 'ok';
+  // A command that ran and exited non-zero shows its code, not 「失敗」.
+  const exit = b.status === 'error' ? exitOnly(b.name, out) : null;
+  const status = exit == null ? b.status : 'exit';
   return html`
-    <div class="pr-tool" data-tool="${b.name}" data-status="${b.status}" data-open="${!!b.open}" data-block="${b.id}">
-      <button type="button" class="pr-tool-head" data-action="toggle-tool" aria-expanded="${!!b.open}" title="${statusLabel(b.status)}">
+    <div class="pr-tool" data-tool="${b.name}" data-status="${status}" data-open="${!!b.open}" data-block="${b.id}">
+      <button type="button" class="pr-tool-head" data-action="toggle-tool" aria-expanded="${!!b.open}" title="${exit == null ? statusLabel(b.status) : t('tool.exitTitle', { n: exit })}">
         <span class="pr-tool-slot">
-          <span class="pr-tool-glyph">${slotIcon(b)}</span>
+          <span class="pr-tool-glyph">${slotIcon(b, exit)}</span>
           ${icon('chevron-down', 12, 'pr-tool-chev')}
         </span>
         <span class="pr-tool-label">${toolVerb(b.name)}</span>
@@ -249,7 +253,8 @@ export function toolCardHtml(b) {
           ${hostedSearch && sources.length ? html`<span class="pr-tool-dur">${t('web.sources', { n: sources.length })}</span>` : ''}
           ${b.status === 'awaiting' ? html`<span class="pr-tool-badge is-warn">${t('tool.awaiting')}</span>` : ''}
           ${b.status === 'denied' ? html`<span class="pr-tool-badge is-muted">${t('tool.denied')}</span>` : ''}
-          ${b.status === 'error' ? html`<span class="pr-tool-badge is-bad">${t('tool.error')}</span>` : ''}
+          ${status === 'error' ? html`<span class="pr-tool-badge is-bad">${t('tool.error')}</span>` : ''}
+          ${exit != null ? html`<span class="pr-tool-badge is-muted" data-testid="tool-exit">${t('tool.exit', { n: exit })}</span>` : ''}
           ${b.changes?.length ? statHtml(totals(b.changes).added, totals(b.changes).removed, 'pr-tool-stat') : ''}
           ${dur ? html`<span class="pr-tool-dur">${dur}</span>` : ''}
         </span>
@@ -269,7 +274,7 @@ export function toolCardHtml(b) {
             ${b.status !== 'running' && b.status !== 'awaiting' && !hostedSearch
               ? html`<div class="pr-tool-sec">
                   <div class="pr-tool-sec-label">${t('tool.output')} ${b.truncated ? html`<span class="pr-tool-badge is-warn">${t('tool.truncated')}</span>` : ''}</div>
-                  <pre class="pr-tool-pre ${b.status === 'error' ? 'is-error' : ''}">${out || t('tool.noOutput')}</pre>
+                  <pre class="pr-tool-pre ${status === 'error' ? 'is-error' : ''}">${out || t('tool.noOutput')}</pre>
                 </div>`
               : ''}
           </div>

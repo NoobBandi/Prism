@@ -34,6 +34,8 @@ export const zhTW = {
   'about.dataDesc': '設定、對話紀錄、技能與 checkpoints',
   'about.reveal': '打開資料夾',
   'about.logs': '記錄檔',
+  'tool.exit': '結束碼 {n}',
+  'tool.exitTitle': '指令跑完了，結束碼是 {n}（例如 grep 沒找到東西、測試沒過）',
   'about.logsDesc': '警告與錯誤（prism.log），排查問題時看這裡',
   'about.releases': '版本紀錄',
 };
@@ -68,6 +70,8 @@ export const en = {
   'about.dataDesc': 'Settings, conversations, skills and checkpoints',
   'about.reveal': 'Show folder',
   'about.logs': 'Logs',
+  'tool.exit': 'exit {n}',
+  'tool.exitTitle': 'The command ran and exited with code {n} (grep found nothing, a test failed …)',
   'about.logsDesc': 'Warnings and errors (prism.log), for tracking down problems',
   'about.releases': 'Release notes',
 };
