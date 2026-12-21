@@ -25,6 +25,7 @@ import { initHostsPage, loadHostsPage, hostsPageHtml, onHostsClick, onHostsChang
 import { updateState, checkForUpdate, installUpdate } from './updater.js';
 import { confirmDialog } from './dialogs.js';
 import { notifyOn, setNotify } from './notify.js';
+import { promptsCardHtml, promptChange, promptClick } from './prompts.js';
 
 const POLICIES = ['always_ask', 'dangerous_only', 'full_auto'];
 
@@ -370,6 +371,13 @@ async function setDefault(provider, model, reloadConfig) {
 
 async function onChange(e, reloadConfig) {
   const el = e.target;
+  const prompts = promptChange(cfg(), el);
+  if (prompts) {
+    state.config = prompts;
+    render();
+    saveConfig(prompts, reloadConfig, { quiet: true });
+    return;
+  }
   const field = el.dataset.field;
   if (!field) return;
   const next = structuredClone(cfg());
@@ -535,6 +543,23 @@ async function onClick(e, reloadConfig) {
       applySerif(!state.prefs.serif);
       render();
       break;
+    case 'toggle-reply-stats':
+      state.prefs.replyStats = state.prefs.replyStats === false;
+      lsSet('replyStats', state.prefs.replyStats);
+      render();
+      emit('session', state.activeId);
+      emit('group', state.activeId);
+      break;
+    case 'prompt-add':
+    case 'prompt-delete': {
+      const next = promptClick(cfg(), a);
+      if (!next) break;
+      state.config = next;
+      render();
+      saveConfig(next, reloadConfig, { quiet: true });
+      if (act === 'prompt-add') requestAnimationFrame(() => root.querySelector('.pr-prompt:last-child .pr-prompt-name')?.select());
+      break;
+    }
     case 'toggle-notify':
       setNotify(!notifyOn());
       render();
@@ -796,6 +821,7 @@ function generalHtml() {
       ${row(t('gen.mode'), '', select('mode', c.mode || 'build', [{ value: 'build', label: `${t('mode.build')} — ${t('mode.buildDesc')}` }, { value: 'plan', label: `${t('mode.plan')} — ${t('mode.planDesc')}` }]))}
       ${row(t('gen.maxSteps'), '', html`<input class="pr-input-field is-num" type="number" min="1" max="500" data-field="max_steps" value="${c.max_steps ?? 50}" />`)}
     </section>
+    ${promptsCardHtml(c)}
     <section class="pr-set-card">
       <div class="pr-set-card-title">${icon('shield', 14)}<span>${t('gen.policy')}</span><span class="pr-set-card-sub">${t('gen.policyDesc')}</span></div>
       <div class="pr-policy-grid">
@@ -858,6 +884,7 @@ function appearanceHtml() {
       ${row(t('app.ripple'), '', toggle('toggle-ripple', p.ripple))}
       ${row(t('power.saver'), t('power.saverDesc'), toggle('toggle-power', p.powerSaver))}
       ${row(t('app.serif'), '', toggle('toggle-serif', p.serif))}
+      ${row(t('rs.setting'), t('rs.settingDesc'), toggle('toggle-reply-stats', p.replyStats !== false))}
     </section>`;
 }
 

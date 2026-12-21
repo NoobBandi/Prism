@@ -1,0 +1,82 @@
+/* Per-model sampling settings (Settings › Provider › 進階 › 覆寫), system
+   prompt presets (Settings › General), the model menu's prompt flyout, and
+   the quiet stats line under replies (chat and group rooms). */
+
+/* ── The stats line under a reply ─────────────────────────────────────────── */
+.pr-rstats {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; width: fit-content; max-width: 100%;
+  margin: -6px 0 10px; padding: 1px 0; border-radius: var(--ag-v2-r-xs);
+  font: 400 var(--ag-fs-caption)/1.5 var(--ag-v2-font-mono); font-variant-numeric: tabular-nums;
+  color: var(--placeholder); letter-spacing: 0; cursor: default; outline: none;
+  transition: opacity var(--ag-dur-2) ease, color var(--ag-dur-2) ease;
+}
+.pr-rstats i { font-style: normal; opacity: 0.7; }
+.pr-rstats:hover, .pr-rstats:focus-visible { color: var(--muted-foreground); }
+.pr-rstats:focus-visible { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #7aa2f7) 45%, transparent); }
+.pr-rstats.is-empty { display: none; }
+/* Older replies: only on hover of the reply (or the line, or keyboard focus);
+   a continuation marker always shows. */
+.pr-rstats[data-latest="false"] > :not(.pr-rstats-cont) { opacity: 0; transition: opacity var(--ag-dur-2) ease; }
+.pr-md:hover + .pr-rstats[data-latest="false"] > *,
+.pr-rstats[data-latest="false"]:hover > *,
+.pr-rstats[data-latest="false"]:focus-visible > * { opacity: 1; }
+.pr-rstats-cont, .gp-rstats-cont {
+  display: inline-flex; align-items: center; gap: 4px; font-family: var(--ag-v2-font-sans); font-size: var(--ag-fs-caption);
+  color: var(--muted-foreground);
+}
+.pr-rstats-cont::before, .gp-rstats-cont::before {
+  content: ""; width: 5px; height: 5px; border-radius: 50%; background: color-mix(in srgb, var(--muted-foreground) 70%, transparent);
+}
+/* While streaming: a live speed with a slow pulse. */
+.pr-rstats[data-live="true"] { gap: 6px; }
+.pr-rstats-dot { width: 5px; height: 5px; border-radius: 50%; background: color-mix(in srgb, var(--success, #4ade80) 70%, var(--placeholder)); animation: pr-rstats-pulse 1.6s ease-in-out infinite; }
+@keyframes pr-rstats-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+#stage[data-motion="off"] .pr-rstats-dot { animation: none; }
+@media (prefers-reduced-motion: reduce) { .pr-rstats-dot { animation: none; } }
+/* The shared tooltip keeps the explanation's lines; the stats' one is wider. */
+.pr-tip-desc { white-space: pre-line; }
+.pr-tip[data-wide] { max-width: 420px; }
+.pr-tip[data-wide] .pr-tip-desc { line-height: 1.55; }
+
+/* Group rooms: one number under the bubble's time, beside the bubble (the tooltip has the rest). */
+.gp-msg-meta:has(.gp-rstats) { flex-direction: column; align-items: flex-start; gap: 3px; }
+.gp-rstats { display: inline-flex; align-items: center; gap: 4px; font: 10.5px/1 var(--ag-v2-font-mono); font-variant-numeric: tabular-nums; color: var(--placeholder); outline: none; }
+.gp-rstats i { font-style: normal; opacity: 0.7; }
+.gp-rstats-cont { font-size: 10.5px; }
+.gp-rstats:focus-visible { color: var(--muted-foreground); }
+
+/* ── Settings › Provider › 進階 › 覆寫: 取樣參數 ─────────────────────────── */
+.pv-ov-row { grid-template-columns: minmax(0, 1fr) 84px repeat(4, auto); }
+.pv-samp-btn svg { color: var(--placeholder); margin-left: -2px; }
+.pv-samp-btn[aria-expanded="true"] { border-color: var(--border-strong); color: var(--secondary-foreground); }
+.pv-samp {
+  display: flex; flex-direction: column; gap: 10px; margin: 2px 0 8px; padding: 12px 12px 10px;
+  border-radius: var(--ag-v2-r-sm, 8px); background: color-mix(in srgb, var(--surface-2, var(--surface-1)) 55%, transparent);
+  box-shadow: inset 0 0 0 1px var(--border-etched);
+}
+.pv-samp-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; }
+.pv-samp-field, .pv-samp-prompt { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.pv-samp-label { display: flex; align-items: baseline; gap: 6px; font: 500 var(--ag-fs-small)/1.3 var(--ag-v2-font-sans); color: var(--secondary-foreground); }
+.pv-samp-label code { font: var(--ag-fs-micro)/1 var(--ag-v2-font-mono); color: var(--placeholder); background: none; padding: 0; }
+.pv-samp-input { height: 28px; width: 100%; font-size: var(--ag-fs-small); }
+.pv-samp-input::placeholder { color: var(--placeholder); font-family: var(--ag-v2-font-sans); }
+.pv-samp-desc { font-size: var(--ag-fs-caption); line-height: 1.45; color: var(--placeholder); }
+.pv-samp-text { min-height: 52px; font-size: var(--ag-fs-small); }
+.pv-samp-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+@media (max-width: 1100px) { .pv-samp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* ── Settings › General: 系統提示詞範本 ──────────────────────────────────── */
+.pr-prompts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.pr-prompt { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: var(--ag-v2-r-sm, 8px); box-shadow: inset 0 0 0 1px var(--border-etched); }
+.pr-prompt-head { display: flex; align-items: center; gap: 6px; }
+.pr-prompt-name { flex: 1 1 auto; min-width: 0; height: 28px; font-weight: 500; }
+.pr-prompt-text { width: 100%; min-height: 54px; resize: vertical; font: var(--ag-fs-small)/1.55 var(--ag-v2-font-sans); padding: 7px 9px; box-sizing: border-box; }
+.pr-prompt-del { flex: none; color: var(--placeholder); }
+.pr-prompt-del:hover { color: var(--danger, #f87171); }
+.pr-prompts-empty { margin: 0 0 10px; font-size: var(--ag-fs-small); color: var(--placeholder); line-height: 1.5; }
+.pr-prompt-add { align-self: flex-start; }
+
+/* ── The model menu: the prompt flyout's descriptions stay on one line ───── */
+.pr-mini-sub[data-kind="prompt"] { min-width: 260px; max-width: 340px; }
+.pr-mini-sub[data-kind="prompt"] .pr-mini-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 280px; }
+.pr-mini-row[data-mini="prompt"] .pr-mini-val { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

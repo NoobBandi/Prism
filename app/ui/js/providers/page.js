@@ -24,6 +24,7 @@ import {
   warningsHtml, codeify, loadPresets, enableSuggested, reloadConfig, defaultRef, serverName, urlErrHtml, presetsNow, presetById,
 } from './core.js';
 import { openAddPalette } from './palette.js';
+import { samplingButtonHtml, samplingPanelHtml, onSamplingClick, onSamplingChange } from './sampling.js';
 import { SUB_CHATGPT, initChatgpt, loadChatgpt, onChatgptAction, subscriptionRowsHtml, chatgptDetailHtml, planProviderId } from './chatgpt.js';
 
 const isSub = (id) => id === SUB_CHATGPT;
@@ -343,6 +344,7 @@ export async function onProvidersClick(e) {
   if (!a) return false;
   const pid = a.dataset.pid || sel;
   if (a.dataset.pv.startsWith('cg-')) return onChatgptAction(a.dataset.pv);
+  if (a.dataset.pv.startsWith('samp-')) return onSamplingClick(a, { setOverride, rerender, overrides: (id) => providersMap()[id]?.model_overrides });
   switch (a.dataset.pv) {
     case 'select':
       if (isSub(pid)) {
@@ -483,6 +485,7 @@ export function onProvidersInput(e) {
 /** change / blur commits (fields that save on leave). */
 export async function onProvidersChange(e) {
   const el = e.target;
+  if (await onSamplingChange(el, { setOverride, overrides: (id) => providersMap()[id]?.model_overrides })) return true;
   const f = el.dataset.pvF;
   if (!f || !sel) return false;
   const p = providersMap()[sel];
@@ -842,7 +845,7 @@ function advancedHtml(pid, p) {
           ${fieldRow(t('pv.headers'), html`<textarea class="pv-input pv-textarea pr-mono" data-pv-f="headers" rows="2" placeholder="X-Custom-Header: value" spellcheck="false">${headers}</textarea><div class="pv-help">${t('pv.headersHelp')}</div>`)}
           ${p.auth === 'none' && !p.location ? '' : fieldRow(t('pv.env'), html`<input class="pv-input pr-mono" data-pv-f="env" value="${p.api_key_env || ''}" placeholder="${presetFor(p)?.env || 'MY_API_KEY'}" spellcheck="false" /><div class="pv-help">${t('pv.envHelp')}</div>`)}
           ${fieldRow(t('pv.overrides'), enabled.length
-            ? html`<div class="pv-ov">${enabled.map((m) => html`<div class="pv-ov-row" data-key="ov-${m}"><span class="pr-mono pv-ov-id">${m}</span><input class="pv-input pr-mono pv-ov-ctx" data-pv-f="ov-ctx" data-model="${m}" value="${ov[m]?.context ?? ''}" placeholder="${known.get(m)?.context_window ? ctxText({ context_window: known.get(m).context_window }) : 'context'}" title="${t('pv.ovCtxTip')}" />${capBtn(m, 'tools')}${capBtn(m, 'vision')}${capBtn(m, 'reasoning')}</div>`)}</div><div class="pv-help">${t('pv.overridesHelp')}</div>`
+            ? html`<div class="pv-ov">${enabled.map((m) => html`<div class="pv-ov-row" data-key="ov-${m}"><span class="pr-mono pv-ov-id">${m}</span><input class="pv-input pr-mono pv-ov-ctx" data-pv-f="ov-ctx" data-model="${m}" value="${ov[m]?.context ?? ''}" placeholder="${known.get(m)?.context_window ? ctxText({ context_window: known.get(m).context_window }) : 'context'}" title="${t('pv.ovCtxTip')}" />${capBtn(m, 'tools')}${capBtn(m, 'vision')}${capBtn(m, 'reasoning')}${samplingButtonHtml(pid, m, ov[m])}</div>${samplingPanelHtml(pid, m, ov[m])}`)}</div><div class="pv-help">${t('pv.overridesHelp')}</div>`
             : html`<div class="pv-muted is-text">${t('pv.overridesNone')}</div>`)}
           ${fieldRow('', html`<button type="button" class="pv-btn is-danger" data-pv="delete" data-pid="${pid}">${icon('trash', 13)}<span>${t('pv.delete')}</span></button><div class="pv-help">${t('pv.deleteHelp')}</div>`, 'is-danger')}
         </div>`
