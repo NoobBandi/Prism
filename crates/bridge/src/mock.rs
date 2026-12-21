@@ -51,6 +51,8 @@ struct MockThread {
     /// Keep working: the scheduled wake (cancel it by sending), and where the script is.
     ptimer: Option<watch::Sender<bool>>,
     pstage: u32,
+    /// The turn about to run answers the prompt again (`Op::Regenerate`), with this adjustment.
+    regen: Option<Option<prism_protocol::Adjust>>,
 }
 
 #[derive(Clone)]
@@ -71,6 +73,8 @@ struct Inner {
     sink: EventSink,
     /// Keep working: Pause all (the engine's STOP file).
     stopped: Mutex<bool>,
+    /// Pinned conversations, newest pin first (in memory: the mock never writes `pins.json`).
+    pins: Mutex<Vec<String>>,
 }
 
 /// Starting checkpoint usage: 343 MB in 6 stores, 4 of them (205 MB) orphans.
@@ -554,6 +558,29 @@ const ANSWER_CHAT: &str = "Prism 分成三層：\n\n1. **介面**（Tauri + Pris
 
 const REASONING_SERVER: &str = "使用者要改前端。開發伺服器要一直跑著才能看結果，所以用背景執行開起來（shell background: true），拿到 id 之後用 shell_output 讀日誌，確認 API 有沒有錯。";
 const REASONING_SUB: &str = "使用者要我同時處理三件事：找設定檔的讀取流程、檢查測試涵蓋範圍、新增 greet 函式。三件事彼此獨立，可以各派一個子任務並行：前兩個只需要讀，用 explorer；第三個要改檔，用 general，並限定只改 src/lib.rs。";
+/// A reply in Simplified Chinese (prompt contains 简体 / 簡體 / simplified): prose to show in
+/// Taiwan Traditional, and code, an inline path, a bare path, a URL and a command line that must stay as written.
+const ANSWER_SIMPLIFIED: &str = "这个问题的关键在于数据库的连接配置。请按下面的步骤检查：\n\n1. 打开 `config/数据库.toml`，确认 `host` 的设置是否正确。\n2. 查看日志文件 /var/log/应用程序/错误.log 里的信息。\n3. 运行下面的命令检查网络：\n\n```bash\n# 检查网络连接\ncurl -I https://example.com/接口/状态\n```\n\n参考文档：https://docs.example.com/中文/配置说明\n\n$ cargo run --bin 服务器\n\n如果还有问题，请把错误信息发给我，我帮你看看软件的默认设置。\n";
+const REASONING_SIMPLIFIED: &str = "用户问的是数据库连接的问题。我应该先列出检查步骤，再给出命令示例，最后提醒查看日志文件。";
+/// A reply in Japanese (prompt contains 日本語 / japanese): kana and kanji, never converted.
+const ANSWER_JAPANESE: &str = "このソフトウェアの設定を確認してください。データベースの接続情報は `config.toml` にあります。問題が続く場合は、ログを送ってください。";
+
+/// What an answer made again says (`Op::Regenerate`), by adjustment.
+fn regen_text(adjust: Option<prism_protocol::Adjust>, simplified: bool) -> &'static str {
+    use prism_protocol::Adjust::*;
+    match adjust {
+        Some(Concise) => "Prism 三層：介面、橋接、引擎。介面只送 `Op`、收 `Event`，不碰 API。",
+        Some(Detailed) => "Prism 分成三層，每一層只負責一件事：\n\n1. **介面**（Tauri + Prism 外觀）：畫出對話、送出 `Op`、接收 `Event`，不直接呼叫任何 API，也不讀寫檔案。\n2. **橋接**（`crates/bridge`）：把 Tauri IPC 或開發用的 WebSocket 轉成同一個 `call()`，再把引擎的事件轉送回介面。\n3. **引擎**（`prism-engine`）：多模型轉接、agent 迴圈、工具與權限、檢查點與對話紀錄。\n\n這樣分開的好處是：換介面不必動引擎，換模型也不必動介面；測試時可以用模擬的橋接（`--mock`）跑整個介面。",
+        Some(Formal) => "謹此說明：Prism 之架構分為三層，即使用者介面、橋接層與引擎。介面僅負責傳送操作與接收事件，不直接存取外部服務。",
+        Some(Casual) => "簡單講啦，Prism 就三層：介面、橋接、引擎。介面只管畫畫面跟丟指令，真正做事的是引擎。",
+        Some(Rephrase) => "換個方式說：引擎在最底層做所有事（模型、工具、權限），橋接在中間傳話，介面在最上層只負責給你看和讓你下指令。",
+        Some(English) => "Prism has three layers: the **UI** (Tauri) only sends `Op`s and receives `Event`s; the **bridge** turns Tauri IPC or the dev WebSocket into one `call()`; the **engine** runs the models, the agent loop, tools and permissions.",
+        Some(TraditionalChinese) => "Prism 分成三層：介面、橋接、引擎。介面只負責送出 `Op` 與接收 `Event`，所有模型與工具都在引擎裡。",
+        _ if simplified => "换个角度说：数据库连接失败，多半是配置文件里的地址写错了，或者网络被防火墙挡住了。",
+        _ => "（另一個版本）Prism 的介面和引擎是分開的：介面送出 `Op`、接收 `Event`，橋接把它們轉送給引擎，引擎負責模型、工具與權限。",
+    }
+}
+
 const REASONING_AGENT: &str = "任務：在專案中加入一個 `greet` 函式並寫測試。先讀 `src/lib.rs` 了解現有結構，再列出資料夾確認測試位置。修改檔案需要使用者確認，所以會送出 write_file 的確認請求。";
 
 const DIFF: &str = "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,5 +1,13 @@\n //! Demo crate.\n \n-pub fn add(a: i32, b: i32) -> i32 {\n-    a + b\n+/// Adds two numbers.\n+pub fn add(a: i32, b: i32) -> i32 {\n+    a + b\n+}\n+\n+/// Greets someone by name.\n+pub fn greet(name: &str) -> String {\n+    format!(\"Hello, {name}!\")\n }\n";
@@ -638,6 +665,7 @@ impl MockBridge {
                 threads: Mutex::new(HashMap::new()),
                 checkpoints: Mutex::new(MOCK_CHECKPOINTS),
                 stopped: Mutex::new(false),
+                pins: Mutex::new(Vec::new()),
                 hosts: crate::mock_hosts::MockHosts::new(sink.clone()),
                 sink,
             }),
@@ -823,8 +851,10 @@ impl MockBridge {
         let turn_id = uuid::Uuid::new_v4().to_string();
         let turn = self.with_thread(&tid, |t| {
             t.turn += 1;
+            t.record.turn_checkpoint = None;
             t.turn
         });
+        let regen = self.with_thread(&tid, |t| t.regen.take()).flatten();
         self.emit(
             &tid,
             Event::TurnStarted {
@@ -850,13 +880,22 @@ impl MockBridge {
         let sandboxed = ["sandbox", "沙盒"].iter().any(|k| lower.contains(k));
         let grouped = self.with_thread(&tid, |t| t.record.group.is_some()).unwrap_or(false);
         let remote = ["ssh", "遠端", "主機", "staging", "remote", "nginx"].iter().any(|k| lower.contains(k));
-        let reason = if grouped {
+        let simplified = ["简体", "簡體", "simplified"].iter().any(|k| lower.contains(k));
+        let japanese = ["日本語", "japanese"].iter().any(|k| lower.contains(k));
+        let reason = if let Some(adjust) = regen.filter(|_| !grouped && !agent && !long && !subagents) {
+            // Answered again: a different answer, shaped by the adjustment.
+            self.regen_script(&tid, adjust, simplified, &mut cancel).await
+        } else if grouped {
             self.group_script(&tid, &prompt, &files, images, &mut cancel).await
         } else if !files.is_empty() || images > 0 {
             self.attachment_script(&tid, &files, images, &mut cancel)
                 .await
         } else if web {
             self.web_script(&tid, &mut cancel).await
+        } else if simplified {
+            self.simplified_script(&tid, &mut cancel).await
+        } else if japanese {
+            self.answer_script(&tid, ANSWER_JAPANESE, &mut cancel).await
         } else if math {
             self.answer_script(&tid, ANSWER_MATH, &mut cancel).await
         } else if table {
@@ -971,6 +1010,39 @@ impl MockBridge {
         self.emit(tid, Event::AssistantMessageComplete { text: text.into() });
         self.record_assistant(tid, vec![Part::Text { text: text.into() }]);
         self.usage(tid, 9_210, 420);
+        Some(TurnEndReason::Completed)
+    }
+
+    /// An answer made again (`Op::Regenerate`): thinking, then a different text.
+    async fn regen_script(&self, tid: &str, adjust: Option<prism_protocol::Adjust>, simplified: bool, cancel: &mut watch::Receiver<bool>) -> Option<TurnEndReason> {
+        if !Self::pause(cancel, 250).await {
+            return None;
+        }
+        let think = "使用者想要另一個版本的回答。我照著要求調整語氣和長度，再回答一次。";
+        if !self.stream_text(tid, think, true, cancel).await {
+            return None;
+        }
+        let text = regen_text(adjust, simplified);
+        if !self.stream_text(tid, text, false, cancel).await {
+            return None;
+        }
+        self.emit(tid, Event::AssistantMessageComplete { text: text.into() });
+        self.record_assistant(tid, vec![Part::Reasoning { text: think.into(), signature: None }, Part::Text { text: text.into() }]);
+        self.usage(tid, 9_480, 210);
+        Some(TurnEndReason::Completed)
+    }
+
+    /// A reply in Simplified Chinese, with thinking in Simplified Chinese too.
+    async fn simplified_script(&self, tid: &str, cancel: &mut watch::Receiver<bool>) -> Option<TurnEndReason> {
+        if !Self::pause(cancel, 250).await {
+            return None;
+        }
+        if !self.stream_text(tid, REASONING_SIMPLIFIED, true, cancel).await || !self.stream_text(tid, ANSWER_SIMPLIFIED, false, cancel).await {
+            return None;
+        }
+        self.emit(tid, Event::AssistantMessageComplete { text: ANSWER_SIMPLIFIED.into() });
+        self.record_assistant(tid, vec![Part::Reasoning { text: REASONING_SIMPLIFIED.into(), signature: None }, Part::Text { text: ANSWER_SIMPLIFIED.into() }]);
+        self.usage(tid, 8_920, 260);
         Some(TurnEndReason::Completed)
     }
 
@@ -2018,7 +2090,10 @@ impl MockBridge {
         if !self.inner.config.lock().unwrap().checkpoints.enabled {
             return;
         }
-        self.with_thread(tid, |t| t.record.checkpoints.push(cp.clone()));
+        self.with_thread(tid, |t| {
+            t.record.turn_checkpoint.get_or_insert_with(|| cp.id.clone());
+            t.record.checkpoints.push(cp.clone());
+        });
         self.emit(tid, Event::CheckpointCreated { checkpoint: cp });
         let mut u = self.inner.checkpoints.lock().unwrap();
         u.0 += 1_310_720;
@@ -2091,6 +2166,54 @@ impl MockBridge {
                     .ok_or("message not found")?;
                 t.record.messages.truncate(idx);
                 t.record.notices.retain(|n| n.at <= idx);
+                t.record.drop_replies_from(idx);
+            }
+            Op::SaveUserMessage { from_end, text, .. } => {
+                if t.running {
+                    return Err("cannot edit a message while a turn is running".into());
+                }
+                let idx = mock_prompt_index(&t.record, from_end).ok_or("message not found")?;
+                // The first text part takes the new words; images stay (like the engine).
+                let mut new = Some(text);
+                t.record.messages[idx].parts.retain_mut(|p| match p {
+                    Part::Text { text } => match new.take() {
+                        Some(n) => {
+                            *text = n;
+                            true
+                        }
+                        None => false,
+                    },
+                    _ => true,
+                });
+            }
+            Op::Regenerate { adjust, restore_checkpoint, .. } => {
+                if t.running {
+                    return Err("cannot answer again while a turn is running".into());
+                }
+                if t.record.group.is_some() {
+                    return Err("answering again is not available in a group conversation".into());
+                }
+                let idx = mock_prompt_index(&t.record, 0).ok_or("message not found")?;
+                let text = t.record.messages[idx].text();
+                let n = t.record.messages[idx].parts.iter().filter(|p| matches!(p, Part::Image { .. })).count();
+                // Like the engine: the answer is kept as a version; the history ends with the prompt.
+                t.record.set_aside_reply(idx, adjust, &now());
+                t.regen = Some(adjust);
+                let (tx, rx) = watch::channel(false);
+                t.running = true;
+                t.cancel = Some(tx);
+                drop(threads);
+                if let Some(checkpoint_id) = restore_checkpoint {
+                    self.emit(tid, Event::CheckpointRestored { checkpoint_id });
+                }
+                tokio::spawn(self.clone().run_turn(tid.to_string(), text, n, rx));
+            }
+            Op::SelectReply { version, .. } => {
+                if t.running {
+                    return Err("cannot edit a message while a turn is running".into());
+                }
+                let idx = mock_prompt_index(&t.record, 0).ok_or("message not found")?;
+                t.record.select_reply(idx, version)?;
             }
             Op::EditUserMessage { from_end, text, .. } => {
                 if t.running {
@@ -2119,6 +2242,7 @@ impl MockBridge {
                 let n = images.len();
                 t.record.messages.truncate(idx);
                 t.record.notices.retain(|n| n.at <= idx);
+                t.record.drop_replies_from(idx);
                 let mut parts = vec![Part::Text { text: text.clone() }];
                 parts.extend(images);
                 t.record.messages.push(Message {
@@ -2237,6 +2361,19 @@ impl MockBridge {
         }
         Ok(())
     }
+}
+
+/// Index of the user prompt `from_end` places before the latest one (the
+/// person's messages: no wake or summary messages).
+fn mock_prompt_index(r: &ThreadRecord, from_end: usize) -> Option<usize> {
+    let prompts: Vec<usize> = r
+        .messages
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.role == Role::User && !prism_protocol::is_wake_text(&m.text()) && !m.text().starts_with("[Conversation summary]"))
+        .map(|(i, _)| i)
+        .collect();
+    prompts.len().checked_sub(from_end + 1).map(|k| prompts[k])
 }
 
 fn summary(r: &ThreadRecord) -> ThreadSummary {
@@ -2748,6 +2885,8 @@ impl Handler for MockBridge {
                         .unwrap_or_default(),
                     persistent: None,
                     past_runs: vec![],
+                    replies: vec![],
+                    turn_checkpoint: None,
                 };
                 // The mock never persists last_cwd: it would overwrite the real ~/.prism/app-state.json.
                 self.inner.threads.lock().unwrap().insert(
@@ -2763,6 +2902,7 @@ impl Handler for MockBridge {
                         interjections: vec![],
                         ptimer: None,
                         pstage: 0,
+                        regen: None,
                     },
                 );
                 self.session_configured(&rec);
@@ -2797,8 +2937,24 @@ impl Handler for MockBridge {
                     .ok_or("unknown thread")?;
                 Ok(serde_json::to_value(rec).unwrap())
             }
+            "list_pins" => Ok(json!(*self.inner.pins.lock().unwrap())),
+            "set_pinned" => {
+                let id = s("thread_id")?;
+                let on = args.get("pinned").and_then(Value::as_bool).unwrap_or(true);
+                let mut pins = self.inner.pins.lock().unwrap();
+                crate::set_pin(&mut pins, &id, on)?;
+                Ok(json!(*pins))
+            }
+            "search_threads" => {
+                let query = s("query")?;
+                let limit = crate::search_limit(&args);
+                let docs: Vec<prism_protocol::search::SearchDoc> =
+                    self.inner.threads.lock().unwrap().values().map(|t| prism_protocol::search::SearchDoc::from_record(&t.record)).collect();
+                Ok(serde_json::to_value(prism_protocol::search::search_docs(&docs, &query, limit, 3)).unwrap())
+            }
             "delete_thread" => {
                 let id = s("thread_id")?;
+                self.inner.pins.lock().unwrap().retain(|x| x != &id);
                 if let Some(t) = self.inner.threads.lock().unwrap().remove(&id) {
                     crate::scratch::remove(std::path::Path::new(&t.record.cwd));
                 }

@@ -87,6 +87,169 @@ pub struct ThreadRecord {
     /// A chat's earlier runs, newest last (at most 20).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub past_runs: Vec<crate::persistent::RunSummary>,
+    /// Answers kept when a prompt was answered again (「重新生成」), one
+    /// entry per prompt that has more than one. Never part of a model request.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replies: Vec<ReplyVersions>,
+    /// The first checkpoint taken in the latest turn: restoring it undoes
+    /// that turn's file changes (offered before answering it again).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_checkpoint: Option<String>,
+}
+
+/// The answers of one prompt: the one in `messages` and the others kept.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReplyVersions {
+    /// Index in `messages` of the prompt they answer.
+    pub at: usize,
+    /// The answer in `messages` now.
+    pub current: ReplyMeta,
+    /// The other answers, by `n`.
+    #[serde(default)]
+    pub others: Vec<ReplyVersion>,
+}
+
+impl ReplyVersions {
+    /// How many answers there are (the current one included).
+    pub fn count(&self) -> usize {
+        self.others.len() + 1
+    }
+}
+
+/// Which answer this is and how it was made.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReplyMeta {
+    /// Order of the answers: 1 is the first one; a new one gets the highest.
+    pub n: u32,
+    /// The adjustment it was made with (None: the first answer or a plain regenerate).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adjust: Option<crate::ops::Adjust>,
+    /// RFC3339 ('' for the first answer, which is older than the versions).
+    #[serde(default)]
+    pub created_at: String,
+}
+
+/// An answer that is not in the conversation now: its messages and what
+/// belonged to them, as they were.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReplyVersion {
+    #[serde(flatten)]
+    pub meta: ReplyMeta,
+    /// The answer's messages (assistant and tool), in order.
+    pub messages: Vec<Message>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub file_changes: std::collections::BTreeMap<String, Vec<FileChange>>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub subagents: std::collections::BTreeMap<String, SubagentRecord>,
+    /// Its notices, `at` counted from its first message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<ThreadNotice>,
+    /// Its turn's first checkpoint (see `ThreadRecord::turn_checkpoint`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint: Option<String>,
+}
+
+/// Most answers kept per prompt (the oldest go first).
+pub const MAX_REPLY_VERSIONS: usize = 10;
+
+impl ThreadRecord {
+    /// Take the answer to the prompt at `at` (the messages after it) out of
+    /// the conversation, with its line counts, subagents, notices and its
+    /// turn's checkpoint. `at` must be the latest prompt.
+    fn take_answer(&mut self, at: usize) -> ReplyVersion {
+        let messages = if at < self.messages.len() { self.messages.split_off(at + 1) } else { Vec::new() };
+        let ids: std::collections::BTreeSet<&str> = messages.iter().flat_map(|m| m.tool_calls().map(|(id, _, _)| id)).collect();
+        // Subagents are kept by call id; a group's members as "<call id>/<member>".
+        let mine = |k: &String| ids.contains(k.split('/').next().unwrap_or(k));
+        let (file_changes, keep): (std::collections::BTreeMap<_, _>, _) = std::mem::take(&mut self.file_changes).into_iter().partition(|(k, _)| mine(k));
+        self.file_changes = keep;
+        let (subagents, keep): (std::collections::BTreeMap<_, _>, _) = std::mem::take(&mut self.subagents).into_iter().partition(|(k, _)| mine(k));
+        self.subagents = keep;
+        let base = at + 1;
+        let (mut notices, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.notices).into_iter().partition(|n| n.at >= base);
+        self.notices = keep;
+        for n in &mut notices {
+            n.at -= base;
+        }
+        ReplyVersion {
+            meta: ReplyMeta { n: 0, adjust: None, created_at: String::new() },
+            messages,
+            file_changes,
+            subagents,
+            notices,
+            checkpoint: self.turn_checkpoint.take(),
+        }
+    }
+
+    /// Answer the prompt at `at` again (it must be the latest prompt): its
+    /// current answer is set aside as an earlier version (unless it is empty),
+    /// and the answer about to be made is recorded as made with `adjust` at
+    /// `now`. `messages` end with the prompt afterwards.
+    pub fn set_aside_reply(&mut self, at: usize, adjust: Option<crate::ops::Adjust>, now: &str) {
+        let mut old = self.take_answer(at);
+        let i = match self.replies.iter().position(|r| r.at == at) {
+            Some(i) => i,
+            None => {
+                self.replies.push(ReplyVersions { at, current: ReplyMeta { n: 1, adjust: None, created_at: String::new() }, others: Vec::new() });
+                self.replies.len() - 1
+            }
+        };
+        let r = &mut self.replies[i];
+        let next = ReplyMeta { n: 0, adjust, created_at: now.to_string() };
+        if old.messages.is_empty() && old.notices.is_empty() {
+            // Nothing was said (stopped before a word): replaced, not kept.
+            r.current = ReplyMeta { n: r.current.n, ..next };
+            return;
+        }
+        let n = r.others.iter().map(|v| v.meta.n).chain([r.current.n]).max().unwrap_or(1) + 1;
+        old.meta = std::mem::replace(&mut r.current, ReplyMeta { n, ..next });
+        r.others.push(old);
+        while r.others.len() >= MAX_REPLY_VERSIONS {
+            r.others.remove(0);
+        }
+    }
+
+    /// Make kept answer `n` of the prompt at `at` (the latest prompt) the one
+    /// in the conversation; the current one is kept in its place.
+    pub fn select_reply(&mut self, at: usize, n: u32) -> Result<(), String> {
+        let ri = self.replies.iter().position(|r| r.at == at).ok_or("this message has no other answers")?;
+        if self.replies[ri].current.n == n {
+            return Ok(());
+        }
+        let vi = self.replies[ri].others.iter().position(|v| v.meta.n == n).ok_or("that answer is no longer kept")?;
+        let chosen = self.replies[ri].others.remove(vi);
+        let mut old = self.take_answer(at);
+        let r = &mut self.replies[ri];
+        old.meta = std::mem::replace(&mut r.current, chosen.meta);
+        r.others.push(old);
+        r.others.sort_by_key(|v| v.meta.n);
+        let base = self.messages.len();
+        self.messages.extend(chosen.messages);
+        self.file_changes.extend(chosen.file_changes);
+        self.subagents.extend(chosen.subagents);
+        self.notices.extend(chosen.notices.into_iter().map(|mut x| {
+            x.at += base;
+            x
+        }));
+        self.turn_checkpoint = chosen.checkpoint;
+        Ok(())
+    }
+
+    /// The history from message `from` on was cut off (rewind, edit): the
+    /// answers kept for prompts there go too.
+    pub fn drop_replies_from(&mut self, from: usize) {
+        self.replies.retain(|r| r.at < from);
+    }
+
+    /// Compaction replaced the messages before `boundary` with `head`
+    /// messages (the summary): kept answers move with their prompts, or go
+    /// with the summarized part.
+    pub fn shift_replies(&mut self, boundary: usize, head: usize) {
+        self.replies.retain(|r| r.at >= boundary);
+        for r in &mut self.replies {
+            r.at = r.at - boundary + head;
+        }
+    }
 }
 
 impl ThreadRecord {
@@ -238,5 +401,115 @@ mod tests {
         let newer = r#"{"at": 1, "kind": "compacted", "message": "x"}"#;
         let n: ThreadNotice = serde_json::from_str(newer).expect("unknown kind loads");
         assert_eq!(n.kind, NoticeKind::Other);
+    }
+
+    fn record(messages: Vec<Message>) -> ThreadRecord {
+        let json = r#"{"id": "t", "title": "", "cwd": "/w", "provider": "p", "model": "m",
+            "effort": "medium", "mode": "build", "approval_policy": "always_ask",
+            "created_at": "", "updated_at": "", "messages": []}"#;
+        let mut r: ThreadRecord = serde_json::from_str(json).unwrap();
+        r.messages = messages;
+        r
+    }
+
+    fn call(id: &str) -> Message {
+        Message { role: crate::Role::Assistant, parts: vec![crate::Part::ToolCall { id: id.into(), name: "write_file".into(), arguments: serde_json::json!({}) }] }
+    }
+
+    fn change(path: &str) -> Vec<FileChange> {
+        serde_json::from_value(serde_json::json!([{ "path": path, "kind": "modified", "added": 1, "removed": 0 }])).unwrap()
+    }
+
+    /// 重新生成: the answer goes aside with what belongs to it, numbered;
+    /// switching swaps it back; a rewind or a compaction moves or drops them.
+    #[test]
+    fn reply_versions_set_aside_select_and_follow_the_history() {
+        let mut r = record(vec![
+            Message::user_text("first"),
+            Message::assistant_text("one"),
+            Message::user_text("second"),
+            call("c1"),
+            Message::assistant_text("answer A"),
+        ]);
+        r.file_changes.insert("c1".into(), change("a.rs"));
+        r.file_changes.insert("old".into(), change("b.rs"));
+        r.notices.push(ThreadNotice::error(5, "boom", None, String::new()));
+        r.notices.push(ThreadNotice::error(1, "earlier", None, String::new()));
+        r.turn_checkpoint = Some("cpA".into());
+
+        r.set_aside_reply(2, Some(crate::Adjust::Concise), "2026-12-22T00:00:00Z");
+        assert_eq!(r.messages.len(), 3, "the history ends with the prompt");
+        assert_eq!(r.file_changes.keys().collect::<Vec<_>>(), ["old"], "the answer's line counts went with it");
+        assert_eq!(r.notices.len(), 1);
+        assert_eq!(r.turn_checkpoint, None);
+        let v = &r.replies[0];
+        assert_eq!((v.at, v.current.n, v.current.adjust), (2, 2, Some(crate::Adjust::Concise)));
+        assert_eq!(v.others.len(), 1);
+        let a = &v.others[0];
+        assert_eq!((a.meta.n, a.meta.adjust), (1, None));
+        assert_eq!(a.messages.len(), 2);
+        assert!(a.file_changes.contains_key("c1"));
+        assert_eq!((a.notices.len(), a.notices[0].at), (1, 2), "notice `at` counted from the answer's start");
+        assert_eq!(a.checkpoint.as_deref(), Some("cpA"));
+
+        // The new answer arrives; then switch back to version 1.
+        r.messages.push(Message::assistant_text("answer B"));
+        r.turn_checkpoint = Some("cpB".into());
+        r.select_reply(2, 1).unwrap();
+        assert_eq!(r.messages.last().unwrap().text(), "answer A");
+        assert!(r.file_changes.contains_key("c1"));
+        assert_eq!(r.notices.iter().find(|n| n.message == "boom").unwrap().at, 5, "notice back at its place");
+        assert_eq!(r.turn_checkpoint.as_deref(), Some("cpA"));
+        let v = &r.replies[0];
+        assert_eq!(v.current.n, 1);
+        assert_eq!(v.others.iter().map(|o| o.meta.n).collect::<Vec<_>>(), [2]);
+        assert_eq!(v.others[0].messages[0].text(), "answer B");
+        assert_eq!(v.others[0].checkpoint.as_deref(), Some("cpB"));
+        assert!(r.select_reply(2, 9).is_err(), "an answer that isn't kept");
+        assert!(r.select_reply(2, 1).is_ok(), "the current one: nothing to do");
+
+        // The record round-trips with its versions.
+        let back: ThreadRecord = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+        assert_eq!(back, r);
+
+        // A third answer: numbered 3; an empty answer (stopped before a word) is replaced, not kept.
+        r.set_aside_reply(2, None, "t3");
+        assert_eq!((r.replies[0].current.n, r.replies[0].count()), (3, 3));
+        r.set_aside_reply(2, Some(crate::Adjust::English), "t4");
+        assert_eq!((r.replies[0].current.n, r.replies[0].count()), (3, 3));
+        assert_eq!(r.replies[0].current.adjust, Some(crate::Adjust::English));
+
+        // At most MAX_REPLY_VERSIONS answers per prompt, the oldest go first.
+        for i in 0..20 {
+            r.messages.push(Message::assistant_text(format!("x{i}")));
+            r.set_aside_reply(2, None, "t");
+        }
+        assert_eq!(r.replies[0].count(), MAX_REPLY_VERSIONS);
+        assert!(r.replies[0].others.iter().all(|o| o.meta.n > 2));
+
+        // Compaction: the prompt moves with the tail; a rewind before it drops them.
+        let mut c = r.clone();
+        c.shift_replies(1, 2);
+        assert_eq!(c.replies[0].at, 3);
+        let mut c = r.clone();
+        c.shift_replies(3, 2);
+        assert!(c.replies.is_empty(), "summarized with its prompt");
+        r.drop_replies_from(3);
+        assert_eq!(r.replies.len(), 1);
+        r.drop_replies_from(2);
+        assert!(r.replies.is_empty());
+    }
+
+    /// A thread file written before versions existed has none; one with them
+    /// keeps an adjustment a newer Prism wrote.
+    #[test]
+    fn reply_versions_load_old_and_newer_files() {
+        let r = record(vec![]);
+        assert!(r.replies.is_empty() && r.turn_checkpoint.is_none());
+        let json = serde_json::to_string(&r).unwrap();
+        assert!(!json.contains("replies") && !json.contains("turn_checkpoint"), "nothing written when empty");
+        let v: ReplyVersions = serde_json::from_str(r#"{"at": 0, "current": {"n": 2, "adjust": "haiku"}, "others": [{"n": 1, "messages": []}]}"#).unwrap();
+        assert_eq!(v.current.adjust, Some(crate::Adjust::Other));
+        assert_eq!(v.others[0].meta.n, 1);
     }
 }

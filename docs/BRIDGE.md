@@ -134,6 +134,29 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
       "default":"…"}`: a member (or the lead) asks the person and waits. Answer
       with `Op::Answer {request_id, answer}` — `answer: null` takes the asker's
       default. Questions are dropped when the turn ends or is interrupted.
+  - Answering again (`Op::Regenerate {original, adjust?, restore_checkpoint?}`):
+    the latest prompt's answer is kept and the prompt is answered again —
+    the usual `turn_started` … `turn_complete`, with no new user message.
+    `adjust`: `concise`|`detailed`|`formal`|`casual`|`rephrase`|`english`|
+    `traditional_chinese` adds a short instruction to that run's requests only
+    (never stored, never shown). `restore_checkpoint` restores the files first
+    (`checkpoint_created` for the pre-restore snapshot, `checkpoint_restored`,
+    then the turn); if the restore fails there is an `error` and nothing else.
+    `Op::SelectReply {original, version}` makes another kept answer of the
+    latest prompt the one in the history (no events; files untouched);
+    `Op::SaveUserMessage {from_end, original, text}` changes a prompt's words
+    and keeps what follows (「只儲存」). All three: `error` while a turn runs,
+    in a Keep-working run, or (regenerate / select) in a group.
+  - Thread records have `replies` (left out when empty): `[{at (the prompt's
+    index in messages), current: {n, adjust?, created_at}, others: [{n,
+    adjust?, created_at, messages, file_changes?, subagents?, notices? (at
+    counted from the answer's first message), checkpoint?}]}]` — the answers
+    of a prompt that was answered again, the one in `messages` described by
+    `current` (`n` orders them; at most 10 per prompt, the oldest go first).
+    Rewinding or editing at or before the prompt drops them; a compaction
+    moves them with their prompt or drops them with the summarized part.
+    `turn_checkpoint` (left out when none): the first checkpoint the latest
+    turn took — restoring it undoes that turn's file changes.
   - Thread records (`get_thread`) have `subagents`: `{ <spawn call id>:
     {agent, description, provider, model, mode, messages, file_changes?,
     total_usage, reason?, notices?} }` with each subagent's whole history.
@@ -435,7 +458,10 @@ show as `supports_tools` + `verified: true` in `ModelInfo`.
 | `submit` | `{ thread_id, op }` (`op` = `prism_protocol::Op` JSON) | `null`. `set_model` always rebuilds the provider connection |
 | `list_threads` | – | `ThreadSummary[]` |
 | `get_thread` | `{ thread_id }` | `ThreadRecord`. `checkpoints` lists only those that can still be restored (their store was not cleared). `repo_map`, when present, is the map sent with the first user message; it is not part of `messages` and isn't shown |
-| `delete_thread` | `{ thread_id }` | `null` |
+| `delete_thread` | `{ thread_id }` | `null` (also unpins it) |
+| `search_threads` | `{ query, limit? }` | `SearchHit[]`: what was said in the saved conversations (the person's messages without attachment blocks, and the answers' text; not thinking or tool output), the query matched as a phrase, case-insensitively. Newest conversations first, at most 3 hits each and `limit` in all (default 40, at most 100). The engine reads each thread file once and keeps its words until the file changes (size or modification time), off the async workers. `SearchHit`: `{thread_id, title, updated_at, group?, group_id?, message_index (in the record's messages), nth (how many earlier messages of the thread match too), role: "user"\|"assistant", snippet (one line, `…` where cut), mark_start, mark_len (the match in snippet, in characters)}` |
+| `list_pins` | – | `string[]`: pinned thread ids, most recently pinned first (`$PRISM_HOME/pins.json`, apart from the thread files) |
+| `set_pinned` | `{ thread_id, pinned }` | `string[]`: the list afterwards. Pinning again moves it to the top |
 | `translate` | `{ text, target_language }` | `string` (translator provider, else the default model) |
 | `default_cwd` | – | `string` (last used folder or home) |
 
@@ -694,7 +720,16 @@ A prompt with `400` or `bad request` fails with a provider 400 (the error is
 kept in the record like the engine does). A prompt with `table` or `表格`
 answers with two GFM tables (a numeric benchmark, and cells with a pipe, a
 comma, quotes and a line break); in a group the lead answers with them in the
-room. `checkpoint_usage` starts at 343 MB
+room. A prompt with `简体`, `簡體` or `simplified` answers (and thinks) in
+Simplified Chinese, with a fenced code block, inline code, a bare path, URLs
+and a `$ ` command line that hold Simplified characters too (for the 台灣繁體
+display, which must leave those alone); `日本語` or `japanese` answers in
+Japanese. `Op::Regenerate` works like the engine's (the old answer kept in
+`replies`, `restore_checkpoint` emits `checkpoint_restored` first): a chat
+prompt is answered with a different scripted text per `adjust` (English for
+`english` …), an agent prompt (`file`, `寫` …) runs its script again with its
+checkpoint (`turn_checkpoint`). `search_threads`, `list_pins` and
+`set_pinned` work on the in-memory threads (pins are not written to disk). `checkpoint_usage` starts at 343 MB
 in 6 stores, 205 MB of it in 4 orphans; `clear_checkpoints` subtracts from
 that (`all` also empties every mock record's `checkpoints`), and the scripted
 checkpoints follow `[checkpoints] enabled`.

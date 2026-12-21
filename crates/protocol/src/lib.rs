@@ -18,6 +18,7 @@ pub mod mcp;
 pub mod message;
 pub mod ops;
 pub mod persistent;
+pub mod search;
 pub mod ssh;
 pub mod thread;
 
