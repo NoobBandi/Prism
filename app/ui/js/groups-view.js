@@ -19,6 +19,7 @@ import { enabledOf, providerLabel } from './providers/core.js';
 import { modelLabel } from './picker.js';
 import { folderLabel, projectFor, recentFolders, shortPath, isScratch } from './projects.js';
 import { roomRows, roomFeedHtml, fillRoom, WINDOW, toggleOpen } from './group-room.js';
+import { exportGroup } from './export.js';
 import { KW_ICON, kwMenuHtml, keepRowHtml, rowRunOf, reviewPending } from './persist-rows.js';
 import { plusKeyHtml, sendKeyHtml } from './composer-parts.js';
 import { runOf, isActive, statusOf, pauseAll, openPending, awaySummary, dismissAway, anyActive, groupRun, kwAct as sharedKwAct, answerReq } from './persist.js';
@@ -656,6 +657,7 @@ function roomHtml(g, view, tl, stick) {
         <button type="button" class="gp-rfaces" data-gp="panel" aria-expanded="${panel}" aria-label="${t('grp.nMembers', { n: g.members.length })}" title="${t('grp.info')}" data-testid="group-faces">
           ${facesHtml(g.members, { max: 4, size: 24, lead: g.lead, working: work.ids })}
         </button>
+        ${view ? html`<button type="button" class="gp-icon-btn" data-gp="export" data-gid="${g.id}" data-tip="${t('exp.conversation')}" aria-label="${t('exp.conversation')}" data-testid="group-export">${icon('download', 15)}</button>` : ''}
         <button type="button" class="gp-icon-btn" data-gp="edit" data-gid="${g.id}" title="${t('grp.settings')}" aria-label="${t('grp.settings')}" data-testid="group-edit">${icon('settings-gear', 15)}</button>
       </header>
       <div class="gp-feed ag-v2-scroll" data-testid="group-feed">
@@ -1987,6 +1989,9 @@ async function onClick(e) {
       break;
     case 'edit':
       showGroups({ mode: 'edit', id });
+      break;
+    case 'export':
+      exportGroup(id);
       break;
     case 'folder':
       folderOpen = !folderOpen;

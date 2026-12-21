@@ -46,6 +46,7 @@ function threadAction(act, id) {
   if (act === 'open') actions.openThread(id);
   else if (act === 'copy-id') writeClipboard(id, t('sidebar.copiedId'));
   else if (act === 'copy-path') writeClipboard(transcriptPath(id), t('sidebar.copiedPath'));
+  else if (act === 'export-md') emit('export-conversation', { id });
 }
 
 export function initSidebar(el, acts) {

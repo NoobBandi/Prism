@@ -10,6 +10,7 @@ import { html, raw, setHtml, toNode, morph, morphElement, $, fmtDuration, fmtTim
 import { icon, modelGlyph, modelLogo } from './icons.js';
 import { t, getLang, onLang } from './i18n.js';
 import { renderMarkdown } from './markdown.js';
+import { exportMessage } from './export.js';
 import { toolCardHtml, toolVerb, argsSummary } from './tools.js';
 import { aggregate, changesCardHtml, statHtml, totals, restoredBackups } from './changes.js';
 import { restoreRemote, labelOf as hostLabel } from './hosts.js';
@@ -365,12 +366,12 @@ function onStreamClick(e) {
     case 'copy-notice':
       if (b) copyText(`${b.text}\n\n${b.more || ''}`.trim(), act);
       break;
-    case 'copy-turn': {
-      const ids = (act.dataset.blocks || '').split(',').map(Number);
-      const text = v.blocks.filter((x) => ids.includes(x.id)).map((x) => x.text.trim()).filter(Boolean).join('\n\n');
-      copyText(text, act);
+    case 'copy-turn':
+      copyText(turnText(v, act), act);
       break;
-    }
+    case 'export-turn':
+      exportMessage(turnText(v, act), v.id);
+      break;
     case 'edit-user':
       if (b && !v.running) {
         for (const x of v.blocks) if (x.editing && x !== b) { x.editing = false; x.rev++; }
@@ -468,6 +469,12 @@ async function resendEdited(view, b, value) {
   addUserBlock(view, full, { images: b.images, imageMeta: b.imageMeta });
   setFollow(true);
   emit('blocks', view.id);
+}
+
+/** The answer a turn's foot stands under: its text blocks' Markdown. */
+function turnText(v, act) {
+  const ids = (act.dataset.blocks || '').split(',').map(Number);
+  return v.blocks.filter((x) => ids.includes(x.id)).map((x) => x.text.trim()).filter(Boolean).join('\n\n');
 }
 
 async function copyText(text, btn) {
@@ -1068,6 +1075,7 @@ function footHtml(seg) {
     ${seg.blocks.length
       ? html`<div class="pr-msg-actions is-ai">
           <button type="button" class="pr-msg-act" data-action="copy-turn" data-blocks="${seg.blocks.map((b) => b.id).join(',')}" data-tip="${t('msg.copy')}" data-tip-keep aria-label="${t('msg.copy')}">${icon('copy', 14)}${icon('check', 14, 'pr-ok')}</button>
+          <button type="button" class="pr-msg-act" data-action="export-turn" data-blocks="${seg.blocks.map((b) => b.id).join(',')}" data-tip="${t('exp.message')}" data-tip-desc="${t('exp.messageTip')}" aria-label="${t('exp.message')}" data-testid="export-message">${icon('download', 14)}</button>
         </div>`
       : ''}
   </div>`;

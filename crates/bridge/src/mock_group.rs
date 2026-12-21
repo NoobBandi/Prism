@@ -333,7 +333,18 @@ impl MockBridge {
             seen.push(format!("{images} 張圖"));
         }
         let rest = if seen.is_empty() { rest } else if rest.trim().is_empty() { format!("（附件：{}）", seen.join("、")) } else { format!("{rest}（附件：{}）", seen.join("、")) };
-        let who = addressed(&group, prompt).or_else(|| match group.reply {
+        // A table asked for ("表格" / "table"): the lead answers with one in the room.
+        if ["table", "表格"].iter().any(|k| prompt.to_lowercase().contains(k)) {
+            let say = super::ANSWER_TABLE;
+            if !Self::pause(cancel, 250).await || !self.stream_text(tid, say, false, cancel).await {
+                return None;
+            }
+            self.emit(tid, Event::AssistantMessageComplete { text: say.into() });
+            self.usage(tid, 8_400, 420);
+            self.record_parts(tid, Role::Assistant, vec![Part::Text { text: say.into() }]);
+            return Some(TurnEndReason::Completed);
+        }
+        let who =addressed(&group, prompt).or_else(|| match group.reply {
             ReplyMode::Lead => None,
             ReplyMode::Everyone => Some(Who::Everyone),
             // The mock's router: a member named in the message (without @).

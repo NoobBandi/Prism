@@ -3,6 +3,7 @@
 //! - one command `prism_call(cmd, args)` -> `Handler::call`
 //! - events emitted on `prism://event` as `{thread_id, event}`
 //! - `pick_folder` native dialog (tauri-plugin-dialog); external links via tauri-plugin-opener
+//! - `save_text_file` save dialog that writes an export (Markdown, CSV)
 //! - `browser_*` commands: the workbench's built-in browser (see browser.rs)
 //! - `app_update_*` through `prism_call`: self-update (see updater.rs)
 //! - no App Nap while a turn or an image runs (see activity.rs)
@@ -67,6 +68,23 @@ async fn pick_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
     // Async commands run off the main thread, so the blocking dialog is fine here.
     let picked = app.dialog().file().set_title("Prism").blocking_pick_folder();
     Ok(picked.and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()))
+}
+
+/// Saves text the person exports (a conversation as Markdown, a table as CSV)
+/// where they choose in the save dialog. `ext` / `label` name the file type
+/// ("md" / "Markdown"). Returns the path written, or None when cancelled.
+#[tauri::command]
+async fn save_text_file(app: tauri::AppHandle, name: String, text: String, ext: Option<String>, label: Option<String>) -> Result<Option<String>, String> {
+    let mut dialog = app.dialog().file().set_title("Prism").set_file_name(&name);
+    if let Some(ext) = ext.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
+        let label = label.as_deref().map(str::trim).filter(|l| !l.is_empty()).unwrap_or(ext);
+        dialog = dialog.add_filter(label, &[ext]);
+    }
+    // Async commands run off the main thread, so the blocking dialog is fine here.
+    let Some(picked) = dialog.blocking_save_file() else { return Ok(None) };
+    let path = picked.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(Some(path.to_string_lossy().into_owned()))
 }
 
 #[cfg(feature = "engine")]
@@ -207,6 +225,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             prism_call,
             pick_folder,
+            save_text_file,
             browser::browser_open,
             browser::browser_bounds,
             browser::browser_nav,
