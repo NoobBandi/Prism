@@ -117,13 +117,15 @@ function cvt(s) {
 
 const STOP = '\\s<>"\'，。；：！？、（）「」『』【】';
 // What stays as written inside prose: URLs, paths (from a root, or after an
-// ASCII name), and a file name standing on its own.
+// ASCII name), and a file name standing on its own (with the space or
+// punctuation before it — no lookbehind, for older WebKit).
 const KEEP = new RegExp(
   [
     `[a-z][a-z0-9+.-]*:\\/\\/[^${STOP}]+`,
-    `(?:[A-Za-z]:\\\\|~\\/|\\.{1,2}\\/|\\/)[A-Za-z0-9_.~-][^${STOP}]*`,
+    `[A-Za-z]:\\\\[^${STOP}]*`,
+    `(?:~\\/|\\.{1,2}\\/|\\/)[A-Za-z0-9_.~-][^${STOP}]*`,
     `[A-Za-z0-9_.~-]+[\\/\\\\][^${STOP}]+`,
-    `(?<=^|[${STOP}(])[^${STOP}\\/\\\\]{1,40}\\.[A-Za-z][A-Za-z0-9]{0,7}(?![A-Za-z0-9])`,
+    `(?:^|[${STOP}(])[^${STOP}\\/\\\\]{1,40}\\.[A-Za-z][A-Za-z0-9]{0,7}(?![A-Za-z0-9])`,
   ].join('|'),
   'g',
 );

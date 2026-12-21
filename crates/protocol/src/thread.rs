@@ -564,6 +564,40 @@ mod tests {
         assert!(r.replies.is_empty());
     }
 
+    /// 匯出對話（JSON） writes the record as it is: no field of a thread
+    /// record (a group's included) is named like a secret, even fully filled.
+    #[test]
+    fn a_thread_record_holds_no_secret_fields() {
+        let mut r = record(vec![Message::user_text("hi"), call("c1"), Message::assistant_text("ok")]);
+        r.file_changes.insert("c1".into(), change("a.rs"));
+        r.notices.push(ThreadNotice::error(1, "x", Some(&crate::ProviderErrorInfo::new(crate::ErrorCode::AuthFailed).with_status(401)), String::new()));
+        r.set_aside_reply(0, Some(crate::Adjust::Concise), "t");
+        r.turn_checkpoint = Some("cp".into());
+        let group: crate::Group = serde_json::from_value(serde_json::json!({
+            "id": "g", "name": "G", "lead": "a", "members": [{ "id": "a", "name": "A", "provider": "p", "model": "m" }]
+        }))
+        .unwrap();
+        r.group = Some(Box::new(crate::GroupThread::new(group)));
+        fn walk(v: &serde_json::Value, out: &mut Vec<String>) {
+            match v {
+                serde_json::Value::Object(m) => {
+                    for (k, x) in m {
+                        out.push(k.to_ascii_lowercase());
+                        walk(x, out);
+                    }
+                }
+                serde_json::Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+                _ => {}
+            }
+        }
+        let mut keys = Vec::new();
+        walk(&serde_json::to_value(&r).unwrap(), &mut keys);
+        assert!(keys.iter().any(|k| k == "replies") && keys.iter().any(|k| k == "group"), "the record was filled");
+        for k in &keys {
+            assert!(!["api_key", "apikey", "secret", "password", "access_token", "refresh_token", "authorization", "bearer"].iter().any(|s| k == s || k.ends_with(&format!("_{s}"))), "secret-looking field {k}");
+        }
+    }
+
     /// A thread file written before versions existed has none; one with them
     /// keeps an adjustment a newer Prism wrote.
     #[test]
