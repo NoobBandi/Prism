@@ -1,6 +1,7 @@
 // Prism desktop UI bootstrap: wires transport events into state and renderers.
 
 import { transport } from './transport.js';
+import './errlog.js';
 import { state, on, emit, getView, activeView, applyEvent, addUserBlock, loadRecord } from './state.js';
 import { html, raw, setHtml, morph, $, basename, fmtUsd, debounce } from './util.js';
 import { icon } from './icons.js';

@@ -112,6 +112,7 @@ export function initSettings(el, { reloadConfig }) {
       return;
     }
     if (e.target.closest('[data-action="about-reveal"]')) return revealData();
+    if (e.target.closest('[data-action="about-logs"]')) return revealData(state.paths?.logs);
     onClick(e, reloadConfig);
   });
   root.addEventListener('input', (e) => tab === 'providers' && onProvidersInput(e));
@@ -890,8 +891,7 @@ function updateButton() {
   return html`<button type="button" class="pr-btn ${install ? 'is-primary' : ''}" data-action="${install ? 'about-update-install' : 'about-update-check'}" data-testid="about-update" ${busy ? 'disabled' : ''}>${busy ? html`<span class="pr-spin is-xs"></span>` : icon(install ? 'download' : 'refresh', 13)}<span>${install ? t('upd.install') : t('upd.check')}</span></button>`;
 }
 
-async function revealData() {
-  const dir = state.paths?.home;
+async function revealData(dir = state.paths?.home) {
   if (!dir) return;
   try {
     if (window.__TAURI__?.opener?.revealItemInDir) await window.__TAURI__.opener.revealItemInDir(dir);
@@ -904,6 +904,7 @@ async function revealData() {
 function aboutHtml() {
   const st = updateStatus();
   const home = state.paths?.home;
+  const logs = state.paths?.logs;
   return html`
     <section class="pr-ab-hero" data-testid="about-hero">
       <span class="pr-ab-icon">${brandMark(72)}</span>
@@ -924,6 +925,9 @@ function aboutHtml() {
       ${row(t('about.source'), '', html`<a class="pr-ab-ext" href="${REPO_URL}"><span class="pr-mono">github.com/NoobBandi/Prism</span>${icon('external', 12)}</a>`)}
       ${home
         ? row(t('about.data'), t('about.dataDesc'), html`<span class="pr-ab-data"><span class="pr-mono pr-ab-val" title="${home}">${tilde(home)}</span><button type="button" class="pr-btn-ghost" data-action="about-reveal">${t('about.reveal')}</button></span>`)
+        : ''}
+      ${logs
+        ? row(t('about.logs'), t('about.logsDesc'), html`<span class="pr-ab-data" data-testid="about-logs"><span class="pr-mono pr-ab-val" title="${logs}">${tilde(logs)}</span><button type="button" class="pr-btn-ghost" data-action="about-logs">${t('about.reveal')}</button></span>`)
         : ''}
       ${row(t('about.transport'), '', html`<span class="pr-mono pr-ab-val">${transport.kind}${state.mock ? ' · mock' : ''}</span>`)}
     </section>

@@ -150,6 +150,30 @@ conversation is deleted or Prism quits, and a subagent's stop with the
 subagent. Up to eight run at once per conversation, and each keeps its newest
 1 MB of output in memory.
 
+## Logs
+
+Warnings and errors go to `~/.prism/logs/prism.log` (Settings › About ›
+Logs opens the folder), so a failure can be looked at after its notice is
+gone:
+
+- provider and stream errors — conversation id, provider, model, error code,
+  HTTP status and the raw error cut short — and retries ("retrying provider
+  request", a request resent without an option the server refused);
+- warnings shown in a conversation (step limit, compaction, checkpoint and
+  save failures);
+- tools that failed on Prism's side (a process that couldn't start, a file
+  that couldn't be read or written), failed bridge commands, UI script
+  errors, updater failures, and panics with a short backtrace.
+
+Commands that exit non-zero and the model's own mistakes (a patch that
+doesn't match, a path outside the workspace) are ordinary tool results and
+aren't logged. The log is rotated at 5 MB, keeping `prism.log`,
+`prism.log.1` and `prism.log.2`. API keys, `Authorization` headers, tokens,
+passwords, private keys and credentials in URLs are replaced by
+`[redacted]`; message text and tool output are never written. Set
+`PRISM_LOG` (e.g. `PRISM_LOG=info` or `PRISM_LOG=prism_engine=debug`) to log
+more. Update failures are also kept in `logs/updater.log`.
+
 ## Checkpoints
 
 Before each change the agent makes, Prism snapshots the work folder into a hidden git repository under `~/.prism/checkpoints`, so you can restore it. **Settings › General › Checkpoints** turns this off, shows how much space the snapshots use, and frees it: **Free unused** deletes the snapshots of folders no remaining conversation uses, **Clear all** deletes every snapshot (restore points in all conversations are gone).

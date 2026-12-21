@@ -60,6 +60,7 @@ Commands that *test* something (`check_endpoint`, `verify_provider`,
 | `not_found` | 404/405 on the API path → `suggested_url` (toggles `/v1`) |
 | `model_not_found` | provider does not serve the model → `models` |
 | `rate_limited` | 429 → `retry_after_secs` |
+| `insufficient_credit` | 402, or a body saying the account is out of credit / quota (Anthropic "credit balance is too low", OpenAI `insufficient_quota`); never retried |
 | `connection_refused` | server not running / not listening on the network (LAN: `OLLAMA_HOST=0.0.0.0`) |
 | `timeout` | no answer in time (12 s for listings; server may be loading a model) |
 | `dns_failed` | host name not found |
@@ -636,6 +637,8 @@ from the preset — currently Qwen — or set in config); hosts are not sniffed.
 | cmd | args | result |
 | --- | --- | --- |
 | `ping` | – | `{ mock: bool }` |
+| `app_paths` | – | `{ home, threads, scratch, logs, no_folder }` — Prism's folders (`logs`: where `prism.log` is) |
+| `log_client_error` | `{ kind, message, source?, line?, transport? }` | `null` — a UI script error for `prism.log` (handled by the transports, Tauri and the dev server; the UI sends a few per session) |
 | `background_list` | `{thread_id?}` | `BackgroundJob[]` (a conversation's, or all) |
 | `background_output` | `{id, from?}` | `{text, next, skipped, job}` — output after byte `from` (the newest 64 KB; `skipped` bytes were dropped) |
 | `background_stop` | `{id}` | `BackgroundJob` after it stopped (null: unknown id) |

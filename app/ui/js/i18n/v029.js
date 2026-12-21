@@ -33,6 +33,8 @@ export const zhTW = {
   'about.data': '資料位置',
   'about.dataDesc': '設定、對話紀錄、技能與 checkpoints',
   'about.reveal': '打開資料夾',
+  'about.logs': '記錄檔',
+  'about.logsDesc': '警告與錯誤（prism.log），排查問題時看這裡',
   'about.releases': '版本紀錄',
 };
 
@@ -65,5 +67,7 @@ export const en = {
   'about.data': 'Data folder',
   'about.dataDesc': 'Settings, conversations, skills and checkpoints',
   'about.reveal': 'Show folder',
+  'about.logs': 'Logs',
+  'about.logsDesc': 'Warnings and errors (prism.log), for tracking down problems',
   'about.releases': 'Release notes',
 };
