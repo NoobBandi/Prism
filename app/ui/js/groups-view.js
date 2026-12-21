@@ -19,6 +19,10 @@ import { enabledOf, providerLabel } from './providers/core.js';
 import { modelLabel } from './picker.js';
 import { folderLabel, projectFor, recentFolders, shortPath, isScratch } from './projects.js';
 import { roomRows, roomFeedHtml, fillRoom, WINDOW, toggleOpen, toggleZh } from './group-room.js';
+import { wantZh, zhReady, zhProse } from './zh.js';
+
+/** A list row's last words, in 台灣繁體 when the room shows them so. */
+const zhPreview = (text) => (text && wantZh(text) && zhReady() ? zhProse(text) : text);
 import { exportGroup } from './export.js';
 import { KW_ICON, kwMenuHtml, keepRowHtml, rowRunOf, reviewPending } from './persist-rows.js';
 import { plusKeyHtml, sendKeyHtml } from './composer-parts.js';
@@ -576,7 +580,7 @@ function rowHtml(g, on) {
   if (need) preview = html`<span class="gp-row-live" data-need="${need}">${t(`notify.${need}`)}</span>`;
   else if (kst && kst.state !== 'working') preview = html`<span class="gp-row-live gp-kw-rowst" data-kw="${kst.state}">${icon(KW_ICON[kst.state], 11)}${kst.text}</span>`;
   else if (who) preview = html`<span class="gp-row-live">${t('grp.isWorking', { name: who.name })}</span>`;
-  else if (said) preview = html`<span class="gp-row-from">${said.name}：</span>${said.text}`;
+  else if (said) preview = html`<span class="gp-row-from">${said.name}：</span>${zhPreview(said.text)}`;
   else if (last) preview = html`<span class="gp-row-from">${t('grp.you')}：</span>${last.title}`;
   else preview = g.description || t('grp.nMembers', { n: g.members.length });
   return html`<button type="button" class="gp-row" data-gp="open" data-id="${g.id}" data-on="${on}" aria-current="${on ? 'true' : 'false'}" data-key="gr-${g.id}" data-testid="group-card">
