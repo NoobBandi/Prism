@@ -2,13 +2,14 @@ import { morphNodes, esc } from './util.js';
 import { highlightLines, langName, normLang } from './highlight.js';
 // Markdown -> sanitized DOM. Model output is parsed with marked, sanitized with
 // DOMPurify (no raw model HTML ever reaches the page), then decorated with
-// Prism's code-card / table / quote classes.
+// Prism's code-card / table / quote classes (tables: tables.js).
 
 import { Marked } from '../vendor/marked/marked.esm.js';
 import DOMPurify from '../vendor/dompurify/purify.es.mjs';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
 import { extractMath, insertMath } from './math.js';
+import { decorateTables } from './tables.js';
 
 const marked = new Marked({ gfm: true, breaks: false });
 
@@ -65,13 +66,7 @@ export function renderMarkdown(el, text, { streaming = false } = {}) {
   const frag = DOMPurify.sanitize(htmlStr, PURIFY);
   insertMath(frag, math);
   frag.querySelectorAll('pre').forEach((pre) => pre.replaceWith(codeCard(pre)));
-  frag.querySelectorAll('table').forEach((tb) => {
-    tb.classList.add('ag-v2-md-table');
-    const wrap = document.createElement('div');
-    wrap.className = 'pr-table-wrap';
-    tb.replaceWith(wrap);
-    wrap.appendChild(tb);
-  });
+  decorateTables(frag);
   frag.querySelectorAll('blockquote').forEach((q) => q.classList.add('ag-v2-md-quote'));
   frag.querySelectorAll('a[href]').forEach((a) => {
     a.setAttribute('rel', 'noopener noreferrer');
@@ -93,7 +88,7 @@ export function renderMarkdown(el, text, { streaming = false } = {}) {
 /** Wrap the last few characters of the final text run in a blur-to-focus span. */
 function splitTail(frag, n) {
   const walker = document.createTreeWalker(frag, NodeFilter.SHOW_TEXT, {
-    acceptNode: (t) => (t.nodeValue.trim() && !t.parentElement?.closest('pre, code, table, .pr-math') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP),
+    acceptNode: (t) => (t.nodeValue.trim() && !t.parentElement?.closest('pre, code, table, .pr-math, .pr-table-tools') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP),
   });
   let last = null;
   for (let t = walker.nextNode(); t; t = walker.nextNode()) last = t;
@@ -140,20 +135,14 @@ function slug(text) {
 /**
  * Render a Markdown document into `el`. `image(src)` resolves a relative image
  * path: it returns the URL right away when known, else a promise of it (null
- * when the file cannot be read).
+ * when the file cannot be read). `name`: the file's, for a table saved as CSV.
  */
-export function renderMarkdownDoc(el, text, { image } = {}) {
+export function renderMarkdownDoc(el, text, { image, name = '' } = {}) {
   const { src: md, math } = extractMath(text || '');
   const frag = DOMPurify.sanitize(marked.parse(md), PURIFY_DOC);
   insertMath(frag, math);
   frag.querySelectorAll('pre').forEach((pre) => pre.replaceWith(codeCard(pre)));
-  frag.querySelectorAll('table').forEach((tb) => {
-    tb.classList.add('ag-v2-md-table');
-    const wrap = document.createElement('div');
-    wrap.className = 'pr-table-wrap';
-    tb.replaceWith(wrap);
-    wrap.appendChild(tb);
-  });
+  decorateTables(frag, { name });
   frag.querySelectorAll('blockquote').forEach((q) => q.classList.add('ag-v2-md-quote'));
   frag.querySelectorAll('input').forEach((i) => {
     if (i.getAttribute('type') !== 'checkbox') return i.remove();

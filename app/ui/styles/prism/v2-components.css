@@ -2116,32 +2116,35 @@
   50% { opacity: 0.2; }
 }
 
-/* Markdown 表格：蚀刻网格线 + 等宽表头微标签 */
+/* Markdown tables: a calm header band (body font, semibold, foreground, a
+   stronger rule under it), hairline rows, numeric columns right-aligned with
+   tabular figures (tables.js marks them .is-num). One step smaller than the
+   text around them. The frame is its scroll box's (.pr-table-wrap, app.css),
+   so a wide table scrolls inside it. */
 .ag-v2-md-table {
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  font-size: var(--ag-fs-ui);
+  font-size: calc(1em - 1px);
   line-height: 1.5;
-  border-radius: var(--ag-v2-r-sm);
-  box-shadow: inset 0 0 0 1px var(--border);
-  overflow: hidden;
 }
 .ag-v2-md-table th {
   text-align: left;
-  padding: 7px 12px;
-  font-family: var(--ag-v2-font-mono);
-  font-size: var(--ag-fs-micro);
-  font-weight: 500;
-  letter-spacing: var(--ag-track-micro);
-  text-transform: uppercase;
-  color: var(--muted-foreground);
-  background: var(--code-header-bg);
-  border-bottom: 1px solid var(--border);
+  vertical-align: bottom;
+  padding: 8px 12px;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--foreground) 4.5%, transparent);
+  border-bottom: 1px solid var(--border-strong);
 }
 .ag-v2-md-table td {
   padding: 7px 12px;
-  color: var(--secondary-foreground);
+  vertical-align: top;
+  color: color-mix(in srgb, var(--foreground) 88%, var(--secondary-foreground));
   border-bottom: 1px solid var(--border-etched);
   transition: background var(--ag-dur-1) ease;
 }
@@ -2151,11 +2154,20 @@
 .ag-v2-md-table tbody tr:hover td {
   background: var(--hover-wash);
 }
+/* Alignment the Markdown asked for (`:---:`, `---:`). */
+.ag-v2-md-table [align="left"] { text-align: left; }
+.ag-v2-md-table [align="center"] { text-align: center; }
+.ag-v2-md-table [align="right"] { text-align: right; }
 .ag-v2-md-table .is-num {
   text-align: right;
-  font-family: var(--ag-v2-font-mono);
   font-variant-numeric: tabular-nums;
 }
+.ag-v2-md-table td.is-num { white-space: nowrap; }
+/* Narrow places (a group bubble breaks long words anywhere): cells keep their
+   words whole and a wide table scrolls; a header breaks only between words. */
+.ag-v2-md-table th,
+.ag-v2-md-table td { overflow-wrap: break-word; }
+.ag-v2-md-table th { word-break: keep-all; }
 
 /* 引用块：2px 中性钛条（非彩色）+ 弱化斜体 */
 .ag-v2-md-quote {

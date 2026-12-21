@@ -525,6 +525,31 @@ price = "$5"  # $x$ stays code
 ```
 "#;
 
+/// Tables (prompt "表格" / "table"): a benchmark with numeric columns and bold
+/// cells, then one whose cells hold a pipe, a comma, quotes, a line break,
+/// code and a link (the table copy formats must escape each of them).
+const ANSWER_TABLE: &str = r#"兩個推論引擎在同一張卡上的速度（tokens/s，越高越好）：
+
+| 提示 token | vLLM 解碼 | CrocInfer 解碼 | vLLM prefill | CrocInfer prefill |
+| --- | --- | --- | --- | --- |
+| 128 | 41.2 | **47.9** | 1,820 | **2,310** |
+| 512 | 40.8 | **47.1** | 3,540 | **4,120** |
+| 1,024 | 39.6 | **46.0** | 4,980 | **5,760** |
+| 4,096 | 35.1 | **42.3** | 6,210 | **7,050** |
+| 16,384 | 27.4 | **33.8** | 6,640 | **7,480** |
+
+特殊字元：
+
+| 項目 | 說明 | 數量 |
+| --- | --- | ---: |
+| 管線 | a \| b | 3 |
+| 逗號, 引號 | 他說 "好" | 12.5% |
+| 換行 | 第一行<br>第二行 | — |
+| `code` | **粗體** 與 [連結](https://example.com) | 1,024 |
+
+CrocInfer 在每個長度都比較快。
+"#;
+
 const ANSWER_CHAT: &str = "Prism 分成三層：\n\n1. **介面**（Tauri + Prism 外觀）只負責送出 `Op`、接收 `Event`。\n2. **橋接**（`crates/bridge`）把 Tauri IPC 或 WebSocket 轉成同一個 `call()`。\n3. **引擎**（`prism-engine`）負責多模型轉接、agent 迴圈、工具與權限。\n\n| 層 | 語言 | 職責 |\n| --- | --- | --- |\n| UI | JS / CSS | 主題、動畫、對話畫面 |\n| Bridge | Rust | 指令分派、事件轉送 |\n| Engine | Rust | Provider、Agent、Tools |\n\n```rust\nlet handle = engine.spawn_thread(opts).await?;\nhandle.ops.send(Submission { id, op: Op::UserMessage { text, images: vec![] } })?;\n```\n\n> 介面永遠不直接碰 API 或檔案。\n";
 
 const REASONING_SERVER: &str = "使用者要改前端。開發伺服器要一直跑著才能看結果，所以用背景執行開起來（shell background: true），拿到 id 之後用 shell_output 讀日誌，確認 API 有沒有錯。";
@@ -818,6 +843,7 @@ impl MockBridge {
         .any(|k| lower.contains(k));
         let web = ["上網", "網頁", "web"].iter().any(|k| lower.contains(k));
         let math = ["math", "公式", "數學"].iter().any(|k| lower.contains(k));
+        let table = ["table", "表格"].iter().any(|k| lower.contains(k));
         let rejected = ["400", "bad request"].iter().any(|k| lower.contains(k));
         let subagents = ["subagent", "子任務", "子代理", "平行", "parallel"].iter().any(|k| lower.contains(k));
         let server = ["server", "dev server", "devserver", "伺服器", "serve"].iter().any(|k| lower.contains(k));
@@ -833,6 +859,8 @@ impl MockBridge {
             self.web_script(&tid, &mut cancel).await
         } else if math {
             self.answer_script(&tid, ANSWER_MATH, &mut cancel).await
+        } else if table {
+            self.answer_script(&tid, ANSWER_TABLE, &mut cancel).await
         } else if rejected {
             self.rejected_script(&tid, &mut cancel).await
         } else if remote {

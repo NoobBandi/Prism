@@ -303,7 +303,7 @@ function syncMd(tb, v, content) {
   const text = v.cm ? v.cm.state.doc.toString() : tb.info.text;
   if (text === v.mdSrc) return;
   v.mdSrc = text;
-  renderMarkdownDoc(v.mdEl.firstChild, text, { image: (src) => mdImage(tb, src) });
+  renderMarkdownDoc(v.mdEl.firstChild, text, { image: (src) => mdImage(tb, src), name: String(tb.name || '').replace(/\.[^.]+$/, '') });
 }
 
 /** A link inside a Markdown preview: an anchor in the page, or another file. */

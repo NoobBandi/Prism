@@ -7,9 +7,14 @@ import { html, setHtml } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
 import { emit, activeView } from './state.js';
+import { tableMenuItems } from './tables.js';
 
 let menu = null;
 let actions = [];
+// A menu opened from a button (openMenuAt): the button, told when it closes,
+// and the button whose press just closed its menu (that click toggles it shut).
+let anchor = null;
+let closed = { anchor: null, at: 0 };
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const key = (k) => (isMac ? `⌘${k}` : `Ctrl+${k}`);
@@ -44,6 +49,7 @@ function buildItems(target) {
     items.push('sep');
     items.push({ id: 'thcopyid', label: t('sidebar.copyId'), icon: 'copy', run: go('copy-id') });
     items.push({ id: 'thcopypath', label: t('sidebar.copyPath'), icon: 'file', run: go('copy-path') });
+    items.push({ id: 'thexport', label: t('exp.conversation'), icon: 'download', run: go('export-md') });
     items.push('sep');
     items.push({ id: 'thdelete', label: t('sidebar.delete'), icon: 'trash', run: () => row.querySelector('[data-action="delete"]')?.click() });
     return items;
@@ -99,6 +105,12 @@ function buildItems(target) {
     if (items.length) items.push('sep');
     items.push({ id: 'copysel', label: t('ctx.copy'), icon: 'copy', hint: key('C'), run: () => writeClipboard(selected) });
   }
+  // A table: copy it (TSV + HTML), as Markdown or CSV, or save a CSV.
+  const tableItems = selected ? [] : tableMenuItems(target);
+  if (tableItems.length) {
+    if (items.length) items.push('sep');
+    items.push(...tableItems);
+  }
   const codeCard = target.closest?.('.pr-code');
   if (codeCard) {
     if (items.length && !selected) items.push('sep');
@@ -123,6 +135,13 @@ function buildItems(target) {
     const raw = rawTextOf(answer);
     items.push({ id: 'copyanswer', label: t('ctx.copyAnswer'), icon: 'copy', run: () => writeClipboard(answer.innerText.trim()) });
     if (raw && raw.trim() !== answer.innerText.trim()) items.push({ id: 'copymd', label: t('ctx.copyMarkdown'), icon: 'code', run: () => writeClipboard(raw.trim()) });
+  }
+  // Anywhere in a conversation or a group's room: save all of it as Markdown.
+  const conv = inChat && !tableItems.length ? activeView() : null;
+  const room = !conv && !tableItems.length ? target.closest?.('.gp-feed') && document.querySelector('[data-gp="export"]') : null;
+  if (conv?.blocks.length || room) {
+    if (items.length) items.push('sep');
+    items.push({ id: 'exportconv', label: t('exp.conversation'), icon: 'download', run: () => (room ? room.click() : emit('export-conversation', { id: conv.id })) });
   }
   return items;
 }
@@ -157,8 +176,33 @@ export function closeContextMenu() {
   const m = menu;
   menu = null;
   actions = [];
+  if (anchor) {
+    const a = anchor;
+    anchor = null;
+    a.setAttribute('aria-expanded', 'false');
+    // Keys were in the menu: they go back to its button.
+    if (m.contains(document.activeElement)) a.focus({ preventScroll: true });
+  }
   m.setAttribute('data-leaving', '');
   setTimeout(() => m.remove(), 140);
+}
+
+/**
+ * A menu under a button (`items` as for the right-click menu), right-aligned
+ * to it. `focus`: the first item takes focus (opened from the keyboard). A
+ * second click on the button closes it.
+ */
+export function openMenuAt(btn, items, { focus = false } = {}) {
+  if (closed.anchor === btn && performance.now() - closed.at < 600) return;
+  const r = btn.getBoundingClientRect();
+  open(r.left, r.bottom + 4, items);
+  anchor = btn;
+  btn.setAttribute('aria-expanded', 'true');
+  const w = menu.offsetWidth;
+  const left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8));
+  menu.style.left = `${left}px`;
+  menu.style.transformOrigin = `right ${parseFloat(menu.style.top) < r.top ? 'bottom' : 'top'}`;
+  if (focus) menu.querySelector('.pr-ctx-item:not([disabled])')?.focus();
 }
 
 function open(x, y, items) {
@@ -210,8 +254,15 @@ export function initContextMenu() {
     open(e.clientX, e.clientY, items);
   });
   document.addEventListener('pointerdown', (e) => {
-    if (menu && !menu.contains(e.target)) closeContextMenu();
+    if (!menu || menu.contains(e.target)) return;
+    // A press on the menu's own button closes it; the click that follows must not reopen it.
+    if (anchor?.contains(e.target)) closed = { anchor, at: performance.now() };
+    closeContextMenu();
   }, true);
+  // Tab out of a button's menu closes it.
+  document.addEventListener('focusin', (e) => {
+    if (menu && anchor && !menu.contains(e.target) && e.target !== anchor) closeContextMenu();
+  });
   document.addEventListener('keydown', (e) => {
     if (!menu) return;
     if (e.key === 'Escape') {

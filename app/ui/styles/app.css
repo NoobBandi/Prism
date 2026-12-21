@@ -192,7 +192,33 @@ body[data-theme="light"] { background: #f4f7fb; }
 .pr-md hr { border: 0; border-top: 1px solid var(--border-etched); margin: 4px 0; width: 100%; }
 .pr-md :not(pre) > code { white-space: normal; word-break: break-word; }
 .pr-md > :first-child { margin-top: 0; }
-.pr-table-wrap { overflow-x: auto; }
+.pr-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--ag-v2-r-sm); scrollbar-width: thin; }
+/* A table's copy control (tables.js): top-right over the header band, shown
+   on hover or keyboard focus, and while its menu is open or it says Copied. */
+.pr-table { position: relative; }
+.pr-table-tools {
+  position: absolute; top: 5px; right: 5px; z-index: 2; display: inline-flex; align-items: center; padding: 2px; border-radius: 8px;
+  background: var(--surface-2); box-shadow: 0 0 0 1px var(--border), 0 6px 16px -10px rgba(0, 0, 0, 0.55);
+  opacity: 0; transform: translateY(-2px); pointer-events: none;
+  transition: opacity 140ms ease, transform 180ms var(--ag-ease-out, ease);
+}
+.ag-v2-stage[data-theme="light"] .pr-table-tools { background: #fff; box-shadow: 0 0 0 1px var(--border), 0 6px 16px -10px rgba(15, 23, 42, 0.3); }
+.pr-table:hover > .pr-table-tools, .pr-table-tools:focus-within,
+.pr-table-tools:has(> [aria-expanded="true"], > [data-copied="true"]) { opacity: 1; transform: none; pointer-events: auto; }
+.pr-table-btn {
+  all: unset; box-sizing: border-box; display: inline-grid; place-items: center; height: 22px; border-radius: 6px; cursor: pointer;
+  color: var(--muted-foreground); transition: background 100ms ease, color 100ms ease;
+}
+.pr-table-copy { width: 24px; }
+.pr-table-more { width: 18px; }
+.pr-table-btn:hover, .pr-table-more[aria-expanded="true"] { background: var(--hover-wash); color: var(--foreground); }
+.pr-table-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent); outline-offset: 0; }
+.pr-table-btn > svg { grid-area: 1 / 1; transition: opacity 160ms ease, transform 200ms cubic-bezier(0.23, 1, 0.32, 1), filter 160ms ease; }
+.pr-table-copy .pr-ok { opacity: 0; transform: translateY(-5px); filter: blur(2px); color: var(--success); }
+.pr-table-copy[data-copied="true"] > svg:not(.pr-ok) { opacity: 0; transform: translateY(5px); filter: blur(2px); }
+.pr-table-copy[data-copied="true"] .pr-ok { opacity: 1; transform: none; filter: none; }
+.pr-table-more::before { content: ""; position: absolute; left: -1px; top: 5px; bottom: 5px; width: 1px; background: var(--border-etched); }
+.pr-table-more { position: relative; }
 .pr-md .ag-v2-code-pre { max-height: 520px; white-space: pre; }
 
 .pr-think-text { white-space: pre-wrap; word-break: break-word; max-height: 360px; overflow-y: auto; scrollbar-width: thin; }

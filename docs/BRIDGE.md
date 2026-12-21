@@ -667,7 +667,7 @@ through these commands (a whole-config `save_config` keeps them).
 | `ssh_restore_preview` | `{thread_id, backup}` | `{host, host_label, path, diff, expect}`: the diff from the file now back to the backup |
 | `ssh_restore` | `{thread_id, backup, expect}` | `FileChange` (with a new `backup`, so it can be undone); refused if the file changed since the preview |
 
-Tauri-only extras: `pick_folder` → `string|null` (native dialog).
+Tauri-only extras: `pick_folder` → `string|null` (native dialog); `save_text_file` `{name, text, ext?, label?}` → `string|null` (save dialog that writes `text`, e.g. a Markdown or CSV export; null when cancelled — the browser dev server downloads the file instead).
 
 ## Mock data
 
@@ -691,7 +691,10 @@ at once (two explorers and a worker whose edit asks for approval). A prompt with
 `server`, `dev server`, `伺服器` or `serve` leaves an `npm run dev` running in
 the background, reads its log and shows the list and the output tab.
 A prompt with `400` or `bad request` fails with a provider 400 (the error is
-kept in the record like the engine does). `checkpoint_usage` starts at 343 MB
+kept in the record like the engine does). A prompt with `table` or `表格`
+answers with two GFM tables (a numeric benchmark, and cells with a pipe, a
+comma, quotes and a line break); in a group the lead answers with them in the
+room. `checkpoint_usage` starts at 343 MB
 in 6 stores, 205 MB of it in 4 orphans; `clear_checkpoints` subtracts from
 that (`all` also empties every mock record's `checkpoints`), and the scripted
 checkpoints follow `[checkpoints] enabled`.
