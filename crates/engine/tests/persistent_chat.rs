@@ -1178,3 +1178,32 @@ async fn a_self_hosted_run_verifies_too() {
     assert_eq!(run.spent.cost_usd, 0.0, "the review costs nothing on a self-hosted model");
     assert_eq!(run.finished.unwrap().verification.unwrap().checks[0].last.as_ref().unwrap().detail, "exists and matches");
 }
+
+// ── a reply continued after the output limit cut it off ─────────────────────
+
+/// Each continuation is a request of the run: its tokens and cost count.
+#[tokio::test]
+async fn a_continued_reply_counts_every_request_for_the_run() {
+    let cut = Step::Events(vec![
+        StreamEvent::TextDelta { text: "Checked the logs, ".into() },
+        StreamEvent::Usage { usage: Usage { input_tokens: 100, output_tokens: 10, ..Default::default() } },
+        StreamEvent::Done { stop_reason: StopReason::MaxTokens },
+    ]);
+    let more = Step::Events(vec![
+        StreamEvent::TextDelta { text: "nothing new.".into() },
+        StreamEvent::Usage { usage: Usage { input_tokens: 120, output_tokens: 7, ..Default::default() } },
+        StreamEvent::Done { stop_reason: StopReason::EndTurn },
+    ]);
+    let mut c = C::new(ApprovalPolicy::FullAuto, "chat", vec![cut, more, rest("r1", 5.0, "waiting")]);
+    c.start("Watch the logs", None);
+    c.turn().await;
+    let rec = c.record();
+    let reply = rec.messages.iter().find(|m| m.role == Role::Assistant && m.text().contains("Checked")).expect("the reply");
+    assert_eq!(reply.text(), "Checked the logs, nothing new.");
+    assert_eq!(reply.stats.as_ref().unwrap().continuations, 1);
+    let run = c.run();
+    // Every request of the wake counted, the continuation included.
+    assert_eq!(run.spent.tokens, rec.total_usage.total());
+    assert!(run.spent.tokens >= 110 + 127, "{}", run.spent.tokens);
+    assert!(run.spent.cost_usd > 0.0);
+}

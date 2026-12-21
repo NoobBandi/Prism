@@ -94,6 +94,13 @@ export async function setEffort(effort, { remember = true } = {}) {
   if (activeView()) await submit({ type: 'set_effort', effort });
 }
 
+/** The conversation's extra system prompt: null (its model's own), `{type:'off'}`
+ *  (none) or `{type:'preset', id}`. A new conversation takes the draft's. */
+export async function setExtraPrompt(choice) {
+  patch({ extra_prompt: choice || null });
+  if (activeView()) await submit({ type: 'set_extra_prompt', choice: choice || null });
+}
+
 export async function setMode(mode) {
   patch({ mode });
   if (activeView()) await submit({ type: 'set_mode', mode });

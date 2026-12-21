@@ -165,11 +165,12 @@ fn native_reply(blocks: serde_json::Value) -> Message {
             prism_engine::protocol::Part::Text { text: "searching".into() },
             prism_engine::protocol::Part::Native { provider: "anthropic".into(), origin: "api.anthropic.com".into(), content: blocks },
         ],
+        stats: None,
     }
 }
 
 fn tool_result(id: &str) -> Message {
-    Message { role: prism_engine::protocol::Role::Tool, parts: vec![prism_engine::protocol::Part::ToolResult { call_id: id.into(), content: "ok".into(), is_error: false }] }
+    Message { role: prism_engine::protocol::Role::Tool, parts: vec![prism_engine::protocol::Part::ToolResult { call_id: id.into(), content: "ok".into(), is_error: false }], stats: None }
 }
 
 #[test]
@@ -241,6 +242,7 @@ fn a_reminder_is_left_out_while_a_hosted_call_waits() {
             Part::ToolResult { call_id: "toolu_1".into(), content: "ok".into(), is_error: false },
             Part::Text { text: reminder.into() },
         ],
+        stats: None,
     };
     // Claude called web search and a client tool at once: the search waits.
     let waiting = native_reply(json!([

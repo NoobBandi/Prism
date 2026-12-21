@@ -508,6 +508,8 @@ impl Thread {
             reasoning: None,
             compat: None,
             web_search: false,
+            sampling: Default::default(),
+            continue_final: false,
         };
         let provider = self.ensure_provider().await.ok()?;
         let cost_before = self.cost.unwrap_or(0.0);
@@ -565,14 +567,14 @@ impl Thread {
         let part = Part::ToolCall { id: call.id.clone(), name: call.name.clone(), arguments: call.args.clone() };
         match self.rec.messages.last_mut() {
             Some(m) if m.role == Role::Assistant => m.parts.push(part),
-            _ => self.rec.messages.push(Message { role: Role::Assistant, parts: vec![part] }),
+            _ => self.rec.messages.push(Message { role: Role::Assistant, parts: vec![part], stats: None }),
         }
         self.save();
         let calls = vec![call];
         let mut results = vec![None];
         let cancelled = self.run_assigns(&calls, vec![0], &mut results, Some(turn.from.clone()), Some(turn.cue.clone())).await;
         let part = results.pop().flatten().unwrap_or_else(|| Part::ToolResult { call_id: calls[0].id.clone(), content: super::turn::CANCELLED_RESULT.into(), is_error: true });
-        self.rec.messages.push(Message { role: Role::Tool, parts: vec![part] });
+        self.rec.messages.push(Message { role: Role::Tool, parts: vec![part], stats: None });
         self.save();
         if cancelled {
             return None;

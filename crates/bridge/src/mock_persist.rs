@@ -351,7 +351,7 @@ impl MockBridge {
             self.emit(tid, Event::TitleChanged { title });
         }
         self.persist_notice(tid, "started");
-        self.with_thread(tid, |t| t.record.messages.push(Message { role: Role::User, parts: vec![Part::Text { text: order.clone() }] }));
+        self.with_thread(tid, |t| t.record.messages.push(Message { role: Role::User, parts: vec![Part::Text { text: order.clone() }], stats: None }));
         self.persist_turn(tid, WakeWhy::Start, None);
         Ok(())
     }
@@ -384,7 +384,7 @@ impl MockBridge {
             format!("[Wake {id}] {} · why: {words}\nStanding order: {}\nGo on toward the order: rest, post or finish as needed.", chrono::Local::now().format("%a %Y-%m-%d %H:%M"), r.order)
         });
         if let Some(p) = packet {
-            self.with_thread(tid, |t| t.record.messages.push(Message { role: Role::User, parts: vec![Part::Text { text: p }] }));
+            self.with_thread(tid, |t| t.record.messages.push(Message { role: Role::User, parts: vec![Part::Text { text: p }], stats: None }));
         }
         self.persist_turn(tid, why, None);
     }
@@ -837,8 +837,8 @@ impl MockBridge {
     fn record_finish(&self, tid: &str, id: &str, args: Value, out: &str, is_error: bool) {
         self.emit(tid, Event::ToolCallEnd { call_id: id.into(), output: out.into(), is_error, truncated: false, duration_ms: 3600 });
         self.with_thread(tid, |t| {
-            t.record.messages.push(Message { role: Role::Assistant, parts: vec![Part::ToolCall { id: id.into(), name: "finish".into(), arguments: args }] });
-            t.record.messages.push(Message { role: Role::Tool, parts: vec![Part::ToolResult { call_id: id.into(), content: out.into(), is_error }] });
+            t.record.messages.push(Message { role: Role::Assistant, parts: vec![Part::ToolCall { id: id.into(), name: "finish".into(), arguments: args }], stats: None });
+            t.record.messages.push(Message { role: Role::Tool, parts: vec![Part::ToolResult { call_id: id.into(), content: out.into(), is_error }], stats: None });
         });
     }
 

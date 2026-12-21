@@ -35,6 +35,29 @@ tools = true                         # also: vision, reasoning, max_output, name
 
 Older configs keep loading: `default_provider`/`default_model`, `models` and `context_windows` are migrated to the shape above on the next save.
 
+### Sampling and extra system prompts
+
+A model's overrides can also set sampling parameters and an extra system prompt (Settings › Provider › Advanced › Overrides › 取樣參數). Every field is optional: a field left out uses the model's or the server's default and is never sent.
+
+```toml
+[providers.ollama-lan.model_overrides."qwen3:32b"]
+system_prompt = "請用繁體中文回答。"    # added after Prism's own system prompt
+
+[providers.ollama-lan.model_overrides."qwen3:32b".sampling]
+temperature = 0.7                    # also: top_p, top_k, min_p, repetition_penalty,
+top_k = 20                           #   presence_penalty, frequency_penalty, seed
+max_tokens = 4096                    # output per reply (clamped to the model's limit and the context left)
+
+[[system_prompts]]                   # named presets, picked per conversation in its model menu
+id = "brief"
+name = "精簡回答"
+text = "Be brief."
+```
+
+Each adapter sends only what its API takes: self-hosted servers and custom OpenAI-compatible endpoints get `top_k`, `min_p` and `repetition_penalty` (`repeat_penalty` on Ollama, LM Studio and llama.cpp); OpenAI's own API only the standard fields (none of temperature, top_p or the penalties for its reasoning models); Anthropic `temperature`, `top_p` and `top_k` (never temperature with top_p on Claude, none while thinking or on adaptive-thinking models); Gemini `temperature`, `topP`, `topK` and `seed`; the Responses API `temperature` and `top_p` for non-reasoning models. A preset's `quirks.sampling` (in `crates/engine/presets.toml`) lists what a cloud endpoint takes beyond the standard fields.
+
+A reply the output limit cuts off while writing text is continued automatically (at most three times, merged into one message); a tool call it cuts off is never run.
+
 ## API keys
 
 Store the key in the OS keyring. The key is read from stdin, so it does not end up in your shell history:

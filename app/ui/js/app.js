@@ -653,9 +653,13 @@ async function send(text, images = [], meta = {}) {
         mode: d.mode,
         approval_policy: d.approval_policy,
         ssh_hosts: hosts,
+        extra_prompt: d.extra_prompt || null,
       });
       // Hosts are per conversation: the next new one starts from its project's again.
       d.ssh_hosts = null;
+      const extraPrompt = d.extra_prompt || null;
+      // So is the extra prompt picked for it: the next one starts with the model's own.
+      d.extra_prompt = null;
       const id = res.thread_id;
       const view = getView(id);
       view.loaded = true;
@@ -665,7 +669,7 @@ async function send(text, images = [], meta = {}) {
       setView('chat');
       emit('active');
       state.threads.unshift({ id, title: view.title, cwd: res.cwd || (noFolder ? '' : state.cwd), provider: d.provider, model: d.model, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), message_count: 0, ssh_hosts: hosts });
-      view.session = view.session || { provider: d.provider, model: d.model, cwd: res.cwd || state.cwd, effort: d.effort, mode: d.mode, approval_policy: d.approval_policy, ssh_hosts: hosts };
+      view.session = view.session || { provider: d.provider, model: d.model, cwd: res.cwd || state.cwd, effort: d.effort, mode: d.mode, approval_policy: d.approval_policy, ssh_hosts: hosts, extra_prompt: extraPrompt };
       emit('threads');
     }
     const view = activeView();

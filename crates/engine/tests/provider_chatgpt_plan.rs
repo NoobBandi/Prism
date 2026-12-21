@@ -11,8 +11,8 @@ fn req() -> ModelRequest {
         system: Some("Be brief.".into()),
         messages: vec![
             Message::user_text("list files"),
-            Message { role: Role::Assistant, parts: vec![Part::ToolCall { id: "c1".into(), name: "list_dir".into(), arguments: json!({"path": "."}) }] },
-            Message { role: Role::Tool, parts: vec![Part::ToolResult { call_id: "c1".into(), content: "a.rs".into(), is_error: false }] },
+            Message { role: Role::Assistant, parts: vec![Part::ToolCall { id: "c1".into(), name: "list_dir".into(), arguments: json!({"path": "."}) }], stats: None },
+            Message { role: Role::Tool, parts: vec![Part::ToolResult { call_id: "c1".into(), content: "a.rs".into(), is_error: false }], stats: None },
         ],
         tools: vec![ToolSpec { name: "list_dir".into(), description: "d".into(), parameters: json!({"type": "object"}) }],
         temperature: Some(0.2),

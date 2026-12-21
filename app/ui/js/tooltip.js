@@ -25,6 +25,8 @@ function ensure() {
 function fill(el) {
   const t = ensure();
   t.replaceChildren();
+  // `data-tip-wide`: a longer explanation gets a wider tip.
+  t.toggleAttribute('data-wide', el.dataset.tipWide !== undefined);
   const title = document.createElement('div');
   title.className = 'pr-tip-title';
   title.textContent = el.dataset.tip || '';

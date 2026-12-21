@@ -18,6 +18,12 @@
 //! are re-attached in order to its `functionCall` parts (Gemini 3 requires this
 //! for function calling), or to its first text part when it has no calls.
 //!
+//! ## Sampling parameters
+//! `generationConfig` takes `temperature`, `topP`, `topK` and `seed` (an
+//! int32: larger seeds are folded into its range). `min_p`, the repetition
+//! penalty and the presence / frequency penalties are dropped (several
+//! Gemini models answer 400 "Penalty is not enabled" to the latter).
+//!
 //! No live key was available: tested against hand-written fixtures only.
 
 use std::collections::HashMap;
@@ -310,6 +316,15 @@ pub fn build_request_body(req: &ModelRequest) -> Value {
     }
     if let Some(t) = req.temperature {
         gen.insert("temperature".into(), json!(t));
+    }
+    if let Some(p) = req.sampling.top_p {
+        gen.insert("topP".into(), json!(p));
+    }
+    if let Some(k) = req.sampling.top_k {
+        gen.insert("topK".into(), json!(k));
+    }
+    if let Some(seed) = req.sampling.seed {
+        gen.insert("seed".into(), json!(seed % (i32::MAX as u64 + 1)));
     }
     if let Some(e) = req.effort {
         gen.insert(

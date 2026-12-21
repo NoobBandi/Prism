@@ -232,8 +232,8 @@ mod tests {
     fn finds_words_with_a_snippet_and_the_message() {
         let a = rec("a", "2026-12-01T00:00:00Z", vec![
             Message::user_text("How do I RUN TESTS here?\n<attachment name=\"x.txt\">\nrun tests inside the file\n</attachment>"),
-            Message { role: Role::Assistant, parts: vec![Part::Reasoning { text: "run tests thinking".into(), signature: None }, Part::Text { text: "Use `cargo test` to run tests in every crate of the workspace, then read the summary line.".into() }] },
-            Message { role: Role::Tool, parts: vec![Part::ToolResult { call_id: "c".into(), content: "run tests output".into(), is_error: false }] },
+            Message { role: Role::Assistant, parts: vec![Part::Reasoning { text: "run tests thinking".into(), signature: None }, Part::Text { text: "Use `cargo test` to run tests in every crate of the workspace, then read the summary line.".into() }], stats: None },
+            Message { role: Role::Tool, parts: vec![Part::ToolResult { call_id: "c".into(), content: "run tests output".into(), is_error: false }], stats: None },
             Message::user_text("[Conversation summary] run tests"),
             Message::user_text("[Wake w1] run tests"),
         ]);

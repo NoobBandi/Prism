@@ -19,6 +19,11 @@
 #   reasoning_effort | reasoning_object | thinking_type | enable_thinking | none.
 #   `quirks.reasoning_echo` sends reasoning back on assistant messages
 #   (reasoning_content | reasoning_details).
+# - `quirks.sampling` says which sampling fields beyond OpenAI's standard ones
+#   an endpoint takes: `extras` (top_k | min_p | repetition_penalty; unset =
+#   all three for self-hosted servers and custom endpoints, none for other
+#   presets), `drop` (standard fields it rejects), `seed_field`,
+#   `repetition_field`. Fields an endpoint doesn't take are never sent.
 # - Self-hosted presets set `server`; ports and API paths live in
 #   `prism_config::servers` (one table, used by host normalisation too).
 # - Template variables (`{resource}`) are filled from `vars` when the
@@ -111,7 +116,7 @@ env = "OPENROUTER_API_KEY"
 key_url = "https://openrouter.ai/settings/keys"
 docs_url = "https://openrouter.ai/docs/quickstart"
 models_dev = "openrouter"
-quirks = { reasoning_param = "reasoning_object", reasoning_echo = "reasoning_details" }
+quirks = { reasoning_param = "reasoning_object", reasoning_echo = "reasoning_details", sampling = { extras = ["top_k", "min_p", "repetition_penalty"] } }
 
 [[presets]]
 id = "qwen"
@@ -130,7 +135,7 @@ models_dev = "alibaba"
 aliases = ["dashscope", "alibaba", "aliyun", "bailian", "model studio", "通義", "百煉"]
 domains = ["aliyuncs.com", "qwencloudapi.com", "qianwenaiapi.com"]
 image_generation = "dashscope"
-quirks = { reasoning_param = "enable_thinking" }
+quirks = { reasoning_param = "enable_thinking", sampling = { extras = ["top_k", "repetition_penalty"] } }
 
 [[presets.variants]]
 id = "intl"
@@ -420,6 +425,7 @@ env = "MISTRAL_API_KEY"
 key_url = "https://console.mistral.ai/api-keys"
 docs_url = "https://docs.mistral.ai/getting-started/models/"
 models_dev = "mistral"
+quirks = { sampling = { seed_field = "random_seed" } }
 
 [[presets]]
 id = "siliconflow"
@@ -435,7 +441,7 @@ key_url = "https://cloud.siliconflow.com/account/ak"
 docs_url = "https://docs.siliconflow.com/"
 models_dev = "siliconflow"
 aliases = ["硅基流動", "硅基流动"]
-quirks = { reasoning_param = "enable_thinking" }
+quirks = { reasoning_param = "enable_thinking", sampling = { extras = ["top_k", "min_p"] } }
 
 [[presets.variants]]
 id = "intl"
@@ -469,6 +475,7 @@ env = "TOGETHER_API_KEY"
 key_url = "https://api.together.ai/settings/api-keys"
 docs_url = "https://docs.together.ai/docs/serverless-models"
 models_dev = "togetherai"
+quirks = { sampling = { extras = ["top_k", "min_p", "repetition_penalty"] } }
 
 [[presets]]
 id = "fireworks"
@@ -483,6 +490,7 @@ env = "FIREWORKS_API_KEY"
 key_url = "https://app.fireworks.ai/settings/users/api-keys"
 docs_url = "https://fireworks.ai/docs/"
 models_dev = "fireworks-ai"
+quirks = { sampling = { extras = ["top_k", "min_p", "repetition_penalty"] } }
 
 [[presets]]
 id = "cerebras"
@@ -497,7 +505,7 @@ env = "CEREBRAS_API_KEY"
 key_url = "https://cloud.cerebras.ai/platform"
 docs_url = "https://inference-docs.cerebras.ai/models/overview"
 models_dev = "cerebras"
-quirks = { reasoning_param = "reasoning_effort" }
+quirks = { reasoning_param = "reasoning_effort", sampling = { drop = ["presence_penalty", "frequency_penalty"] } }
 
 # ───────────────────────────────────────────────────────────── advanced
 
@@ -576,7 +584,7 @@ server = "ollama"
 auth = "none"
 docs_url = "https://docs.ollama.com/api/openai-compatibility"
 locations = ["local", "lan", "cloud"]
-quirks = { reasoning_param = "reasoning_effort" }
+quirks = { reasoning_param = "reasoning_effort", sampling = { repetition_field = "repeat_penalty" } }
 
 [presets.cloud]
 name = "Ollama Cloud"
@@ -598,7 +606,7 @@ server = "lmstudio"
 auth = "none"
 docs_url = "https://lmstudio.ai/docs/developer/rest/list"
 locations = ["local", "lan"]
-quirks = { reasoning_param = "reasoning_effort" }
+quirks = { reasoning_param = "reasoning_effort", sampling = { repetition_field = "repeat_penalty" } }
 
 [[presets]]
 id = "llamacpp"
@@ -613,7 +621,7 @@ auth = "none"
 docs_url = "https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md"
 locations = ["local", "lan"]
 aliases = ["llama-server", "llama.cpp server"]
-quirks = { reasoning_param = "reasoning_effort" }
+quirks = { reasoning_param = "reasoning_effort", sampling = { repetition_field = "repeat_penalty" } }
 
 [[presets]]
 id = "vllm"
@@ -761,6 +769,7 @@ env = "DEEPINFRA_API_KEY"
 key_url = "https://deepinfra.com/dash/api_keys"
 docs_url = "https://deepinfra.com/docs"
 models_dev = "deepinfra"
+quirks = { sampling = { extras = ["top_k", "min_p", "repetition_penalty"] } }
 
 [[presets]]
 id = "novita"
@@ -774,6 +783,7 @@ env = "NOVITA_API_KEY"
 key_url = "https://novita.ai/settings/key-management"
 docs_url = "https://novita.ai/docs/guides/introduction"
 models_dev = "novita-ai"
+quirks = { sampling = { extras = ["top_k", "min_p", "repetition_penalty"] } }
 
 [[presets]]
 id = "baseten"

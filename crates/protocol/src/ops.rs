@@ -92,6 +92,20 @@ impl Adjust {
     }
 }
 
+/// Which extra system prompt a conversation adds after Prism's own
+/// (Settings › Providers: a model's 「額外系統提示詞」, Settings › General:
+/// named presets). A conversation without a choice (`None` where this is
+/// optional) uses its model's own extra prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ExtraPrompt {
+    /// No extra prompt (「無」), not even the model's own.
+    Off,
+    /// A named preset (`[[system_prompts]]`, by id). A preset deleted since
+    /// falls back to the model's own prompt.
+    Preset { id: String },
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ImageInput {
     pub mime: String,
@@ -128,6 +142,12 @@ pub enum Op {
     SetEffort { effort: Effort },
     SetMode { mode: AgentMode },
     SetApprovalPolicy { policy: ApprovalPolicy },
+    /// The conversation's extra system prompt from the next model request
+    /// on. `None`: the model's own (the default).
+    SetExtraPrompt {
+        #[serde(default)]
+        choice: Option<ExtraPrompt>,
+    },
     /// A group conversation: read the group's definition again now (its
     /// approval level, members' permissions and models), also mid-run, so an
     /// edit in the group's panel applies at once. Other conversations ignore it.
@@ -246,5 +266,20 @@ mod tests {
         let json = serde_json::to_string(&op).unwrap();
         assert_eq!(json, r#"{"type":"save_user_message","from_end":1,"original":"a","text":"b"}"#);
         assert_eq!(serde_json::from_str::<Op>(&json).unwrap(), op);
+    }
+
+    #[test]
+    fn extra_prompt_choice_round_trips() {
+        for (choice, wire) in [
+            (None, r#"{"type":"set_extra_prompt","choice":null}"#),
+            (Some(ExtraPrompt::Off), r#"{"type":"set_extra_prompt","choice":{"type":"off"}}"#),
+            (Some(ExtraPrompt::Preset { id: "p1".into() }), r#"{"type":"set_extra_prompt","choice":{"type":"preset","id":"p1"}}"#),
+        ] {
+            let op = Op::SetExtraPrompt { choice };
+            assert_eq!(serde_json::to_string(&op).unwrap(), wire);
+            assert_eq!(serde_json::from_str::<Op>(wire).unwrap(), op);
+        }
+        // An older UI that leaves `choice` out means the model's own.
+        assert_eq!(serde_json::from_str::<Op>(r#"{"type":"set_extra_prompt"}"#).unwrap(), Op::SetExtraPrompt { choice: None });
     }
 }
