@@ -84,14 +84,14 @@ pub fn resolve_in_workspace(cwd: &Path, path: &str) -> Result<PathBuf, ToolError
             Err(_) => {
                 if existing.symlink_metadata().is_ok() {
                     // Exists as a link but its target does not: dangling symlink.
-                    return Err(ToolError::OutsideWorkspace(format!("{path} (dangling symlink)")));
+                    return Err(ToolError::OutsideWorkspace(format!("{path} is a link to a file that doesn't exist; file tools don't follow it.")));
                 }
                 match (existing.file_name().map(|s| s.to_os_string()), existing.parent()) {
                     (Some(name), Some(parent)) => {
                         rest.push(name);
                         existing = parent.to_path_buf();
                     }
-                    _ => return Err(ToolError::OutsideWorkspace(path.to_string())),
+                    _ => return Err(outside(path, &root)),
                 }
             }
         }
@@ -101,9 +101,20 @@ pub fn resolve_in_workspace(cwd: &Path, path: &str) -> Result<PathBuf, ToolError
         full.push(name);
     }
     if !full.starts_with(&root) {
-        return Err(ToolError::OutsideWorkspace(path.to_string()));
+        return Err(outside(path, &root));
     }
     Ok(full)
+}
+
+/// The error for a path outside the workspace: what is allowed, and what to
+/// do instead (models used to retry the same path or guess at the rule).
+fn outside(path: &str, root: &Path) -> ToolError {
+    ToolError::OutsideWorkspace(format!(
+        "{path} is outside the workspace ({}). The file tools (read_file, write_file, apply_patch, grep, list_dir) \
+         only reach files inside it, and files attached to this conversation. Use a path inside the workspace; \
+         for a file elsewhere, read it with the shell tool, or ask the user to attach it or open its folder.",
+        root.display()
+    ))
 }
 
 fn expand_tilde(p: &str) -> PathBuf {

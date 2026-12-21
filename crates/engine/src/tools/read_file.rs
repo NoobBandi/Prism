@@ -91,7 +91,8 @@ fn read(cwd: &std::path::Path, a: Args) -> Result<ToolOutput, ToolError> {
     }
     let bytes = std::fs::read(&abs).map_err(|e| ToolError::Failed(format!("read {rel}: {e}")))?;
     if looks_binary(&bytes) {
-        return Ok(ToolOutput::err(format!("{rel} appears to be a binary file ({} bytes); not shown.", bytes.len())));
+        let what = binary_kind(&bytes).map(|k| format!("is {k}")).unwrap_or_else(|| "appears to be a binary file".into());
+        return Ok(ToolOutput::err(format!("{rel} {what} ({} bytes); read_file reads text files only.", bytes.len())));
     }
     let text = match String::from_utf8(bytes) {
         Ok(t) => t,
@@ -102,16 +103,20 @@ fn read(cwd: &std::path::Path, a: Args) -> Result<ToolOutput, ToolError> {
     }
     let lines: Vec<&str> = text.lines().collect();
     let total = lines.len();
-    let start = a.start_line.unwrap_or(1).max(1);
+    // A range given backwards (`start_line: 270, end_line: 200`) is read the
+    // right way round, with a note, rather than refused.
+    let (from, to, swapped) = match (a.start_line, a.end_line) {
+        (Some(s), Some(e)) if e < s => (Some(e), Some(s), true),
+        (s, e) => (s, e, false),
+    };
+    let start = from.unwrap_or(1).max(1);
     if start > total {
-        return Ok(ToolOutput::err(format!("start_line {start} is past the end of {rel} ({total} lines).")));
+        return Ok(ToolOutput::err(format!(
+            "start_line {start} is past the end of {rel}, which has {total} lines. Read it with a start_line of at most {total}, or without one."
+        )));
     }
-    let explicit_end = a.end_line.map(|e| e.min(total));
-    let end = match explicit_end {
-        Some(e) if e < start => {
-            return Ok(ToolOutput::err(format!("end_line {} is before start_line {start}.", a.end_line.unwrap())));
-        }
-        Some(e) => e,
+    let end = match to {
+        Some(e) => e.min(total),
         None => (start + DEFAULT_MAX_LINES - 1).min(total),
     };
     let width = end.to_string().len().max(4);
@@ -121,6 +126,9 @@ fn read(cwd: &std::path::Path, a: Args) -> Result<ToolOutput, ToolError> {
         let line = line.strip_suffix('\r').unwrap_or(line);
         out.push_str(&format!("{n:>width$}\t{}\n", clip_line(line, MAX_LINE_CHARS)));
     }
+    if swapped {
+        out.push_str(&format!("\n[end_line was before start_line; showing lines {start}-{end}]"));
+    }
     if end < total || start > 1 {
         out.push_str(&format!("\n[showing lines {start}-{end} of {total} in {rel}"));
         if end < total {
@@ -129,4 +137,22 @@ fn read(cwd: &std::path::Path, a: Args) -> Result<ToolOutput, ToolError> {
         out.push(']');
     }
     Ok(ToolOutput::ok(out))
+}
+
+/// What kind of binary file `bytes` start like, for the refusal.
+fn binary_kind(bytes: &[u8]) -> Option<&'static str> {
+    const KINDS: &[(&[u8], &str)] = &[
+        (b"\x89PNG", "a PNG image"),
+        (b"\xFF\xD8\xFF", "a JPEG image"),
+        (b"GIF8", "a GIF image"),
+        (b"%PDF", "a PDF document"),
+        (b"PK\x03\x04", "a ZIP archive (or a file in a ZIP-based format such as .docx or .xlsx)"),
+        (b"\x7FELF", "an executable"),
+        (b"\xCF\xFA\xED\xFE", "an executable"),
+        (b"SQLite format 3", "an SQLite database"),
+    ];
+    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("a WebP image");
+    }
+    KINDS.iter().find(|(magic, _)| bytes.starts_with(magic)).map(|(_, k)| *k)
 }

@@ -11,7 +11,8 @@ use tokio_util::sync::CancellationToken;
 pub enum ToolError {
     #[error("invalid arguments: {0}")]
     InvalidArgs(String),
-    #[error("path outside workspace: {0}")]
+    /// The whole message (path, the workspace, what to do instead).
+    #[error("{0}")]
     OutsideWorkspace(String),
     #[error("{0}")]
     Failed(String),

@@ -79,6 +79,39 @@ async fn read_file_ranges_and_errors() {
     assert!(matches!(r, Err(ToolError::InvalidArgs(_))));
 }
 
+/// What models got wrong in real conversations, read the way they meant it
+/// or answered with what to do instead.
+#[tokio::test]
+async fn read_file_forgives_and_explains() {
+    let d = tempfile::tempdir().unwrap();
+    let content: String = (1..=10).map(|i| format!("line {i}\n")).collect();
+    write(d.path(), "a.txt", &content);
+    // A backwards range (`start_line: 8, end_line: 3`) is read as 3–8.
+    let out = run(d.path(), "read_file", json!({"path": "a.txt", "start_line": 8, "end_line": 3})).await.unwrap();
+    assert!(!out.is_error, "{}", out.content);
+    assert!(out.content.contains("   3\tline 3") && out.content.contains("   8\tline 8"), "{}", out.content);
+    assert!(!out.content.contains("line 9"), "{}", out.content);
+    assert!(out.content.contains("end_line was before start_line"), "{}", out.content);
+    // Past the end: how long the file is and what to ask for.
+    let out = run(d.path(), "read_file", json!({"path": "a.txt", "start_line": 75, "end_line": 105})).await.unwrap();
+    assert!(out.is_error && out.content.contains("10 lines") && out.content.contains("at most 10"), "{}", out.content);
+    // An image says it is one.
+    std::fs::write(d.path().join("shot.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap();
+    let out = run(d.path(), "read_file", json!({"path": "shot.png"})).await.unwrap();
+    assert!(out.is_error && out.content.contains("PNG image") && out.content.contains("text files only"), "{}", out.content);
+    // Outside the workspace: where the workspace is and what to do.
+    let r = run(d.path(), "read_file", json!({"path": "/etc/hosts"})).await;
+    match r {
+        Err(e @ ToolError::OutsideWorkspace(_)) => {
+            let m = e.to_string();
+            let root = d.path().canonicalize().unwrap();
+            assert!(m.contains("/etc/hosts is outside the workspace") && m.contains(root.to_str().unwrap()), "{m}");
+            assert!(m.contains("shell tool") && m.contains("attach"), "{m}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 #[tokio::test]
 async fn read_file_caps_large_files() {
     let d = tempfile::tempdir().unwrap();
