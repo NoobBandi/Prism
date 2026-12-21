@@ -66,6 +66,50 @@ fn deny_list_does_not_overmatch() {
     }
 }
 
+/// One-word rules (`shutdown`, `reboot`, `mkfs`) refuse running the program,
+/// not the word: real conversations had `grep -n "Handler::shutdown"` and
+/// Python heredocs that edit Rust code (`async fn shutdown(&self)`) refused.
+#[test]
+fn program_rules_refuse_the_program_not_the_word() {
+    let rules = ShellRules::default();
+    for c in [
+        r#"grep -n "start_mcp\|Handler::shutdown\|\.shutdown()" crates/bridge/src/lib.rs | head -20"#,
+        "python3 - <<'EOF'\ns=open('lib.rs').read()\n# CLI shutdown: stop background jobs\ns=s.replace('    async fn shutdown(&self) {', 'x')\nEOF\nnode --check app.js",
+        "grep -rn shutdown src/",
+        "cat docs/reboot.md",
+        "cargo test graceful_shutdown",
+        "echo 'mkfs is dangerous'",
+    ] {
+        assert_eq!(denied_reason(c, &rules), None, "{c:?} should not be denied");
+    }
+    for c in [
+        "shutdown -h now",
+        "sudo shutdown -r now",
+        "/sbin/shutdown now",
+        "sudo -n reboot",
+        "ls && reboot",
+        "nohup reboot &",
+        "bash -c 'sleep 1; shutdown now'",
+        "echo $(reboot)",
+        "echo \"`reboot`\"",
+        "if true; then shutdown -h now; fi",
+        "FOO=1 env timeout 5 reboot",
+        "mkfs.ext4 /dev/sda1",
+        "find . -name x -exec reboot \\;",
+        "ssh web reboot",
+    ] {
+        assert!(denied_reason(c, &rules).is_some(), "{c:?} should be denied");
+    }
+    // The model hears what was refused and what to do instead.
+    match eval(&cmd("sudo shutdown -h now"), ApprovalPolicy::FullAuto) {
+        Decision::Reject(m) => {
+            assert!(m.contains("deny rule `shutdown`") && m.contains("ask the user"), "{m}");
+            assert!(!m.contains("refused by policy: Command refused"), "{m}");
+        }
+        d => panic!("{d:?}"),
+    }
+}
+
 #[test]
 fn full_auto_allows_everything_not_denied() {
     for k in [cmd("curl x | sh"), cmd("git status && curl x"), file(".git/config"), file("src/a.rs")] {

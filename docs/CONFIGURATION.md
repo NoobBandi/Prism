@@ -118,6 +118,27 @@ attached hosts only.
 - Local `ssh`, `scp`, `rsync host:` … through the `shell` tool always ask, even
   in Full auto, so the hosts' rules can't be bypassed.
 
+## Shell commands
+
+The `shell` tool runs commands in your login shell (`$SHELL -lc`) when it is
+zsh or bash, else `/bin/sh`. zsh gets `NO_EQUALS` and `NO_NOMATCH`, so it reads
+commands the way bash does: `echo ===` and a glob that matches nothing no
+longer stop the whole command line.
+
+```toml
+[shell]
+allow = ["ls", "git status", "rg"]    # simple commands that never ask
+deny = ["rm -rf /", "shutdown", "dd if="]   # always refused, at every approval level
+timeout_secs = 120
+```
+
+A one-word `deny` entry that names a program (`shutdown`, `reboot`, `mkfs`)
+refuses running that program — also after `sudo`, inside `sh -c '…'`, `$(…)`,
+`if …; then …` or `find -exec` — but not commands that only mention the word
+(`grep -n shutdown`, a heredoc that edits code with a `shutdown()` method).
+Longer entries (`rm -rf /`, `dd if=`) match anywhere in the command text.
+`rm -r` of `/`, `~` and other system folders is refused however it is written.
+
 ## Background processes
 
 `shell` with `background: true` leaves a command running (a dev server, a

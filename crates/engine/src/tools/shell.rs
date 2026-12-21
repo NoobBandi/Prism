@@ -75,8 +75,46 @@ fn shell_argv(command: &str) -> Vec<std::ffi::OsString> {
             (name == "zsh" || name == "bash") && std::path::Path::new(s).exists()
         });
         match user_shell {
+            Some(sh) if is_zsh(&sh) => {
+                let mut argv: Vec<std::ffi::OsString> = vec![sh.into()];
+                argv.extend(ZSH_LIKE_BASH.iter().map(Into::into));
+                argv.extend(["-lc".into(), command.into()]);
+                argv
+            }
             Some(sh) => vec![sh.into(), "-lc".into(), command.into()],
             None => vec!["/bin/sh".into(), "-c".into(), command.into()],
+        }
+    }
+}
+
+/// zsh options that make it read commands the way bash does, as models write
+/// them. Without them zsh stops the whole command line at `echo ===` ("==
+/// not found": `=word` expands to a program's path), at `[ "$a" == b ]`, and
+/// at a glob that matches nothing ("no matches found") — the commands after
+/// them never run.
+#[cfg(not(windows))]
+const ZSH_LIKE_BASH: [&str; 4] = ["-o", "NO_EQUALS", "-o", "NO_NOMATCH"];
+
+#[cfg(not(windows))]
+fn is_zsh(shell: &str) -> bool {
+    std::path::Path::new(shell).file_name().and_then(|n| n.to_str()) == Some("zsh")
+}
+
+/// The shell `shell` commands run in, for the system prompt: the user's zsh
+/// or bash (as a login shell), else `/bin/sh`.
+pub fn shell_label() -> String {
+    #[cfg(windows)]
+    {
+        "cmd.exe".into()
+    }
+    #[cfg(not(windows))]
+    {
+        let argv = shell_argv("");
+        let sh = argv[0].to_string_lossy().into_owned();
+        if is_zsh(&sh) {
+            format!("{sh} (with bash-style globbing: a glob that matches nothing is passed on as is, and `=word` is not expanded)")
+        } else {
+            sh
         }
     }
 }
@@ -180,7 +218,7 @@ impl Tool for Shell {
         }
         // Defense in depth: the agent loop already consults the policy.
         if let Some(reason) = crate::policy::denied_reason(&a.command, &ctx.shell_rules) {
-            return Ok(ToolOutput::err(format!("Command refused: {reason}")));
+            return Ok(ToolOutput::err(format!("Rejected by policy: {}", crate::policy::refusal_message(&reason))));
         }
         let dir = Self::resolve_workdir(ctx, a.workdir.as_deref())?;
         let timeout_secs = a.timeout_secs.unwrap_or(ctx.shell_rules.timeout_secs).clamp(1, MAX_TIMEOUT_SECS);

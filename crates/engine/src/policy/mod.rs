@@ -336,6 +336,12 @@ fn catastrophic_rm(words: &[String]) -> Option<String> {
 
 /// If `command` matches the deny list (or a built-in catastrophic pattern such
 /// as `rm -rf /` written any way), the reason it is refused.
+///
+/// A one-word pattern that names a program (`shutdown`, `reboot`, `mkfs`)
+/// refuses running that program — also after `sudo`, inside `sh -c`, `$(…)`
+/// or `if …; then` — but not every mention of the word: `grep -n shutdown`,
+/// `engine.shutdown()` in a heredoc that edits code, or a comment saying
+/// "shutdown" run. Other patterns (`rm -rf /`, `dd if=`) match as text.
 pub fn denied_reason(command: &str, rules: &ShellRules) -> Option<String> {
     let collapsed = collapse_ws(command);
     let analysis = analyze(command);
@@ -343,13 +349,27 @@ pub fn denied_reason(command: &str, rules: &ShellRules) -> Option<String> {
     // `rm  -rf   /` are caught the same way as `rm -rf /`.
     let mut forms = vec![collapsed];
     forms.extend(analysis.segments.iter().map(|s| s.join(" ")));
+    let mut segments: Option<Vec<Vec<String>>> = None;
     for pat in &rules.deny {
         let p = collapse_ws(pat);
-        if forms.iter().any(|f| deny_match(f, &p)) {
+        let hit = if remote::program_word(&p) {
+            remote::runs_program(segments.get_or_insert_with(|| remote::all_segments(command)), &p)
+        } else {
+            forms.iter().any(|f| deny_match(f, &p))
+        };
+        if hit {
             return Some(format!("matches deny rule `{p}`"));
         }
     }
     analysis.segments.iter().find_map(|s| catastrophic_rm(s))
+}
+
+/// What the model is told when the deny list refuses a command.
+pub fn refusal_message(reason: &str) -> String {
+    format!(
+        "the command was refused: it {reason} (the deny list, `[shell] deny` in config.toml). Nothing ran. \
+         Don't try to get around the rule; if this step is really needed, ask the user to run it."
+    )
 }
 
 /// File names / directories that are sensitive to modify.
@@ -419,7 +439,7 @@ pub fn evaluate(
     match kind {
         ApprovalKind::Command { command, .. } => {
             if let Some(reason) = denied_reason(command, rules) {
-                return Decision::Reject(format!("Command refused by policy: {reason}"));
+                return Decision::Reject(refusal_message(&reason));
             }
             // A local ssh / scp / rsync to a host would go around the hosts'
             // own rules: always asked, even in Full auto.

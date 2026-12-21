@@ -92,6 +92,22 @@ async fn output_is_capped() {
     assert!(out.content.contains("output capped"));
 }
 
+/// Bash habits models have run whatever the user's login shell is: under a
+/// plain zsh `echo ===` ("== not found") and a glob without matches ("no
+/// matches found") stopped the whole command line.
+#[tokio::test]
+async fn bash_habits_run_in_zsh_too() {
+    let d = tempfile::tempdir().unwrap();
+    let t = ToolRegistry::builtin().get("shell").unwrap();
+    let out = t.run(json!({"command": "echo ===; echo after-equals; ls nothing-matches-*.zz; echo after-glob"}), &ctx(d.path())).await.unwrap();
+    assert!(out.content.contains("===\n"), "{}", out.content);
+    assert!(out.content.contains("after-equals"), "{}", out.content);
+    assert!(out.content.contains("after-glob"), "{}", out.content);
+    assert!(!out.content.contains("not found") && !out.content.contains("no matches found"), "{}", out.content);
+    // The prompt says which shell runs commands.
+    assert!(!prism_engine::tools::shell::shell_label().is_empty());
+}
+
 #[tokio::test]
 async fn deny_list_enforced_in_tool() {
     let d = tempfile::tempdir().unwrap();

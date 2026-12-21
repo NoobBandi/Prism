@@ -41,6 +41,9 @@ const HOST_PROGRAMS: &[&str] = &[
 /// Shells whose `-c` script is looked into.
 const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh", "ash", "fish"];
 
+/// Shell words a command can start after (`then reboot`, `! grep`).
+const SHELL_KEYWORDS: &[&str] = &["if", "then", "else", "elif", "do", "while", "until", "!"];
+
 fn basename(w: &str) -> &str {
     w.rsplit('/').next().unwrap_or(w)
 }
@@ -62,6 +65,11 @@ pub fn strip_to_program(words: &[String]) -> &[String] {
         }
         let Some(w) = words.get(i) else { break };
         let b = basename(w);
+        // `if x; then reboot; fi`: the program after a keyword.
+        if SHELL_KEYWORDS.contains(&w.as_str()) {
+            i += 1;
+            continue;
+        }
         let takes: &[&str] = match b {
             "sudo" => &["-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T", "-R"],
             "doas" => &["-u", "-C"],
@@ -69,6 +77,7 @@ pub fn strip_to_program(words: &[String]) -> &[String] {
             "env" => &["-u", "-C", "-S"],
             "timeout" => &["-s", "-k"],
             "xargs" => &["-I", "-n", "-P", "-L", "-d", "-s", "-E", "-a"],
+            "watch" => &["-n"],
             "stdbuf" | "nohup" | "time" | "command" | "builtin" | "exec" | "busybox" | "chroot" => &[],
             _ => break,
         };
@@ -105,10 +114,59 @@ fn inner_script(words: &[String]) -> Option<String> {
     None
 }
 
+/// The bodies of the command substitutions in `command`: `$(…)` and
+/// `` `…` `` (also inside double quotes; not inside single quotes).
+fn substitutions(command: &str) -> Vec<String> {
+    let chars: Vec<char> = command.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    let mut single = false;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' && !single {
+            i += 2;
+            continue;
+        }
+        if c == '\'' {
+            single = !single;
+        } else if !single && c == '$' && chars.get(i + 1) == Some(&'(') {
+            let start = i + 2;
+            let mut depth = 1;
+            let mut j = start;
+            while j < chars.len() && depth > 0 {
+                match chars[j] {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+                j += 1;
+            }
+            let end = if depth == 0 { j - 1 } else { j };
+            out.push(chars[start..end].iter().collect());
+            i = j;
+            continue;
+        } else if !single && c == '`' {
+            let start = i + 1;
+            let end = chars[start..].iter().position(|&c| c == '`').map_or(chars.len(), |p| start + p);
+            out.push(chars[start..end].iter().collect());
+            i = end + 1;
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
 /// Every simple command of `command`, with the scripts of `sh -c` / `eval`
-/// looked into (a few levels deep).
-fn all_segments(command: &str) -> Vec<Vec<String>> {
+/// and command substitutions (`$(…)`, backticks) looked into (a few levels
+/// deep).
+pub(crate) fn all_segments(command: &str) -> Vec<Vec<String>> {
     fn go(command: &str, depth: usize, out: &mut Vec<Vec<String>>) {
+        if depth < 3 {
+            for inner in substitutions(command) {
+                go(&inner, depth + 1, out);
+            }
+        }
         for seg in analyze(command).segments {
             if depth < 3 {
                 if let Some(inner) = inner_script(&seg) {
@@ -237,8 +295,33 @@ fn remote_pattern_match(command: &str, segments: &[Vec<String>], pattern: &str) 
     })
 }
 
+/// Whether some simple command of `segments` runs the program `name`
+/// (`mkfs` also `mkfs.ext4`): as its program, after a host program
+/// (`ssh web reboot`), or after `find -exec`. Mentions of the word as an
+/// argument (`grep shutdown log`, `obj.shutdown()` in a heredoc) don't count.
+pub(crate) fn runs_program(segments: &[Vec<String>], name: &str) -> bool {
+    let is = |w: &str| {
+        let b = basename(w);
+        b == name || b.strip_prefix(name).is_some_and(|r| r.starts_with('.'))
+    };
+    let names_it = |w: &str| all_segments(w).iter().any(|s| strip_to_program(s).first().is_some_and(|p| is(p)));
+    segments.iter().any(|seg| {
+        let w = strip_to_program(seg);
+        let Some(prog) = w.first() else { return false };
+        if is(prog) {
+            return true;
+        }
+        let b = basename(prog);
+        if HOST_PROGRAMS.contains(&b) {
+            return w[1..].iter().any(|a| names_it(a));
+        }
+        b == "find"
+            && w.windows(2).any(|p| matches!(p[0].as_str(), "-exec" | "-execdir" | "-ok" | "-okdir") && names_it(&p[1]))
+    })
+}
+
 /// A one-word pattern naming a program (`reboot`, `mkfs`).
-fn program_word(p: &str) -> bool {
+pub(crate) fn program_word(p: &str) -> bool {
     !p.trim().contains(char::is_whitespace) && p.trim().chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
 }
 

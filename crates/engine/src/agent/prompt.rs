@@ -134,9 +134,10 @@ fn push_environment(s: &mut String, cwd: &Path, date: &str) {
     s.push_str("\n\n# Environment\n");
     s.push_str(&format!("- Working directory: {}\n", cwd.display()));
     s.push_str(&format!("- OS: {} ({})\n", std::env::consts::OS, std::env::consts::ARCH));
-    let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty());
-    if let Some(sh) = shell {
-        s.push_str(&format!("- Shell: {sh}\n"));
+    s.push_str(&format!("- Shell (for the shell tool): {}\n", crate::tools::shell::shell_label()));
+    if cfg!(target_os = "macos") {
+        // GNU coreutils aren't there: `timeout` is the one models reach for.
+        s.push_str("- macOS: BSD command-line tools (no GNU `timeout`; use the shell tool's `timeout_secs`; `sed -i ''`).\n");
     }
     s.push_str(&format!("- Date: {date} (when this conversation started)\n"));
     if cwd.join(".git").exists() {
