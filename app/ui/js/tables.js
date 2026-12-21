@@ -31,7 +31,7 @@ export function cellText(cell) {
   c.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
   return c.textContent
     .split('\n')
-    .map((l) => l.replace(/[ \t ]+/g, ' ').trim())
+    .map((l) => l.replace(/[ \t\u00a0]+/g, ' ').trim())
     .join('\n')
     .trim();
 }
@@ -73,14 +73,16 @@ function toolsHtml() {
 
 /**
  * Decorate the tables of a rendered fragment: Prism's table class, numeric
- * columns, a scroll wrapper and (`tools`) the copy control.
+ * columns, a scroll wrapper and (`tools`) the copy control. `name` names a
+ * saved CSV (else the conversation's title does).
  */
-export function decorateTables(frag, { tools = true } = {}) {
+export function decorateTables(frag, { tools = true, name = '' } = {}) {
   frag.querySelectorAll('table').forEach((tb) => {
     tb.classList.add('ag-v2-md-table');
     markNumeric(tb);
     const box = document.createElement('div');
     box.className = 'pr-table';
+    if (name) box.dataset.name = name;
     const wrap = document.createElement('div');
     wrap.className = 'pr-table-wrap';
     tb.replaceWith(box);
@@ -194,7 +196,7 @@ function menuItems(table) {
     { id: 'tblcsv', label: t('tbl.copyCsv'), icon: 'clipboard', run: async () => { await writeClipboard(toCsv(tableData(table)), t('tbl.copiedCsv')); flash(copyBtn); } },
     'sep',
     // A BOM so Excel reads the file as UTF-8 (Chinese text stays readable).
-    { id: 'tbldl', label: t('tbl.downloadCsv'), icon: 'download', run: () => saveText(fileName(convTitle(), 'csv'), `﻿${toCsv(tableData(table))}\r\n`, { mime: 'text/csv', ext: 'csv', label: 'CSV' }) },
+    { id: 'tbldl', label: t('tbl.downloadCsv'), icon: 'download', run: () => saveText(fileName(table.closest('.pr-table')?.dataset.name || convTitle(), 'csv'), `\uFEFF${toCsv(tableData(table))}\r\n`, { mime: 'text/csv', ext: 'csv', label: 'CSV' }) },
   ];
 }
 

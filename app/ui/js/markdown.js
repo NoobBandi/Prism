@@ -135,14 +135,14 @@ function slug(text) {
 /**
  * Render a Markdown document into `el`. `image(src)` resolves a relative image
  * path: it returns the URL right away when known, else a promise of it (null
- * when the file cannot be read).
+ * when the file cannot be read). `name`: the file's, for a table saved as CSV.
  */
-export function renderMarkdownDoc(el, text, { image } = {}) {
+export function renderMarkdownDoc(el, text, { image, name = '' } = {}) {
   const { src: md, math } = extractMath(text || '');
   const frag = DOMPurify.sanitize(marked.parse(md), PURIFY_DOC);
   insertMath(frag, math);
   frag.querySelectorAll('pre').forEach((pre) => pre.replaceWith(codeCard(pre)));
-  decorateTables(frag);
+  decorateTables(frag, { name });
   frag.querySelectorAll('blockquote').forEach((q) => q.classList.add('ag-v2-md-quote'));
   frag.querySelectorAll('input').forEach((i) => {
     if (i.getAttribute('type') !== 'checkbox') return i.remove();
