@@ -1,8 +1,12 @@
 // Search dialog (⌘K, or the magnifier beside the sidebar button in the title
-// bar): conversations and image sessions by title, folder or model. Same
-// modal shell as the "Add provider" palette.
+// bar): conversations and image sessions by title, folder or model, and what
+// was said in them (`search_threads`: the engine reads the saved
+// conversations, keeping each one's words until its file changes). Titles
+// show at once; message hits follow a moment later, without blocking typing.
+// Same modal shell as the "Add provider" palette.
 
 import { state } from './state.js';
+import { transport } from './transport.js';
 import { html, setHtml, morph, fmtDateTime } from './util.js';
 import { icon } from './icons.js';
 import { t, getLang } from './i18n.js';
@@ -10,6 +14,9 @@ import { projectFor, folderLabel } from './projects.js';
 
 const RECENT = 8;
 const LIMIT = 60;
+/** Message hits asked for, and the pause after typing before asking. */
+const MSG_LIMIT = 40;
+const MSG_DELAY = 140;
 
 let layer = null;
 let st = null;
@@ -57,7 +64,55 @@ function items() {
   const out = [];
   if (chats.length) out.push({ label: q ? t('search.chats') : t('search.recent') }, ...chats);
   if (images.length) out.push({ label: t('search.images') }, ...images);
+  // What was said: the hits for the query as typed (stale ones are not shown).
+  const m = st.msgs;
+  if (q && m && m.q === st.query.trim()) {
+    const rows = m.hits.map((h) => ({
+      kind: 'msg',
+      id: h.thread_id,
+      title: h.group || h.title || t('sidebar.untitled'),
+      sub: h.group ? t('search.group') : '',
+      at: h.updated_at || '',
+      hit: h,
+    }));
+    if (rows.length) out.push({ label: t('search.messages') }, ...rows);
+  } else if (q && m?.loading) {
+    out.push({ label: t('search.messages'), busy: true });
+  }
   return out;
+}
+
+/** Ask the bridge for message hits once typing pauses; only the latest answer counts. */
+function searchMessages() {
+  clearTimeout(st.msgT);
+  const q = st.query.trim();
+  if (!q) {
+    st.msgs = null;
+    return;
+  }
+  st.msgs = { q: st.msgs?.q === q ? q : '', hits: st.msgs?.q === q ? st.msgs.hits : [], loading: true };
+  const seq = ++st.msgSeq;
+  const mine = st;
+  st.msgT = setTimeout(async () => {
+    let hits = [];
+    try {
+      hits = (await transport.call('search_threads', { query: q, limit: MSG_LIMIT })) || [];
+    } catch {
+      hits = [];
+    }
+    // Closed, typed on, or reopened meanwhile: drop it.
+    if (st !== mine || seq !== st.msgSeq) return;
+    st.msgs = { q, hits, loading: false };
+    render();
+  }, MSG_DELAY);
+}
+
+/** The snippet with its match marked. */
+function snippetHtml(h) {
+  const chars = Array.from(h.snippet || '');
+  const a = Math.max(0, Math.min(chars.length, h.mark_start || 0));
+  const b = Math.min(chars.length, a + (h.mark_len || 0));
+  return html`<small class="pr-search-snip" data-testid="search-snippet">${h.role === 'user' ? html`<b>${t('search.you')}：</b>` : ''}${chars.slice(0, a).join('')}<mark>${chars.slice(a, b).join('')}</mark>${chars.slice(b).join('')}</small>`;
 }
 
 function chatSub(th) {
@@ -66,7 +121,14 @@ function chatSub(th) {
 }
 
 function rowHtml(it, i) {
-  const ico = it.kind === 'image' ? 'image' : it.kind === 'group' ? 'agents' : 'message';
+  const ico = it.kind === 'image' ? 'image' : it.kind === 'group' ? 'agents' : it.kind === 'msg' ? (it.hit.group_id ? 'agents' : 'search') : 'message';
+  if (it.kind === 'msg') {
+    return html`<button type="button" class="pv-pal-row pr-search-row is-msg" data-i="${i}" data-kb="${i === st.kb}" role="option" aria-selected="${i === st.kb}" data-testid="search-message-hit">
+      <span class="pr-search-ico">${icon(ico, 14)}</span>
+      <span class="pv-pal-name"><span>${it.title}${it.sub ? html`<em class="pr-search-tag">${it.sub}</em>` : ''}</span>${snippetHtml(it.hit)}</span>
+      <span class="pv-pal-meta">${it.at ? fmtDateTime(it.at, getLang()) : ''}</span>
+    </button>`;
+  }
   return html`<button type="button" class="pv-pal-row pr-search-row" data-i="${i}" data-kb="${i === st.kb}" role="option" aria-selected="${i === st.kb}">
     <span class="pr-search-ico">${icon(ico, 14)}</span>
     <span class="pv-pal-name"><span>${it.title}</span>${it.sub ? html`<small>${it.sub}</small>` : ''}</span>
@@ -80,9 +142,10 @@ function render() {
   st.rows = list.filter((x) => !x.label);
   if (st.kb >= st.rows.length) st.kb = Math.max(0, st.rows.length - 1);
   let i = -1;
+  const searching = !!st.msgs?.loading && !!st.query.trim();
   const body = list.length
-    ? list.map((it) => (it.label ? html`<div class="pv-pal-group">${it.label}</div>` : rowHtml(it, ++i)))
-    : html`<div class="pv-pal-empty">${st.query.trim() ? t('sidebar.noMatch', { q: st.query.trim() }) : t('search.none')}</div>`;
+    ? list.map((it) => (it.busy ? html`<div class="pv-pal-group pr-search-busy" data-testid="search-busy">${it.label}<span class="pr-spin is-xs" aria-label="${t('search.searching')}"></span></div>` : it.label ? html`<div class="pv-pal-group">${it.label}</div>` : rowHtml(it, ++i)))
+    : html`<div class="pv-pal-empty">${searching ? t('search.searching') : st.query.trim() ? t('sidebar.noMatch', { q: st.query.trim() }) : t('search.none')}</div>`;
   morph(layer.querySelector('.pv-pal-list'), html`${body}`);
   layer.querySelector('[data-kb="true"]')?.scrollIntoView({ block: 'nearest' });
 }
@@ -91,7 +154,7 @@ function render() {
 export function openSearch(actions) {
   if (layer) return closeSearch();
   acts = actions;
-  st = { query: '', kb: 0, rows: [] };
+  st = { query: '', kb: 0, rows: [], msgs: null, msgSeq: 0, msgT: 0 };
   layer = document.createElement('div');
   layer.className = 'pr-modal-layer pv-layer pr-search-layer';
   layer.dataset.testid = 'search-dialog';
@@ -109,6 +172,7 @@ export function openSearch(actions) {
   input.addEventListener('input', () => {
     st.query = input.value;
     st.kb = 0;
+    searchMessages();
     render();
   });
   layer.addEventListener('keydown', onKey);
@@ -151,9 +215,11 @@ function onKey(e) {
 function choose(i) {
   const it = st?.rows[i];
   if (!it) return;
+  const q0 = st.query.trim();
   const a = acts;
   closeSearch();
   if (it.kind === 'image') a?.openImage?.(it.id);
+  else if (it.kind === 'msg') a?.openThread?.(it.id, { find: { mi: it.hit.message_index, nth: it.hit.nth, q: q0, role: it.hit.role } });
   else a?.openThread?.(it.id);
 }
 
@@ -161,6 +227,7 @@ export function closeSearch() {
   if (!layer) return;
   const el = layer;
   layer = null;
+  clearTimeout(st?.msgT);
   st = null;
   el.dataset.closing = '1';
   el.style.pointerEvents = 'none';

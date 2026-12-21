@@ -6,8 +6,9 @@
 import { html, setHtml } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
-import { emit, activeView } from './state.js';
+import { state, emit, activeView } from './state.js';
 import { tableMenuItems } from './tables.js';
+import { zhMarkdown } from './zh.js';
 
 let menu = null;
 let actions = [];
@@ -42,18 +43,24 @@ function buildItems(target) {
   const items = [];
   // A conversation in the sidebar: open, copy its session id / transcript path, delete.
   const row = target.closest?.('[data-testid="conversation-row-sidebar"]');
-  if (row?.dataset.id) {
+  if (row?.dataset.id && row.dataset.selecting !== 'true') {
     const id = row.dataset.id;
     const go = (act) => () => emit('thread-action', { act, id });
+    const pinned = (state.pins || []).includes(id);
     items.push({ id: 'thopen', label: t('sidebar.open'), icon: 'message', run: go('open') });
+    items.push({ id: pinned ? 'thunpin' : 'thpin', label: t(pinned ? 'pin.unpin' : 'pin.pin'), icon: 'pin', run: go(pinned ? 'unpin' : 'pin') });
     items.push('sep');
     items.push({ id: 'thcopyid', label: t('sidebar.copyId'), icon: 'copy', run: go('copy-id') });
     items.push({ id: 'thcopypath', label: t('sidebar.copyPath'), icon: 'file', run: go('copy-path') });
     items.push({ id: 'thexport', label: t('exp.conversation'), icon: 'download', run: go('export-md') });
+    items.push({ id: 'thexportjson', label: t('exp.json'), icon: 'code', run: go('export-json') });
     items.push('sep');
+    items.push({ id: 'thselect', label: t('sel.start'), icon: 'check', run: go('select') });
     items.push({ id: 'thdelete', label: t('sidebar.delete'), icon: 'trash', run: () => row.querySelector('[data-action="delete"]')?.click() });
     return items;
   }
+  // Select mode: the row is a checkbox; no menu.
+  if (row) return items;
   const sel = window.getSelection();
   const selected = sel && !sel.isCollapsed ? sel.toString() : '';
   const field = editableOf(target);
@@ -133,8 +140,12 @@ function buildItems(target) {
   const answer = band && !userMsg ? band : null;
   if (answer && !selected) {
     const raw = rawTextOf(answer);
+    // Shown in 台灣繁體: copies give what is shown; 「複製原文」 gives what the model wrote.
+    const zh = answer.dataset.zh === 'true';
+    const md = zh ? zhMarkdown(raw) : raw;
     items.push({ id: 'copyanswer', label: t('ctx.copyAnswer'), icon: 'copy', run: () => writeClipboard(answer.innerText.trim()) });
-    if (raw && raw.trim() !== answer.innerText.trim()) items.push({ id: 'copymd', label: t('ctx.copyMarkdown'), icon: 'code', run: () => writeClipboard(raw.trim()) });
+    if (md && md.trim() !== answer.innerText.trim()) items.push({ id: 'copymd', label: t('ctx.copyMarkdown'), icon: 'code', run: () => writeClipboard(md.trim()) });
+    if (zh && raw) items.push({ id: 'copyorig', label: t('zh.copyOriginal'), icon: 'languages', run: () => writeClipboard(raw.trim(), t('zh.copiedOriginal')) });
   }
   // Anywhere in a conversation or a group's room: save all of it as Markdown.
   const conv = inChat && !tableItems.length ? activeView() : null;
@@ -142,6 +153,7 @@ function buildItems(target) {
   if (conv?.blocks.length || room) {
     if (items.length) items.push('sep');
     items.push({ id: 'exportconv', label: t('exp.conversation'), icon: 'download', run: () => (room ? room.click() : emit('export-conversation', { id: conv.id })) });
+    if (conv && !conv.group) items.push({ id: 'exportjson', label: t('exp.json'), icon: 'code', run: () => emit('export-conversation-json', { id: conv.id }) });
   }
   return items;
 }

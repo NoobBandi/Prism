@@ -18,7 +18,7 @@ import { confirmDialog } from './dialogs.js';
 import { enabledOf, providerLabel } from './providers/core.js';
 import { modelLabel } from './picker.js';
 import { folderLabel, projectFor, recentFolders, shortPath, isScratch } from './projects.js';
-import { roomRows, roomFeedHtml, fillRoom, WINDOW, toggleOpen } from './group-room.js';
+import { roomRows, roomFeedHtml, fillRoom, WINDOW, toggleOpen, toggleZh } from './group-room.js';
 import { exportGroup } from './export.js';
 import { KW_ICON, kwMenuHtml, keepRowHtml, rowRunOf, reviewPending } from './persist-rows.js';
 import { plusKeyHtml, sendKeyHtml } from './composer-parts.js';
@@ -168,6 +168,9 @@ export function initGroupsView(el, actions) {
   on('persist-summary', () => state.view === 'groups' && !form && schedule());
   on('persist-away', () => state.view === 'groups' && !form && schedule());
   on('models', () => state.view === 'groups' && render());
+  // 台灣繁體 display: the setting changed or the converter arrived.
+  on('zh', () => state.view === 'groups' && !form && render());
+  on('zh-ready', () => state.view === 'groups' && !form && render());
   onLang(() => state.view === 'groups' && render());
   initPanel();
 }
@@ -2066,6 +2069,14 @@ async function onClick(e) {
       toggleOpen('wake', a.dataset.k);
       render();
       break;
+    case 'zh': {
+      // Either half of the 原文 / 繁體 toggle: switch only when it isn't the one shown.
+      if (a.getAttribute('aria-pressed') !== 'true') {
+        toggleZh(a.dataset.md);
+        render();
+      }
+      break;
+    }
     case 'kw-quiet':
       toggleOpen('quiet', a.dataset.k);
       render();

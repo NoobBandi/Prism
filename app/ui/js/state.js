@@ -24,6 +24,8 @@ export const state = {
   appVersion: '0.2.0', // replaced by the bridge's ping
   mock: false,
   threads: [],
+  /** Pinned conversation ids (`list_pins`), most recently pinned first. */
+  pins: [],
   /** Image-generation sessions (sidebar rows mixed with chats). */
   imageSessions: [],
   /** Open image session id (null = a new one) while view === 'images'. */
@@ -95,6 +97,10 @@ export function newView(id) {
     questions: [],
     /** Keep working: the conversation's run (PersistentRun), or null. */
     persistent: null,
+    /** The latest turn's first checkpoint (restoring it undoes the turn's file changes). */
+    turnCheckpoint: null,
+    /** The user block of a prompt being answered again (regen.js), until its turn ends. */
+    regenFor: null,
   };
 }
 
@@ -220,6 +226,7 @@ export function applyEvent(view, ev) {
       break;
     case 'turn_started':
       view.running = true;
+      view.turnCheckpoint = null;
       view.turnStartedAt = Date.now();
       view.streamChars = 0;
       view.rate = null;
@@ -392,6 +399,8 @@ export function applyEvent(view, ev) {
       hint.usage = true;
       break;
     case 'checkpoint_created':
+      // The turn's own first one (not the snapshot a restore takes).
+      if (view.running && !view.turnCheckpoint && !/^before restore/.test(ev.checkpoint?.label || '')) view.turnCheckpoint = ev.checkpoint.id;
       view.checkpoints.push(ev.checkpoint);
       view.blocks.push(block('checkpoint', { checkpoint: ev.checkpoint }));
       hint.checkpoints = true;
@@ -520,6 +529,7 @@ export function loadRecord(view, rec, opts = {}) {
   };
   view.plan = rec.plan || [];
   view.checkpoints = rec.checkpoints || [];
+  view.turnCheckpoint = rec.turn_checkpoint || null;
   if (rec.group) {
     view.group = groupStatusOf(rec.group);
     view.assignments = new Map((rec.group.assignments || []).map((a) => [a.id, a]));
@@ -573,11 +583,12 @@ export function loadRecord(view, rec, opts = {}) {
       } else if (msg.role === 'user' && p.type === 'text') {
         userBubbles++;
         const withImgs = imageBlock && userBubbles === 1;
-        blocks.push(block('user', { text: p.text, images: withImgs ? images : undefined, imageMeta: withImgs ? meta : undefined, at: userBubbles === 1 ? at : undefined }));
+        // `mi`: the message's index in the record (search results, kept answers).
+        blocks.push(block('user', { text: p.text, images: withImgs ? images : undefined, imageMeta: withImgs ? meta : undefined, at: userBubbles === 1 ? at : undefined, mi: mi >= 0 && userBubbles === 1 ? mi : undefined }));
       } else if (p.type === 'reasoning' && p.text) {
         blocks.push(block('reasoning', { text: p.text, done: true, open: false, startedAt: 0, endedAt: 0 }));
       } else if (p.type === 'text' && msg.role === 'assistant' && p.text && p.text !== 'Understood. I will continue from this summary.') {
-        blocks.push(block('text', { text: p.text, done: true }));
+        blocks.push(block('text', { text: p.text, done: true, mi: mi >= 0 ? mi : undefined }));
       } else if (p.type === 'tool_call') {
         const b = block('tool', { call_id: p.id, name: p.name, args: p.arguments, read_only: false, status: 'ok', output: '', open: false, changes: changes[p.id] });
         const sr = p.name === SPAWN_TOOL ? rec.subagents?.[p.id] : null;

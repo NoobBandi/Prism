@@ -28,6 +28,8 @@ import { isActive, openPending, awaySummary, dismissAway, answerReq } from './pe
 import { openWakes, openQuiet, toggleOpen, restUntil, wakeHtml, restHtml, quietHtml, persistMarkHtml, pendingHtml, awayHtml, verificationFor, verificationHtml } from './persist-rows.js';
 import { parseAnswer, answerRows, answeredHtml, askRevision } from './ask-card.js';
 import { confirmDialog } from './dialogs.js';
+import { canRegen, regenerate, openAdjustMenu, versionInfo, stepVersion, adjustNote } from './regen.js';
+import { zhOn, zhReady, loadZh, blockSimplified, zhMarkdown, zhProse } from './zh.js';
 
 let scrollEl;
 let streamEl;
@@ -169,6 +171,15 @@ export function initChat(els) {
     schedule();
     renderPlanDock();
   });
+  // 台灣繁體 display: the setting changed or the converter arrived — answers and thinking draw again.
+  const zhRedraw = () => {
+    const v = activeView();
+    if (!v) return;
+    for (const b of v.blocks) if (b.kind === 'text' || b.kind === 'reasoning') b.rev++;
+    schedule();
+  };
+  on('zh', zhRedraw);
+  on('zh-ready', zhRedraw);
   schedule();
   // Elapsed-time ticker for the run status line: only while a turn runs.
   on('running', syncRunTimer);
@@ -366,8 +377,53 @@ function onStreamClick(e) {
     case 'copy-notice':
       if (b) copyText(`${b.text}\n\n${b.more || ''}`.trim(), act);
       break;
-    case 'copy-turn':
-      copyText(turnText(v, act), act);
+    case 'copy-turn': {
+      // What is shown: the 台灣繁體 text when the answer is shown converted.
+      const text = turnText(v, act);
+      copyText(turnShowsZh(v, act) ? zhMarkdown(text) : text, act);
+      break;
+    }
+    case 'regen': {
+      const u = footUser(v, act);
+      if (u) regenerate(v, u);
+      break;
+    }
+    case 'regen-menu': {
+      const u = footUser(v, act);
+      if (u) openAdjustMenu(act, v, u);
+      break;
+    }
+    case 'ver-prev':
+    case 'ver-next': {
+      const u = footUser(v, act);
+      if (u) {
+        holdPosition(act, v);
+        stepVersion(v, u, act.dataset.action === 'ver-next' ? 1 : -1);
+      }
+      break;
+    }
+    case 'zh-orig':
+    case 'zh-conv': {
+      // The turn's answers, shown as written or in 台灣繁體.
+      const orig = act.dataset.action === 'zh-orig';
+      for (const x of turnBlocksOf(v, act)) {
+        if (!!x.zhOrig !== orig) {
+          x.zhOrig = orig;
+          x.rev++;
+        }
+      }
+      // The foot's key follows the blocks: draw it again.
+      const foot = act.closest('[data-foot]');
+      if (foot) foot.dataset.k = '';
+      schedule();
+      break;
+    }
+    case 'zh-think':
+      if (b) {
+        b.zhOrig = !b.zhOrig;
+        b.rev++;
+        schedule();
+      }
       break;
     case 'export-turn':
       exportMessage(turnText(v, act), v.id);
@@ -401,6 +457,12 @@ function onStreamClick(e) {
       if (b) {
         const ta = blockEl.querySelector('.pr-edit-input');
         resendEdited(v, b, ta?.value || '');
+      }
+      break;
+    case 'edit-save-only':
+      if (b) {
+        const ta = blockEl.querySelector('.pr-edit-input');
+        saveEdited(v, b, ta?.value || '');
       }
       break;
     case 'translate':
@@ -471,10 +533,63 @@ async function resendEdited(view, b, value) {
   emit('blocks', view.id);
 }
 
+/** 「只儲存」: the prompt's words change in place; the answer after it stays. */
+async function saveEdited(view, b, value) {
+  const text = value.trim();
+  if (!text || view.running) return;
+  if (text === parseMessage(b.text).prompt.trim()) {
+    b.editing = false;
+    b.rev++;
+    schedule();
+    return;
+  }
+  const users = view.blocks.filter((x) => x.kind === 'user');
+  const fromEnd = users.length - 1 - users.indexOf(b);
+  const kept = parseMessage(b.text);
+  const full = kept.blocks.length ? withPrompt(kept.blocks, text) : text;
+  try {
+    await transport.call('submit', { thread_id: view.id, op: { type: 'save_user_message', from_end: fromEnd, original: b.text, text: full } });
+  } catch (e) {
+    emit('toast', { level: 'error', text: t('err.generic', { e: e.message }) });
+    return;
+  }
+  b.text = full;
+  b.editing = false;
+  b.rev++;
+  schedule();
+  emit('toast', { level: 'success', text: t('msg.saved') });
+}
+
 /** The answer a turn's foot stands under: its text blocks' Markdown. */
 function turnText(v, act) {
-  const ids = (act.dataset.blocks || '').split(',').map(Number);
-  return v.blocks.filter((x) => ids.includes(x.id)).map((x) => x.text.trim()).filter(Boolean).join('\n\n');
+  return turnBlocksOf(v, act).map((x) => x.text.trim()).filter(Boolean).join('\n\n');
+}
+
+/** The prompt a turn's foot answers (its user block). */
+function footUser(v, act) {
+  const id = +act.closest('[data-user]')?.dataset.user;
+  return Number.isFinite(id) ? v.blocks.find((x) => x.id === id && x.kind === 'user') || null : null;
+}
+
+/** The text blocks a turn's foot stands under. */
+function turnBlocksOf(v, act) {
+  const ids = (act.closest('[data-blocks]')?.dataset.blocks || act.dataset.blocks || '').split(',').map(Number);
+  return v.blocks.filter((x) => ids.includes(x.id));
+}
+
+/** Is a block's text shown in 台灣繁體 (the setting on, written in Simplified, not toggled back)? */
+export function showsZh(b) {
+  if (b.zhOrig || !zhOn() || !blockSimplified(b)) return false;
+  if (!zhReady()) {
+    loadZh();
+    return false;
+  }
+  return true;
+}
+
+/** Does the foot's answer show converted text? */
+function turnShowsZh(v, act) {
+  return turnBlocksOf(v, act).some(showsZh);
 }
 
 async function copyText(text, btn) {
@@ -608,7 +723,10 @@ function reasoningHtml(b, view) {
   const label = streaming ? (secs ? t('think.live', { n: secs }) : t('think.streaming')) : secs ? t('think.done', { s: t('think.secs', { n: secs }) }) : t('think.doneShort');
   const brand = modelBrand(view.session?.provider, view.session?.model);
   const showTr = b.translation && b.showTranslation;
-  const paras = thinkParas(showTr ? b.translation : b.text);
+  // Thinking in Simplified Chinese: shown in 台灣繁體 too (its own toggle below).
+  const simp = !showTr && zhOn() && blockSimplified(b);
+  const zh = simp && showsZh(b);
+  const paras = thinkParas(showTr ? b.translation : zh ? zhMarkdown(b.text) : b.text);
   // One-line gist for the compact row form (inside a tool trace).
   const gist = (streaming ? paras[paras.length - 1] : paras[0]) || '';
   const preview = gist.replace(/\s+/g, ' ').slice(0, 140);
@@ -638,6 +756,7 @@ function reasoningHtml(b, view) {
                     ${icon('languages', 12)}<span>${b.translating ? t('think.translating') : showTr ? t('think.original') : b.translation ? t('think.translated') : t('think.translate')}</span>
                   </button>
                   ${showTr ? html`<span class="pr-pill">${t('think.translated')}</span>` : ''}
+                  ${simp ? html`<button type="button" class="pr-mini-btn pr-zh-think" data-action="zh-think" aria-pressed="${!b.zhOrig}" data-tip="${t('zh.toggleTip')}">${icon('languages', 12)}<span>${b.zhOrig ? t('zh.converted') : t('zh.original')}</span></button>` : ''}
                 </div>`
               : ''}
           </div>
@@ -701,10 +820,11 @@ function userHtml(b) {
           ${chips.length ? html`<div class="pr-att-row">${chips}</div>` : ''}
           <textarea class="pr-edit-input" rows="1" spellcheck="false">${parsed.prompt}</textarea>
           <div class="pr-edit-foot">
-            <span class="pr-edit-hint">${icon('info', 12)}<span>${t('msg.editHint')}</span></span>
+            <span class="pr-edit-hint">${icon('info', 12)}<span>${t('msg.editHint2')}</span></span>
             <span class="pr-edit-btns">
               <button type="button" class="pr-btn-ghost" data-action="edit-cancel">${t('msg.cancel')}</button>
-              <button type="button" class="pr-btn-solid" data-action="edit-save">${t('msg.resend')}</button>
+              <button type="button" class="pr-btn-ghost" data-action="edit-save-only" data-testid="edit-save-only">${t('msg.saveOnly')}</button>
+              <button type="button" class="pr-btn-solid" data-action="edit-save">${t('msg.saveRerun')}</button>
             </span>
           </div>
         </div>
@@ -763,7 +883,8 @@ function blockNode(b, view) {
       el.dataset.testid = 'planner-response-text';
       el.className = 'pr-md';
       el.dataset.block = b.id;
-      renderMarkdown(el, shownText(b), { streaming: !isSettled(b) });
+      el.dataset.zh = String(showsZh(b));
+      renderMarkdown(el, shownText(b), { streaming: !isSettled(b), zh: showsZh(b) });
       if (b.shown < b.text.length) kickDrain();
       return el;
     }
@@ -787,7 +908,9 @@ function updateNode(el, b, view) {
     }
     lastMdRender.set(b.id, now);
     const prevShown = b.shown;
-    renderMarkdown(el, shownText(b), { streaming: !isSettled(b) });
+    const zh = showsZh(b);
+    el.dataset.zh = String(zh);
+    renderMarkdown(el, shownText(b), { streaming: !isSettled(b), zh });
     if (prevShown == null || b.shown < b.text.length) kickDrain();
     return el;
   }
@@ -907,26 +1030,35 @@ function segmentsOf(view) {
   let needHead = true;
   let turnTexts = [];
   let turnTools = [];
+  // The prompt the turn answers, and the turn's last block of any kind.
+  let turnUser = null;
+  let turnLast = null;
   // Keep working: the wake whose blocks follow ({ open }), and the run's wake log.
   let wake = null;
   const logs = new Map((view.persistent?.wakes || []).map((w) => [w.id, w]));
-  const closeTurn = (done) => {
+  const closeTurn = (done, latest = false) => {
     const files = done ? aggregate(turnTools) : [];
-    if (done && (turnTexts.length || files.length)) {
-      const anchor = turnTexts[turnTexts.length - 1] || turnTools[turnTools.length - 1];
-      segs.push({ key: `f${anchor.id}`, foot: true, blocks: turnTexts, files });
+    // The latest turn always gets its foot (to answer it again), even one
+    // that ended in an error before a word.
+    const again = latest && turnUser && turnLast && canRegen(view, turnUser);
+    if (done && (turnTexts.length || files.length || again || versionInfo(turnUser))) {
+      const anchor = turnTexts[turnTexts.length - 1] || turnTools[turnTools.length - 1] || turnLast;
+      if (anchor) segs.push({ key: `f${anchor.id}`, foot: true, blocks: turnTexts, files, user: turnUser, again: !!again });
     }
     turnTexts = [];
     turnTools = [];
+    turnLast = null;
   };
   for (const b of view.blocks) {
     if (b.kind === 'user') {
       closeTurn(true);
       wake = null;
+      turnUser = b;
       segs.push({ key: `b${b.id}`, block: b });
       needHead = true;
       continue;
     }
+    turnLast = b;
     // ── Keep working: marks, wakes (their work folds away), posts, the finish, rests ──
     if (b.kind === 'persist') {
       // A blocker post carries what Prism said (the run's, while it is this one).
@@ -935,6 +1067,8 @@ function segmentsOf(view) {
     }
     if (b.kind === 'wake') {
       closeTurn(true);
+      // Prism woke itself: what follows answers no prompt of the person's.
+      turnUser = null;
       const key = `w${b.id}`;
       const log = logs.get(b.wake) || null;
       wake = { open: openWakes.has(key) };
@@ -955,6 +1089,7 @@ function segmentsOf(view) {
       if (b.status === 'running') continue;
       // What the wake (or the turn) changed sits above its rest.
       closeTurn(true);
+      turnUser = null;
       segs.push({ key: `r${b.id}`, kw: 'rest', rest: true, reason: b.args?.reason || '', until: restUntil(b) });
       wake = null;
       continue;
@@ -995,7 +1130,7 @@ function segmentsOf(view) {
     // An opened wake's work: marked so it reads as the wake's, not a reply.
     if (wake) segs[segs.length - 1].inWake = true;
   }
-  closeTurn(!view.running);
+  closeTurn(!view.running, true);
   const out = view.persistent ? collapseQuiet(segs) : segs;
   // Questions for the person wait at the end, where the run stopped for them.
   if (view.questions?.length) out.push({ key: 'q', questions: true });
@@ -1069,16 +1204,63 @@ function kwSeg(seg, view, quiet) {
 // Turns whose file card shows every file (keyed by the foot segment).
 const openChanges = new Set();
 
-function footHtml(seg) {
+function footHtml(seg, view) {
+  const ids = seg.blocks.map((b) => b.id).join(',');
+  const ver = versionInfo(seg.user);
+  const note = ver || seg.again ? adjustNote(seg.user) : '';
+  // Written in Simplified Chinese with the 台灣繁體 display on: 原文 / 繁體.
+  const simp = zhOn() && seg.blocks.some(blockSimplified);
+  const orig = simp && seg.blocks.every((b) => b.zhOrig || !blockSimplified(b));
+  const busy = view.running;
+  // An earlier turn's other answer is for reading: the conversation went on from another.
+  const viewOnly = ver && !seg.again && ver.live && ver.i !== ver.live && !isLatestFoot(seg, view);
   return html`<div class="pr-turn-foot" data-foot="${seg.key}">
     ${changesCardHtml(seg.files || [], openChanges.has(seg.key))}
-    ${seg.blocks.length
-      ? html`<div class="pr-msg-actions is-ai">
-          <button type="button" class="pr-msg-act" data-action="copy-turn" data-blocks="${seg.blocks.map((b) => b.id).join(',')}" data-tip="${t('msg.copy')}" data-tip-keep aria-label="${t('msg.copy')}">${icon('copy', 14)}${icon('check', 14, 'pr-ok')}</button>
-          <button type="button" class="pr-msg-act" data-action="export-turn" data-blocks="${seg.blocks.map((b) => b.id).join(',')}" data-tip="${t('exp.message')}" data-tip-desc="${t('exp.messageTip')}" aria-label="${t('exp.message')}" data-testid="export-message">${icon('download', 14)}</button>
+    ${seg.blocks.length || seg.again || ver
+      ? html`<div class="pr-msg-actions is-ai" data-user="${seg.user?.id ?? ''}" data-blocks="${ids}">
+          ${seg.blocks.length
+            ? html`<button type="button" class="pr-msg-act" data-action="copy-turn" data-blocks="${ids}" data-tip="${t('msg.copy')}" data-tip-keep aria-label="${t('msg.copy')}">${icon('copy', 14)}${icon('check', 14, 'pr-ok')}</button>
+              <button type="button" class="pr-msg-act" data-action="export-turn" data-blocks="${ids}" data-tip="${t('exp.message')}" data-tip-desc="${t('exp.messageTip')}" aria-label="${t('exp.message')}" data-testid="export-message">${icon('download', 14)}</button>`
+            : ''}
+          ${seg.again
+            ? html`<span class="pr-regen" data-testid="regen">
+                <button type="button" class="pr-msg-act" data-action="regen" data-tip="${t('rg.regen')}" data-tip-desc="${t('rg.regenTip')}" aria-label="${t('rg.regen')}" data-testid="regen-button">${icon('refresh', 14)}</button>
+                <button type="button" class="pr-msg-act pr-regen-more" data-action="regen-menu" data-tip="${t('rg.more')}" aria-label="${t('rg.more')}" aria-haspopup="menu" aria-expanded="false" data-testid="regen-menu">${icon('chevron-down', 12)}</button>
+              </span>`
+            : ''}
+          ${ver
+            ? html`<span class="pr-ver" role="group" aria-label="${t('rg.version', { i: ver.i, n: ver.n })}" data-tip="${t('rg.version', { i: ver.i, n: ver.n })}" data-tip-desc="${t('rg.switchTip')}" data-testid="version-switcher">
+                <button type="button" class="pr-msg-act" data-action="ver-prev" aria-label="${t('rg.prev')}" ${ver.i <= 1 || busy ? 'disabled' : ''}>${icon('chevron-left', 13)}</button>
+                <span class="pr-ver-n pr-mono" data-testid="version-label">${ver.i}/${ver.n}</span>
+                <button type="button" class="pr-msg-act" data-action="ver-next" aria-label="${t('rg.next')}" ${ver.i >= ver.n || busy ? 'disabled' : ''}>${icon('chevron-right', 13)}</button>
+              </span>`
+            : ''}
+          ${simp
+            ? html`<span class="pr-zh-seg" role="group" data-tip="${t('zh.toggleTip')}" data-testid="zh-toggle">
+                <button type="button" data-action="zh-orig" aria-pressed="${orig}">${t('zh.original')}</button>
+                <button type="button" data-action="zh-conv" aria-pressed="${!orig}">${t('zh.converted')}</button>
+              </span>`
+            : ''}
+          ${note ? html`<span class="pr-regen-note" data-testid="regen-note">${icon('refresh', 11)}<span>${note}</span></span>` : ''}
+          ${viewOnly ? html`<span class="pr-regen-note is-view" data-testid="version-view-only">${t('rg.viewOnly', { n: ver.live })}</span>` : ''}
         </div>`
       : ''}
   </div>`;
+}
+
+/** Is this foot under the conversation's latest turn? */
+function isLatestFoot(seg, view) {
+  const u = seg.user;
+  if (!u) return false;
+  const i = view.blocks.indexOf(u);
+  return i >= 0 && !view.blocks.slice(i + 1).some((b) => b.kind === 'user');
+}
+
+/** What a foot shows depends on (its node is drawn again when this changes). */
+function footKey(seg, view) {
+  const ver = versionInfo(seg.user);
+  const zh = zhOn() ? seg.blocks.map((b) => (blockSimplified(b) ? (b.zhOrig ? 'o' : 'c') : '-')).join('') : '';
+  return `${seg.again}|${view.running}|${ver ? `${ver.i}/${ver.n}/${ver.live}` : ''}|${seg.user?.replies?.current?.adjust || ''}|${zh}|${isLatestFoot(seg, view)}`;
 }
 
 /** In a group conversation the lead answers: its name instead of "Prism". */
@@ -1305,10 +1487,10 @@ function render() {
       }
     } else if (seg.foot) {
       const files = seg.files || [];
-      const k = `${seg.blocks.map((b) => b.id).join(',')}|${files.map((f) => `${f.host || ''}:${f.path}:${f.added}:${f.removed}:${f.backup && restoredBackups.has(f.backup) ? 'r' : ''}`).join(',')}|${openChanges.has(seg.key)}|${getLang()}`;
+      const k = `${seg.blocks.map((b) => b.id).join(',')}|${files.map((f) => `${f.host || ''}:${f.path}:${f.added}:${f.removed}:${f.backup && restoredBackups.has(f.backup) ? 'r' : ''}`).join(',')}|${openChanges.has(seg.key)}|${getLang()}|${footKey(seg, view)}`;
       node = segs.get(seg.key);
       if (!node || node.dataset.k !== k) {
-        const next = toNode(footHtml(seg));
+        const next = toNode(footHtml(seg, view));
         next.dataset.k = k;
         if (node) node.replaceWith(next);
         else enter(next);
@@ -1570,6 +1752,57 @@ function initScrollPin() {
     },
     { passive: true },
   );
+}
+
+// ── A message search result (⌘K) ────────────────────────────────────────────
+
+/**
+ * Show the message a search found: the block of record message `mi` (a
+ * reopened conversation), else the `nth` block whose text holds `q` (one
+ * whose blocks came live). It is scrolled to, flashed, and the words marked.
+ */
+export function revealFind(view, { mi, nth = 0, q = '', role = '' }) {
+  const kinds = role === 'user' ? ['user'] : role === 'assistant' ? ['text'] : ['user', 'text'];
+  const needle = String(q).toLowerCase();
+  const has = (x) => !needle || String(x.text || '').toLowerCase().includes(needle);
+  let b = view.blocks.find((x) => x.mi === mi && kinds.includes(x.kind) && has(x)) || view.blocks.find((x) => x.mi === mi && kinds.includes(x.kind));
+  if (!b && needle) {
+    const hits = view.blocks.filter((x) => kinds.includes(x.kind) && has(x));
+    b = hits[nth] || hits[0];
+  }
+  if (!b) return null;
+  emit('reveal-block', b.id);
+  markFind(b.id, q);
+  return b.id;
+}
+
+let findT = 0;
+/** Mark `q` in block `id` for a few seconds (CSS Custom Highlight; nothing where it is missing). */
+function markFind(id, q) {
+  if (!q || !globalThis.CSS?.highlights || typeof Highlight === 'undefined') return;
+  setTimeout(() => {
+    const el = document.querySelector(`#stream [data-block="${id}"]`);
+    if (!el) return;
+    // A converted answer shows the words in 台灣繁體.
+    const needles = [...new Set([q, el.dataset.zh === 'true' ? zhProse(q) : q].map((x) => x.toLowerCase()))];
+    const ranges = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const hay = n.nodeValue.toLowerCase();
+      for (const needle of needles) {
+        for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + needle.length)) {
+          const r = new Range();
+          r.setStart(n, at);
+          r.setEnd(n, Math.min(n.nodeValue.length, at + needle.length));
+          ranges.push(r);
+        }
+      }
+    }
+    if (!ranges.length) return;
+    CSS.highlights.set('pr-find', new Highlight(...ranges));
+    clearTimeout(findT);
+    findT = setTimeout(() => CSS.highlights.delete('pr-find'), 5000);
+  }, 160);
 }
 
 /** Something else moved the view on purpose (e.g. the inspector jumped to a step). */

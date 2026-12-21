@@ -10,6 +10,7 @@ import { icon } from './icons.js';
 import { t } from './i18n.js';
 import { extractMath, insertMath } from './math.js';
 import { decorateTables } from './tables.js';
+import { zhFragment } from './zh.js';
 
 const marked = new Marked({ gfm: true, breaks: false });
 
@@ -56,8 +57,9 @@ function codeCard(pre) {
   return card;
 }
 
-/** Render markdown into `el` (replacing its content). */
-export function renderMarkdown(el, text, { streaming = false } = {}) {
+/** Render markdown into `el` (replacing its content). `zh`: show its prose in
+ *  台灣繁體 (zh.js; code, paths, URLs and commands untouched). */
+export function renderMarkdown(el, text, { streaming = false, zh = false } = {}) {
   let src = text || '';
   // Close an unterminated code fence while streaming so the tail renders as code.
   if (streaming && (src.match(/^```/gm) || []).length % 2 === 1) src += '\n```';
@@ -67,6 +69,7 @@ export function renderMarkdown(el, text, { streaming = false } = {}) {
   insertMath(frag, math);
   frag.querySelectorAll('pre').forEach((pre) => pre.replaceWith(codeCard(pre)));
   decorateTables(frag);
+  if (zh) zhFragment(frag);
   frag.querySelectorAll('blockquote').forEach((q) => q.classList.add('ag-v2-md-quote'));
   frag.querySelectorAll('a[href]').forEach((a) => {
     a.setAttribute('rel', 'noopener noreferrer');

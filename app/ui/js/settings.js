@@ -25,6 +25,7 @@ import { initHostsPage, loadHostsPage, hostsPageHtml, onHostsClick, onHostsChang
 import { updateState, checkForUpdate, installUpdate } from './updater.js';
 import { confirmDialog } from './dialogs.js';
 import { notifyOn, setNotify } from './notify.js';
+import { zhOn, setZhOn } from './zh.js';
 
 const POLICIES = ['always_ask', 'dangerous_only', 'full_auto'];
 
@@ -540,6 +541,10 @@ async function onClick(e, reloadConfig) {
       setNotify(!notifyOn());
       render();
       break;
+    case 'toggle-zh':
+      setZhOn(!zhOn());
+      render();
+      break;
     case 'toggle-kw-closed':
     case 'toggle-kw-awake':
     case 'toggle-kw-login': {
@@ -828,6 +833,7 @@ function generalHtml() {
     <section class="pr-set-card">
       <div class="pr-set-card-title">${icon('languages', 14)}<span>${t('gen.language')} · ${t('gen.translator')}</span></div>
       ${row(t('gen.language'), '', select('language', getLang(), LANGUAGES.map((l) => ({ value: l.id, label: l.label }))))}
+      ${row(t('zh.setting'), t('zh.settingDesc'), switchBtn('toggle-zh', zhOn()))}
       ${row(t('gen.translator'), t('gen.translatorDesc'), select('translator_provider', tr.provider || '', provOpts))}
       ${revealRow(tr.provider, t('gen.model'), '', select('translator_model', tr.model, modelOptions(tr.provider, tr.model)))}
       ${revealRow(tr.provider, t('gen.translatorTarget'), '', select('translator_target', tr.target_language || 'zh-TW', [{ value: 'zh-TW', label: '繁體中文' }, { value: 'en', label: 'English' }, { value: 'ja', label: '日本語' }, { value: 'zh-CN', label: '简体中文' }]))}

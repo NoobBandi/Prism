@@ -1273,8 +1273,9 @@ import * as repomap from './i18n/repomap.js';
 import * as hostsI18n from './i18n/hosts.js';
 import * as persist from './i18n/persist.js';
 import * as exportI18n from './i18n/export.js';
+import * as replies from './i18n/replies.js';
 
-for (const extra of [provider, chat, power, v02x, v028, v029, agents, bg, cps, sandbox, repomap, groups, hostsI18n, persist, exportI18n]) {
+for (const extra of [provider, chat, power, v02x, v028, v029, agents, bg, cps, sandbox, repomap, groups, hostsI18n, persist, exportI18n, replies]) {
   Object.assign(zhTW, extra.zhTW);
   Object.assign(en, extra.en);
 }
