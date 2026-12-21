@@ -151,22 +151,52 @@ fn find(hay: &[char], needle: &[char]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-/// The words around `start..start+len` of `text`, on one line.
+/// The words around `start..start+len` of `text`, on one line. Outside the
+/// match, a table's `|` and its `---` rules are markup, not words: they go,
+/// and runs of spaces become one. The match itself is kept as written, so
+/// its length in the snippet is `len`.
 fn snippet(text: &[char], start: usize, len: usize) -> (String, usize) {
     let from = start.saturating_sub(BEFORE);
     let to = (start + len + AFTER).min(text.len());
-    let mut s = String::new();
-    let mut mark = start - from;
+    let matched = start..start + len;
+    let mut out: Vec<char> = Vec::new();
+    let mut mark = 0;
     if from > 0 {
-        s.push('…');
-        mark += 1;
+        out.push('…');
     }
-    // Line breaks and tabs become spaces (one for one, so `mark` holds).
-    s.extend(text[from..to].iter().map(|&c| if c.is_whitespace() { ' ' } else { c }));
+    let mut i = from;
+    while i < to {
+        if i == start {
+            mark = out.len();
+            out.extend(text[matched.clone()].iter().map(|&c| if c.is_whitespace() { ' ' } else { c }));
+            i = matched.end;
+            continue;
+        }
+        let c = text[i];
+        if c == '-' || c == ':' {
+            let mut j = i;
+            while j < to && !matched.contains(&j) && matches!(text[j], '-' | ':') {
+                j += 1;
+            }
+            if j - i >= 3 && text[i..j].contains(&'-') {
+                i = j;
+                continue;
+            }
+        }
+        let c = if c.is_whitespace() || c == '|' { ' ' } else { c };
+        let after_space = matches!(out.last(), None | Some(' ') | Some('…'));
+        if !(c == ' ' && after_space) {
+            out.push(c);
+        }
+        i += 1;
+    }
+    while out.len() > mark + len && out.last() == Some(&' ') {
+        out.pop();
+    }
     if to < text.len() {
-        s.push('…');
+        out.push('…');
     }
-    (s, mark)
+    (out.into_iter().collect(), mark)
 }
 
 /// Search `docs` (newest conversations first is up to the caller) for
@@ -276,5 +306,17 @@ mod tests {
         let d = DocItem::new(0, Role::User, "İstanbul ÄBC".into());
         assert_eq!(d.folded.len(), d.text.chars().count());
         assert_eq!(find(&d.folded, &fold_chars("äbc")), Some(9));
+    }
+
+    #[test]
+    fn table_markup_leaves_the_snippet() {
+        let text = "| 項目 | vLLM 解碼 | CrocInfer 解碼 |\n| --- | :---: | ---: |\n| 提示 token | 1 | 2 |";
+        let chars: Vec<char> = text.chars().collect();
+        let at = text.chars().collect::<String>().find("CrocInfer").map(|b| text[..b].chars().count()).unwrap();
+        let (s, mark) = snippet(&chars, at, 9);
+        let got: Vec<char> = s.chars().collect();
+        assert_eq!(got[mark..mark + 9].iter().collect::<String>(), "CrocInfer", "{s}");
+        assert!(!s.contains('|') && !s.contains("---") && !s.contains("  "), "{s}");
+        assert!(s.contains("vLLM 解碼 CrocInfer 解碼 提示 token 1 2"), "{s}");
     }
 }
