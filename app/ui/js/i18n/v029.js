@@ -36,7 +36,7 @@ export const zhTW = {
   'about.logs': '記錄檔',
   'tool.exit': '結束碼 {n}',
   'tool.exitTitle': '指令跑完了，結束碼是 {n}（例如 grep 沒找到東西、測試沒過）',
-  'about.logsDesc': '警告與錯誤（prism.log），排查問題時看這裡',
+  'about.logsDesc': '警告與錯誤（prism.log）',
   'about.releases': '版本紀錄',
 };
 
@@ -72,6 +72,6 @@ export const en = {
   'about.logs': 'Logs',
   'tool.exit': 'exit {n}',
   'tool.exitTitle': 'The command ran and exited with code {n} (grep found nothing, a test failed …)',
-  'about.logsDesc': 'Warnings and errors (prism.log), for tracking down problems',
+  'about.logsDesc': 'Warnings and errors (prism.log)',
   'about.releases': 'Release notes',
 };
