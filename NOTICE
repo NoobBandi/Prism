@@ -40,6 +40,7 @@ Attribution is also shown inside the app under Settings → About.
 OTHER THIRD-PARTY CODE
 ================================================================================
 
-Other vendored libraries (marked, DOMPurify, three.js, SunCalc, LobeHub Icons),
+Other vendored libraries (marked, DOMPurify, three.js, SunCalc, LobeHub Icons,
+KaTeX, PDF.js, CodeMirror, opencc-js with OpenCC's dictionaries),
 and the MIT-licensed projects that Obsidian Prism itself absorbed, are listed
 with their copyright and license notices in `THIRD_PARTY_NOTICES.md`.
