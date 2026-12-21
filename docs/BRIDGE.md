@@ -729,7 +729,8 @@ comma, quotes and a line break); in a group the lead answers with them in the
 room. A prompt with `简体`, `簡體` or `simplified` answers (and thinks) in
 Simplified Chinese, with a fenced code block, inline code, a bare path, URLs
 and a `$ ` command line that hold Simplified characters too (for the 台灣繁體
-display, which must leave those alone); `日本語` or `japanese` answers in
+display, which must leave those alone) — in a group the lead answers with it
+in the room; `日本語` or `japanese` answers in
 Japanese. `Op::Regenerate` works like the engine's (the old answer kept in
 `replies`, `restore_checkpoint` emits `checkpoint_restored` first): a chat
 prompt is answered with a different scripted text per `adjust` (English for

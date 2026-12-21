@@ -67,7 +67,7 @@
 
 /* ── Sidebar: select mode ────────────────────────────────────────────────── */
 .ag-v2-stage [data-testid="conversation-row-sidebar"][data-selecting="true"] { justify-content: flex-start; gap: 8px; }
-.ag-v2-stage [data-testid="conversation-row-sidebar"][data-selecting="true"][data-selected="true"] { background: var(--active-wash, var(--hover-wash)); color: var(--foreground); }
+.ag-v2-stage [data-testid="conversation-row-sidebar"][data-selecting="true"][data-selected="true"] { color: var(--foreground); }
 .ag-v2-stage [data-testid="conversation-row-sidebar"][data-selecting="true"][data-running="true"] { cursor: not-allowed; opacity: 0.6; }
 .pr-sel-box {
   flex: none; width: 14px; height: 14px; border-radius: 4px; display: inline-grid; place-items: center;
