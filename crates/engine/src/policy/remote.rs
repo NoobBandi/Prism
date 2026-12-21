@@ -120,15 +120,17 @@ fn substitutions(command: &str) -> Vec<String> {
     let chars: Vec<char> = command.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
-    let mut single = false;
+    let (mut single, mut double) = (false, false);
     while i < chars.len() {
         let c = chars[i];
         if c == '\\' && !single {
             i += 2;
             continue;
         }
-        if c == '\'' {
+        if c == '\'' && !double {
             single = !single;
+        } else if c == '"' && !single {
+            double = !double;
         } else if !single && c == '$' && chars.get(i + 1) == Some(&'(') {
             let start = i + 2;
             let mut depth = 1;

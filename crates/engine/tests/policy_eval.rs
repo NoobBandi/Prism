@@ -92,6 +92,7 @@ fn program_rules_refuse_the_program_not_the_word() {
         "bash -c 'sleep 1; shutdown now'",
         "echo $(reboot)",
         "echo \"`reboot`\"",
+        "echo \"it's $(reboot)\"",
         "if true; then shutdown -h now; fi",
         "FOO=1 env timeout 5 reboot",
         "mkfs.ext4 /dev/sda1",
