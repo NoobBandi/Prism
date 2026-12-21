@@ -83,6 +83,9 @@ export function describeError(info, ctx = {}) {
     case 'rate_limited':
       hint = e.retry_after_secs ? t('perr.hint.retryIn', { n: e.retry_after_secs }) : t('perr.hint.retryLater');
       break;
+    case 'insufficient_credit':
+      hint = t('perr.hint.credit');
+      break;
     case 'connection_refused':
     case 'timeout':
     case 'network':

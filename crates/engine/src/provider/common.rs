@@ -12,7 +12,7 @@ use futures::{Stream, StreamExt};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 
 use super::{EventStream, ProviderError};
-use prism_protocol::StreamEvent;
+use prism_protocol::{ErrorCode, StreamEvent};
 
 /// Max retries (in addition to the first attempt) for retryable failures that
 /// happen before the first stream event.
@@ -158,9 +158,33 @@ pub(crate) fn mentions_context_length(body: &str) -> bool {
     .any(|needle| b.contains(needle))
 }
 
+/// Whether an error body says the account is out of credit or quota (not
+/// a temporary rate limit and not a bad request: retrying won't help).
+pub fn mentions_no_credit(body: &str) -> bool {
+    let b = body.to_ascii_lowercase();
+    [
+        "credit balance is too low",
+        "insufficient_quota",
+        "exceeded your current quota",
+        "insufficient balance",
+        "insufficient_balance",
+        "insufficient credit",
+        "insufficient_credit",
+        "not enough credits",
+        "arrearage",
+    ]
+    .iter()
+    .any(|n| b.contains(n))
+        || body.contains("余额不足")
+        || body.contains("餘額不足")
+}
+
 /// Map a non-success HTTP status (+ body, + Retry-After) to a [`ProviderError`].
 pub fn map_http_error(status: u16, body: &str, retry_after: Option<u64>) -> ProviderError {
     let body = truncate(body, 4000);
+    if status == 402 || (matches!(status, 400 | 403 | 429) && mentions_no_credit(&body)) {
+        return ProviderError::Coded { code: ErrorCode::InsufficientCredit, status: Some(status), body: format!("http {status}: {body}") };
+    }
     match status {
         401 | 403 => ProviderError::Auth { status, body },
         429 => ProviderError::RateLimited {
@@ -453,6 +477,9 @@ pub(crate) fn in_stream_error(v: &serde_json::Value) -> ProviderError {
         _ => 0,
     };
     if status == 0 {
+        if mentions_no_credit(&err.to_string()) {
+            return ProviderError::Coded { code: ErrorCode::InsufficientCredit, status: None, body: truncate(&err.to_string(), 4000) };
+        }
         if mentions_context_length(&msg) {
             return ProviderError::ContextLengthExceeded(msg);
         }
@@ -533,6 +560,27 @@ mod tests {
         ));
         let e = map_http_error(503, "overloaded", None);
         assert!(e.is_retryable());
+    }
+
+    /// Out of credit is its own error (a real conversation showed Anthropic's
+    /// "credit balance is too low" as "The provider rejected the request"),
+    /// and is not retried like a rate limit.
+    #[test]
+    fn no_credit_is_its_own_error() {
+        let anthropic = r#"{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}}"#;
+        let openai = r#"{"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota","code":"insufficient_quota"}}"#;
+        for (status, body) in [(400, anthropic), (429, openai), (402, "Insufficient Balance")] {
+            let e = map_http_error(status, body, None);
+            assert_eq!(e.info().code, ErrorCode::InsufficientCredit, "{status} {body}");
+            assert_eq!(e.info().status, Some(status));
+            assert!(!e.is_retryable());
+        }
+        let v: serde_json::Value = serde_json::from_str(openai).unwrap();
+        assert_eq!(in_stream_error(&v).info().code, ErrorCode::InsufficientCredit);
+        let v: serde_json::Value = serde_json::from_str(anthropic).unwrap();
+        assert_eq!(in_stream_error(&v).info().code, ErrorCode::InsufficientCredit);
+        // A plain rate limit stays one.
+        assert!(matches!(map_http_error(429, "slow down", None), ProviderError::RateLimited { .. }));
     }
 
     #[test]

@@ -62,6 +62,10 @@ pub enum ErrorCode {
     PlanUnavailable,
     /// The ChatGPT sign-in ended (revoked, expired, disconnected): sign in again.
     SignInRequired,
+    /// The account has no credit or quota left (402, Anthropic's "credit
+    /// balance is too low", OpenAI's `insufficient_quota`): add credit with
+    /// the provider. Retrying doesn't help.
+    InsufficientCredit,
     /// Anything else.
     Other,
 }
@@ -93,6 +97,7 @@ impl ErrorCode {
             ErrorCode::PlanUsageLimit => "plan_usage_limit",
             ErrorCode::PlanUnavailable => "plan_unavailable",
             ErrorCode::SignInRequired => "sign_in_required",
+            ErrorCode::InsufficientCredit => "insufficient_credit",
             ErrorCode::Other => "other",
         }
     }
@@ -124,6 +129,7 @@ impl ErrorCode {
             ErrorCode::PlanUsageLimit => "ChatGPT plan usage limit reached. Review it in ChatGPT settings → Usage.",
             ErrorCode::PlanUnavailable => "ChatGPT plan use isn't available for this account or request.",
             ErrorCode::SignInRequired => "Sign in with ChatGPT again.",
+            ErrorCode::InsufficientCredit => "The account has no credit or quota left. Add credit in the provider's billing settings.",
             ErrorCode::Other => "Something went wrong.",
         }
     }
