@@ -15,6 +15,8 @@
 
 mod activity;
 mod browser;
+#[cfg(all(debug_assertions, target_os = "macos"))]
+mod dev_drive;
 mod keep;
 mod keys;
 mod notify;
@@ -176,7 +178,16 @@ pub fn run() {
     // Warnings, errors and panics to <PRISM_HOME>/logs/prism.log (debug
     // builds also print to stderr).
     prism_bridge::logging::init(&prism_bridge::prism_home(), cfg!(debug_assertions));
-    tauri::Builder::default()
+    let background = keep::started_in_background();
+    // The login item, with a Prism already open (macOS reopened it): nothing to do.
+    if background && prism_bridge::runs_elsewhere() {
+        return;
+    }
+    let builder = tauri::Builder::default();
+    // A start at login doesn't take the keyboard away from what the person does.
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(!background);
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -208,19 +219,25 @@ pub fn run() {
             .inspect_err(|e| prism_bridge::logging::app_warning("startup", &format!("the engine could not start: {e:#}")))?;
             app.manage(BridgeState(handler));
             notify::init(app.handle());
-            // Keep working: settings, the power source, and a login-item start stays hidden.
+            // Keep working: settings, the power source, and a login-item start
+            // stays hidden (the window is made hidden, so it never flashes).
             if keep::started_in_background() {
-                if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.hide();
-                }
                 keep.hidden.store(true, std::sync::atomic::Ordering::SeqCst);
+                keep::leave_to_the_other(app.handle(), &keep);
+            } else if let Some(w) = app.get_webview_window("main") {
+                let _ = w.show();
+                let _ = w.set_focus();
             }
+            #[cfg(target_os = "macos")]
+            keep::quit::install(app.handle());
             let (h, k) = (app.handle().clone(), keep.clone());
             tauri::async_runtime::spawn(async move { keep::load_settings(&h, &k).await });
             keep::watch_power(app.handle());
             selftest::maybe_start(app.handle().clone());
             #[cfg(debug_assertions)]
             dev_eval(app.handle().clone());
+            #[cfg(all(debug_assertions, target_os = "macos"))]
+            dev_drive::start(app.handle().clone());
             Ok(())
         })
         // Keep working: the close button hides to the menu bar while a run is active.
@@ -253,7 +270,8 @@ pub fn run() {
                     tauri::async_runtime::block_on(async move { handler.shutdown().await });
                 }
             }
-            // ⌘Q while Keep working is at work (groups or chats): ask first (app.exit() passes a code and isn't asked).
+            // Quit while Keep working is at work (groups or chats): ask first (app.exit()
+            // passes a code and isn't asked). macOS never sends this for ⌘Q: see keep::quit.
             tauri::RunEvent::ExitRequested { code: None, api, .. } => {
                 if let Some(keep) = app.try_state::<Arc<keep::Keep>>() {
                     if keep::on_exit_requested(app, &keep) {

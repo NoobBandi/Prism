@@ -17,7 +17,8 @@
 //!   `--background` (hidden, in the menu bar).
 //! - **On battery**: the power source is polled once a minute and handed to the
 //!   engine (runs on local models pause on battery).
-//! - **Quit** with runs working asks first; the next launch resumes them.
+//! - **Quit** (⌘Q, the Dock) with runs working asks first, a logout or a
+//!   shutdown doesn't; the next launch resumes them.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -38,6 +39,8 @@ pub struct Keep {
     pub keep_awake: AtomicBool,
     /// Quit was chosen (the tray, the confirm dialog): let the app go.
     pub quitting: AtomicBool,
+    /// The question before quitting is on screen.
+    asking: AtomicBool,
     /// The window is hidden in the menu bar.
     pub hidden: AtomicBool,
     tray: Mutex<Option<TrayIcon>>,
@@ -272,10 +275,59 @@ pub fn on_close(window: &tauri::Window, keep: &Arc<Keep>) -> bool {
     sync(&app, keep);
     if keep.no_tray.load(Ordering::SeqCst) {
         let _ = window.minimize();
+    } else if window.is_fullscreen().unwrap_or(false) {
+        // Hidden in full screen, it would leave its space behind, all black:
+        // out of full screen first, then hide (unless it was asked back).
+        let (w, k) = (window.clone(), keep.clone());
+        after_fullscreen(window, move || {
+            if k.hidden.load(Ordering::SeqCst) {
+                let _ = w.hide();
+            }
+        });
+        let _ = window.set_fullscreen(false);
     } else {
         let _ = window.hide();
     }
     true
+}
+
+/// Runs `then` once the window has left full screen, its animation over
+/// (`is_fullscreen` and the style mask change as it begins; a window hidden
+/// before the end comes back). Main thread.
+#[cfg(target_os = "macos")]
+fn after_fullscreen(window: &tauri::Window, then: impl Fn() + 'static) {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send, rc::Retained};
+    use objc2_foundation::NSString;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let Ok(ns) = window.ns_window() else { return then() };
+    let observer: Rc<RefCell<Option<Retained<AnyObject>>>> = Rc::default();
+    let own = observer.clone();
+    let block = block2::RcBlock::new(move |_: *mut AnyObject| {
+        // Once.
+        if let Some(o) = own.borrow_mut().take() {
+            // SAFETY: the token this observer was registered with.
+            unsafe {
+                let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+                let _: () = msg_send![center, removeObserver: &*o];
+            }
+            then();
+        }
+    });
+    // SAFETY: the main window's NSWindow, on the main thread; the center copies
+    // the block and posts this notification on the main thread.
+    unsafe {
+        let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+        let name = NSString::from_str("NSWindowDidExitFullScreenNotification");
+        let token: Retained<AnyObject> = msg_send![center, addObserverForName: &*name, object: ns as *mut AnyObject, queue: std::ptr::null_mut::<AnyObject>(), usingBlock: &*block];
+        *observer.borrow_mut() = Some(token);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn after_fullscreen(_: &tauri::Window, then: impl Fn() + 'static) {
+    then();
 }
 
 /// ⌘Q (or the app menu's Quit) while runs are working: ask first. Returns
@@ -285,6 +337,9 @@ pub fn on_exit_requested(app: &AppHandle, keep: &Arc<Keep>) -> bool {
     if keep.quitting.load(Ordering::SeqCst) || !keep.working() || app.get_webview_window("main").is_none() {
         return false;
     }
+    if keep.asking.swap(true, Ordering::SeqCst) {
+        return true; // asked already
+    }
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
     let n = keep.count("working");
     let msg = if keep.zh.load(Ordering::SeqCst) {
@@ -293,16 +348,18 @@ pub fn on_exit_requested(app: &AppHandle, keep: &Arc<Keep>) -> bool {
         format!("{n} Keep-working run(s) are at work (groups or chats). Quit Prism? They pause and pick up when Prism opens again.")
     };
     let (app2, k) = (app.clone(), keep.clone());
-    app.dialog()
-        .message(msg)
-        .title("Prism")
-        .buttons(MessageDialogButtons::OkCancelCustom(keep.word("結束", "Quit").into(), keep.word("取消", "Cancel").into()))
-        .show(move |yes| {
-            if yes {
-                k.quitting.store(true, Ordering::SeqCst);
-                app2.exit(0);
-            }
-        });
+    let mut ask = app.dialog().message(msg).title("Prism").buttons(MessageDialogButtons::OkCancelCustom(keep.word("結束", "Quit").into(), keep.word("取消", "Cancel").into()));
+    // On the window when it is there; on its own while Prism is in the menu bar.
+    if let Some(w) = app.get_webview_window("main").filter(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false)) {
+        ask = ask.parent(&w);
+    }
+    ask.show(move |yes| {
+        k.asking.store(false, Ordering::SeqCst);
+        if yes {
+            k.quitting.store(true, Ordering::SeqCst);
+            app2.exit(0);
+        }
+    });
     true
 }
 
@@ -334,6 +391,20 @@ pub fn started_in_background() -> bool {
     std::env::args().any(|a| a == "--background")
 }
 
+/// Started by the login item at the same moment as another Prism (macOS
+/// reopening what was open): the one that doesn't look after the runs goes,
+/// unless the person has opened its window by now.
+pub fn leave_to_the_other(app: &AppHandle, keep: &Arc<Keep>) {
+    let (app, keep) = (app.clone(), keep.clone());
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        if keep.hidden.load(Ordering::SeqCst) && prism_bridge::runs_elsewhere() {
+            keep.quitting.store(true, Ordering::SeqCst);
+            app.exit(0);
+        }
+    });
+}
+
 /// Poll the power source once a minute (runs on local models pause on battery).
 pub fn watch_power(app: &AppHandle) {
     let app = app.clone();
@@ -350,6 +421,76 @@ pub fn watch_power(app: &AppHandle) {
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
         }
     });
+}
+
+// ── quitting on macOS ────────────────────────────────────────────────────────
+
+/// ⌘Q, the Dock's Quit and AppleScript's `quit` end in `terminate:`, which asks
+/// the application delegate (`applicationShouldTerminate:`). Tauri's delegate
+/// doesn't answer it, and no `ExitRequested` comes, so the answer is added here.
+#[cfg(target_os = "macos")]
+pub mod quit {
+    use std::ffi::c_void;
+    use std::sync::{Arc, OnceLock};
+
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{msg_send, sel};
+    use tauri::{AppHandle, Manager};
+
+    static APP: OnceLock<AppHandle> = OnceLock::new();
+
+    // NSApplicationTerminateReply
+    const CANCEL: usize = 0;
+    const NOW: usize = 1;
+
+    /// Logging out, restarting or shutting down: the quit event says why. Prism
+    /// doesn't hold that up; its runs go on at the next launch.
+    fn system_going_down() -> bool {
+        // kAEQuitReason
+        const WHY: u32 = u32::from_be_bytes(*b"why?");
+        // SAFETY: plain getters on the main thread; the results may be nil.
+        unsafe {
+            let m: *mut AnyObject = msg_send![objc2::class!(NSAppleEventManager), sharedAppleEventManager];
+            let ev: *mut AnyObject = msg_send![m, currentAppleEvent];
+            if ev.is_null() {
+                return false;
+            }
+            let why: *mut AnyObject = msg_send![ev, attributeDescriptorForKeyword: WHY];
+            !why.is_null()
+        }
+    }
+
+    extern "C-unwind" fn should_terminate(_: *mut AnyObject, _: Sel, _: *mut c_void) -> usize {
+        let Some(app) = APP.get() else { return NOW };
+        let Some(keep) = app.try_state::<Arc<super::Keep>>() else { return NOW };
+        if !system_going_down() && super::on_exit_requested(app, &keep) {
+            CANCEL
+        } else {
+            NOW
+        }
+    }
+
+    /// Main thread, once the application delegate is set.
+    pub fn install(app: &AppHandle) {
+        if APP.set(app.clone()).is_err() {
+            return;
+        }
+        // SAFETY: the signature is `applicationShouldTerminate:`'s
+        // (NSUInteger, self, _cmd, NSApplication *), and the class lives as
+        // long as the process. A class that answers it already is left alone.
+        unsafe {
+            let ns: *mut AnyObject = msg_send![objc2::class!(NSApplication), sharedApplication];
+            let delegate: *mut AnyObject = msg_send![ns, delegate];
+            let Some(delegate) = delegate.as_ref() else { return };
+            let class = delegate.class() as *const AnyClass as *mut AnyClass;
+            let f: extern "C-unwind" fn(*mut AnyObject, Sel, *mut c_void) -> usize = should_terminate;
+            let imp: Imp = std::mem::transmute(f);
+            let added = objc2::ffi::class_addMethod(class, sel!(applicationShouldTerminate:), imp, c"Q@:@".as_ptr());
+            if !added.as_bool() {
+                prism_bridge::logging::app_warning("quit", "the delegate already answers applicationShouldTerminate:");
+            }
+        }
+    }
 }
 
 // ── start at login ──────────────────────────────────────────────────────────

@@ -3601,6 +3601,7 @@ name = "prism-app"
 version = "0.3.0-beta05"
 dependencies = [
  "anyhow",
+ "block2",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
