@@ -391,20 +391,6 @@ pub fn started_in_background() -> bool {
     std::env::args().any(|a| a == "--background")
 }
 
-/// Started by the login item at the same moment as another Prism (macOS
-/// reopening what was open): the one that doesn't look after the runs goes,
-/// unless the person has opened its window by now.
-pub fn leave_to_the_other(app: &AppHandle, keep: &Arc<Keep>) {
-    let (app, keep) = (app.clone(), keep.clone());
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-        if keep.hidden.load(Ordering::SeqCst) && prism_bridge::runs_elsewhere() {
-            keep.quitting.store(true, Ordering::SeqCst);
-            app.exit(0);
-        }
-    });
-}
-
 /// Poll the power source once a minute (runs on local models pause on battery).
 pub fn watch_power(app: &AppHandle) {
     let app = app.clone();

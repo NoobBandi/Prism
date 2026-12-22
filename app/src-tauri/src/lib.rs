@@ -8,6 +8,7 @@
 //! - `app_update_*` through `prism_call`: self-update (see updater.rs)
 //! - no App Nap while a turn or an image runs (see activity.rs)
 //! - `app_notify*` through `prism_call`: native notifications (see notify.rs)
+//! - one Prism at a time: a second one shows the first and leaves (see instance.rs)
 //! - Keep working: close to the menu bar, notifications, keep-awake, login
 //!   item, battery (see keep.rs); `app_autostart` through `prism_call`
 //!
@@ -17,6 +18,7 @@ mod activity;
 mod browser;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod dev_drive;
+mod instance;
 mod keep;
 mod keys;
 mod notify;
@@ -175,14 +177,12 @@ fn dev_eval(app: tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let background = keep::started_in_background();
+    // Already open: that one comes forward (not for the login item), this one leaves.
+    let Some(instance) = instance::claim(&prism_bridge::prism_home(), background) else { return };
     // Warnings, errors and panics to <PRISM_HOME>/logs/prism.log (debug
     // builds also print to stderr).
     prism_bridge::logging::init(&prism_bridge::prism_home(), cfg!(debug_assertions));
-    let background = keep::started_in_background();
-    // The login item, with a Prism already open (macOS reopened it): nothing to do.
-    if background && prism_bridge::runs_elsewhere() {
-        return;
-    }
     let builder = tauri::Builder::default();
     // A start at login doesn't take the keyboard away from what the person does.
     #[cfg(target_os = "macos")]
@@ -195,7 +195,7 @@ pub fn run() {
         .manage(updater::Pending::default())
         // Every webview, the main UI included (see keys.rs).
         .on_page_load(|webview, _| keys::contain(webview))
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle().clone();
             let work = Arc::new(activity::Guard::default());
             app.manage(work.clone());
@@ -221,15 +221,23 @@ pub fn run() {
             notify::init(app.handle());
             // Keep working: settings, the power source, and a login-item start
             // stays hidden (the window is made hidden, so it never flashes).
-            if keep::started_in_background() {
+            if background {
                 keep.hidden.store(true, std::sync::atomic::Ordering::SeqCst);
-                keep::leave_to_the_other(app.handle(), &keep);
             } else if let Some(w) = app.get_webview_window("main") {
                 let _ = w.show();
                 let _ = w.set_focus();
             }
             #[cfg(target_os = "macos")]
             keep::quit::install(app.handle());
+            let (h, k) = (app.handle().clone(), keep.clone());
+            let listening = instance.listen(move || {
+                let (a, k) = (h.clone(), k.clone());
+                let _ = h.run_on_main_thread(move || keep::show_window(&a, &k));
+            });
+            if let Err(e) = listening {
+                prism_bridge::logging::app_warning("startup", &format!("another start of Prism can't reach this one: {e}"));
+            }
+            app.manage(instance);
             let (h, k) = (app.handle().clone(), keep.clone());
             tauri::async_runtime::spawn(async move { keep::load_settings(&h, &k).await });
             keep::watch_power(app.handle());
@@ -264,6 +272,9 @@ pub fn run() {
         .expect("error while running Prism")
         .run(|app, event| match event {
             tauri::RunEvent::Exit => {
+                if let Some(i) = app.try_state::<instance::Instance>() {
+                    i.leave();
+                }
                 // Stop MCP servers (child processes) before the app goes.
                 if let Some(state) = app.try_state::<BridgeState>() {
                     let handler = state.0.clone();
