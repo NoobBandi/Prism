@@ -193,6 +193,10 @@ body[data-theme="light"] { background: #f4f7fb; }
 .pr-md :not(pre) > code { white-space: normal; word-break: break-word; }
 .pr-md > :first-child { margin-top: 0; }
 .pr-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--ag-v2-r-sm); scrollbar-width: thin; }
+/* Cells selected together (tables.js): each filled to its edges, one band a
+   row, in the selection's colour; over the header's or the hovered row's own. */
+[data-sel] { background-image: linear-gradient(var(--pr-sel), var(--pr-sel)) !important; --pr-sel: color-mix(in srgb, var(--primary) 30%, transparent); }
+.ag-v2-stage [data-sel]::selection, .ag-v2-stage [data-sel] ::selection { background: transparent; }
 /* A table's copy control (tables.js): on the table's top edge at the right, in
    the space between the text above and the header's words (12px gap + 8px
    padding), so it covers neither and nothing moves. Shown
