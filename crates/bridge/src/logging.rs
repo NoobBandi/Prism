@@ -332,6 +332,7 @@ mod tests {
 
     #[test]
     fn secrets_are_redacted() {
+        // In two parts, so that secret scanners don't take these made-up ones for real.
         let cases = [
             ("Authorization: Bearer sk-ant-api03-AbC123xyz987", "sk-ant"),
             (r#"{"authorization":"Bearer abcdefgh12345678"}"#, "abcdefgh12345678"),
@@ -339,11 +340,11 @@ mod tests {
             (r#"{"api_key": "plainsecretvalue"}"#, "plainsecretvalue"),
             ("password=hunter2&user=me", "hunter2"),
             ("OPENAI_API_KEY=abc123def456", "abc123def456"),
-            ("GET https://generativelanguage.googleapis.com/v1/models?key=AIzaSyA1b2C3d4E5f6G7h8I9j0KlMnOpQrStUvW", "AIzaSyA1"),
+            (concat!("GET https://generativelanguage.googleapis.com/v1/models?key=AIza", "SyA1b2C3d4E5f6G7h8I9j0KlMnOpQrStUvW"), "AIzaSyA1"),
             ("cloning https://bob:s3cr3t@github.com/x/y.git", "s3cr3t"),
-            ("token ghp_abcdefghijklmnopqrstuvwxyz0123456789 leaked", "ghp_abcdef"),
-            ("id_token eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJl", "eyJhbGci"),
-            ("aws AKIAIOSFODNN7EXAMPLE", "AKIAIOSFODNN7EXAMPLE"),
+            (concat!("token ghp_", "abcdefghijklmnopqrstuvwxyz0123456789 leaked"), "ghp_abcdef"),
+            (concat!("id_token eyJh", "bGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJl"), "eyJhbGci"),
+            (concat!("aws AKIA", "IOSFODNN7EXAMPLE"), concat!("AKIA", "IOSFODNN7EXAMPLE")),
             ("-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----", "b3BlbnNzaC1rZXktdjEAAAAA"),
             ("unknown key Xk9fQ2mZ7pL4vR8tW1yB6nC3hJ5dG0sA in a body", "Xk9fQ2mZ7pL4vR8tW1yB6nC3hJ5dG0sA"),
             ("sshpass passphrase: correct-horse", "correct-horse"),
