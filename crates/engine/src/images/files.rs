@@ -26,6 +26,17 @@ pub fn dimensions(bytes: &[u8]) -> anyhow::Result<(u32, u32)> {
     reader(bytes)?.into_dimensions().context("not a picture Prism can read")
 }
 
+/// "png", by what the file is.
+pub(super) fn extension(bytes: &[u8]) -> anyhow::Result<&'static str> {
+    Ok(match reader(bytes)?.format() {
+        Some(ImageFormat::Jpeg) => "jpg",
+        Some(ImageFormat::Png) => "png",
+        Some(ImageFormat::WebP) => "webp",
+        Some(ImageFormat::Gif) => "gif",
+        _ => bail!("not a picture Prism can read"),
+    })
+}
+
 fn decode(bytes: &[u8]) -> anyhow::Result<DynamicImage> {
     let (w, h) = dimensions(bytes)?;
     if u64::from(w) * u64::from(h) > MAX_PIXELS {
@@ -135,13 +146,7 @@ pub fn add_reference(bytes: &[u8]) -> anyhow::Result<(PathBuf, u32, u32)> {
     if w.max(h) > 8 * w.min(h) {
         bail!("too_narrow: {w}×{h}; no longer than 8 times its width");
     }
-    let ext = match reader(bytes)?.format() {
-        Some(ImageFormat::Jpeg) => "jpg",
-        Some(ImageFormat::Png) => "png",
-        Some(ImageFormat::WebP) => "webp",
-        Some(ImageFormat::Gif) => "gif",
-        _ => bail!("not a picture Prism can read"),
-    };
+    let ext = extension(bytes)?;
     let hash: String = ring::digest::digest(&ring::digest::SHA256, bytes).as_ref()[..16].iter().map(|b| format!("{b:02x}")).collect();
     let dir = refs_dir();
     std::fs::create_dir_all(&dir)?;
@@ -167,9 +172,10 @@ pub(super) fn sweep_references(used: &std::collections::HashSet<PathBuf>) {
 }
 
 /// The references as `data:` URLs, in order. A picture goes as it is where it
-/// can; one the API doesn't take (transparent, GIF, too heavy) and all of them
-/// when together they are too much for a request go as JPEG, smaller if need be.
-pub fn for_request(paths: &[&Path], each_mb: u32) -> anyhow::Result<Vec<String>> {
+/// can; one the API doesn't take (transparent unless `clear`, GIF, too heavy) and
+/// all of them when together they are too much for a request go as JPEG, smaller
+/// if need be.
+pub fn for_request(paths: &[&Path], each_mb: u32, clear: bool) -> anyhow::Result<Vec<String>> {
     let each = (each_mb.max(1) as usize) * 1024 * 1024;
     let mut files = Vec::new();
     for p in paths {
@@ -180,7 +186,7 @@ pub fn for_request(paths: &[&Path], each_mb: u32) -> anyhow::Result<Vec<String>>
             ImageFormat::Jpeg => "image/jpeg",
             ImageFormat::WebP => "image/webp",
             // Colour types 4 and 6 (byte 25) have an alpha channel; a palette may.
-            ImageFormat::Png if matches!(bytes.get(25), Some(0 | 2)) => "image/png",
+            ImageFormat::Png if clear || matches!(bytes.get(25), Some(0 | 2)) => "image/png",
             _ => "",
         };
         files.push((bytes, mime));

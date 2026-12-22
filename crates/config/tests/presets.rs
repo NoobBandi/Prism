@@ -156,13 +156,13 @@ fn preset_data_is_consistent() {
         .map(|p| p.id.as_str())
         .collect();
     assert_eq!(customs.len(), 4, "{customs:?}");
-    // Image generation is declared, only on Qwen.
+    // Image generation is declared, for the APIs Prism speaks.
     let img: Vec<&str> = all
         .iter()
         .filter(|p| p.image_generation.is_some())
         .map(|p| p.id.as_str())
         .collect();
-    assert_eq!(img, vec!["qwen"]);
+    assert_eq!(img, vec!["openai", "gemini", "openrouter", "qwen"]);
 }
 
 #[test]

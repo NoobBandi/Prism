@@ -647,13 +647,16 @@ chat, `group` its title).
 
 ### Images
 
-Image generation is a provider **capability** (`image_generation = "dashscope"`
-from the preset — currently Qwen — or set in config); hosts are not sniffed.
+Image generation is a provider **capability** (`image_generation = "dashscope"`,
+`"openrouter"`, `"openai"` or `"gemini"`, from the preset or set in config); hosts
+are not sniffed. OpenRouter's models and what they take come from its own lists
+(`GET /images/models`, `/videos/models`), kept for a day in `$PRISM_HOME/cache`;
+those that only draw SVG, or need a video or a voice to work on, are left out.
 
 | cmd | args | result |
 | --- | --- | --- |
-| `image_models` | – | `[{ provider, id, name, caps }]` — image-output models of providers with the capability |
-| `image_generate` **E** | `{ provider, model, prompt, tier?, ratio?, size?="1024*1024", n?=1, session_id?, references?: string[], seed?, negative? }` | `{ session: ImageSession, generation: Generation }`; `tier` + `ratio` ("3:4", "auto") from the model's `caps`, or `size` as the API takes it without them; `references` are library paths in the order the prompt counts them (`reference`: a single one, still read); `session_id` may be a new UUID, so several can start one session at once; API failures are recorded as a generation with `status:"error"`; never sent twice; a provider without the capability rejects with `unsupported` |
+| `image_models` | – | `[{ provider, id, name, maker?, caps }]` — image-output models of providers with the capability (OpenRouter: only with a key) |
+| `image_generate` **E** | `{ provider, model, prompt, tier?, ratio?, size?="1024*1024", n?=1, session_id?, references?: string[], seed?, negative?, quality? }` | `{ session: ImageSession, generation: Generation }`; `tier` + `ratio` ("3:4", "auto") from the model's `caps`, or `size` in pixels without them (DashScope gets it as it is, the others the nearest tier and shape); `references` are library paths in the order the prompt counts them (`reference`: a single one, still read); `session_id` may be a new UUID, so several can start one session at once; API failures are recorded as a generation with `status:"error"`; never sent twice; a provider without the capability rejects with `unsupported` |
 | `image_add_reference` | `{ data }` (base64) | `{ path, width, height }` — kept once under `images/refs`; rejects with `too_small` (a side under 240 px) or `too_narrow` (over 8:1). Those no generation uses go after a day |
 | `image_library` | – | `Work[]` (`{session_id, session_title, …Generation}`), newest first, only those with images |
 | `image_star` | `{ paths, on }` | number of images found |
@@ -665,12 +668,13 @@ from the preset — currently Qwen — or set in config); hosts are not sniffed.
 | `image_download` | `{ path, name? }` | `string` saved path (Downloads) |
 | `image_copy` | `{ path }` | `null` (clipboard) |
 | `image_export` | `{ path, cwd? }` | `string` path under `<cwd>/assets/generated` |
-| `video_models` | – | `[{ provider, id, name, caps, price: "listed"\|"plan"\|"unknown" }]`: the enabled video models; whether the prices in `caps` apply, a plan's credits do, or it isn't known |
+| `video_models` | – | `[{ provider, id, name, maker?, caps, price: "listed"\|"plan"\|"unknown" }]`: the enabled video models; whether the prices in `caps` apply, a plan's credits do, or it isn't known |
 | `video_generate` **E** | `{ provider, model, prompt, tier, ratio?="auto", seconds, audio?=true, frames?: string[], session_id?, seed? }` | `{ session, generation }` at once, with `status: "sending"`; the rest comes as `image_job` events. `frames`: the first and the last picture (library paths). Rejects before anything is sent when a choice isn't the model's |
-| `video_cancel` | `{ session_id, generation_id }` | `Generation`; rejects with `already_running` once it has begun |
+| `video_cancel` | `{ session_id, generation_id }` | `Generation`; rejects with `already_running` when it can't be called off: DashScope's once it has begun, OpenRouter's never. A Gemini job may be stopped while it runs; its `error` is then `may_be_billed` |
 | `video_poster` | `{ path, data }` (base64 image) | `null`: the still that stands for a video (the page draws it; the engine has no decoder) |
 
-`Generation`: `{id, prompt, provider, model, size, n, tier?, ratio?, references?, reference?, seed?, negative?, dims?: [w, h][], starred?: string[], created_at, status: "done"|"error", error?, images: string[], elapsed_ms}`.
+`Generation`: `{id, prompt, provider, model, size, n, tier?, ratio?, references?, reference?, seed?, negative?, quality?, cost?, dims?: [w, h][], starred?: string[], created_at, status: "done"|"error", error?, images: string[], elapsed_ms}`. `cost`: US dollars, as OpenRouter reports them or by
+OpenAI's list price for the tokens it counted.
 
 **Videos.** A video is a `Generation` with `kind: "video"`, `seconds`, `audio?`,
 `task?` (the provider's id) and one `.mp4` in `images`. Its `status` goes
@@ -678,16 +682,19 @@ from the preset — currently Qwen — or set in config); hosts are not sniffed.
 (sent, but no answer: it may be charged) or `expired` (results are kept for 24
 hours). The job is written down before it is sent and never sent twice; after a
 restart the engine goes on asking for it. `trouble?` says why the provider can't
-be asked right now. Every change is an event with no thread:
+be asked right now, `progress?` how far it is in percent (only where the provider
+says it), `can_cancel` whether it could be called off now. Every change is an event with no thread:
 `{ type: "image_job", session_id, generation }`. Models and prices:
-`crates/engine/video_models.toml`.
+`crates/engine/video_models.toml`. `caps`: `{name, tiers: [{id, usd?, usd_silent?}], tier, ratios, seconds: {min, max, start, only?, between?}, frames, minutes?, audio, loud?, seed}`;
+`usd` is for a second; `only`: the lengths there are; `between`: the longest with
+two pictures; `audio`: the sound can be turned off; `loud`: it always has sound.
 
 The page plays videos from their files: `prism-media://localhost/<path>` in the
 desktop app (only for Prism's own window), `/media/<path>` from the dev server,
 both with byte ranges and only for the library's videos. `media_open {path}`
 (desktop) opens one in the system's player.
 
-`caps` (`crates/engine/image_models.toml`): `{known, tiers: [{id, side, text_only}], auto?: "tier"|"omit", ratios, count, refs: {min, max, mb}, seed, negative}`. `text_only`: not with reference images; `auto`: the model can choose the shape (`omit`: and the resolution); `negative`: characters of what to avoid, 0 without it; `known: false`: a model without a description gets the plain set.
+`caps` (`crates/engine/image_models.toml`): `{known, tiers: [{id, side, usd?, text_only}], auto?: "tier"|"omit"|"model", ratios, count, refs: {min, max, mb}, seed, negative, quality?}`. `tiers` and `ratios` may be empty; `usd`: one picture; `text_only`: not with reference images; `auto`: the model can choose the shape (`omit`: and the resolution; `tier`: it follows the last reference image); `negative`: characters of what to avoid, 0 without it; `known: false`: a model without a description gets the plain set.
 
 ### Misc
 

@@ -328,7 +328,8 @@ pub struct ProviderConfig {
     /// v0.1: per-model context windows (migrated into `model_overrides`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub context_windows: BTreeMap<String, u64>,
-    /// Image generation API this provider offers (`dashscope`); default from the preset.
+    /// Image generation API this provider offers (`dashscope`, `openrouter`,
+    /// `openai`, `gemini`); default from the preset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_generation: Option<String>,
     /// Wire quirk overrides (merged over the preset's).

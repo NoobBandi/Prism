@@ -85,7 +85,7 @@ A panel beside the conversation:
 - **Settings → Providers**: cloud and self-hosted providers side by side with status and model count. Enable models, see and override their context and capabilities, and preview a model sync before applying it. Add providers from a ⌘K palette.
 - **Inspector panel**: plan history grouped by run, checkpoints and run details.
 - **Projects page**: name a folder, add instructions specific to it, and see all of its conversations in one place.
-- **Images and videos**: DashScope Wan / Qwen-Image for pictures and Wan 3.0 for videos (from text, a first and a last picture), with one library. Video jobs are kept on disk and picked up again after a restart.
+- **Images and videos**: pictures and videos from DashScope (Wan, Qwen-Image), OpenRouter and Google Gemini, and pictures from OpenAI, in one library. The page shows only the choices the model has, what a video will cost where that is known, and what it did cost where the provider says. Videos start from text, a first picture or a first and a last one. Video jobs are kept on disk and picked up again after a restart.
 - **Garden**: a 3D voxel island in real Taipei time and weather. Two pixel pets live there and can also wander around the other views.
 - **Languages**: English and Traditional Chinese.
 - **Notifications**: when a reply that took a while finishes, stops, or needs your approval or answer while you are looking elsewhere, Prism tells you: a system notification when the window is in the background, a small card when you are on another screen or conversation. Clicking either opens the conversation. **Settings › General › Notifications**. While a turn runs, macOS is asked not to slow Prism down in the background (App Nap).

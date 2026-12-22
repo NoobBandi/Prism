@@ -1,8 +1,9 @@
 //! Image generation and the on-disk image library.
 //!
-//! Generation goes through DashScope's multimodal-generation API (Wan / Qwen
-//! Image models), which answers synchronously with temporary image URLs; the
-//! images are downloaded right away into `$PRISM_HOME/images/<session>/`.
+//! Generation goes to the API a provider is declared to have ([`host`]):
+//! DashScope, OpenRouter, OpenAI or Gemini ([`send`]). Each answers when the
+//! images are made, with the images or temporary URLs; they are kept right away
+//! in `$PRISM_HOME/images/<session>/`.
 //! A session is a sequence of generations (prompt → 1–4 images), so a later
 //! prompt can refine an earlier image by passing it as a reference.
 //!
@@ -13,21 +14,25 @@
 //! edits it. The OpenAI-style `/images/generations` route is not served there.
 //! What each model takes besides (references, resolutions, a seed) is in [`caps`].
 //!
-//! A request can't be taken back: DashScope finishes and bills it even when
-//! nobody waits, so nothing here sends one twice.
+//! A request can't be taken back: it is finished and billed even when nobody
+//! waits, so nothing here sends one twice.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 pub mod caps;
+pub mod catalog;
 pub mod files;
+pub mod host;
+mod jobs;
+mod send;
 pub mod video;
 
 use anyhow::{anyhow, bail, Context};
 use prism_config::ProviderConfig;
+use prism_protocol::ModelInfo;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 
 /// One prompt and its images (or its video, see [`video`]).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -57,6 +62,12 @@ pub struct Generation {
     pub seed: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub negative: Option<String>,
+    /// How much work was asked for ("high"); absent: the usual.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quality: Option<String>,
+    /// US dollars, by what the provider said it used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<f64>,
     /// A video's length, and whether it has sound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seconds: Option<u32>,
@@ -68,6 +79,12 @@ pub struct Generation {
     /// Why the job can't be looked at just now (it is tried again).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trouble: Option<String>,
+    /// How far a video is (percent), where the provider says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<u8>,
+    /// Whether a video could be called off now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_cancel: bool,
     /// Width and height of each image.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dims: Vec<[u32; 2]>,
@@ -416,26 +433,83 @@ fn mime_of(p: &Path) -> &'static str {
     }
 }
 
-/// `scheme://host[:port]` of a base URL.
-fn origin_of(base_url: &str) -> Option<String> {
-    let u = base_url.trim();
-    let (scheme, rest) = u.split_once("://")?;
-    let host = rest.split('/').next().filter(|h| !h.is_empty())?;
-    Some(format!("{scheme}://{host}"))
-}
-
 /// Message shown when a provider has no image generation capability.
 pub const UNSUPPORTED_MESSAGE: &str =
-    "This provider does not support image generation. Currently only Qwen (DashScope) does.";
+    "This provider does not support image generation. Qwen (DashScope), OpenRouter, OpenAI and Google Gemini do.";
 
-/// Native image API origin for a provider that declares the `dashscope`
-/// image capability (preset or `image_generation = "dashscope"` in config).
-/// The host is never sniffed.
-pub fn dashscope_origin(provider: &ProviderConfig) -> Option<String> {
-    if provider.effective_image_generation().as_deref() != Some("dashscope") {
-        return None;
+/// What `model` takes at this host.
+pub async fn takes(host: &host::Host, model: &str) -> caps::Caps {
+    let mut c = None;
+    if host.api == host::Api::OpenRouter {
+        c = catalog::pictures(host).await.iter().find(|e| e.id == model).map(|e| e.caps.clone());
     }
-    origin_of(&provider.base_url)
+    let mut c = c.unwrap_or_else(|| caps::of(host.api, model));
+    if host.priced() != Some(true) {
+        c.usd_tokens = None;
+        c.tiers.iter_mut().for_each(|t| t.usd = None);
+    }
+    c
+}
+
+/// A model of a provider's that makes pictures or videos.
+#[derive(Serialize)]
+pub struct Model<C> {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Whose it is, where the provider has many makers' models.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub maker: Option<String>,
+    pub caps: C,
+}
+
+/// The picture models at a host. `listed`: what the provider's own list says
+/// (not needed for OpenRouter, which has one of its own for these).
+pub async fn models(host: &host::Host, listed: &[ModelInfo]) -> Vec<Model<caps::Caps>> {
+    if host.api == host::Api::OpenRouter {
+        return catalog::pictures(host).await.iter().map(|e| Model { id: e.id.clone(), name: Some(e.name.clone()), maker: Some(e.maker.clone()), caps: e.caps.clone() }).collect();
+    }
+    let mut out = Vec::new();
+    for m in listed {
+        let caps = takes(host, &m.id).await;
+        // The catalog says what a model makes; one it doesn't know yet, our own table.
+        let ours = match host.api {
+            // Its older ones are asked in other ways; a dated one is the same again.
+            host::Api::OpenAi => m.id.starts_with("gpt-image-") && !m.id.starts_with("gpt-image-1") && !dated(&m.id).is_some_and(|a| listed.iter().any(|x| x.id == a)),
+            host::Api::Gemini => caps.known || m.outputs_image == Some(true) && !video::known(host.api, &m.id),
+            _ => m.outputs_image.unwrap_or(caps.known),
+        };
+        if ours {
+            out.push(Model { id: m.id.clone(), name: m.name.clone(), maker: None, caps });
+        }
+    }
+    out
+}
+
+/// Whether Prism's own tables have `model` as one that makes pictures or videos.
+pub fn makes(api: host::Api, model: &str) -> bool {
+    caps::listed(api, model).is_some() || video::known(api, model)
+}
+
+/// "x-2026-09-08" → "x".
+fn dated(id: &str) -> Option<&str> {
+    let at = id.len().checked_sub(11)?;
+    let tail = id.get(at..)?;
+    chrono::NaiveDate::parse_from_str(tail, "-%Y-%m-%d").ok().map(|_| &id[..at])
+}
+
+/// The video models at a host.
+pub async fn video_models(host: &host::Host, listed: &[ModelInfo]) -> Vec<Model<video::Caps>> {
+    if host.api == host::Api::OpenRouter {
+        return catalog::videos(host).await.iter().map(|e| Model { id: e.id.clone(), name: Some(e.name.clone()), maker: Some(e.maker.clone()), caps: e.caps.clone() }).collect();
+    }
+    let mut out = Vec::new();
+    for m in listed {
+        if let Some(caps) = video::takes(host, &m.id).await {
+            out.push(Model { id: m.id.clone(), name: Some(caps.name.clone()), maker: None, caps });
+        }
+    }
+    out
 }
 
 pub struct GenerateRequest<'a> {
@@ -450,6 +524,7 @@ pub struct GenerateRequest<'a> {
     pub references: &'a [String],
     pub seed: Option<i64>,
     pub negative: Option<&'a str>,
+    pub quality: Option<&'a str>,
     /// The caller checked `references` itself (a group's image member passes
     /// a file of the work folder); otherwise they must be library images.
     pub trusted_references: bool,
@@ -524,15 +599,32 @@ pub async fn generate(req: GenerateRequest<'_>) -> anyhow::Result<(ImageSession,
     let created = now();
     let gen_id = uuid::Uuid::new_v4().to_string();
     let started = Instant::now();
-    let limits = caps::of(req.model);
-    let size = match req.size {
+    let at = host::of(req.provider);
+    let limits = match &at {
+        Some(h) => takes(h, req.model).await,
+        None => caps::Caps::default(),
+    };
+    // Only DashScope is given a size as it comes; elsewhere it stands for the
+    // tier and shape nearest to it.
+    let near;
+    let wish = match req.size {
+        Size::Exact(s) if at.as_ref().is_some_and(|h| h.api != host::Api::DashScope) => {
+            near = limits.nearest(s);
+            Size::Of { tier: &near.0, ratio: &near.1 }
+        }
+        other => other,
+    };
+    let size = match wish {
         Size::Exact(s) => Ok(Some(s.to_string()).filter(|s| !s.is_empty())),
         Size::Of { tier, ratio } => limits.size(tier, ratio, !req.references.is_empty()),
     };
     let sent = size.as_ref().ok().cloned().flatten().unwrap_or_default();
-    let result = match size {
-        Ok(size) => call_and_download(&req, &limits, size, &session_id, &gen_id).await,
-        Err(e) => Err(e),
+    let quality = req.quality.filter(|q| limits.quality.iter().any(|x| x == q));
+    let ratio = if let Size::Of { ratio, .. } = wish { ratio } else { "auto" };
+    let result = match (at, size) {
+        (None, _) => Err(anyhow!(UNSUPPORTED_MESSAGE)),
+        (_, Err(e)) => Err(e),
+        (Some(h), Ok(size)) => call_and_keep(&req, &h, &limits, size, ratio, quality, &session_id, &gen_id).await,
     };
     let mut generation = Generation {
         id: gen_id,
@@ -540,22 +632,24 @@ pub async fn generate(req: GenerateRequest<'_>) -> anyhow::Result<(ImageSession,
         provider: req.provider_id.to_string(),
         model: req.model.to_string(),
         size: sent,
-        n: req.n,
+        n: req.n.clamp(1, limits.count.max(1)),
         references: req.references.to_vec(),
         seed: req.seed.filter(|_| limits.seed),
         negative: negative(&req, &limits),
+        quality: quality.filter(|q| *q != "auto").map(str::to_string),
         created_at: created,
         status: "done".into(),
         ..Default::default()
     };
-    if let Size::Of { tier, ratio } = req.size {
-        generation.tier = Some(tier.to_string());
+    if let Size::Of { tier, ratio } = wish {
+        generation.tier = Some(tier.to_string()).filter(|t| !t.is_empty());
         generation.ratio = Some(ratio.to_string());
     }
     match result {
-        Ok((paths, dims)) => {
-            generation.images = paths;
-            generation.dims = dims;
+        Ok(k) => {
+            generation.images = k.paths;
+            generation.dims = k.dims;
+            generation.cost = k.cost;
         }
         Err(e) => {
             generation.status = "error".into();
@@ -573,14 +667,23 @@ fn negative(req: &GenerateRequest<'_>, limits: &caps::Caps) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-async fn call_and_download(
+struct Keepsake {
+    paths: Vec<String>,
+    dims: Vec<[u32; 2]>,
+    cost: Option<f64>,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn call_and_keep(
     req: &GenerateRequest<'_>,
+    host: &host::Host,
     limits: &caps::Caps,
     size: Option<String>,
+    ratio: &str,
+    quality: Option<&str>,
     session_id: &str,
     gen_id: &str,
-) -> anyhow::Result<(Vec<String>, Vec<[u32; 2]>)> {
-    let origin = dashscope_origin(req.provider).ok_or_else(|| anyhow!(UNSUPPORTED_MESSAGE))?;
+) -> anyhow::Result<Keepsake> {
     let key = req
         .api_key
         .clone()
@@ -597,149 +700,68 @@ async fn call_and_download(
     if !req.trusted_references && req.references.iter().any(|r| !in_library(Path::new(r))) {
         bail!("reference image must come from the image library");
     }
-    let (paths, mb) = (req.references.to_vec(), limits.refs.mb);
+    // Only DashScope refuses transparent pictures.
+    let (paths, mb, clear) = (req.references.to_vec(), limits.refs.mb, host.api != host::Api::DashScope);
     // Reading and re-encoding pictures is work for a thread of its own.
-    let refs = tokio::task::spawn_blocking(move || files::for_request(&paths.iter().map(Path::new).collect::<Vec<_>>(), mb)).await??;
-    let mut content: Vec<Value> = refs.into_iter().map(|r| json!({"image": r})).collect();
-    content.push(json!({"text": prompt}));
-    // Always said: left out, some models make four.
-    let mut params = json!({"n": req.n.clamp(1, limits.count)});
-    if let Some(size) = size {
-        params["size"] = json!(size);
-    }
-    if let Some(seed) = req.seed.filter(|_| limits.seed) {
-        params["seed"] = json!(seed.clamp(0, i64::from(i32::MAX)));
-    }
-    if let Some(n) = negative(req, limits) {
-        params["negative_prompt"] = json!(n);
-    }
-    let body = json!({"model": req.model, "input": {"messages": [{"role": "user", "content": content}]}, "parameters": params});
+    let refs = tokio::task::spawn_blocking(move || files::for_request(&paths.iter().map(Path::new).collect::<Vec<_>>(), mb, clear)).await??;
     let client = reqwest::Client::builder()
         // Several large pictures take minutes, and giving up doesn't save the money.
         .timeout(Duration::from_secs(600))
+        .redirect(reqwest::redirect::Policy::none())
         .build()?;
-    let resp = client
-        .post(format!(
-            "{origin}/api/v1/services/aigc/multimodal-generation/generation"
-        ))
-        .bearer_auth(&key)
-        .json(&body)
-        .send()
-        .await
-        .context("image request failed")?;
-    let status = resp.status();
-    let v: Value = resp.json().await.context("image response was not JSON")?;
-    if !status.is_success() || v.get("code").is_some_and(|c| !c.is_null() && c != "") {
-        let msg = v
-            .get("message")
-            .and_then(|m| m.as_str())
-            .unwrap_or("unknown error");
-        let code = v.get("code").and_then(|m| m.as_str()).unwrap_or("");
-        bail!("{} {code}: {msg}", status.as_u16());
-    }
-    let urls: Vec<String> = v
-        .pointer("/output/choices")
-        .and_then(|c| c.as_array())
-        .into_iter()
-        .flatten()
-        .flat_map(|c| {
-            c.pointer("/message/content")
-                .and_then(|x| x.as_array())
-                .cloned()
-                .unwrap_or_default()
-        })
-        .filter_map(|it| it.get("image").and_then(|i| i.as_str()).map(str::to_string))
-        .collect();
-    if urls.is_empty() {
-        bail!("the model returned no images");
-    }
+    let answer = send::ask(
+        &client,
+        host,
+        &key,
+        send::Ask {
+            model: req.model,
+            prompt,
+            caps: limits,
+            n: req.n.clamp(1, limits.count),
+            size,
+            ratio,
+            refs,
+            seed: req.seed.filter(|_| limits.seed).map(|s| s.clamp(0, i64::from(i32::MAX))),
+            negative: negative(req, limits),
+            quality,
+        },
+    )
+    .await?;
     let dir = session_dir(session_id)?;
     std::fs::create_dir_all(&dir)?;
-    let (mut saved, mut dims, mut failed) = (vec![], vec![], None);
-    let results = futures::future::join_all(urls.iter().map(|url| download_result(&client, url))).await;
+    let mut kept = Keepsake { paths: vec![], dims: vec![], cost: answer.cost };
+    let mut failed = None;
+    let results = futures::future::join_all(answer.pictures.into_iter().map(|p| async {
+        let bytes = match p {
+            send::Picture::At(url) => send::download(&client, host, &key, &url).await?,
+            send::Picture::Is(bytes) => bytes,
+        };
+        let ext = files::extension(&bytes)?;
+        Ok::<_, anyhow::Error>((bytes, ext))
+    }))
+    .await;
     for (i, got) in results.into_iter().enumerate() {
         match got {
             Ok((bytes, ext)) => {
                 let path = dir.join(format!("{}-{}.{ext}", &gen_id[..8], i + 1));
                 std::fs::write(&path, &bytes)?;
                 let (w, h) = files::dimensions(&bytes).unwrap_or((0, 0));
-                dims.push([w, h]);
-                saved.push(path.to_string_lossy().into_owned());
+                kept.dims.push([w, h]);
+                kept.paths.push(path.to_string_lossy().into_owned());
             }
             Err(e) => failed = Some(e),
         }
     }
     // The pictures that did arrive are paid for: keep them.
     match failed {
-        Some(e) if saved.is_empty() => Err(e),
-        _ => Ok((saved, dims)),
+        Some(e) if kept.paths.is_empty() => Err(e),
+        _ => Ok(kept),
     }
-}
-
-/// Fetch a finished image; it is made already, so trying again costs nothing.
-async fn download_result(client: &reqwest::Client, url: &str) -> anyhow::Result<(Vec<u8>, &'static str)> {
-    let mut last = None;
-    for wait in [0, 1, 3] {
-        tokio::time::sleep(Duration::from_secs(wait)).await;
-        let got = async {
-            let r = client.get(url).send().await?.error_for_status()?;
-            let ext = match r.headers().get("content-type").and_then(|h| h.to_str().ok()) {
-                Some(ct) if ct.contains("jpeg") => "jpg",
-                Some(ct) if ct.contains("webp") => "webp",
-                _ => "png",
-            };
-            Ok::<_, reqwest::Error>((r.bytes().await?.to_vec(), ext))
-        };
-        match got.await {
-            Ok(v) => return Ok(v),
-            Err(e) => last = Some(e),
-        }
-    }
-    Err(last.map(anyhow::Error::from).unwrap_or_else(|| anyhow!("no answer")).context("downloading image"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn image_capability_is_declared_not_sniffed() {
-        let pc = |preset: Option<&str>, url: &str, cap: Option<&str>| ProviderConfig {
-            preset: preset.map(str::to_string),
-            base_url: url.into(),
-            image_generation: cap.map(str::to_string),
-            ..Default::default()
-        };
-        // Qwen preset declares the capability.
-        assert_eq!(
-            dashscope_origin(&pc(
-                Some("qwen"),
-                "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
-                None
-            ))
-            .as_deref(),
-            Some("https://token-plan.ap-southeast-1.maas.aliyuncs.com")
-        );
-        // A DashScope-looking host without the capability is not enough.
-        assert_eq!(
-            dashscope_origin(&pc(
-                None,
-                "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-                None
-            )),
-            None
-        );
-        // Explicit capability on a custom endpoint (e.g. a proxy).
-        assert_eq!(
-            dashscope_origin(&pc(None, "https://proxy.example.com/v1", Some("dashscope")))
-                .as_deref(),
-            Some("https://proxy.example.com")
-        );
-        assert_eq!(
-            dashscope_origin(&pc(Some("openai"), "https://api.openai.com/v1", None)),
-            None
-        );
-    }
 
     #[test]
     fn session_ids_are_validated() {

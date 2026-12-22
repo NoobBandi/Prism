@@ -694,7 +694,7 @@ pub struct Bridge {
 /// and telling the page about every change (`image_job`).
 #[cfg(feature = "engine")]
 fn video_jobs(engine: &Engine, sink: &EventSink) -> Arc<prism_engine::images::video::Videos> {
-    use prism_engine::images::{dashscope_origin, video};
+    use prism_engine::images::{host, video};
     use prism_protocol::{ErrorCode, ProviderErrorInfo};
     let (engine, sink) = (engine.clone(), sink.clone());
     // A test's stand-in for a provider needn't be waited for.
@@ -703,9 +703,9 @@ fn video_jobs(engine: &Engine, sink: &EventSink) -> Arc<prism_engine::images::vi
         Arc::new(move |id| {
             let cfg = engine.config();
             let pc = cfg.provider(id).map_err(|e| anyhow::anyhow!(info_err(e.info())))?;
-            let origin = dashscope_origin(pc).ok_or_else(|| anyhow::anyhow!(info_err(ProviderErrorInfo::new(ErrorCode::Unsupported).with_provider(id))))?;
+            let host = host::of(pc).ok_or_else(|| anyhow::anyhow!(info_err(ProviderErrorInfo::new(ErrorCode::Unsupported).with_provider(id))))?;
             let key = engine.resolve_api_key(id).filter(|k| !k.is_empty()).ok_or_else(|| anyhow::anyhow!(info_err(ProviderErrorInfo::new(ErrorCode::MissingKey).with_provider(id))))?;
-            Ok(video::Access { origin, key })
+            Ok(video::Access { host, key })
         }),
         Arc::new(move |session, generation| sink(json!({ "thread_id": Value::Null, "event": { "type": "image_job", "session_id": session, "generation": generation } }))),
         poll.map_or(video::POLL, std::time::Duration::from_millis),
@@ -714,6 +714,24 @@ fn video_jobs(engine: &Engine, sink: &EventSink) -> Arc<prism_engine::images::vi
 
 #[cfg(feature = "engine")]
 impl Bridge {
+    /// Asks every provider with a picture API for its models, side by side:
+    /// `(provider, whether list prices are its own, models)`.
+    async fn image_hosts<M, F: std::future::Future<Output = Vec<M>>>(&self, ask: impl Fn(prism_engine::images::host::Host, Vec<prism_protocol::ModelInfo>) -> F) -> Vec<(String, Option<bool>, Vec<M>)> {
+        use prism_engine::images::host;
+        let (cfg, ask) = (self.engine.config(), &ask);
+        futures::future::join_all(cfg.providers.iter().filter_map(|(pid, pc)| Some((pid, host::of(pc)?))).map(|(pid, h)| async move {
+            // OpenRouter lists its models to anyone; without a key they are no use.
+            let listed = match h.api {
+                host::Api::OpenRouter => self.engine.resolve_api_key(pid).filter(|k| !k.is_empty()).map(|_| vec![]),
+                _ => self.engine.list_models(pid).await.ok(),
+            };
+            let priced = h.priced();
+            let models = match listed { Some(l) => ask(h, l).await, None => vec![] };
+            (pid.clone(), priced, models)
+        }))
+        .await
+    }
+
     /// Load config from disk (`$PRISM_HOME/config.toml`) and create the engine.
     pub fn from_disk(sink: EventSink) -> anyhow::Result<Self> {
         let config = Config::load()?;
@@ -1277,29 +1295,14 @@ impl Handler for Bridge {
             }
             // ── Image generation ─────────────────────────────────────────────
             "image_models" => {
-                let cfg = self.engine.config();
-                let mut out = Vec::new();
-                for (pid, pc) in &cfg.providers {
-                    if prism_engine::images::dashscope_origin(pc).is_none() {
-                        continue;
-                    }
-                    if let Ok(models) = self.engine.list_models(pid).await {
-                        for m in models {
-                            let caps = prism_engine::images::caps::of(&m.id);
-                            // The catalog says what a model makes; one it doesn't know yet, our own table.
-                            if m.outputs_image.unwrap_or(caps.known) {
-                                out.push(json!({"provider": pid, "id": m.id, "name": m.name, "caps": caps}));
-                            }
-                        }
-                    }
-                }
-                Ok(Value::Array(out))
+                let found = self.image_hosts(|host, listed| async move { prism_engine::images::models(&host, &listed).await }).await;
+                Ok(found.into_iter().flat_map(|(pid, _, models)| models.into_iter().map(move |m| json!({ "provider": pid, "id": m.id, "name": m.name, "maker": m.maker, "caps": m.caps }))).collect())
             }
             "image_generate" => {
                 let cfg = self.engine.config();
                 let pid = str_arg(&args, "provider")?;
                 let pc = cfg.provider(pid).map_err(|e| info_err(e.info()))?.clone();
-                if prism_engine::images::dashscope_origin(&pc).is_none() {
+                if prism_engine::images::host::of(&pc).is_none() {
                     return Err(info_err(
                         prism_protocol::ProviderErrorInfo::new(
                             prism_protocol::ErrorCode::Unsupported,
@@ -1322,14 +1325,16 @@ impl Handler for Bridge {
                         api_key: key,
                         model: str_arg(&args, "model")?,
                         prompt: str_arg(&args, "prompt")?,
-                        size: match text("tier") {
-                            Some(tier) => prism_engine::images::Size::Of { tier, ratio: text("ratio").unwrap_or("1:1") },
-                            None => prism_engine::images::Size::Exact(text("size").unwrap_or("1024*1024")),
+                        // (Some models have shapes but no tiers.)
+                        size: match (text("tier"), text("ratio")) {
+                            (None, None) => prism_engine::images::Size::Exact(text("size").unwrap_or("1024*1024")),
+                            (tier, ratio) => prism_engine::images::Size::Of { tier: tier.unwrap_or(""), ratio: ratio.unwrap_or("1:1") },
                         },
                         n: args.get("n").and_then(Value::as_u64).unwrap_or(1) as u32,
                         references: &references,
                         seed: args.get("seed").and_then(Value::as_i64),
                         negative: text("negative"),
+                        quality: text("quality"),
                         trusted_references: false,
                     })
                     .await
@@ -1338,21 +1343,14 @@ impl Handler for Bridge {
             }
             // ── Video generation ─────────────────────────────────────────────
             "video_models" => {
-                use prism_engine::images::video;
-                let cfg = self.engine.config();
-                let mut out = Vec::new();
-                for (pid, pc) in &cfg.providers {
-                    if prism_engine::images::dashscope_origin(pc).is_none() {
-                        continue;
-                    }
-                    let priced = video::priced(pc);
-                    for m in self.engine.list_models(pid).await.unwrap_or_default() {
-                        if let Some(caps) = video::of(&m.id) {
-                            out.push(json!({ "provider": pid, "id": m.id, "name": caps.name, "caps": caps, "price": match priced { Some(true) => "listed", Some(false) => "plan", None => "unknown" } }));
-                        }
-                    }
-                }
-                Ok(Value::Array(out))
+                let found = self.image_hosts(|host, listed| async move { prism_engine::images::video_models(&host, &listed).await }).await;
+                Ok(found
+                    .into_iter()
+                    .flat_map(|(pid, priced, models)| {
+                        let price = match priced { Some(true) => "listed", Some(false) => "plan", None => "unknown" };
+                        models.into_iter().map(move |m| json!({ "provider": pid, "id": m.id, "name": m.name, "maker": m.maker, "caps": m.caps, "price": price }))
+                    })
+                    .collect())
             }
             "video_generate" => {
                 let text = |k: &str| args.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);

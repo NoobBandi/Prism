@@ -550,7 +550,7 @@ impl Services for Inner {
     async fn generate_image(&self, job: crate::group::ImageJob) -> anyhow::Result<Vec<PathBuf>> {
         let cfg = self.config();
         let pc = cfg.provider(&job.provider)?.clone();
-        if crate::images::dashscope_origin(&pc).is_none() {
+        if crate::images::host::of(&pc).is_none() {
             anyhow::bail!(crate::images::UNSUPPORTED_MESSAGE);
         }
         let key = self.api_key(&cfg, &job.provider);
@@ -567,6 +567,7 @@ impl Services for Inner {
             references: &references,
             seed: None,
             negative: None,
+            quality: None,
             trusted_references: true,
         })
         .await?;

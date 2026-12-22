@@ -567,14 +567,18 @@ impl Provider for GeminiProvider {
                 .and_then(|m| m.as_array())
                 .map(|a| {
                     a.iter()
-                        .filter(|m| {
-                            m.get("supportedGenerationMethods")
-                                .and_then(|s| s.as_array())
-                                .map(|s| s.iter().any(|x| x.as_str() == Some("generateContent")))
-                                .unwrap_or(true)
-                        })
                         .filter_map(|m| {
                             let id = bare_model(m.get("name")?.as_str()?).to_string();
+                            let chats = m
+                                .get("supportedGenerationMethods")
+                                .and_then(|s| s.as_array())
+                                .map(|s| s.iter().any(|x| x.as_str() == Some("generateContent")))
+                                .unwrap_or(true);
+                            // Picture and video models needn't answer that way.
+                            let makes = crate::images::makes(crate::images::host::Api::Gemini, &id);
+                            if !chats && !makes {
+                                return None;
+                            }
                             Some(ModelInfo {
                                 id,
                                 name: m
@@ -588,6 +592,7 @@ impl Provider for GeminiProvider {
                                     .and_then(|x| x.as_u64()),
                                 supports_tools: Some(true),
                                 supports_reasoning: m.get("thinking").and_then(|x| x.as_bool()),
+                                outputs_image: makes.then_some(true),
                                 ..Default::default()
                             })
                         })

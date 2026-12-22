@@ -4,9 +4,16 @@
 #
 #   tiers      resolutions: `side` squared is the most pixels; `text_only`: not with references
 #   auto       how to leave the shape to the model: "tier" sends the tier's name, "omit" sends no size
+#              "model": the tier, by name, and no shape
 #   ratio_max  the longest side over the shortest, at most
 #   refs       reference pictures: at least, at most, MB each
 #   negative   characters of "what to avoid", where the model has it
+#   api        whose model it is (absent: dashscope); OpenRouter's come from its own list
+#   named      the tier and the shape are sent by name, so tiers have no `side`
+#   ratios     the shapes, where they aren't simply all up to ratio_max
+#   edge       the longest a side may be
+#   quality    how much work to put in, the usual first
+#   usd        a picture of this tier; usd_tokens: a million tokens of words in, pictures in, pictures out
 #
 # From DashScope's documentation, checked 2026-12-22:
 # https://www.alibabacloud.com/help/en/model-studio/wan-image-generation-and-editing-api-reference
@@ -77,3 +84,107 @@ count = 6
 refs = { max = 3, mb = 10 }
 seed = true
 negative = 500
+
+# From OpenAI's documentation, checked 2026-12-22:
+# https://developers.openai.com/api/docs/guides/image-generation.md
+# https://developers.openai.com/api/docs/pricing.md
+
+[[model]]
+api = "openai"
+ids = ["gpt-image-2.6-sunburst", "gpt-image-2.6-flare"]
+tiers = [{ id = "1K", side = 1024 }, { id = "2K", side = 2048 }, { id = "4K", side = 2880, edge = 3840 }]
+auto = "omit"
+ratio_max = 3.0
+count = 6
+refs = { max = 16, mb = 14 }
+quality = ["auto", "low", "medium", "high", "xhigh", "max"]
+usd_tokens = [5.0, 8.0, 30.0]
+
+# (Above 2560×1440 it is called experimental: no 4K.)
+[[model]]
+api = "openai"
+ids = ["gpt-image-2.5-sunburst", "gpt-image-2.5-flare"]
+tiers = [{ id = "1K", side = 1024 }, { id = "2K", side = 2048 }]
+auto = "omit"
+ratio_max = 3.0
+count = 6
+refs = { max = 16, mb = 14 }
+quality = ["auto", "low", "medium", "high", "xhigh", "max"]
+usd_tokens = [5.0, 8.0, 30.0]
+
+# (Closes on 2027-02-10.)
+[[model]]
+api = "openai"
+ids = ["gpt-image-2"]
+tiers = [{ id = "1K", side = 1024 }, { id = "2K", side = 2048 }]
+auto = "omit"
+ratio_max = 3.0
+count = 6
+refs = { max = 16, mb = 14 }
+quality = ["auto", "low", "medium", "high"]
+usd_tokens = [5.0, 8.0, 30.0]
+
+# From Google's documentation, checked 2026-12-22:
+# https://aistudio.google.com/docs/image-generation.md
+# https://aistudio.google.com/docs/pricing.md
+
+[[model]]
+api = "gemini"
+ids = ["gemini-nano-banana-3"]
+named = true
+tiers = [{ id = "1K", usd = 0.0336 }, { id = "2K", usd = 0.0504 }, { id = "4K", usd = 0.113 }, { id = "8K", usd = 0.3402 }]
+auto = "model"
+ratios = ["1:1", "5:4", "4:5", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16", "21:9"]
+count = 1
+refs = { max = 14, mb = 14 }
+
+[[model]]
+api = "gemini"
+ids = ["gemini-nano-banana-2.1"]
+named = true
+tiers = [{ id = "1K", usd = 0.0336 }, { id = "2K", usd = 0.0504 }, { id = "4K", usd = 0.113 }]
+auto = "model"
+ratios = ["1:1", "5:4", "4:5", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16", "21:9"]
+count = 1
+refs = { max = 14, mb = 14 }
+
+[[model]]
+api = "gemini"
+ids = ["gemini-3.1-flash-image", "gemini-3.1-flash-image-preview"]
+named = true
+tiers = [{ id = "512" }, { id = "1K", usd = 0.067 }, { id = "2K", usd = 0.101 }, { id = "4K", usd = 0.151 }]
+auto = "model"
+ratios = ["1:1", "5:4", "4:5", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16", "21:9"]
+count = 1
+refs = { max = 14, mb = 14 }
+
+[[model]]
+api = "gemini"
+ids = ["gemini-3.1-flash-lite-image"]
+named = true
+tiers = [{ id = "1K", usd = 0.0336 }]
+auto = "model"
+ratios = ["1:1", "5:4", "4:5", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16", "21:9"]
+count = 1
+refs = { max = 14, mb = 14 }
+
+[[model]]
+api = "gemini"
+ids = ["gemini-3-pro-image", "gemini-3-pro-image-preview"]
+named = true
+tiers = [{ id = "1K", usd = 0.134 }, { id = "2K", usd = 0.134 }, { id = "4K", usd = 0.24 }]
+auto = "model"
+ratios = ["1:1", "5:4", "4:5", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16", "21:9"]
+count = 1
+refs = { max = 14, mb = 14 }
+
+# (Closes on 2027-03-15. It has one resolution, which isn't sent.)
+[[model]]
+api = "gemini"
+ids = ["gemini-2.5-flash-image"]
+named = true
+tiers = []
+auto = "model"
+ratios = ["1:1", "5:4", "4:5", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16", "21:9"]
+count = 1
+refs = { max = 3, mb = 14 }

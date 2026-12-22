@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
+use prism_engine::images::host::{Api, Host};
 use prism_engine::images::{self, files, video, Generation};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -123,7 +124,7 @@ type Told = Arc<Mutex<Vec<(String, Generation)>>>;
 fn videos(base: &str, told: &Told) -> Arc<Videos> {
     let (base, told) = (base.to_string(), told.clone());
     Videos::new(
-        Arc::new(move |_| Ok(Access { origin: base.clone(), key: "k".into() })),
+        Arc::new(move |_| Ok(Access { host: Host::new(Api::DashScope, base.clone()), key: "k".into() })),
         Arc::new(move |s, g| told.lock().unwrap().push((s.into(), g.clone()))),
         Duration::from_millis(60),
     )

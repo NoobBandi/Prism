@@ -231,7 +231,7 @@ function firstChat() {
 /** A member on the first chat model (or the first image model). */
 function newMember(name = '', title = '', persona = '', permission = 'writer', kind = 'chat') {
   const [p, m] = firstChat();
-  const img = imageModels?.[0];
+  const img = imageModels?.find((x) => !x.caps?.refs.min) || imageModels?.[0];
   return {
     id: '', name, title, persona, provider: kind === 'image' ? img?.provider || p : p, model: kind === 'image' ? img?.id || 'qwen-image-plus' : m,
     kind, permission, can_assign: false, output_dir: null, image_size: null, color: '',

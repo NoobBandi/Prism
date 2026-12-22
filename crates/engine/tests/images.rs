@@ -113,6 +113,7 @@ fn req<'a>(p: &'a ProviderConfig, model: &'a str, prompt: &'a str, refs: &'a [St
         references: refs,
         seed: Some(7),
         negative: Some("blurry"),
+        quality: Some("high"),
         trusted_references: false,
     }
 }
@@ -189,7 +190,7 @@ async fn images_end_to_end() {
     // ── Too heavy together: smaller, within the budget ──
     let heavy: Vec<String> = (0..4).map(|i| files::add_reference(&noise(1400, 1400, 10 + i)).unwrap().0.to_string_lossy().into_owned()).collect();
     let paths: Vec<&Path> = heavy.iter().map(Path::new).collect();
-    let fit = files::for_request(&paths, 20).unwrap();
+    let fit = files::for_request(&paths, 20, false).unwrap();
     assert!(fit.len() == 4 && fit.iter().map(String::len).sum::<usize>() < 16 * 1024 * 1024 && fit.iter().all(|u| u.starts_with("data:image/jpeg")));
 
     // ── Previews: small, kept, only of library pictures ──

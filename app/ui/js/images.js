@@ -1,6 +1,6 @@
-// Images: a view next to chat for image and video models (Wan / Qwen Image and
-// Wan Video on DashScope). A session is a feed of generations: a prompt, its images, and
-// what can be done next. Reference images go in the box (picked, dropped,
+// Images: a view next to chat for the image and video models of the providers
+// that have them (DashScope, OpenRouter, OpenAI, Gemini). A session is a feed of
+// generations: a prompt, its images, and what can be done next. Reference images go in the box (picked, dropped,
 // pasted, or taken from a result) and the prompt calls them 圖1, 圖2 …. The
 // box offers what the chosen model takes (images-data.js `fit`); several
 // generations may run at once. A switch in the box turns it to videos, with
@@ -18,16 +18,16 @@ import { transport } from './transport.js';
 import { html, setHtml, morph, $, lsGet, lsSet } from './util.js';
 import { icon, modelLogo } from './icons.js';
 import { t, onLang } from './i18n.js';
-import { parseErr } from './providers/core.js';
+import { parseErr, providerLabel } from './providers/core.js';
 import { sendKeyHtml } from './composer-parts.js';
 import { pending as pendingFile, readFile, readPath, classify, errorText } from './attachments.js';
 import {
-  preview, imageThumb, cachedThumb, newId, capsOf, fit, refsOf, shapeOf, sizeText, countText, promptParts, withoutRef, imageError, copyImage, download, fileName, star,
+  preview, imageThumb, cachedThumb, newId, capsOf, fit, refsOf, shapeOf, sizeText, countText, qualityText, usdText, promptParts, withoutRef, imageError, copyImage, download, fileName, star,
 } from './images-data.js';
 import { openViewer, CARD_EDGE } from './images-viewer.js';
 import { initWorks, openWorks } from './images-works.js';
 import { wait, handOver, settle } from './images-wait.js';
-import { isFilm, isActive, fitVideo, secsText, costText, usualText, learnFilm, filmBatch, updateFilm, filmError } from './images-video.js';
+import { isFilm, isActive, fitVideo, lengths, secsText, costText, usualText, learnFilm, filmBatch, updateFilm, filmError } from './images-video.js';
 import { videoIn, stopPreview, keepFrame, keepFirstFrame } from './images-media.js';
 import { tellFilm } from './notify.js';
 import { isFocused } from './power.js';
@@ -63,13 +63,14 @@ let modelsReady = false; // the first listing came back: only then can we say th
 let modelsRun = 0;
 let session = null; // current ImageSession (or null for a new one)
 // What the person asked for; `now()` is what the chosen model makes of it.
-let opts = { model: null, ratio: 'auto', tier: '2K', n: 1, seed: null, negative: '' };
+let opts = { model: null, ratio: 'auto', tier: '2K', n: 1, quality: null, seed: null, negative: '' };
 // The same for videos. `mode`: what the box makes, 'image' or 'video'.
 let mode = 'image';
 let film = { model: null, tier: null, ratio: 'auto', seconds: null, audio: true };
 let starting = false; // a video is on its way to the engine
 let refs = []; // reference images in the box: { id, name, path?, w?, h? } (no path: being read)
-let pop = null; // open popover of the box: 'model' | 'size' | 'more'
+let pop = null; // open popover of the box: 'model' | 'size' | 'more' | 'film'
+let find = ''; // what is looked for among the models
 
 const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches || document.getElementById('stage')?.dataset.motion === 'off';
 /** The box makes videos. */
@@ -78,9 +79,9 @@ const model = () => modelOf(opts.model);
 const caps = () => capsOf(model());
 const now = () => fit(opts, caps(), refs.length);
 const filmModel = () => filmModelOf(film.model);
-const filmNow = () => fitVideo(film, filmModel().caps);
-/** How many pictures the box takes. */
-const limits = () => (filming() ? { min: 0, max: filmModel().caps.frames } : caps().refs);
+const filmNow = () => fitVideo(film, filmModel().caps, refs.length);
+/** How many pictures the box takes; until the models are known, whatever comes. */
+const limits = () => (!modelsReady ? { min: 0, max: 16 } : filming() ? { min: 0, max: filmModel().caps.frames } : caps().refs);
 
 // ── Data ────────────────────────────────────────────────────────────────────
 
@@ -105,12 +106,13 @@ async function loadModels() {
   root.dataset.films = String(films.length > 0);
   modelsReady = true;
   const saved = lsGet('imageOpts', null);
-  if (saved && first) opts = { ...opts, ...Object.fromEntries(['model', 'ratio', 'tier', 'n'].filter((k) => saved[k] != null).map((k) => [k, saved[k]])) };
+  if (saved && first) opts = { ...opts, ...Object.fromEntries(['model', 'ratio', 'tier', 'n', 'quality'].filter((k) => saved[k] != null).map((k) => [k, saved[k]])) };
   if (saved && first) {
     mode = saved.mode === 'video' ? 'video' : 'image';
     film = { ...film, ...saved.film };
   }
-  if (!modelOf(opts.model)) opts.model = models[0] ? key(models[0]) : null;
+  // First of all one that needs nothing but words.
+  if (!modelOf(opts.model)) opts.model = models[0] ? key(models.find((m) => !m.caps?.refs.min) || models[0]) : null;
   if (!filmModelOf(film.model)) film.model = films[0] ? key(films[0]) : null;
   renderDock();
   if (root.dataset.empty === 'true' && (first || had === noModels())) renderFeed();
@@ -294,8 +296,10 @@ function batchHead(g, pending) {
         <span>${sizeText(g)}</span><span>${countText(pending || !g.images.length ? g.n : g.images.length)}</span>
         ${g.seed != null ? html`<span title="${g.seed}">${t('ig.seedN', { n: g.seed })}</span>` : ''}
         ${g.negative ? html`<span title="${g.negative}">${t('ig.hasNegative')}</span>` : ''}
+        ${g.quality && g.quality !== 'auto' ? html`<span>${t('ig.qualityN', { q: qualityText(g.quality) })}</span>` : ''}
         ${pending ? html`<span class="ig-stage" data-k="ig.s.compose">${t('ig.s.compose')}</span><time class="ig-time"></time>` : ''}
         ${secs != null && !pending && g.images.length ? html`<span>${t('ig.secs', { s: secs })}</span>` : ''}
+        ${g.cost ? html`<span title="${t('ig.costTip')}">US$${usdText(g.cost)}</span>` : ''}
       </div>
       ${pending ? html`<div class="ig-bar"><i></i></div>` : ''}
     </header>`;
@@ -501,7 +505,7 @@ function updateOne(pend) {
 /** Why the references don't fit the model, or ''. */
 function refProblem() {
   const { min, max } = limits();
-  if (filming()) return refs.length > max ? t('ig.v.framesOver', { n: max, k: refs.length - max }) : '';
+  if (filming()) return refs.length <= max ? '' : max ? t(max > 1 ? 'ig.v.framesOver' : 'ig.v.framesOver1', { n: max, k: refs.length - max }) : t('ig.v.framesNone');
   if (refs.length > max) return max ? t('ig.refsOver', { n: max, k: refs.length - max }) : t('ig.refsNone');
   if (refs.length < min) return t('ig.refsMin', { n: min });
   return '';
@@ -512,14 +516,15 @@ const optHtml = (act, v, label, on, off = '') => html`<button type="button" data
 function sizePopHtml() {
   const c = caps();
   const s = now();
-  const ratios = [...(c.auto ? ['auto'] : []), ...c.ratios];
+  const ratios = c.ratios.length ? [...(c.auto ? ['auto'] : []), ...c.ratios] : [];
+  const usd = !s.free && c.tiers.find((x) => x.id === s.tier)?.usd;
   const glyph = (r) => {
     const [w, h] = r.split(':').map(Number);
     return html`<i class="ig-ratio-glyph" style="--rw:${w};--rh:${h}"></i>`;
   };
   return html`<div class="ig-menu ig-pop" role="dialog" aria-label="${t('ig.sizePop')}" data-key="pop-size" data-testid="image-size-pop">
-    <section><h5>${t('ig.ratio')}</h5><div class="ig-opts">${ratios.map((r) => optHtml('pick-ratio', r, r === 'auto' ? t('ig.auto') : html`${glyph(r)}${r}`, s.ratio === r))}</div>
-      ${s.ratio === 'auto' ? html`<small>${t(refs.length && !s.free ? 'ig.autoRef' : 'ig.autoFree')}</small>` : ''}</section>
+    ${ratios.length ? html`<section><h5>${t('ig.ratio')}</h5><div class="ig-opts">${ratios.map((r) => optHtml('pick-ratio', r, r === 'auto' ? t('ig.auto') : html`${glyph(r)}${r}`, s.ratio === r))}</div>
+      ${s.ratio === 'auto' ? html`<small>${t(refs.length && c.auto === 'tier' ? 'ig.autoRef' : 'ig.autoFree')}</small>` : ''}</section>` : ''}
     ${c.tiers.length > 1
       ? html`<section><h5>${t('ig.tier')}</h5><div class="ig-opts">${c.tiers.map((x) => {
           const off = s.free ? t('ig.tierFree') : x.text_only && refs.length ? t('ig.tierText', { t: x.id }) : '';
@@ -527,7 +532,8 @@ function sizePopHtml() {
         })}</div>
         ${s.free ? html`<small>${t('ig.tierFree')}</small>` : refs.length && c.tiers.some((x) => x.text_only) ? html`<small>${t('ig.tierText', { t: c.tiers.find((x) => x.text_only).id })}</small>` : ''}</section>`
       : ''}
-    <section><h5>${t('ig.countLabel')}</h5><div class="ig-opts">${Array.from({ length: c.count }, (_, i) => optHtml('pick-count', i + 1, i + 1, s.n === i + 1))}</div></section>
+    ${c.count > 1 ? html`<section><h5>${t('ig.countLabel')}</h5><div class="ig-opts">${Array.from({ length: c.count }, (_, i) => optHtml('pick-count', i + 1, i + 1, s.n === i + 1))}</div></section>` : ''}
+    ${usd ? html`<small class="ig-pop-note">${t('ig.costEach', { usd: usdText(usd) })}</small>` : ''}
     ${c.known ? '' : html`<small class="ig-pop-note">${t('ig.unknown')}</small>`}
   </div>`;
 }
@@ -535,6 +541,10 @@ function sizePopHtml() {
 function morePopHtml() {
   const c = caps();
   return html`<div class="ig-menu ig-pop" role="dialog" aria-label="${t('ig.more')}" data-key="pop-more" data-testid="image-more-pop">
+    ${c.quality?.length
+      ? html`<section><h5>${t('ig.quality')}</h5><div class="ig-opts">${c.quality.map((q) => optHtml('pick-quality', q, qualityText(q), now().quality === q))}</div>
+          <small>${t('ig.qualityTip')}</small></section>`
+      : ''}
     ${c.seed
       ? html`<section><h5>${t('ig.seed')}</h5>
           <div class="ig-seed"><input class="pr-input-field ig-seed-in" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="10" placeholder="${t('ig.seedAny')}" aria-label="${t('ig.seed')}" value="${opts.seed ?? ''}" />
@@ -556,12 +566,16 @@ function filmPopHtml() {
     const [w, h] = r.split(':').map(Number);
     return html`<i class="ig-ratio-glyph" style="--rw:${w};--rh:${h}"></i>`;
   };
-  const { min, max } = c.seconds;
+  const { min, max, only } = lengths(c, refs.length);
   return html`<div class="ig-menu ig-pop" role="dialog" aria-label="${t('ig.v.sizePop')}" data-key="pop-film" data-testid="video-size-pop">
     <section><h5>${t('ig.ratio')}</h5><div class="ig-opts">${['auto', ...c.ratios].map((r) => optHtml('pick-ratio', r, r === 'auto' ? t(refs.length ? 'ig.v.asFrame' : 'ig.auto') : html`${glyph(r)}${r}`, s.ratio === r))}</div></section>
     <section><h5>${t('ig.tier')}</h5><div class="ig-opts">${c.tiers.map((x) => optHtml('pick-tier', x.id, x.id, s.tier === x.id))}</div></section>
-    <section><h5>${t('ig.v.length')}<output>${secsText(s.seconds)}</output></h5>
-      <input type="range" class="ig-range" min="${min}" max="${max}" step="1" value="${s.seconds}" aria-label="${t('ig.v.length')}" aria-valuetext="${secsText(s.seconds)}" style="--at:${(s.seconds - min) / (max - min)}" /></section>
+    ${only
+      ? html`<section data-key="only"><h5>${t('ig.v.length')}</h5><div class="ig-opts">${only.map((n) => optHtml('pick-seconds', n, secsText(n), s.seconds === n))}</div></section>`
+      : html`<section data-key="range"><h5>${t('ig.v.length')}<output>${secsText(s.seconds)}</output></h5>
+      <input type="range" class="ig-range" min="${min}" max="${max}" step="1" value="${s.seconds}" aria-label="${t('ig.v.length')}" aria-valuetext="${secsText(s.seconds)}" style="--at:${(s.seconds - min) / (max - min)}" />
+      ${max < c.seconds.max ? html`<small>${t('ig.v.between', { n: max })}</small>` : ''}</section>`}
+    ${c.loud ? html`<small class="ig-pop-note">${t('ig.v.loud')}</small>` : ''}
     <small class="ig-pop-note">${costText(m, s) ? `${costText(m, s)}${m.price === 'listed' ? ` · ${t('ig.v.costNote')}` : ''}` : t('ig.v.costUnknown')}</small>
   </div>`;
 }
@@ -569,6 +583,7 @@ function filmPopHtml() {
 /** The first and the last picture of a video, each in its place. */
 function framesHtml() {
   const { max } = limits();
+  if (!max && !refs.length) return '';
   const problem = refProblem();
   const label = (i) => (i ? t('ig.v.last') : t('ig.v.first'));
   // The last one has a meaning only after a first.
@@ -589,7 +604,7 @@ function framesHtml() {
 
 function trayHtml() {
   if (filming()) return framesHtml();
-  const { min, max } = caps().refs;
+  const { min, max } = limits();
   if (!refs.length && !min) return '';
   const problem = refProblem();
   return html`<div class="ig-tray" data-key="tray" data-problem="${!!problem}" data-testid="image-tray">
@@ -603,7 +618,24 @@ function trayHtml() {
       </div>`;
     })}
     ${refs.length < max ? html`<button type="button" class="ig-ref-add" data-key="ref-add" data-ig="ref-add" title="${t('ig.refAdd')}" aria-label="${t('ig.refAdd')}">${icon('plus', 16)}</button>` : ''}
-    <span class="ig-tray-note" data-key="note" role="status">${problem || t('ig.refsCount', { k: refs.length, n: max })}</span>
+    <span class="ig-tray-note" data-key="note" role="status">${problem || (modelsReady ? t('ig.refsCount', { k: refs.length, n: max }) : '')}</span>
+  </div>`;
+}
+
+/** The models: with a search when there are many, under their providers when several. */
+function modelMenuHtml(list, m) {
+  const q = find.trim().toLowerCase();
+  const hits = list.filter((x) => `${x.maker || ''} ${x.name || ''} ${x.id} ${providerLabel(x.provider)}`.toLowerCase().includes(q));
+  const several = new Set(list.map((x) => x.provider)).size > 1;
+  const from = (pid) => hits.filter((x) => x.provider === pid);
+  const row = (x) => html`<button type="button" role="menuitemradio" aria-checked="${x === m}" data-key="${key(x)}" data-glide-row data-ig="pick-model" data-v="${key(x)}" data-on="${x === m}" title="${x.id}">
+    ${modelLogo(x.provider, x.id, 15)}<span>${x.name || x.id}</span>${x.maker ? html`<em>${x.maker}</em>` : ''}${x === m ? icon('check', 13) : ''}</button>`;
+  return html`<div class="ig-menu ig-models" data-key="pop-model">
+    ${list.length > 10 ? html`<input class="pr-input-field ig-find" data-key="find" type="text" autocomplete="off" spellcheck="false" placeholder="${t('ig.findModel')}" aria-label="${t('ig.findModel')}" value="${find}" data-testid="image-model-find" />` : ''}
+    <div class="ig-models-list" role="menu" data-key="list" data-glide-host>
+      ${[...new Set(hits.map((x) => x.provider))].map((pid) => html`${several ? html`<h6 data-key="h-${pid}">${providerLabel(pid)}</h6>` : ''}${from(pid).map(row)}`)}
+      ${hits.length ? '' : html`<p data-key="none">${t('ig.worksNoHit', { q: find.trim() })}</p>`}
+    </div>
   </div>`;
 }
 
@@ -615,10 +647,12 @@ function imageEndHtml(m, blocked) {
   const s = now();
   const full = state.imagePending.size >= AT_ONCE;
   const typical = Math.round(typicalMs(m?.id, s.n) / 1000);
-  const changed = (s.seed != null) + !!s.negative;
-  const sizeLabel = [s.ratio === 'auto' ? t('ig.auto') : s.ratio, c.tiers.length > 1 && !s.free ? s.tier : '', countText(s.n)].filter(Boolean).join(' · ');
-  return html`<div class="ig-model-wrap" data-key="size">${chipHtml('size', html`<span>${sizeLabel}</span>`, 'ig-size-btn', t('ig.sizePop'))}${pop === 'size' ? sizePopHtml() : ''}</div>
-    ${c.seed || c.negative ? html`<div class="ig-model-wrap" data-key="more">${chipHtml('more', html`<span>${changed ? t('ig.moreN', { n: changed }) : t('ig.more')}</span>`, 'ig-more-btn', t('ig.moreTip'))}${pop === 'more' ? morePopHtml() : ''}</div>` : ''}
+  const good = !!s.quality && s.quality !== c.quality[0];
+  const changed = (s.seed != null) + !!s.negative + good;
+  const sizeLabel = [!c.ratios.length ? '' : s.ratio === 'auto' ? t('ig.auto') : s.ratio, c.tiers.length > 1 && !s.free ? s.tier : '', c.count > 1 ? countText(s.n) : ''].filter(Boolean).join(' · ');
+  const more = [c.quality?.length && 'ig.quality', c.seed && 'ig.seed', c.negative && 'ig.negative'].filter(Boolean);
+  return html`${sizeLabel ? html`<div class="ig-model-wrap" data-key="size">${chipHtml('size', html`<span>${sizeLabel}</span>`, 'ig-size-btn', t('ig.sizePop'))}${pop === 'size' ? sizePopHtml() : ''}</div>` : ''}
+    ${more.length ? html`<div class="ig-model-wrap" data-key="more">${chipHtml('more', html`<span>${changed ? t('ig.moreN', { n: changed }) : t('ig.more')}</span>`, 'ig-more-btn', more.map((k) => t(k)).join(t('ig.comma')))}${pop === 'more' ? morePopHtml() : ''}</div>` : ''}
     ${sendKeyHtml({
       hook: 'data-ig="generate"',
       testid: 'image-generate',
@@ -664,10 +698,7 @@ ${draft}</textarea>
               ${m ? modelLogo(m.provider, m.id, 14) : icon('palette', 13)}<span>${m?.name || m?.id || t(modelsReady ? 'ig.setup' : 'ig.model')}</span>${m ? icon('chevron-down', 11) : ''}
             </button>
             ${pop === 'model'
-              ? html`<div class="ig-menu" role="menu" data-key="pop-model" data-glide-host>${list.map(
-                  (x) => html`<button type="button" role="menuitemradio" aria-checked="${x === m}" data-glide-row data-ig="pick-model" data-v="${key(x)}" data-on="${x === m}">
-                    ${modelLogo(x.provider, x.id, 15)}<span>${x.name || x.id}</span>${x === m ? icon('check', 13) : ''}</button>`,
-                )}</div>`
+              ? modelMenuHtml(list, m)
               : ''}
           </div>
           <div class="pr-composer__end ig-tools-end" data-key="end">
@@ -704,7 +735,7 @@ function setPrompt(text) {
 
 // ── Reference images ────────────────────────────────────────────────────────
 
-const fullText = (max) => (filming() ? t('ig.v.framesFull') : max ? t('ig.refsFull', { n: max }) : t('ig.refsNone'));
+const fullText = (max) => (filming() ? t(max > 1 ? 'ig.v.framesFull' : max ? 'ig.v.framesFull1' : 'ig.v.framesNone') : max ? t('ig.refsFull', { n: max }) : t('ig.refsNone'));
 
 /** How many more may be added; says why when none. */
 function room() {
@@ -730,6 +761,8 @@ function useAsRefs(paths) {
 function animate(path) {
   if (state.imagesPage === 'works') newImageSession({ keep: true });
   refs = [{ id: newId(), path }];
+  // Not every one starts from a picture.
+  if (!filmModel()?.caps.frames) film.model = key(state.videoModels.find((m) => m.caps.frames) || state.videoModels[0]);
   setMode('video');
   renderDock();
   $('.ig-input', dock).focus();
@@ -857,7 +890,7 @@ function autosize(ta) {
 }
 
 function saveOpts() {
-  lsSet('imageOpts', { model: opts.model, ratio: opts.ratio, tier: opts.tier, n: opts.n, mode, film });
+  lsSet('imageOpts', { model: opts.model, ratio: opts.ratio, tier: opts.tier, n: opts.n, quality: opts.quality, mode, film });
 }
 
 /** The shape to wait with: what was asked, else the last reference's. */
@@ -885,14 +918,14 @@ async function generate(redo = null) {
   const references = redo ? refsOf(redo) : refs.map((r) => r.path);
   if (!redo && (refProblem() || references.some((p) => !p))) return;
   // An older generation has no resolution; its size said the shape.
-  const wish = redo ? { ratio: redo.ratio || sizeText(redo), tier: redo.tier || '1K', n: redo.n, negative: redo.negative } : opts;
+  const wish = redo ? { ratio: redo.ratio || sizeText(redo), tier: redo.tier || '1K', n: redo.n, negative: redo.negative, quality: redo.quality } : opts;
   const s = fit(wish, capsOf(m), references.length);
   const sessionId = state.activeImage || newId();
   const fresh = !state.activeImage;
   state.activeImage = sessionId;
   const pend = {
     id: `tmp-${newId()}`, sessionId, prompt, provider: m.provider, model: m.id, size: s.free ? '' : s.tier, tier: s.tier, ratio: s.ratio, n: s.n, references,
-    seed: s.seed, negative: s.negative, started: Date.now(), typical: typicalMs(m.id, s.n), images: [],
+    seed: s.seed, negative: s.negative, quality: s.quality, started: Date.now(), typical: typicalMs(m.id, s.n), images: [],
   };
   pend.shape = redo?.dims?.[0] || waitShape(pend);
   state.imagePending.set(pend.id, pend);
@@ -914,7 +947,7 @@ async function generate(redo = null) {
   const viewing = () => state.activeImage === sessionId && state.imagesPage !== 'works';
   try {
     const res = await transport.call('image_generate', {
-      session_id: sessionId, provider: m.provider, model: m.id, prompt, tier: s.tier, ratio: s.ratio, n: s.n, references, seed: s.seed, negative: s.negative || null,
+      session_id: sessionId, provider: m.provider, model: m.id, prompt, tier: s.tier, ratio: s.ratio, n: s.n, references, seed: s.seed, negative: s.negative || null, quality: s.quality,
     });
     state.imagePending.delete(pend.id);
     const g = res.generation;
@@ -981,7 +1014,7 @@ async function generateFilm(redo) {
   const prompt = (redo ? redo.prompt : ta.value).trim();
   const frames = redo ? refsOf(redo) : refs.map((r) => r.path);
   if (!prompt || starting || (!redo && (refProblem() || frames.some((p) => !p)))) return;
-  const s = fitVideo(redo || film, m.caps);
+  const s = fitVideo(redo || film, m.caps, frames.length);
   const was = state.activeImage;
   starting = true;
   pop = null;
@@ -1087,6 +1120,7 @@ function reuse(g) {
   opts.n = g.n;
   opts.seed = g.seed ?? null;
   opts.negative = g.negative || '';
+  opts.quality = g.quality || null;
   refs = refsOf(g).map((path) => ({ id: newId(), path }));
   renderDock();
   setPrompt(g.prompt);
@@ -1097,7 +1131,11 @@ function reuse(g) {
 function setPop(next) {
   if (pop === next) return;
   pop = next;
+  find = '';
   renderDock();
+  if (pop !== 'model') return;
+  $('.ig-find', dock)?.focus();
+  $('.ig-models [data-on="true"]', dock)?.scrollIntoView({ block: 'nearest' });
 }
 
 function onInput(e) {
@@ -1107,6 +1145,11 @@ function onInput(e) {
     film.seconds = +el.value;
     saveOpts();
     renderDock();
+  }
+  else if (el.matches('.ig-find')) {
+    find = el.value;
+    renderDock();
+    $('.ig-models-list', dock).scrollTop = 0;
   }
   else if (el.matches('.ig-seed-in')) {
     const digits = el.value.replace(/\D/g, '');
@@ -1179,6 +1222,16 @@ async function onClick(e) {
       break;
     case 'pick-tier':
       (filming() ? film : opts).tier = a.dataset.v;
+      saveOpts();
+      renderDock();
+      break;
+    case 'pick-quality':
+      opts.quality = a.dataset.v;
+      saveOpts();
+      renderDock();
+      break;
+    case 'pick-seconds':
+      film.seconds = +a.dataset.v;
       saveOpts();
       renderDock();
       break;
@@ -1270,6 +1323,18 @@ function onKey(e) {
   if (e.target.matches('.ig-input') && e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault();
     generate();
+  }
+  const menu = e.target.closest('.ig-models');
+  if (!menu || e.isComposing || e.keyCode === 229) return;
+  const rows = [...menu.querySelectorAll('[data-glide-row]')];
+  const at = rows.indexOf(e.target);
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (step) {
+    e.preventDefault();
+    (at + step < 0 ? $('.ig-find', menu) || rows[rows.length - 1] : rows[(at + step) % rows.length])?.focus();
+  } else if (e.key === 'Enter' && at < 0) {
+    e.preventDefault();
+    if (find.trim()) rows[0]?.click();
   }
 }
 

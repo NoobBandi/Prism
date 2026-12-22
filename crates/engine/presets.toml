@@ -47,6 +47,7 @@ env = "OPENAI_API_KEY"
 key_url = "https://platform.openai.com/api-keys"
 docs_url = "https://platform.openai.com/docs/models"
 models_dev = "openai"
+image_generation = "openai"
 aliases = ["gpt", "chatgpt"]
 endpoints = { openai_responses = "https://api.openai.com" }
 quirks = { reasoning_param = "reasoning_effort", max_tokens_field = "max_completion_tokens" }
@@ -81,6 +82,7 @@ env = "GEMINI_API_KEY"
 key_url = "https://aistudio.google.com/apikey"
 docs_url = "https://ai.google.dev/gemini-api/docs/models"
 models_dev = "google"
+image_generation = "gemini"
 aliases = ["google", "ai studio"]
 endpoints = { openai_compat = "https://generativelanguage.googleapis.com/v1beta/openai" }
 
@@ -116,6 +118,7 @@ env = "OPENROUTER_API_KEY"
 key_url = "https://openrouter.ai/settings/keys"
 docs_url = "https://openrouter.ai/docs/quickstart"
 models_dev = "openrouter"
+image_generation = "openrouter"
 quirks = { reasoning_param = "reasoning_object", reasoning_echo = "reasoning_details", sampling = { extras = ["top_k", "min_p", "repetition_penalty"] } }
 
 [[presets]]

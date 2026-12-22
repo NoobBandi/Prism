@@ -76,15 +76,18 @@ export function fit(wish, caps, refs = 0) {
   const at = caps.tiers.findIndex((x) => x.id === wish.tier);
   // Not there: the nearest one below, else the lowest.
   const tier = tiers.find((x) => x.id === wish.tier) || (at < 0 && tiers.find((x) => x.id === '2K')) || tiers[tiers.length - 1] || caps.tiers[0];
-  const ratio = wish.ratio === 'auto' ? (caps.auto ? 'auto' : '1:1') : caps.ratios.includes(wish.ratio) ? wish.ratio : caps.auto ? 'auto' : '1:1';
+  // Some have shapes but no resolutions, or neither.
+  const plain = caps.auto || !caps.ratios.length ? 'auto' : caps.ratios.includes('1:1') ? '1:1' : caps.ratios[0];
+  const ratio = caps.ratios.includes(wish.ratio) ? wish.ratio : plain;
   return {
-    tier: tier.id,
+    tier: tier?.id || '',
     ratio,
     // The model picks the size itself: no resolution is sent.
     free: ratio === 'auto' && caps.auto === 'omit',
     n: Math.max(1, Math.min(wish.n || 1, caps.count)),
     seed: caps.seed && Number.isInteger(wish.seed) ? wish.seed : null,
     negative: caps.negative ? (wish.negative || '').trim().slice(0, caps.negative) : '',
+    quality: caps.quality?.length ? (caps.quality.includes(wish.quality) ? wish.quality : caps.quality[0]) : null,
   };
 }
 
@@ -112,6 +115,10 @@ export function ratioName(g) {
   const k = gcd(p[0], p[1]);
   return `${p[0] / k}:${p[1] / k}`;
 }
+const QUALITY = ['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'standard'];
+export const qualityText = (q) => (QUALITY.includes(q) ? t(`ig.q.${q}`) : q);
+/** "0.05", with as many places as it takes to say something. */
+export const usdText = (n) => n.toFixed(n >= 0.1 ? 2 : n >= 0.01 ? 3 : 4);
 export const countText = (n) => t(n === 1 ? 'ig.count1' : 'ig.count', { n });
 /** "3:4 · 2K" */
 export const sizeText = (g) => [ratioName(g), g.tier && (g.kind === 'video' || g.ratio !== 'auto' || g.size) ? g.tier : ''].filter(Boolean).join(' · ');
@@ -149,10 +156,14 @@ export function withoutRef(text, k, refs) {
 /** What went wrong, and what helps: 'retry', 'edit' or 'setup'. */
 export function imageError(e = '') {
   const s = String(e);
-  if (/DataInspection|inappropriate|sensitive|safety|green/i.test(s)) return { text: t('ig.err.safety'), next: 'edit' };
-  if (/\b401\b|InvalidApiKey|invalid api.?key|missing_key|auth_failed/i.test(s)) return { text: t('ig.err.key'), next: 'setup' };
-  if (/Arrearage|overdue|insufficient/i.test(s)) return { text: t('ig.err.credit'), next: 'setup' };
-  if (/\b429\b|Throttl|rate.?limit/i.test(s)) return { text: t('ig.err.rate'), next: 'retry' };
+  if (/DataInspection|inappropriate|sensitive|safety|green|moderation|content_policy|refusal|prohibited_content|content_blocked|blocklist|recitation|\bspii\b/i.test(s)) return { text: t('ig.err.safety'), next: 'edit' };
+  if (/returned no images|sent no video|\b(no_image|image_other)\b/i.test(s)) return { text: t('ig.err.nothing'), next: 'edit' };
+  if (/organization must be verified/i.test(s)) return { text: t('ig.err.verify'), next: 'retry' };
+  if (/\b401\b|InvalidApiKey|invalid.api.?key|API key not valid|missing_key|auth_failed|authentication|permission_?denied/i.test(s)) return { text: t('ig.err.key'), next: 'setup' };
+  if (/^402\b|Arrearage|overdue|insufficient.?(balance|credit|quota|fund)|payment_required|billing/i.test(s)) return { text: t('ig.err.credit'), next: 'setup' };
+  if (/\b429\b|Throttl|rate.?limit|RESOURCE_EXHAUSTED|quota_exceeded|too_many_requests/i.test(s)) return { text: t('ig.err.rate'), next: 'retry' };
+  if (/^(HTTP )?500\b/i.test(s)) return { text: t('ig.err.server'), next: 'retry' };
+  if (/^(HTTP )?50[234]\b|UNAVAILABLE|overloaded/i.test(s)) return { text: t('ig.err.busy'), next: 'retry' };
   if (/reference image is gone/i.test(s)) return { text: t('ig.err.refGone'), next: 'edit' };
   if (/timed? ?out|timeout/i.test(s)) return { text: t('ig.err.timeout'), next: 'retry' };
   if (/DashScope.*only|"code"\s*:\s*"unsupported"/i.test(s)) return { text: t('ig.err.provider'), next: 'setup' };

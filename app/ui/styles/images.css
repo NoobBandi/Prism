@@ -123,6 +123,14 @@
 .ig-menu button[data-on="true"] { color: var(--foreground); }
 .ig-menu button svg:last-child { color: var(--primary); }
 .ig-menu button:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
+/* Many models: a search on top, their providers as headings, the list scrolls. */
+.ig-models { width: min(340px, 80vw); }
+.ig-models-list { max-height: min(340px, 46vh); overflow-y: auto; overscroll-behavior: contain; }
+.ig-find { box-sizing: border-box; width: 100%; margin-bottom: 4px; }
+.ig-models h6 { margin: 0; padding: 10px 9px 6px; font: 500 12px/1 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.ig-models p { margin: 0; padding: 10px 9px; font: 13px/1.4 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.ig-models em { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/1.4 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.ig-models button:not(.pr-btn) span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }
 .ig-size-btn[aria-expanded="true"], .ig-more-btn[aria-expanded="true"] { color: var(--foreground); }
 
 /* Images or videos, and what a video costs and takes. */

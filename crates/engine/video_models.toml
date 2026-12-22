@@ -6,6 +6,9 @@
 #   ratios   shapes besides "auto" (the model's choice; with a first picture, that picture's)
 #   seconds  whole seconds, at least and at most
 #   frames   1: a first picture; 2: a last one as well
+#   minutes  how long one usually takes, where the documentation says it
+#   api      whose model it is (absent: dashscope); OpenRouter's come from its own list
+#   audio    the sound can be turned off; loud: it always has sound
 #
 # From DashScope's documentation, checked 2026-12-22:
 # https://www.alibabacloud.com/help/en/model-studio/wan3-video-generation-api-reference
@@ -19,6 +22,7 @@ tier = "720P"
 ratios = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]
 seconds = { min = 2, max = 30, start = 5 }
 frames = 2
+minutes = [1, 5]
 audio = true
 seed = true
 
@@ -30,5 +34,20 @@ tier = "720P"
 ratios = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]
 seconds = { min = 2, max = 30, start = 5 }
 frames = 2
+minutes = [1, 5]
 audio = true
 seed = true
+
+# From Google's documentation, checked 2026-12-22 (no Veo here any more):
+# https://aistudio.google.com/docs/omni.md
+# https://aistudio.google.com/docs/pricing.md
+[[model]]
+api = "gemini"
+ids = ["gemini-omni-1.2-flash"]
+name = "Gemini Omni 1.2 Flash"
+tiers = [{ id = "360p", usd = 0.023 }, { id = "720p", usd = 0.07 }, { id = "1080p", usd = 0.104 }, { id = "4K", usd = 0.209 }]
+tier = "720p"
+ratios = ["16:9", "9:16"]
+seconds = { min = 3, max = 15, start = 5, between = 10 }
+frames = 2
+loud = true

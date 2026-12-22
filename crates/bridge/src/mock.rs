@@ -2999,7 +2999,7 @@ impl Handler for MockBridge {
                 let out: Vec<Value> = cfg.providers.iter()
                     .filter(|(_, p)| p.effective_image_generation().as_deref() == Some("dashscope"))
                     .flat_map(|(id, _)| [("wan2.7-image-pro", "Wan 2.7 Image Pro"), ("qwen-image-3.0-pro", "Qwen Image 3.0 Pro"), ("qwen-image-plus", "Qwen Image Plus")]
-                        .map(|(m, name)| json!({"provider": id, "id": m, "name": name, "caps": prism_engine::images::caps::of(m)})))
+                        .map(|(m, name)| json!({"provider": id, "id": m, "name": name, "caps": prism_engine::images::caps::of(Default::default(), m)})))
                     .collect();
                 Ok(Value::Array(out))
             }

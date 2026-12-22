@@ -2,14 +2,15 @@
 // cost, and the cards: one that waits for minutes and one that plays.
 //
 // A job belongs to the engine: it is on disk from the start, goes on without
-// this page and is told about by `image_job` events. The provider gives no
-// percentage, so the wait says only what is known: queued or being made, how
-// long already, how long it usually takes.
+// this page and is told about by `image_job` events. The wait says only what is
+// known: queued or being made, how long already, how long it usually takes, and
+// a percentage where the provider gives one.
 
+import { state } from './state.js';
 import { html, setHtml, lsGet, lsSet } from './util.js';
 import { icon, modelLogo } from './icons.js';
 import { t } from './i18n.js';
-import { imageThumb, preview, refsOf, shapeOf, sizeText, imageError } from './images-data.js';
+import { imageThumb, preview, refsOf, shapeOf, sizeText, usdText, imageError } from './images-data.js';
 import { hoverPlay, clock } from './images-media.js';
 import { wait, settle } from './images-wait.js';
 
@@ -18,12 +19,20 @@ export const isActive = (g) => isFilm(g) && ['sending', 'queued', 'running'].inc
 
 // ── What would be sent, and its price ───────────────────────────────────────
 
-export function fitVideo(wish, caps) {
-  const { min, max, start } = caps.seconds;
+/** The lengths there are: `[4, 6, 8]`, or null for every one from `min` to `max`. */
+export function lengths(caps, frames = 0) {
+  const { min, max, only, between } = caps.seconds;
+  const top = frames > 1 && between ? between : max;
+  return { min, max: top, only: only?.length ? only.filter((n) => n <= top) : null };
+}
+
+export function fitVideo(wish, caps, frames = 0) {
+  const { min, max, only } = lengths(caps, frames);
+  const want = Math.min(max, Math.max(min, Math.round(wish.seconds || caps.seconds.start)));
   return {
     tier: caps.tiers.some((x) => x.id === wish.tier) ? wish.tier : caps.tier,
     ratio: caps.ratios.includes(wish.ratio) ? wish.ratio : 'auto',
-    seconds: Math.min(max, Math.max(min, Math.round(wish.seconds || start))),
+    seconds: only ? only.reduce((a, b) => (Math.abs(b - want) < Math.abs(a - want) ? b : a)) : want,
     audio: caps.audio ? wish.audio !== false : true,
   };
 }
@@ -33,7 +42,8 @@ export const secsText = (n) => t('ig.secs', { s: n });
 /** What it costs, as far as that is known. */
 export function costText(model, s) {
   if (model.price === 'plan') return t('ig.v.plan');
-  const usd = model.price === 'listed' && model.caps.tiers.find((x) => x.id === s.tier)?.usd;
+  const tier = model.price === 'listed' && model.caps.tiers.find((x) => x.id === s.tier);
+  const usd = tier && ((!s.audio && tier.usd_silent) || tier.usd);
   return usd ? t('ig.v.cost', { usd: (usd * s.seconds).toFixed(2) }) : '';
 }
 
@@ -50,9 +60,12 @@ export function learnFilm(g) {
   all[k] = [...(all[k] || []), g.elapsed_ms].slice(-10);
   lsSet('videoTimes', all);
 }
+/** How long it usually takes: as it went here, else as the provider says, else ''. */
 export function usualText(model, tier, seconds) {
   const ms = learned(model, tier, seconds);
-  return ms ? t('ig.v.usual', { m: Math.max(1, Math.round(ms / 60000)) }) : t('ig.v.usualDoc');
+  if (ms) return t('ig.v.usual', { m: Math.max(1, Math.round(ms / 60000)) });
+  const doc = state.videoModels.find((m) => m.id === model)?.caps.minutes;
+  return doc ? t('ig.v.usualDoc', { a: doc[0], b: doc[1] }) : '';
 }
 
 /** "1 分 12 秒" */
@@ -65,6 +78,7 @@ export function sinceText(ms) {
 // ── Cards ───────────────────────────────────────────────────────────────────
 
 const LONG = 10 * 60_000;
+const stageText = (g) => `${t(STAGE[g.status])}${g.status === 'running' && g.progress != null ? ` ${g.progress}%` : ''}`;
 const STAGE = { sending: 'ig.v.sending', queued: 'ig.v.queued', running: 'ig.v.running' };
 
 function noteText(g) {
@@ -74,7 +88,8 @@ function noteText(g) {
     return why.next === 'setup' ? t('ig.v.troubleKey', { e: why.text }) : t('ig.v.trouble');
   }
   if (Date.now() - Date.parse(g.created_at) > LONG) return t('ig.v.long');
-  return `${usualText(g.model, g.tier, g.seconds)}${t('ig.v.leave')}`;
+  const usual = usualText(g.model, g.tier, g.seconds);
+  return `${usual ? `${usual}${t('ig.v.stop')}` : ''}${t('ig.v.leave')}`;
 }
 
 function headHtml(g, name) {
@@ -94,8 +109,9 @@ function headHtml(g, name) {
         <span class="ig-model">${modelLogo(g.provider, g.model, 12)}${name || g.model}</span>
         <span>${sizeText(g)}</span><span>${secsText(g.seconds)}</span>
         ${g.audio == null ? '' : html`<span>${t(g.audio ? 'ig.v.sound' : 'ig.v.silent')}</span>`}
-        ${busy ? html`<span class="ig-stage" data-k="${STAGE[g.status]}">${t(STAGE[g.status])}</span><time class="ig-time on"></time>` : ''}
+        ${busy ? html`<span class="ig-stage">${stageText(g)}</span><time class="ig-time on"></time>` : ''}
         ${g.status === 'done' && g.elapsed_ms ? html`<span title="${t('ig.v.tookTip')}">${t('ig.v.took', { t: sinceText(g.elapsed_ms) })}</span>` : ''}
+        ${g.cost ? html`<span title="${t('ig.costTip')}">US$${usdText(g.cost)}</span>` : ''}
       </div>
     </header>`;
 }
@@ -103,7 +119,7 @@ function headHtml(g, name) {
 function waitHtml(g) {
   return html`<figure class="ig-card ig-film" data-state="pending" aria-busy="true"></figure>
     <div class="ig-v-note"><span class="ig-v-text" role="status">${noteText(g)}</span>
-      ${g.status === 'queued' ? html`<button type="button" class="pr-btn-ghost" data-ig="v-cancel">${t('ig.v.cancel')}</button>` : ''}</div>`;
+      ${g.can_cancel ? html`<button type="button" class="pr-btn-ghost" data-ig="v-cancel">${t('ig.v.cancel')}</button>` : ''}</div>`;
 }
 
 function doneHtml(g) {
@@ -129,7 +145,7 @@ function doneHtml(g) {
 export function filmError(g) {
   if (g.status === 'unsure') return { text: t('ig.v.err.unsure'), next: 'retry' };
   if (g.status === 'expired') return { text: t('ig.v.err.expired'), next: 'retry' };
-  if (g.status === 'canceled') return { text: t('ig.v.err.canceled'), next: 'retry', calm: true };
+  if (g.status === 'canceled') return { text: t(g.error === 'may_be_billed' ? 'ig.v.err.stopped' : 'ig.v.err.canceled'), next: 'retry', calm: true };
   if (/could not be reached/.test(g.error || '')) return { text: t('ig.v.err.reach'), next: 'retry' };
   return imageError(g.error);
 }
@@ -200,11 +216,8 @@ async function hydrate(card, path, reveal) {
 export function updateFilm(sec, g) {
   const st = sec.querySelector('.ig-stage');
   if (!st) return;
-  const k = STAGE[g.status];
-  if (st.dataset.k !== k) {
-    st.dataset.k = k;
-    st.textContent = t(k);
-  }
+  const stage = stageText(g);
+  if (st.textContent !== stage) st.textContent = stage;
   const time = sec.querySelector('.ig-time');
   const since = sinceText(Date.now() - Date.parse(g.created_at));
   if (time.textContent !== since) time.textContent = since;
@@ -212,6 +225,6 @@ export function updateFilm(sec, g) {
   const text = noteText(g);
   if (note.textContent !== text) note.textContent = text;
   const cancel = sec.querySelector('[data-ig="v-cancel"]');
-  if (g.status === 'queued' && !cancel) note.insertAdjacentHTML('afterend', `<button type="button" class="pr-btn-ghost" data-ig="v-cancel">${t('ig.v.cancel')}</button>`);
-  else if (g.status !== 'queued') cancel?.remove();
+  if (g.can_cancel && !cancel) note.insertAdjacentHTML('afterend', `<button type="button" class="pr-btn-ghost" data-ig="v-cancel">${t('ig.v.cancel')}</button>`);
+  else if (!g.can_cancel) cancel?.remove();
 }
