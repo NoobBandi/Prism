@@ -554,7 +554,7 @@ impl Services for Inner {
             anyhow::bail!(crate::images::UNSUPPORTED_MESSAGE);
         }
         let key = self.api_key(&cfg, &job.provider);
-        let reference = job.reference.as_ref().map(|p| p.to_string_lossy().into_owned());
+        let references: Vec<String> = job.reference.iter().map(|p| p.to_string_lossy().into_owned()).collect();
         let (_session, generation) = crate::images::generate(crate::images::GenerateRequest {
             session_id: None,
             provider_id: &job.provider,
@@ -562,10 +562,12 @@ impl Services for Inner {
             api_key: key,
             model: &job.model,
             prompt: &job.prompt,
-            size: &job.size,
+            size: crate::images::Size::Exact(&job.size),
             n: 1,
-            reference: reference.as_deref(),
-            trusted_reference: true,
+            references: &references,
+            seed: None,
+            negative: None,
+            trusted_references: true,
         })
         .await?;
         if let Some(e) = generation.error {

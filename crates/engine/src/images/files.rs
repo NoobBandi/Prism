@@ -1,0 +1,182 @@
+//! Pictures on disk: small previews, reference pictures the person adds, and
+//! fitting references into one request.
+
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use anyhow::{anyhow, bail, Context};
+use base64::Engine as _;
+use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageFormat, ImageReader};
+
+use super::{in_library, mime_of, root};
+
+/// Bytes of reference pictures one request may carry: DashScope's older hosts
+/// take 16 MiB, and base64 adds a third.
+const REFS_BUDGET: usize = 11 * 1024 * 1024;
+/// A picture may not be larger than this once read (a crafted file).
+const MAX_PIXELS: u64 = 100_000_000;
+
+fn reader(bytes: &[u8]) -> anyhow::Result<ImageReader<Cursor<&[u8]>>> {
+    ImageReader::new(Cursor::new(bytes)).with_guessed_format().context("not a picture")
+}
+
+/// Width and height, from the file's head.
+pub fn dimensions(bytes: &[u8]) -> anyhow::Result<(u32, u32)> {
+    reader(bytes)?.into_dimensions().context("not a picture Prism can read")
+}
+
+fn decode(bytes: &[u8]) -> anyhow::Result<DynamicImage> {
+    let (w, h) = dimensions(bytes)?;
+    if u64::from(w) * u64::from(h) > MAX_PIXELS {
+        bail!("the picture is too large ({w}×{h})");
+    }
+    reader(bytes)?.decode().context("the picture could not be read")
+}
+
+/// JPEG on white, no side longer than `edge`.
+fn jpeg(img: &DynamicImage, edge: u32, quality: u8) -> anyhow::Result<Vec<u8>> {
+    let small = if img.width().max(img.height()) > edge { img.thumbnail(edge, edge) } else { img.clone() };
+    let rgb = if small.color().has_alpha() {
+        let mut px = small.to_rgba8();
+        for p in px.pixels_mut() {
+            let a = u32::from(p.0[3]);
+            for c in &mut p.0[..3] {
+                *c = ((u32::from(*c) * a + 255 * (255 - a)) / 255) as u8;
+            }
+        }
+        DynamicImage::ImageRgba8(px).to_rgb8()
+    } else {
+        small.to_rgb8()
+    };
+    let mut out = Vec::new();
+    JpegEncoder::new_with_quality(&mut out, quality).encode_image(&rgb)?;
+    Ok(out)
+}
+
+pub fn data_url_of(mime: &str, bytes: &[u8]) -> String {
+    format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+/// `data:` URL of a library picture; with `edge`, a preview no larger than
+/// that, made once and kept beside the picture.
+pub fn data_url(path: &str, edge: Option<u32>) -> anyhow::Result<String> {
+    let p = Path::new(path);
+    if !in_library(p) {
+        bail!("not an image from the library");
+    }
+    let Some(edge) = edge.map(|e| e.clamp(64, 2048)) else {
+        return Ok(data_url_of(mime_of(p), &std::fs::read(p)?));
+    };
+    let dir = p.parent().unwrap_or(p).join(".previews");
+    let kept = dir.join(format!("{}-{edge}.jpg", p.file_name().unwrap_or_default().to_string_lossy()));
+    if let Ok(b) = std::fs::read(&kept) {
+        return Ok(data_url_of("image/jpeg", &b));
+    }
+    let bytes = std::fs::read(p)?;
+    let (w, h) = dimensions(&bytes)?;
+    if w.max(h) <= edge && bytes.len() < 400_000 {
+        return Ok(data_url_of(mime_of(p), &bytes));
+    }
+    let small = jpeg(&decode(&bytes)?, edge, 85)?;
+    // Written aside first: two previews made at once never leave half a file.
+    let tmp = dir.join(format!(".{}", uuid::Uuid::new_v4()));
+    if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(&tmp, &small).is_ok() {
+        let _ = std::fs::rename(&tmp, &kept);
+    }
+    Ok(data_url_of("image/jpeg", &small))
+}
+
+/// Remove a picture and its previews.
+pub(super) fn remove(p: &Path) {
+    let _ = std::fs::remove_file(p);
+    let name = format!("{}-", p.file_name().unwrap_or_default().to_string_lossy());
+    for e in std::fs::read_dir(p.parent().unwrap_or(p).join(".previews")).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy().starts_with(&name) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+pub(super) fn refs_dir() -> PathBuf {
+    root().join("refs")
+}
+
+/// Keep a picture the person added as a reference: `(path, width, height)`.
+/// The same picture added twice is one file.
+pub fn add_reference(bytes: &[u8]) -> anyhow::Result<(PathBuf, u32, u32)> {
+    let (w, h) = dimensions(bytes)?;
+    if w.min(h) < 240 {
+        bail!("too_small: {w}×{h}; each side needs at least 240 px");
+    }
+    if w.max(h) > 8 * w.min(h) {
+        bail!("too_narrow: {w}×{h}; no longer than 8 times its width");
+    }
+    let ext = match reader(bytes)?.format() {
+        Some(ImageFormat::Jpeg) => "jpg",
+        Some(ImageFormat::Png) => "png",
+        Some(ImageFormat::WebP) => "webp",
+        Some(ImageFormat::Gif) => "gif",
+        _ => bail!("not a picture Prism can read"),
+    };
+    let hash: String = ring::digest::digest(&ring::digest::SHA256, bytes).as_ref()[..16].iter().map(|b| format!("{b:02x}")).collect();
+    let dir = refs_dir();
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("{hash}.{ext}"));
+    if !path.exists() {
+        let tmp = dir.join(format!(".{}", uuid::Uuid::new_v4()));
+        std::fs::write(&tmp, bytes)?;
+        std::fs::rename(tmp, &path)?;
+    }
+    Ok((path, w, h))
+}
+
+/// Reference files no generation uses any more. A day's grace: one just added
+/// may be waiting in the box.
+pub(super) fn sweep_references(used: &std::collections::HashSet<PathBuf>) {
+    let old = SystemTime::now() - Duration::from_secs(24 * 3600);
+    for e in std::fs::read_dir(refs_dir()).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_file() && !used.contains(&p) && e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t < old) {
+            remove(&p);
+        }
+    }
+}
+
+/// The references as `data:` URLs, in order. A picture goes as it is where it
+/// can; one the API doesn't take (transparent, GIF, too heavy) and all of them
+/// when together they are too much for a request go as JPEG, smaller if need be.
+pub fn for_request(paths: &[&Path], each_mb: u32) -> anyhow::Result<Vec<String>> {
+    let each = (each_mb.max(1) as usize) * 1024 * 1024;
+    let mut files = Vec::new();
+    for p in paths {
+        let bytes = std::fs::read(p).with_context(|| format!("the reference image is gone: {}", p.file_name().unwrap_or_default().to_string_lossy()))?;
+        let r = reader(&bytes)?;
+        let format = r.format().ok_or_else(|| anyhow!("not a picture"))?;
+        let mime = match format {
+            ImageFormat::Jpeg => "image/jpeg",
+            ImageFormat::WebP => "image/webp",
+            // Colour types 4 and 6 (byte 25) have an alpha channel; a palette may.
+            ImageFormat::Png if matches!(bytes.get(25), Some(0 | 2)) => "image/png",
+            _ => "",
+        };
+        files.push((bytes, mime));
+    }
+    let total = |f: &[(Vec<u8>, &str)]| f.iter().map(|(b, _)| b.len()).sum::<usize>();
+    let heavy = total(&files) > REFS_BUDGET;
+    let mut out: Vec<(Vec<u8>, &str)> = Vec::new();
+    for (bytes, mime) in &files {
+        if heavy || mime.is_empty() || bytes.len() > each {
+            out.push((jpeg(&decode(bytes)?, 2048, 90)?, "image/jpeg"));
+        } else {
+            out.push((bytes.clone(), mime));
+        }
+    }
+    for (edge, quality) in [(1536, 86), (1024, 82)] {
+        if total(&out) <= REFS_BUDGET {
+            break;
+        }
+        out = files.iter().map(|(b, _)| Ok((jpeg(&decode(b)?, edge, quality)?, "image/jpeg"))).collect::<anyhow::Result<_>>()?;
+    }
+    Ok(out.iter().map(|(b, m)| data_url_of(m, b)).collect())
+}

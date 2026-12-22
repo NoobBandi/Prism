@@ -11,12 +11,19 @@
 //! `input.messages[0].content = [{image?}, {text}]` and `parameters {n, size}`;
 //! `n` up to 4, sizes like `1024*1024` / `1280*720`; a data-URL reference image
 //! edits it. The OpenAI-style `/images/generations` route is not served there.
+//! What each model takes besides (references, resolutions, a seed) is in [`caps`].
+//!
+//! A request can't be taken back: DashScope finishes and bills it even when
+//! nobody waits, so nothing here sends one twice.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+pub mod caps;
+pub mod files;
+
 use anyhow::{anyhow, bail, Context};
-use base64::Engine as _;
 use prism_config::ProviderConfig;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -33,6 +40,25 @@ pub struct Generation {
     /// Absolute path of the reference image, when this was an edit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<String>,
+    /// Absolute paths of the reference images, in the order the prompt counts
+    /// them. (`reference` is how one was kept before there could be several.)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<String>,
+    /// The resolution ("2K") and shape ("3:4", "auto") asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ratio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub negative: Option<String>,
+    /// Width and height of each image.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dims: Vec<[u32; 2]>,
+    /// The images among these the person starred.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub starred: Vec<String>,
     pub created_at: String,
     /// "done" | "error"
     pub status: String,
@@ -100,6 +126,12 @@ pub fn load(id: &str) -> anyhow::Result<ImageSession> {
     Ok(serde_json::from_str(&text)?)
 }
 
+/// Sessions are read, changed and written whole: one change at a time.
+fn writing() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn save(s: &ImageSession) -> anyhow::Result<()> {
     let dir = session_dir(&s.id)?;
     std::fs::create_dir_all(&dir)?;
@@ -140,25 +172,109 @@ pub fn list() -> Vec<ImageSummary> {
 }
 
 pub fn delete(id: &str) -> anyhow::Result<()> {
+    let _w = writing();
     let dir = session_dir(id)?;
     if dir.exists() {
         std::fs::remove_dir_all(dir)?;
     }
+    sweep();
     Ok(())
 }
 
-/// `data:` URL of a library image (the UI cannot read files directly).
-pub fn data_url(path: &str) -> anyhow::Result<String> {
-    let p = Path::new(path);
-    if !in_library(p) {
-        bail!("not an image from the library");
+fn sessions() -> Vec<ImageSession> {
+    std::fs::read_dir(root())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| load(&e.file_name().to_string_lossy()).ok())
+        .collect()
+}
+
+fn sweep() {
+    let used = sessions().iter().flat_map(|s| &s.generations).flat_map(|g| g.references.iter().chain(&g.reference)).map(PathBuf::from).collect();
+    files::sweep_references(&used);
+}
+
+/// One generation on the page of all works, with where it was made.
+#[derive(Debug, Clone, Serialize)]
+pub struct Work {
+    pub session_id: String,
+    pub session_title: String,
+    #[serde(flatten)]
+    pub generation: Generation,
+}
+
+/// Everything that was generated, newest first.
+pub fn library() -> Vec<Work> {
+    let mut out: Vec<Work> = sessions()
+        .into_iter()
+        .flat_map(|s| {
+            let (id, title) = (s.id, s.title);
+            s.generations.into_iter().filter(|g| !g.images.is_empty()).map(move |generation| Work { session_id: id.clone(), session_title: title.clone(), generation }).collect::<Vec<_>>()
+        })
+        .collect();
+    out.sort_by(|a, b| b.generation.created_at.cmp(&a.generation.created_at));
+    out
+}
+
+/// Star images, or take their stars away. How many were found.
+pub fn star(paths: &[String], on: bool) -> anyhow::Result<usize> {
+    let _w = writing();
+    let mut found = 0;
+    for mut s in sessions() {
+        let mut changed = false;
+        for g in &mut s.generations {
+            for p in paths.iter().filter(|p| g.images.contains(p)) {
+                found += 1;
+                changed |= on != g.starred.contains(p);
+                g.starred.retain(|x| x != p);
+                if on {
+                    g.starred.push(p.clone());
+                }
+            }
+        }
+        if changed {
+            save(&s)?;
+        }
     }
-    let bytes = std::fs::read(p)?;
-    Ok(format!(
-        "data:{};base64,{}",
-        mime_of(p),
-        base64::engine::general_purpose::STANDARD.encode(bytes)
-    ))
+    Ok(found)
+}
+
+/// Delete images. A generation goes with its last image, a session with its
+/// last generation; only files a session lists are touched. How many went.
+pub fn remove(paths: &[String]) -> anyhow::Result<usize> {
+    let _w = writing();
+    let mut gone = 0;
+    for mut s in sessions() {
+        let mut files = Vec::new();
+        for g in &mut s.generations {
+            let keep: Vec<bool> = g.images.iter().map(|p| !paths.contains(p)).collect();
+            if keep.iter().all(|k| *k) {
+                continue;
+            }
+            files.extend(g.images.iter().zip(&keep).filter(|(_, k)| !**k).map(|(p, _)| p.clone()));
+            let mut i = 0..;
+            g.dims.retain(|_| keep.get(i.next().unwrap_or(0)).copied().unwrap_or(true));
+            g.images.retain(|p| !paths.contains(p));
+            g.starred.retain(|p| !paths.contains(p));
+        }
+        if files.is_empty() {
+            continue;
+        }
+        s.generations.retain(|g| !g.images.is_empty() || g.status == "error");
+        // The record first: a file that can't be removed is only left over.
+        if s.generations.iter().all(|g| g.images.is_empty()) {
+            std::fs::remove_dir_all(session_dir(&s.id)?)?;
+        } else {
+            save(&s)?;
+        }
+        gone += files.len();
+        for f in files.iter().map(Path::new).filter(|f| in_library(f)) {
+            files::remove(f);
+        }
+    }
+    sweep();
+    Ok(gone)
 }
 
 /// Copy a library image into `dest_dir` (e.g. the project's `assets/generated`).
@@ -308,68 +424,111 @@ pub struct GenerateRequest<'a> {
     pub api_key: Option<String>,
     pub model: &'a str,
     pub prompt: &'a str,
-    pub size: &'a str,
+    pub size: Size<'a>,
     pub n: u32,
-    pub reference: Option<&'a str>,
-    /// The caller checked `reference` itself (a group's image member passes
-    /// a file of the work folder); otherwise it must be a library image.
-    pub trusted_reference: bool,
+    pub references: &'a [String],
+    pub seed: Option<i64>,
+    pub negative: Option<&'a str>,
+    /// The caller checked `references` itself (a group's image member passes
+    /// a file of the work folder); otherwise they must be library images.
+    pub trusted_references: bool,
+}
+
+#[derive(Clone, Copy)]
+pub enum Size<'a> {
+    /// As the API takes it ("1024*1024").
+    Exact(&'a str),
+    /// A resolution and a shape the model has (see [`caps`]).
+    Of { tier: &'a str, ratio: &'a str },
 }
 
 /// Generate images, save them, and append the generation to its session
-/// (a new session when `session_id` is None). API failures are recorded as an
-/// "error" generation rather than returned as `Err`, so they show in history.
+/// (a new session when `session_id` is None or names none yet, so several can
+/// be sent into a new one). API failures are recorded as an "error" generation
+/// rather than returned as `Err`, so they show in history.
 pub async fn generate(req: GenerateRequest<'_>) -> anyhow::Result<(ImageSession, Generation)> {
-    let mut session = match req.session_id {
-        Some(id) => load(id)?,
-        None => {
-            let t = now();
-            let title: String = req.prompt.trim().chars().take(48).collect();
-            ImageSession {
-                id: uuid::Uuid::new_v4().to_string(),
-                title,
-                created_at: t.clone(),
-                updated_at: t,
-                generations: vec![],
-            }
-        }
+    let session_id = match req.session_id {
+        Some(id) if session_dir(id)?.join("session.json").exists() || uuid::Uuid::parse_str(id).is_ok() => id.to_string(),
+        Some(id) => bail!("image session {id} not found"),
+        None => uuid::Uuid::new_v4().to_string(),
     };
+    let created = now();
     let gen_id = uuid::Uuid::new_v4().to_string();
     let started = Instant::now();
-    let result = call_and_download(&req, &session.id, &gen_id).await;
+    let limits = caps::of(req.model);
+    let size = match req.size {
+        Size::Exact(s) => Ok(Some(s.to_string()).filter(|s| !s.is_empty())),
+        Size::Of { tier, ratio } => limits.size(tier, ratio, !req.references.is_empty()),
+    };
+    let sent = size.as_ref().ok().cloned().flatten().unwrap_or_default();
+    let result = match size {
+        Ok(size) => call_and_download(&req, &limits, size, &session_id, &gen_id).await,
+        Err(e) => Err(e),
+    };
     let mut generation = Generation {
         id: gen_id,
         prompt: req.prompt.to_string(),
         provider: req.provider_id.to_string(),
         model: req.model.to_string(),
-        size: req.size.to_string(),
+        size: sent,
         n: req.n,
-        reference: req.reference.map(str::to_string),
+        reference: None,
+        references: req.references.to_vec(),
+        tier: None,
+        ratio: None,
+        seed: req.seed.filter(|_| limits.seed),
+        negative: negative(&req, &limits),
+        dims: vec![],
+        starred: vec![],
         created_at: now(),
         status: "done".into(),
         error: None,
         images: vec![],
         elapsed_ms: 0,
     };
+    if let Size::Of { tier, ratio } = req.size {
+        generation.tier = Some(tier.to_string());
+        generation.ratio = Some(ratio.to_string());
+    }
     match result {
-        Ok(paths) => generation.images = paths,
+        Ok((paths, dims)) => {
+            generation.images = paths;
+            generation.dims = dims;
+        }
         Err(e) => {
             generation.status = "error".into();
             generation.error = Some(format!("{e:#}"));
         }
     }
     generation.elapsed_ms = started.elapsed().as_millis() as u64;
+    // Read only now: another generation of this session may have ended meanwhile.
+    let _w = writing();
+    let mut session = load(&session_id).unwrap_or_else(|_| ImageSession {
+        id: session_id,
+        title: req.prompt.trim().chars().take(48).collect(),
+        created_at: created,
+        updated_at: String::new(),
+        generations: vec![],
+    });
     session.updated_at = now();
     session.generations.push(generation.clone());
     save(&session)?;
     Ok((session, generation))
 }
 
+/// What to avoid, where the model takes it and as long as it may be.
+fn negative(req: &GenerateRequest<'_>, limits: &caps::Caps) -> Option<String> {
+    let s: String = req.negative?.trim().chars().take(limits.negative as usize).collect();
+    (!s.is_empty()).then_some(s)
+}
+
 async fn call_and_download(
     req: &GenerateRequest<'_>,
+    limits: &caps::Caps,
+    size: Option<String>,
     session_id: &str,
     gen_id: &str,
-) -> anyhow::Result<Vec<String>> {
+) -> anyhow::Result<(Vec<String>, Vec<[u32; 2]>)> {
     let origin = dashscope_origin(req.provider).ok_or_else(|| anyhow!(UNSUPPORTED_MESSAGE))?;
     let key = req
         .api_key
@@ -380,23 +539,33 @@ async fn call_and_download(
     if prompt.is_empty() {
         bail!("empty prompt");
     }
-    let mut content = vec![];
-    if let Some(r) = req.reference {
-        let p = Path::new(r);
-        if !req.trusted_reference && !in_library(p) {
-            bail!("reference image must come from the image library");
-        }
-        let bytes = std::fs::read(p)?;
-        content.push(json!({"image": format!("data:{};base64,{}", mime_of(p), base64::engine::general_purpose::STANDARD.encode(bytes))}));
+    let (count, max) = (req.references.len(), limits.refs.max as usize);
+    if limits.known && (count > max || count < limits.refs.min as usize) {
+        bail!("{} takes {} to {max} reference images, not {count}", req.model, limits.refs.min);
     }
+    if !req.trusted_references && req.references.iter().any(|r| !in_library(Path::new(r))) {
+        bail!("reference image must come from the image library");
+    }
+    let (paths, mb) = (req.references.to_vec(), limits.refs.mb);
+    // Reading and re-encoding pictures is work for a thread of its own.
+    let refs = tokio::task::spawn_blocking(move || files::for_request(&paths.iter().map(Path::new).collect::<Vec<_>>(), mb)).await??;
+    let mut content: Vec<Value> = refs.into_iter().map(|r| json!({"image": r})).collect();
     content.push(json!({"text": prompt}));
-    let mut params = json!({"n": req.n.clamp(1, 4)});
-    if !req.size.is_empty() {
-        params["size"] = json!(req.size);
+    // Always said: left out, some models make four.
+    let mut params = json!({"n": req.n.clamp(1, limits.count)});
+    if let Some(size) = size {
+        params["size"] = json!(size);
+    }
+    if let Some(seed) = req.seed.filter(|_| limits.seed) {
+        params["seed"] = json!(seed.clamp(0, i64::from(i32::MAX)));
+    }
+    if let Some(n) = negative(req, limits) {
+        params["negative_prompt"] = json!(n);
     }
     let body = json!({"model": req.model, "input": {"messages": [{"role": "user", "content": content}]}, "parameters": params});
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(240))
+        // Several large pictures take minutes, and giving up doesn't save the money.
+        .timeout(Duration::from_secs(600))
         .build()?;
     let resp = client
         .post(format!(
@@ -435,29 +604,46 @@ async fn call_and_download(
     }
     let dir = session_dir(session_id)?;
     std::fs::create_dir_all(&dir)?;
-    let mut saved = vec![];
+    let (mut saved, mut dims, mut failed) = (vec![], vec![], None);
     for (i, url) in urls.iter().enumerate() {
-        let r = client
-            .get(url)
-            .send()
-            .await
-            .context("downloading image")?
-            .error_for_status()?;
-        let ext = match r
-            .headers()
-            .get("content-type")
-            .and_then(|h| h.to_str().ok())
-        {
-            Some(ct) if ct.contains("jpeg") => "jpg",
-            Some(ct) if ct.contains("webp") => "webp",
-            _ => "png",
-        };
-        let bytes = r.bytes().await?;
-        let path = dir.join(format!("{}-{}.{ext}", &gen_id[..8], i + 1));
-        std::fs::write(&path, &bytes)?;
-        saved.push(path.to_string_lossy().into_owned());
+        match download_result(&client, url).await {
+            Ok((bytes, ext)) => {
+                let path = dir.join(format!("{}-{}.{ext}", &gen_id[..8], i + 1));
+                std::fs::write(&path, &bytes)?;
+                let (w, h) = files::dimensions(&bytes).unwrap_or((0, 0));
+                dims.push([w, h]);
+                saved.push(path.to_string_lossy().into_owned());
+            }
+            Err(e) => failed = Some(e),
+        }
     }
-    Ok(saved)
+    // The pictures that did arrive are paid for: keep them.
+    match failed {
+        Some(e) if saved.is_empty() => Err(e),
+        _ => Ok((saved, dims)),
+    }
+}
+
+/// Fetch a finished image; it is made already, so trying again costs nothing.
+async fn download_result(client: &reqwest::Client, url: &str) -> anyhow::Result<(Vec<u8>, &'static str)> {
+    let mut last = None;
+    for wait in [0, 1, 3] {
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+        let got = async {
+            let r = client.get(url).send().await?.error_for_status()?;
+            let ext = match r.headers().get("content-type").and_then(|h| h.to_str().ok()) {
+                Some(ct) if ct.contains("jpeg") => "jpg",
+                Some(ct) if ct.contains("webp") => "webp",
+                _ => "png",
+            };
+            Ok::<_, reqwest::Error>((r.bytes().await?.to_vec(), ext))
+        };
+        match got.await {
+            Ok(v) => return Ok(v),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.map(anyhow::Error::from).unwrap_or_else(|| anyhow!("no answer")).context("downloading image"))
 }
 
 #[cfg(test)]

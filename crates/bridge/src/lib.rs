@@ -78,6 +78,16 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 }
 
 #[cfg(feature = "engine")]
+/// The strings of a JSON array argument.
+fn strings_arg(v: &Value) -> Vec<String> {
+    v.as_array().into_iter().flatten().filter_map(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string).collect()
+}
+
+/// File work on a thread of its own.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> Result<T, String> {
+    tokio::task::spawn_blocking(f).await.map_err(|e| e.to_string())?.map_err(err)
+}
+
 fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     args.get(key)
         .and_then(Value::as_str)
@@ -1244,7 +1254,7 @@ impl Handler for Bridge {
                     }
                     if let Ok(models) = self.engine.list_models(pid).await {
                         for m in models.into_iter().filter(|m| m.outputs_image == Some(true)) {
-                            out.push(json!({"provider": pid, "id": m.id, "name": m.name}));
+                            out.push(json!({"provider": pid, "id": m.id, "name": m.name, "caps": prism_engine::images::caps::of(&m.id)}));
                         }
                     }
                 }
@@ -1264,27 +1274,28 @@ impl Handler for Bridge {
                     ));
                 }
                 let key = self.engine.resolve_api_key(pid);
+                let text = |k: &str| args.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+                let references: Vec<String> = match args.get("references") {
+                    Some(v) if !v.is_null() => strings_arg(v),
+                    _ => text("reference").map(str::to_string).into_iter().collect(),
+                };
                 let (session, generation) =
                     prism_engine::images::generate(prism_engine::images::GenerateRequest {
-                        session_id: args
-                            .get("session_id")
-                            .and_then(Value::as_str)
-                            .filter(|s| !s.is_empty()),
+                        session_id: text("session_id"),
                         provider_id: pid,
                         provider: &pc,
                         api_key: key,
                         model: str_arg(&args, "model")?,
                         prompt: str_arg(&args, "prompt")?,
-                        size: args
-                            .get("size")
-                            .and_then(Value::as_str)
-                            .unwrap_or("1024*1024"),
+                        size: match text("tier") {
+                            Some(tier) => prism_engine::images::Size::Of { tier, ratio: text("ratio").unwrap_or("1:1") },
+                            None => prism_engine::images::Size::Exact(text("size").unwrap_or("1024*1024")),
+                        },
                         n: args.get("n").and_then(Value::as_u64).unwrap_or(1) as u32,
-                        reference: args
-                            .get("reference")
-                            .and_then(Value::as_str)
-                            .filter(|s| !s.is_empty()),
-                        trusted_reference: false,
+                        references: &references,
+                        seed: args.get("seed").and_then(Value::as_i64),
+                        negative: text("negative"),
+                        trusted_references: false,
                     })
                     .await
                     .map_err(err)?;
@@ -1301,9 +1312,30 @@ impl Handler for Bridge {
                 prism_engine::images::delete(str_arg(&args, "id")?).map_err(err)?;
                 Ok(Value::Null)
             }
-            "image_data" => Ok(Value::String(
-                prism_engine::images::data_url(str_arg(&args, "path")?).map_err(err)?,
-            )),
+            // Pictures are read and scaled off the async threads, a few at a time.
+            "image_data" => {
+                static BUSY: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+                let _permit = BUSY.acquire().await.map_err(err)?;
+                let path = str_arg(&args, "path")?.to_string();
+                let edge = args.get("edge").and_then(Value::as_u64).map(|e| e as u32);
+                blocking(move || prism_engine::images::files::data_url(&path, edge)).await.map(Value::String)
+            }
+            "image_library" => blocking(|| Ok(prism_engine::images::library())).await.and_then(|v| serde_json::to_value(v).map_err(err)),
+            "image_star" => {
+                let paths = strings_arg(&args["paths"]);
+                let on = args.get("on").and_then(Value::as_bool).unwrap_or(true);
+                blocking(move || prism_engine::images::star(&paths, on)).await.map(|n| json!(n))
+            }
+            "image_delete" => {
+                let paths = strings_arg(&args["paths"]);
+                blocking(move || prism_engine::images::remove(&paths)).await.map(|n| json!(n))
+            }
+            "image_add_reference" => {
+                use base64::Engine as _;
+                let bytes = base64::engine::general_purpose::STANDARD.decode(str_arg(&args, "data")?).map_err(err)?;
+                let (path, width, height) = blocking(move || prism_engine::images::files::add_reference(&bytes)).await?;
+                Ok(json!({"path": path, "width": width, "height": height}))
+            }
             "image_download" => {
                 let p = prism_engine::images::download(
                     str_arg(&args, "path")?,

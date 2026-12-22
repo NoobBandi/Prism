@@ -1,0 +1,79 @@
+# What each image model takes, so the page offers only what works. A model that
+# is not here gets a plain set (images/caps.rs). An id also covers its dated
+# snapshots ("wan2.7-image-pro" → "wan2.7-image-pro-2026-05-01").
+#
+#   tiers      resolutions: `side` squared is the most pixels; `text_only`: not with references
+#   auto       how to leave the shape to the model: "tier" sends the tier's name, "omit" sends no size
+#   ratio_max  the longest side over the shortest, at most
+#   refs       reference pictures: at least, at most, MB each
+#   negative   characters of "what to avoid", where the model has it
+#
+# From DashScope's documentation, checked 2026-12-22:
+# https://www.alibabacloud.com/help/en/model-studio/wan-image-generation-and-editing-api-reference
+# https://www.alibabacloud.com/help/en/model-studio/qwen-image-generation-and-editing-api-reference
+
+[[model]]
+ids = ["wan2.7-image-pro"]
+tiers = [{ id = "1K", side = 1024 }, { id = "2K", side = 2048 }, { id = "4K", side = 4096, text_only = true }]
+auto = "tier"
+ratio_max = 8.0
+count = 4
+refs = { max = 9, mb = 20 }
+seed = true
+
+[[model]]
+ids = ["wan2.7-image"]
+tiers = [{ id = "1K", side = 1024 }, { id = "2K", side = 2048 }]
+auto = "tier"
+ratio_max = 8.0
+count = 4
+refs = { max = 9, mb = 20 }
+seed = true
+
+[[model]]
+ids = ["wan2.6-image"]
+tiers = [{ id = "1K", side = 1280 }, { id = "2K", side = 2048 }]
+auto = "tier"
+ratio_max = 4.0
+count = 4
+refs = { min = 1, max = 4, mb = 10 }
+seed = true
+negative = 500
+
+[[model]]
+ids = ["wan2.6-t2i"]
+tiers = [{ id = "1K", side = 1440 }]
+ratio_max = 4.0
+count = 4
+refs = { max = 0, mb = 0 }
+seed = true
+negative = 500
+
+[[model]]
+ids = ["qwen-image-3.0-pro", "qwen-image-3.0"]
+tiers = [{ id = "1K", side = 1024 }, { id = "2K", side = 2048 }]
+auto = "omit"
+ratio_max = 8.0
+count = 6
+refs = { max = 3, mb = 10 }
+seed = true
+negative = 500
+
+[[model]]
+ids = ["qwen-image-2.1-pro", "qwen-image-2.1-turbo"]
+tiers = [{ id = "1K", side = 1024 }, { id = "2K", side = 2048 }]
+auto = "omit"
+ratio_max = 8.0
+count = 6
+refs = { max = 10, mb = 10 }
+seed = true
+
+[[model]]
+ids = ["qwen-image-2.0-pro", "qwen-image-2.0"]
+tiers = [{ id = "1K", side = 1024 }, { id = "2K", side = 2048 }]
+auto = "omit"
+ratio_max = 8.0
+count = 6
+refs = { max = 3, mb = 10 }
+seed = true
+negative = 500
