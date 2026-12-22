@@ -890,10 +890,10 @@ impl Thread {
 
     /// Copies of the work folder for the writers admitted together, by
     /// assignment id. Empty: they work one after another in the folder itself
-    /// (the group doesn't ask for more, there is one, or it can't be copied).
+    /// (there is one, or the folder can't be copied).
     async fn copies_for(&mut self, ctx: &GroupCtx, ids: Vec<(String, String)>) -> Result<HashMap<String, Arc<WorkCopy>>, Cancelled> {
         let members: HashSet<&str> = ids.iter().map(|(_, m)| m.as_str()).collect();
-        if !ctx.root || members.len() < 2 || self.config.agents.max_parallel < 2 || !ctx.lock().g.group.parallel {
+        if !ctx.root || members.len() < 2 || self.config.agents.max_parallel < 2 {
             return Ok(HashMap::new());
         }
         let Some(home) = ctx.home.clone() else { return Ok(HashMap::new()) };
@@ -914,12 +914,7 @@ impl Thread {
             Ok(Err(why)) => why.code(),
             Err(_) => "failed",
         };
-        let notice = ThreadNotice { at: self.rec.messages.len(), kind: NoticeKind::Room, message: format!("serial:{why}"), error: None, created_at: super::now_rfc3339() };
-        // Once is enough while the reason stays.
-        if !self.rec.notices.iter().any(|n| n.kind == NoticeKind::Room && n.message == notice.message) {
-            self.rec.notices.push(notice.clone());
-            self.emit(Event::Notice { notice });
-        }
+        tracing::info!(why, "the group's writers take turns: no copies of the work folder");
         Ok(HashMap::new())
     }
 

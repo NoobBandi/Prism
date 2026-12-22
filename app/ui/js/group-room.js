@@ -139,8 +139,6 @@ function itemsOf(view, g) {
         const base = { key, say, to, mdKey: key, thread: id, block: b.id, member: r.key, t: doneAt(r.a) };
         // A reply in the room shows while it is written; a report when it is done.
         if (st === 'working') {
-          // Someone else changed the same places meanwhile.
-          if (r.a?.merge === 'redo') out.push({ key: `${id}:n${b.id}-${r.key}-redo`, note: t('grp.room.redo', { name: say.name }), level: 'warning' });
           const live = r.a?.room ? liveText(r.sub) : null;
           if (live?.text?.trim() && !isPass(live.text)) out.push({ ...base, text: live.text, streaming: true, t: 0 });
           continue;

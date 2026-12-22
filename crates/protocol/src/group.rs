@@ -139,10 +139,6 @@ pub struct Group {
     /// Keep working: always on, and the limits a new run starts with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persistent: Option<crate::persistent::PersistentDefaults>,
-    /// Members that write work at the same time, each in its own copy of the
-    /// work folder (off: one after another in the folder itself).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub parallel: bool,
     #[serde(default)]
     pub created_at: String,
     #[serde(default)]
@@ -432,8 +428,8 @@ pub fn ask_text(question: &str, items: &[AskItem]) -> String {
     out.join("\n")
 }
 
-/// Where the work a member does in its own copy of the folder stands
-/// (see [`Group::parallel`]).
+/// Where the work a member does in its own copy of the folder stands (members
+/// that write work at the same time, each in a copy).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MergeState {

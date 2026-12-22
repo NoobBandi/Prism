@@ -412,7 +412,6 @@ mod tests {
             reply: Default::default(),
             folder: None,
             persistent: None,
-            parallel: false,
             created_at: String::new(),
             updated_at: String::new(),
         });

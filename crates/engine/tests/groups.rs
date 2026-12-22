@@ -94,7 +94,6 @@ fn studio(budgets: GroupBudgets) -> Group {
         reply: ReplyMode::Lead,
         folder: None,
         persistent: None,
-        parallel: false,
         created_at: String::new(),
         updated_at: String::new(),
     }
@@ -736,7 +735,7 @@ async fn a_pair_asks_back_once_then_the_round_ends() {
 }
 
 #[tokio::test]
-async fn only_one_writer_runs_at_a_time() {
+async fn without_copies_only_one_writer_runs_at_a_time() {
     let mut g = start_group(
         studio(GroupBudgets::default()),
         vec![
@@ -746,6 +745,8 @@ async fn only_one_writer_runs_at_a_time() {
             ("rev", vec![Step::Delayed(text("review done"), 100)]),
         ],
     );
+    // (A repository inside: the folder can't be copied, so writers take turns.)
+    std::fs::create_dir_all(g.dir.path().join("lib/.git")).unwrap();
     g.say("go");
     let (evs, _) = g.turn().await;
     let pos = |pred: &dyn Fn(&Event) -> bool| evs.iter().position(pred).unwrap();
@@ -1096,7 +1097,7 @@ async fn compaction_keeps_the_rooms_earlier_messages() {
 
 const PAGE: &str = "title\n\none\ntwo\nthree\nfour\nfive\nsix\nend\n";
 
-/// A group with "at the same time" on, the real tools and a real work folder
+/// A group with the real tools and a real work folder
 /// (`site`) with `files` in it. Also returns that folder.
 fn start_parallel(edit: impl FnOnce(&mut Group), files: &[(&str, &str)], scripts: Vec<(&'static str, Vec<Step>)>) -> (G, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
@@ -1108,7 +1109,6 @@ fn start_parallel(edit: impl FnOnce(&mut Group), files: &[(&str, &str)], scripts
         std::fs::write(p, t).unwrap();
     }
     let mut group = studio(GroupBudgets { max_cost_usd: 1000.0, ..Default::default() });
-    group.parallel = true;
     edit(&mut group);
     (start_group_in(group, scripts, dir, &work, prism_engine::tools::ToolRegistry::builtin()), work)
 }
@@ -1282,27 +1282,25 @@ async fn stopping_leaves_the_folder_as_it_was() {
 }
 
 #[tokio::test]
-async fn members_take_turns_when_the_folder_cannot_be_copied_or_nobody_asked() {
-    let two = || {
+async fn members_take_turns_when_the_folder_cannot_be_copied() {
+    // A repository inside: its changes couldn't be merged.
+    let (mut g, work) = start_parallel(
+        |_| {},
+        &[("x", "x"), ("lib/.git/HEAD", "ref: x")],
         vec![
             ("lead", vec![split(), Step::Events(text("ok"))]),
             ("coder", vec![Step::Delayed(write("w1", "a.txt", "a"), 100), Step::Events(text("a"))]),
             ("helper", vec![Step::Events(write("w1", "b.txt", "b")), Step::Events(text("b"))]),
-        ]
-    };
-    for (on, files, told) in [(false, vec![("x", "x")], false), (true, vec![("x", "x"), ("lib/.git/HEAD", "ref: x")], true)] {
-        let (mut g, work) = start_parallel(|g| g.parallel = on, &files, two());
-        g.say("go");
-        let (evs, _) = g.turn().await;
-        let first = evs.iter().position(|e| matches!(e, Event::GroupMember { member, .. } if member == "helper")).unwrap();
-        let done = evs.iter().position(|e| matches!(e, Event::GroupMember { member, event, .. } if member == "coder" && matches!(**event, Event::TurnComplete { .. }))).unwrap();
-        assert!(done < first, "one after the other");
-        assert_eq!((read(&work, "a.txt"), read(&work, "b.txt")), ("a".into(), "b".into()));
-        let said = |n: &ThreadNotice| n.kind == NoticeKind::Room && n.message == "serial:nested";
-        assert_eq!(evs.iter().any(|e| matches!(e, Event::Notice { notice } if said(notice))), told);
-        assert_eq!(g.record().notices.iter().any(said), told);
-        assert_eq!(state(&g), [(AssignStatus::Completed, None); 2]);
-    }
+        ],
+    );
+    g.say("go");
+    let (evs, _) = g.turn().await;
+    let first = evs.iter().position(|e| matches!(e, Event::GroupMember { member, .. } if member == "helper")).unwrap();
+    let done = evs.iter().position(|e| matches!(e, Event::GroupMember { member, event, .. } if member == "coder" && matches!(**event, Event::TurnComplete { .. }))).unwrap();
+    assert!(done < first, "one after the other");
+    assert_eq!((read(&work, "a.txt"), read(&work, "b.txt")), ("a".into(), "b".into()));
+    assert!(!evs.iter().any(|e| matches!(e, Event::Notice { .. })), "nothing the person has to know");
+    assert_eq!(state(&g), [(AssignStatus::Completed, None); 2]);
 }
 
 #[tokio::test]

@@ -294,9 +294,7 @@ pub enum NoticeKind {
     Persistent,
     /// A group's room: a round ended with asks nobody got to (`message` is a
     /// code and the names: `hops:Coder, Writer` after too many links in a
-    /// row, `turns:…` after too many turns), or members set to work at the
-    /// same time did it one after another (`serial:large`, `serial:space`,
-    /// `serial:nested`, `serial:failed`).
+    /// row, `turns:…` after too many turns).
     Room,
     /// A kind written by a newer Prism: kept in the file, not shown.
     #[serde(other)]

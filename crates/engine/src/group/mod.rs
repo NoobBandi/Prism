@@ -430,7 +430,7 @@ pub fn lead_section(group: &Group, lead: &GroupMember) -> String {
     let b = group.budgets;
     s.push_str(&format!(
         "\nHow to work:\n- Members see only the assignment you send (brief, done_when, files) and the shared plan. Write complete briefs.\n\
-- Give independent parts to several members in one call; give review to a different member (another provider catches different mistakes).\n\
+- Give independent parts to several members in one call: they work at the same time, each in its own copy of the folder, and Prism merges what they made. Parts that build on each other go one after another; give review to a different member (another provider catches different mistakes).\n\
 - Members also answer in the room themselves: their replies reach you as `assign` results marked as room replies. Build on them; don't repeat them.\n\
 - To bring a member into the conversation (a question or an opinion), put a line that starts with @Name and says what you need; they answer after you. A name mid-sentence brings no one. Use `assign` for work.\n\
 - If a message is not for you and others have answered it, reply only (pass).\n\
@@ -805,7 +805,6 @@ mod tests {
             reply: Default::default(),
             folder: None,
             persistent: None,
-            parallel: false,
             created_at: String::new(),
             updated_at: String::new(),
         }

@@ -73,8 +73,8 @@ export function stateOf(r, b) {
 }
 
 const LIVE = new Set(['queued', 'working', 'waiting']);
-/** Where work done in a member's own copy of the folder stands. */
-const MERGE = new Set(['copy', 'redo', 'merged', 'kept']);
+/** Work done in a member's own copy of the folder: said only when it isn't simply merged. */
+const MERGE = new Set(['redo', 'kept']);
 
 function secsOf(r, st) {
   const a = r.a;

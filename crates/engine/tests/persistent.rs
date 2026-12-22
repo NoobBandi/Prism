@@ -92,7 +92,6 @@ fn team(policy: ApprovalPolicy, lead_provider: &str) -> Group {
         reply: ReplyMode::Lead,
         folder: None,
         persistent: None,
-        parallel: false,
         created_at: String::new(),
         updated_at: String::new(),
     }
