@@ -107,7 +107,7 @@ function hostCardHtml(h) {
       <button type="button" class="pr-mcp-main" data-hostact="expand" aria-expanded="${isOpen}">
         <span class="pr-mcp-dot" data-tone="${tone}" aria-hidden="true">${tone === 'busy' ? html`<span class="pr-spin is-xs"></span>` : ''}</span>
         <span class="pr-mcp-copy">
-          <span class="pr-mcp-name">${h.label}${h.production ? html`<span class="pr-host-prod">${t('hosts.prodBadge')}</span>` : ''}<span class="pr-mcp-kind">${t(`hosts.access.${h.access}`)}</span></span>
+          <span class="pr-mcp-name">${h.label}${h.production ? html`<span class="pr-host-prod">${t('hosts.prodBadge')}</span>` : ''}${accessKey(h) === 'production' ? '' : html`<span class="pr-mcp-kind">${t(`hosts.access.${h.access}`)}</span>`}</span>
           <span class="pr-mcp-cmd pr-mono" title="${h.target}">${h.target}${cfg.proxy_jump ? ` · ${t('hosts.jump', { h: cfg.proxy_jump })}` : ''}</span>
         </span>
         <span class="pr-mcp-state" data-testid="host-state">${stateLine(h)}</span>
@@ -117,7 +117,7 @@ function hostCardHtml(h) {
     ${isOpen
       ? html`<div class="pr-mcp-detail pr-host-detail">
           <dl class="pr-host-meta">
-            <div><dt>${t('hosts.f.access')}</dt><dd>${t(`hosts.access.${h.access}`)}<small>${t(`hosts.accessDesc.${h.access}`)}</small></dd></div>
+            <div><dt>${t('hosts.f.access')}</dt><dd>${t(`hosts.access.${accessKey(h)}`)}<small>${t(`hosts.accessDesc.${accessKey(h)}`)}</small></dd></div>
             <div><dt>${t('hosts.f.dir')}</dt><dd class="pr-mono">${cfg.default_dir || t('hosts.loginDir')}</dd></div>
             ${h.facts ? html`<div><dt>${t('hosts.system')}</dt><dd>${factsLine(h.facts)}</dd></div>` : ''}
             ${h.used_by ? html`<div><dt></dt><dd class="pr-host-used">${t('hosts.usedBy', { n: h.used_by })}</dd></div>` : ''}
@@ -369,9 +369,9 @@ function modal(inner, { onSubmit, testid, wide = false }) {
 const field = (label, ctrl, hint = '') =>
   html`<label class="pv-field"><span class="pv-field-label">${label}</span><span class="pv-field-ctrl">${ctrl}${hint ? html`<span class="pr-mcp-hint">${hint}</span>` : ''}</span></label>`;
 
-const toggleRow = (name, label, desc, on) =>
-  html`<div class="pr-host-opt"><div class="pr-host-opt-text"><div class="pr-set-label">${label}</div><div class="pr-set-desc">${desc}</div></div>
-    <button type="button" class="ag-v2-switch pr-switch" data-opt="${name}" data-on="${!!on}" aria-pressed="${!!on}"></button></div>`;
+/** The 權限 choice a host shows: 正式環境 is an `ask` host with a tint. */
+export const accessKey = (h) => (h?.production && h.access !== 'read_only' ? 'production' : h?.access || 'ask');
+const ACCESS = ['read_only', 'production', 'ask', 'trusted'];
 
 let aliasCache = null;
 
@@ -388,7 +388,10 @@ async function aliases() {
 
 function openForm(h) {
   const c = h?.host || {};
-  const state = { source: c.hostname ? 'manual' : 'config', access: c.access || 'ask', prod: !!(c.tint && String(c.tint).trim()), sudo: !!c.sudo, login: !!c.login_shell, testing: false, test: null };
+  const prod = !!(c.tint && String(c.tint).trim());
+  // New hosts follow the conversation's approval level (信任).
+  const access = !h ? 'trusted' : prod && c.access !== 'read_only' ? 'production' : c.access || 'ask';
+  const state = { source: c.hostname ? 'manual' : 'config', access, testing: false, test: null };
   const formHtml = (cands) => html`
     <div class="pv-form-head"><span class="pv-logo is-glyph">${icon('server', 20)}</span><div class="pv-form-titles"><h2 class="pv-serif">${h ? t('hosts.editTitle', { name: h.label }) : t('hosts.addTitle')}</h2></div><button type="button" class="pv-x" data-close aria-label="${t('common.cancel')}">${icon('x', 14)}</button></div>
     <div class="pv-form-body">
@@ -414,16 +417,10 @@ function openForm(h) {
       </div>
       ${field(
         t('hosts.f.access'),
-        html`<span class="pv-seg" role="group" data-testid="host-access">${['read_only', 'ask', 'trusted'].map((a) => html`<button type="button" data-access="${a}" aria-pressed="${state.access === a}">${t(`hosts.access.${a}`)}</button>`)}</span>`,
+        html`<span class="pv-seg" role="group" data-testid="host-access">${ACCESS.map((a) => html`<button type="button" data-access="${a}" aria-pressed="${state.access === a}">${t(`hosts.access.${a}`)}</button>`)}</span>`,
         html`<span data-access-desc>${t(`hosts.accessDesc.${state.access}`)}</span>`,
       )}
       ${field(t('hosts.f.dir'), html`<input class="pv-input pr-mono" name="default_dir" value="${c.default_dir || ''}" placeholder="/srv/app" autocomplete="off" spellcheck="false" />`, t('hosts.f.dirHint'))}
-      <details class="pr-host-more" ${state.prod || state.sudo || state.login ? 'open' : ''}>
-        <summary>${icon('chevron-right', 12)}<span>${t('hosts.f.more')}</span></summary>
-        ${toggleRow('prod', t('hosts.f.prod'), t('hosts.f.prodDesc'), state.prod)}
-        ${toggleRow('sudo', t('hosts.f.sudo'), t('hosts.f.sudoDesc'), state.sudo)}
-        ${toggleRow('login', t('hosts.f.login'), t('hosts.f.loginDesc'), state.login)}
-      </details>
       <div class="pr-host-formtest" data-test></div>
       <div class="pr-mcp-formerr" role="alert" hidden></div>
     </div>
@@ -431,7 +428,10 @@ function openForm(h) {
 
   const collect = (form) => {
     const v = (n) => form.elements[n]?.value?.trim() || '';
-    const host = { label: v('label') || null, access: state.access, default_dir: v('default_dir'), login_shell: state.login, sudo: state.sudo, tint: state.prod ? 'red' : null };
+    const prodOn = state.access === 'production';
+    // sudo and the login shell's PATH need no setting now; an explicit
+    // `login_shell` in config.toml is kept.
+    const host = { label: v('label') || null, access: prodOn ? 'ask' : state.access, default_dir: v('default_dir'), login_shell: !!c.login_shell, tint: prodOn ? c.tint || 'red' : null };
     if (state.source === 'config') host.alias = v('alias') || null;
     else {
       host.hostname = v('hostname') || null;
@@ -500,12 +500,6 @@ function openForm(h) {
       const d = layer.querySelector('[data-access-desc]');
       if (d) d.textContent = t(`hosts.accessDesc.${state.access}`);
       return;
-    }
-    const opt = e.target.closest('[data-opt]');
-    if (opt) {
-      state[opt.dataset.opt] = opt.dataset.on !== 'true';
-      opt.dataset.on = String(state[opt.dataset.opt]);
-      opt.setAttribute('aria-pressed', opt.dataset.on);
     }
   });
   aliases().then((cands) => {

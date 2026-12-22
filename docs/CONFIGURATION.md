@@ -112,7 +112,6 @@ hostname = "203.0.113.10" # without an alias: the explicit fields
 user = "deploy"
 port = 2222
 tint = "red"             # production: every change asks, each time
-sudo = true              # allow `sudo -n` (it always asks)
 ```
 
 A host does nothing until it is attached to a conversation (the composer's
@@ -124,12 +123,23 @@ attached hosts only.
   refused. `ask`: reads run, every other command and every write asks.
   `trusted`: follows the conversation's approval level; Full auto runs remote
   commands without asking only on trusted hosts, and never on production
-  (tinted) ones.
+  (tinted) ones. In Settings › Hosts the choice is 唯讀, 正式環境 (`ask` with
+  a tint), 每次詢問 or 信任; new hosts start at 信任.
 - **Rules.** `[ssh] read_allow` lists the commands that run without asking
-  (`ls`, `cat`, `grep`, `git status`, `systemctl status` …; forms that write,
-  such as `find -delete` or `git branch -D`, always ask), `[ssh] deny` the
-  ones always refused (`reboot`, `mkfs`, `passwd` …). Each host can add
-  `allow` and `deny` entries. The global `[shell] deny` applies too.
+  (`ls`, `cat`, `grep`, `df`, `ps`, `git status`, `systemctl status`,
+  `docker ps`, `nvidia-smi` …; forms that write, such as `find -delete` or
+  `git branch -D`, always ask), also joined with `|`, `&&` or `;` when every
+  command is one and nothing is written to a file (`2>/dev/null` and `2>&1`
+  are fine). `[ssh] deny` lists the ones always refused (`reboot`, `mkfs`,
+  `passwd` …). Each host can add `allow` and `deny` entries. The global
+  `[shell] deny` applies too.
+- **Shell and PATH.** Commands run in bash (`/bin/sh` on a host without
+  it) with the `PATH` the user's interactive login shell sets, read once
+  when Prism connects, so nvm, pyenv or `~/.local/bin` tools are found.
+  `login_shell = true` runs them through `"$SHELL" -l` instead.
+- **sudo** works only as `sudo -n` (it never waits for a password) and asks
+  every time, Full auto included. When the host's sudo wants a password,
+  Prism tells the agent and remembers it for that host.
 - **Host keys** are checked against your `~/.ssh/known_hosts`. A new key is
   shown with its fingerprint and needs **Trust and connect**; a changed key is
   refused (fix it in a terminal with `ssh-keygen -R <host>`).

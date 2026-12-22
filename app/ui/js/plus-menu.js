@@ -304,7 +304,7 @@ function hostRow(h) {
   const tone = toneOf(h.id);
   return html`<button type="button" class="pr-ctx-item pr-plus-row" role="menuitemcheckbox" aria-checked="${on}" data-plus="toggle" data-name="${h.id}" data-testid="plus-host" title="${h.target}">
     <span class="pr-mcp-dot" data-tone="${tone}" aria-hidden="true">${tone === 'busy' ? html`<span class="pr-spin is-xs"></span>` : ''}</span>
-    <span class="pr-plus-copy"><span class="pr-plus-name">${h.label}${h.production ? html`<span class="pr-host-prod is-sm">${t('hosts.prodBadge')}</span>` : ''}</span><span class="pr-plus-desc">${h.target !== h.label ? `${h.target} · ` : ''}${t(`hosts.access.${h.access}`)}${tone === 'bad' ? html` · ${stateText(h.id)}` : ''}</span></span>
+    <span class="pr-plus-copy"><span class="pr-plus-name">${h.label}${h.production ? html`<span class="pr-host-prod is-sm">${t('hosts.prodBadge')}</span>` : ''}</span><span class="pr-plus-desc">${h.target !== h.label ? `${h.target} · ` : ''}${t(`hosts.access.${h.production && h.access !== 'read_only' ? 'production' : h.access}`)}${tone === 'bad' ? html` · ${stateText(h.id)}` : ''}</span></span>
     <span class="ag-v2-switch pr-switch is-sm" data-on="${on}" aria-hidden="true"></span>
   </button>`;
 }

@@ -158,14 +158,6 @@
 .pr-host-form select.pv-input { height: 32px; padding-right: 28px; }
 .pr-host-pair { display: grid; grid-template-columns: 1fr 150px; gap: 14px; }
 .pr-host-pair .pv-field:last-child { --pv-flabel: 52px; }
-.pr-host-more { border-top: 1px solid var(--border-etched); padding-top: 10px; }
-.pr-host-more summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12.5px; color: var(--muted-foreground); }
-.pr-host-more summary::-webkit-details-marker { display: none; }
-.pr-host-more summary svg { transition: transform var(--ag-dur-2) var(--ag-ease-out); }
-.pr-host-more[open] summary svg { transform: rotate(90deg); }
-.pr-host-more summary:hover { color: var(--foreground); }
-.pr-host-opt { display: flex; align-items: center; gap: 16px; padding: 10px 0 0; }
-.pr-host-opt-text { flex: 1; min-width: 0; }
 .pr-host-formtest:empty { display: none; }
 .pr-host-import { display: flex; flex-direction: column; gap: 2px; max-height: 340px; overflow: auto; margin: 2px -6px 0; }
 .pr-host-cand, .pp-host {
