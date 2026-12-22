@@ -14,7 +14,17 @@ use std::path::Path;
 const LOCK: &str = "owner.lock";
 
 /// The lock, held until dropped.
-pub struct Owner(#[allow(dead_code)] Option<File>);
+pub struct Owner(Option<File>);
+
+impl Drop for Owner {
+    /// Unlock, not just close: a program being started at this moment has a
+    /// copy of the open file until it runs, and would hold the lock with it.
+    fn drop(&mut self) {
+        if let Some(f) = &self.0 {
+            let _ = f.unlock();
+        }
+    }
+}
 
 fn open(dir: &Path) -> std::io::Result<File> {
     std::fs::create_dir_all(dir)?;
@@ -54,5 +64,17 @@ mod tests {
         assert!(claim(&dir).is_none(), "taken");
         drop(a);
         assert!(claim(&dir).is_some(), "free again");
+    }
+
+    /// A program started just then has a copy of the open file for a moment.
+    #[test]
+    fn free_again_though_a_copy_of_the_file_is_open() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("persistent");
+        let a = claim(&dir).expect("free");
+        let copy = a.0.as_ref().unwrap().try_clone().unwrap();
+        drop(a);
+        assert!(claim(&dir).is_some());
+        drop(copy);
     }
 }
