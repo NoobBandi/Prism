@@ -1,16 +1,32 @@
-# Prism
+<h1 align="center">
+  <img src="docs/media/banner.webp" alt="Prism: an agentic development environment for any model" width="100%" />
+</h1>
 
-[![Verify](https://github.com/NoobBandi/Prism/actions/workflows/verify.yml/badge.svg)](https://github.com/NoobBandi/Prism/actions/workflows/verify.yml)
-[![Release](https://img.shields.io/github/v/release/NoobBandi/Prism?include_prereleases)](https://github.com/NoobBandi/Prism/releases)
-[![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
+<p align="center">
+  <a href="https://github.com/NoobBandi/Prism/actions/workflows/verify.yml"><img src="https://github.com/NoobBandi/Prism/actions/workflows/verify.yml/badge.svg" alt="Verify" /></a>
+  <a href="https://github.com/NoobBandi/Prism/releases"><img src="https://img.shields.io/github/v/release/NoobBandi/Prism?include_prereleases" alt="Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-blue" alt="License: GPL-3.0-only" /></a>
+</p>
 
-**A desktop AI coding agent: a Rust agent engine in a Tauri 2 app.**
+<p align="center">
+  <a href="https://github.com/NoobBandi/Prism/releases"><b>Download</b></a> ·
+  <a href="docs/FEATURES.md">Features</a> ·
+  <a href="docs/CONFIGURATION.md">Configuration</a> ·
+  <a href="docs/releases/">Release notes</a>
+</p>
+
+**Prism is a desktop agentic development environment (ADE): a Rust agent engine in a Tauri 2 app.**
 
 Prism reads, edits and runs commands in your project folder, and asks before it changes anything. Bring your own model: any OpenAI-compatible, Anthropic, Gemini or OpenAI Responses endpoint, your ChatGPT plan, or your own Ollama / LM Studio server. API keys stay in the OS keyring.
 
 > **Preview.** Developed and tested mainly on macOS. Windows and Linux builds are published but have seen little manual testing.
 
-![Prism home screen](docs/screenshots/home.jpg)
+<picture>
+  <source srcset="docs/media/demo.webp" type="image/webp" />
+  <img src="docs/media/demo.gif" alt="A discount bug in Prism: the agent finds the cause, shows its change for approval, runs the tests, sums up the fix, and the diff opens in the workbench" width="100%" />
+</picture>
+
+<sub>Both recordings on this page show Prism editing real files and running real tests. The model's replies are scripted.</sub>
 
 ## Highlights
 
@@ -26,11 +42,18 @@ Prism reads, edits and runs commands in your project folder, and asks before it 
 
 See [docs/FEATURES.md](docs/FEATURES.md) for the full list.
 
-| Conversation | Plan dock |
-| --- | --- |
-| ![A finished answer with a table and code](docs/screenshots/chat.jpg) | ![The plan dock above the message box during a turn](docs/screenshots/plan-dock.jpg) |
-| **Subagents and background processes** | **Providers** |
-| ![Three subagents and a dev server in the inspector's Background tab](docs/screenshots/background.jpg) | ![OpenRouter's models grouped by maker in Settings](docs/screenshots/providers.jpg) |
+### A team in one room
+
+The lead splits the request, two members work on it at the same time, and you approve what needs approving.
+
+<picture>
+  <source srcset="docs/media/groups.webp" type="image/webp" />
+  <img src="docs/media/groups.gif" alt="A group in Prism: the lead hands one job to the engineer and one to the writer, both work at once, the engineer asks to run the tests, and the lead reports back" width="100%" />
+</picture>
+
+### Any provider
+
+![OpenRouter's models grouped by maker in Settings](docs/screenshots/providers.jpg)
 
 ## Install
 
