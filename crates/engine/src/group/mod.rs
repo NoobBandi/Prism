@@ -42,8 +42,8 @@ pub struct ImageJob {
     pub provider: String,
     pub model: String,
     pub prompt: String,
-    /// An image to work from (absolute).
-    pub reference: Option<PathBuf>,
+    /// Images to work from (absolute), at most as many as the model takes.
+    pub references: Vec<PathBuf>,
     pub size: String,
     /// Where to save the pictures (absolute; created when missing).
     pub out_dir: PathBuf,
@@ -65,7 +65,7 @@ put everything they need in the brief. Several members in one call work at the s
 The call returns when they have all finished, with each member's final report: verify it before you rely on it. \
 Image members draw: the brief is the picture description and image files in `files` are references; they return the saved image paths.\n\
 Rules: never assign work back to whoever assigned you (results return automatically); an identical brief returns the existing result; \
-for a fix or follow-up to work a member already finished for you, set rework: true and say exactly what to change. \
+for a fix or follow-up to work a member already finished for you, set rework: true and say exactly what to change (different, new work needs no flag); don't send thanks as work. \
 Use mode consult for an opinion only (nothing is changed). To answer a member's question, use answers with its assignment id and put the answer in the brief.\n\nMembers:\n{}",
             members.trim_end()
         ),
@@ -433,6 +433,7 @@ pub fn lead_section(group: &Group, lead: &GroupMember) -> String {
 - Members also answer in the room themselves: their replies reach you as `assign` results marked as room replies. Build on them; don't repeat them.\n\
 - To bring a member into the conversation (a question or an opinion), put a line that starts with @Name and says what you need; they answer after you. A name mid-sentence brings no one. Use `assign` for work.\n\
 - If a message is not for you and others have answered it, reply only (pass).\n\
+- The person may write while you work. A line that @mentions a member goes to that member, who hears it at once when busy and else answers before you go on: don't pass it on or answer for them.\n\
 - Keep the shared plan (group_plan) current: goals, decisions, who does what.\n\
 - You and the members write only inside the group's work folder (a scratch folder until the person picks one). When the work belongs in another folder, ask the person to set it as the group's work folder in the group's panel (工作資料夾 / Work folder); the conversation moves there with everything said so far. Don't work around it with commands outside the folder: the sandbox stops them and every one needs the person's approval.\n\
 - Files the person attaches are saved in Prism's uploads folder (each attachment in their message names its path; members can read it). To pass one on, put that path in `files`: pictures reach members whose model can see them and are image members' references.\n\
@@ -815,6 +816,7 @@ mod tests {
             status: AssignStatus::Queued,
             result: None,
             images: vec![],
+            refs_used: None,
             error: None,
             question: None,
             started_at: String::new(),

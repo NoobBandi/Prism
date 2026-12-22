@@ -45,6 +45,9 @@ impl Services for GroupServices {
             ..Default::default()
         })
     }
+    async fn reference_limit(&self, _provider: &str, _model: &str) -> Option<usize> {
+        Some(3)
+    }
     async fn generate_image(&self, job: ImageJob) -> anyhow::Result<Vec<PathBuf>> {
         std::fs::create_dir_all(&job.out_dir)?;
         let path = job.out_dir.join(format!("{}.png", job.stem));
@@ -313,7 +316,7 @@ async fn image_members_draw_into_the_work_folder() {
     let job = &jobs[0];
     assert_eq!(job.prompt, "A calm blue logo");
     assert_eq!((job.provider.as_str(), job.model.as_str()), ("img", "img-model"));
-    assert!(job.reference.as_ref().unwrap().ends_with("ref.png"), "image files are references");
+    assert!(job.references.len() == 1 && job.references[0].ends_with("ref.png"), "image files are references");
     assert_eq!(job.out_dir, g.dir.path().join("assets/generated"));
     assert!(g.reqs("img").is_empty(), "no chat request to the image model");
     let lead = g.reqs("lead");
@@ -324,6 +327,33 @@ async fn image_members_draw_into_the_work_folder() {
     let a = &g.record().group.unwrap().assignments[0];
     assert_eq!(a.images, ["assets/generated/a1-a-calm-blue-logo.png"]);
     assert!(evs.iter().any(|e| matches!(e, Event::GroupUpdate { status } if status.assignments.iter().any(|a| !a.images.is_empty()))));
+}
+
+#[tokio::test]
+async fn an_image_member_gets_every_reference_its_model_takes() {
+    let files = |n: usize| (0..n).map(|i| format!("r{i}.png")).chain(["r0.png".to_string()]).collect::<Vec<_>>();
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![("lead", vec![
+            Step::Events(assign("c1", json!({"to": ["designer"], "brief": "A logo", "files": files(3)}))),
+            Step::Events(assign("c2", json!({"to": ["designer"], "brief": "A banner", "files": files(4)}))),
+            Step::Events(text("Here they are")),
+        ])],
+    );
+    for f in files(4) {
+        std::fs::write(g.dir.path().join(f), b"png").unwrap();
+    }
+    g.say("draw");
+    g.turn().await;
+    let jobs = g.services.images.lock().unwrap().clone();
+    let names = |j: &ImageJob| j.references.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>();
+    assert_eq!((names(&jobs[0]), names(&jobs[1])), (vec!["r0.png".into(), "r1.png".into(), "r2.png".into()], vec!["r0.png".into(), "r1.png".into(), "r2.png".into()]));
+    // The lead (and the room) learn that one was left out.
+    let lead = g.reqs("lead");
+    assert!(!tool_result(&lead[1], "c1").contains("Only the first"));
+    assert!(tool_result(&lead[2], "c2").contains("Only the first 3 of the 4 reference pictures"), "{}", tool_result(&lead[2], "c2"));
+    let a = g.record().group.unwrap().assignments;
+    assert_eq!((a[0].refs_used, a[1].refs_used), (None, Some([3, 4])));
 }
 
 #[tokio::test]
@@ -720,6 +750,196 @@ async fn only_one_writer_runs_at_a_time() {
     assert!(first("reviewer") < done("coder"), "read-only members don't wait");
 }
 
+// ── What the person says while the group works ─────────────────────────────
+
+/// Wait until the scripted model of `who` was asked `n` times.
+async fn asked(g: &G, who: &str, n: usize) {
+    for _ in 0..500 {
+        if g.reqs(who).len() >= n {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("{who} was not asked {n} times");
+}
+
+#[tokio::test]
+async fn a_member_at_work_hears_the_person_at_once() {
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![
+            ("lead", vec![Step::Events(assign("c1", json!({"to": ["coder"], "brief": "Build the button"}))), Step::Events(text("The button is ready"))]),
+            ("coder", vec![Step::Timed(calls(&[("x1", "echo", "{\"text\":\"hi\"}")]), 200, 0), Step::Events(text("Built it in blue"))]),
+        ],
+    );
+    g.say("build a button");
+    asked(&g, "coder", 1).await;
+    g.say("@Coder make it blue");
+    let (_, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    let coder = g.reqs("coder");
+    assert_eq!(coder.len(), 2, "heard in the work itself, not in a turn of its own");
+    assert!(all_text(&coder[1]).contains("@Coder make it blue"), "{}", all_text(&coder[1]));
+    // The lead knows and doesn't pass it on; the line is in the room's history, once.
+    let lead = g.reqs("lead");
+    assert_eq!(lead.len(), 2);
+    assert!(tool_result(&lead[1], "c1").contains("told Coder directly"), "{}", tool_result(&lead[1], "c1"));
+    let rec = g.record();
+    assert_eq!(rec.messages.iter().filter(|m| m.role == Role::User && m.text().contains("make it blue")).count(), 1);
+    assert_history_valid(&rec.messages);
+}
+
+#[tokio::test]
+async fn a_member_named_while_the_lead_works_answers_before_the_lead_goes_on() {
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![
+            ("lead", vec![Step::Events(assign("c1", json!({"to": ["coder"], "brief": "Build the button"}))), Step::Events(text("All done"))]),
+            ("coder", vec![Step::Timed(text("Built"), 200, 0)]),
+            ("rev", vec![Step::Events(text("Yes, contrast is 7:1"))]),
+        ],
+    );
+    g.say("build a button");
+    asked(&g, "coder", 1).await;
+    g.say("@Reviewer is blue accessible?");
+    let (_, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    let rev = g.reqs("rev");
+    assert_eq!(rev.len(), 1);
+    let env = rev[0].messages[0].text();
+    assert!(env.contains("The person: @Reviewer is blue accessible?") && env.contains("The person addressed you"), "{env}");
+    let lead = g.reqs("lead");
+    assert_eq!(lead.len(), 2);
+    assert!(all_text(&lead[1]).contains("Yes, contrast is 7:1"), "the lead goes on knowing the answer");
+    assert!(!all_text(&g.reqs("coder")[0]).contains("accessible"));
+    assert_history_valid(&g.record().messages);
+}
+
+#[tokio::test]
+async fn a_member_named_while_another_speaks_answers_next_without_the_lead() {
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![("coder", vec![Step::Timed(text("Fixed"), 200, 0)]), ("helper", vec![Step::Events(text("On it.\n@Reviewer please check the wording"))]), ("rev", vec![Step::Events(text("Wording is fine"))])],
+    );
+    g.say("@Coder fix the typo");
+    asked(&g, "coder", 1).await;
+    g.say("@Helper update the notes");
+    let (_, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    assert!(g.reqs("helper")[0].messages[0].text().contains("The person: @Helper update the notes"));
+    assert_eq!(g.reqs("rev").len(), 1, "and its own request goes on from there");
+    assert!(g.reqs("lead").is_empty(), "the lead was not asked");
+    assert_history_valid(&g.record().messages);
+}
+
+#[tokio::test]
+async fn an_unaddressed_line_while_the_group_works_is_the_leads() {
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![("coder", vec![Step::Timed(text("Fixed"), 200, 0)]), ("lead", vec![Step::Events(text("Noted"))])],
+    );
+    g.say("@Coder fix the typo");
+    asked(&g, "coder", 1).await;
+    g.say("and we launch on Friday");
+    let (_, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    assert_eq!((g.reqs("lead").len(), g.reqs("coder").len()), (1, 1));
+}
+
+#[tokio::test]
+async fn a_line_said_just_before_stop_is_kept() {
+    let mut g = start_group(studio(GroupBudgets::default()), vec![("coder", vec![Step::EventsThenHang(vec![])])]);
+    g.say("@Coder fix the typo");
+    asked(&g, "coder", 1).await;
+    g.say("@Reviewer wait for the fix");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    g.send(Op::Interrupt);
+    let (_, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Interrupted);
+    assert!(g.reqs("rev").is_empty());
+    let rec = g.record();
+    assert!(rec.messages.iter().any(|m| m.role == Role::User && m.text().contains("wait for the fix")));
+    assert_history_valid(&rec.messages);
+}
+
+// ── Asks that used to go nowhere ───────────────────────────────────────────
+
+#[tokio::test]
+async fn a_lead_that_hands_out_work_can_ask_someone_else_too() {
+    let mut first = text("@Reviewer what do you think of a dark header?");
+    first.pop();
+    first.extend(assign("c1", json!({"to": ["coder"], "brief": "Build the header"})));
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![
+            ("lead", vec![Step::Events(first), Step::Events(text("Here is what was built:\n@Coder: the header"))]),
+            ("coder", vec![Step::Events(text("Header built"))]),
+            ("rev", vec![Step::Events(text("Dark is fine"))]),
+        ],
+    );
+    g.say("make a header");
+    let (_, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    assert_eq!(g.reqs("rev").len(), 1, "the lead's question reaches the reviewer");
+    assert_eq!(g.reqs("coder").len(), 1, "who already worked for it is not called again");
+    assert_history_valid(&g.record().messages);
+}
+
+#[tokio::test]
+async fn a_round_that_ends_with_asks_left_says_who_did_not_speak() {
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![
+            ("coder", vec![Step::Events(text("@Reviewer check it"))]),
+            ("rev", vec![Step::Events(text("@Helper update the notes"))]),
+            ("helper", vec![Step::Events(text("@Lead tell the person"))]),
+            ("lead", vec![Step::Events(text("@Coder one more thing: line 9"))]),
+        ],
+    );
+    g.say("@Coder fix the typo");
+    let (evs, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    assert_eq!(g.reqs("coder").len(), 1, "three links at most");
+    let saved = serde_json::to_value(&g.record().notices).unwrap();
+    assert_eq!((&saved[0]["kind"], &saved[0]["message"]), (&json!("room"), &json!("hops:Coder")), "{saved}");
+    assert!(evs.iter().any(|e| serde_json::to_value(e).unwrap()["type"] == "notice"), "and at once in the open room");
+}
+
+#[tokio::test]
+async fn everyone_the_person_calls_gets_a_turn_in_a_big_group() {
+    let mut group = studio(GroupBudgets::default());
+    for i in 0..14 {
+        group.members.push(member(&format!("m{i}"), "helper", MemberKind::Chat, MemberPermission::Reviewer));
+    }
+    let mut g = start_group(
+        group,
+        vec![("lead", vec![Step::Events(text("Hi"))]), ("coder", vec![Step::Events(text("Hi"))]), ("rev", vec![Step::Events(text("Hi"))]), ("helper", (0..15).map(|_| Step::Events(text("Hi"))).collect())],
+    );
+    g.say("@everyone say hi");
+    let (_, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    assert_eq!(g.reqs("helper").len(), 15);
+}
+
+#[tokio::test]
+async fn a_second_piece_of_work_for_a_member_needs_no_extra_call() {
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![
+            ("lead", vec![
+                Step::Events(assign("c1", json!({"to": ["coder"], "brief": "Build the header"}))),
+                Step::Events(assign("c2", json!({"to": ["coder"], "brief": "Write the contact form"}))),
+                Step::Events(text("Both done")),
+            ]),
+            ("coder", vec![Step::Events(text("Header built")), Step::Events(text("Form written"))]),
+        ],
+    );
+    g.say("header, then form");
+    let (_, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    assert!(tool_result(&g.reqs("lead")[2], "c2").contains("Form written"));
+}
+
 // ── Attachments in the room ─────────────────────────────────────────────────
 
 fn png(bytes: &[u8]) -> ImageInput {
@@ -792,7 +1012,7 @@ async fn the_lead_passes_attached_pictures_on_with_files() {
     assert_eq!(images_of(coder), 1);
     assert!(coder.messages[0].text().contains("pictures among these files are attached"));
     let jobs = g.services.images.lock().unwrap();
-    assert_eq!(jobs[0].reference.as_deref(), Some(Path::new(&path)));
+    assert_eq!(jobs[0].references, [PathBuf::from(&path)]);
 }
 
 #[tokio::test]

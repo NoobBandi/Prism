@@ -737,7 +737,7 @@ function composerHtml(g, view, tl, stick) {
     <div class="gp-composer-foot pr-composer__bar">
       ${plusKeyHtml({ hook: 'data-gp="plus"', testid: 'group-plus', label: t('plus.label'), title: `${t('plus.label')} · ${ATTACH_KEYS}`, cls: 'gp-plus' })}
       ${keep ? keepChipHtml(keepDone[g.id], isKeepPopOpen('group')) : ''}
-      ${hint ? html`<span class="pp-start-hint pr-composer__hint"><span>${hint}</span>${callable(g).length > 1 ? html`<span class="pp-dot">·</span><span>${t('grp.room.atHint')}</span>` : ''}</span>` : ''}
+      ${hint ? html`<span class="pp-start-hint pr-composer__hint"><span>${hint}</span>${callable(g).length > 1 ? html`<span class="pp-dot">·</span><span>${t(running && !going ? 'grp.room.atHintLive' : 'grp.room.atHint')}</span>` : ''}</span>` : ''}
       ${running
         // A Keep-working run's wake: stopping it pauses the run; the key says so.
         ? sendKeyHtml({ face: going ? 'pause' : 'stop', hook: `data-gp="stop" data-pauses="${going}"`, testid: 'group-stop', label: t(going ? 'kw.act.pause' : 'composer.stop'), title: t(going ? 'kw.foot.pauseHint' : 'composer.stop'), cls: 'gp-send is-stop' })

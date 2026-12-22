@@ -465,6 +465,10 @@ pub struct Assignment {
     /// Image members: saved image paths (relative to the work folder).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<String>,
+    /// Image members: reference pictures used and given, when not all were
+    /// (the model takes fewer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refs_used: Option<[u32; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

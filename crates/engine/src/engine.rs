@@ -547,6 +547,12 @@ impl Services for Inner {
         }
         Some(info)
     }
+    async fn reference_limit(&self, provider: &str, model: &str) -> Option<usize> {
+        let cfg = self.config();
+        let host = crate::images::host::of(cfg.provider(provider).ok()?)?;
+        Some(crate::images::takes(&host, model).await.refs.max as usize)
+    }
+
     async fn generate_image(&self, job: crate::group::ImageJob) -> anyhow::Result<Vec<PathBuf>> {
         let cfg = self.config();
         let pc = cfg.provider(&job.provider)?.clone();
@@ -554,7 +560,7 @@ impl Services for Inner {
             anyhow::bail!(crate::images::UNSUPPORTED_MESSAGE);
         }
         let key = self.api_key(&cfg, &job.provider);
-        let references: Vec<String> = job.reference.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        let references: Vec<String> = job.references.iter().map(|p| p.to_string_lossy().into_owned()).collect();
         let (_session, generation) = crate::images::generate(crate::images::GenerateRequest {
             session_id: None,
             provider_id: &job.provider,

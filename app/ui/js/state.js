@@ -485,6 +485,9 @@ export function applyEvent(view, ev) {
     case 'warning':
       view.blocks.push(block('notice', { level: 'warning', text: ev.message }));
       break;
+    case 'notice':
+      if (ev.notice?.kind === 'room') view.blocks.push(roomNotice(ev.notice));
+      break;
     case 'error':
       // `more`: raw error (HTTP body …) shown in the notice's 「詳細資訊」 dropdown.
       view.blocks.push(block('notice', { level: 'error', text: ev.message, more: ev.detail || '' }));
@@ -675,12 +678,19 @@ export function loadRecord(view, rec, opts = {}) {
  *  (details in its dropdown), then 「這一輪因錯誤結束」. Unknown kinds: nothing. */
 function savedNotice(n, rec, opts) {
   if (n.kind === 'persistent') return [block('persist', { code: n.message, at: Date.parse(n.created_at || '') || 0 })];
+  if (n.kind === 'room') return [roomNotice(n)];
   if (n.kind !== 'error') return [];
   const words = n.error?.code && opts.errorText ? opts.errorText(n.error, rec.provider) : { text: n.message, more: n.error?.detail || '' };
   return [
     block('notice', { level: 'error', text: words.text || n.message, more: words.more || '' }),
     block('notice', { level: 'error', key: 'turn.error', vars: {} }),
   ];
+}
+
+/** A group's round ended with asks nobody got to: `hops:Coder, Writer` or `turns:…`. */
+function roomNotice(n) {
+  const [, why, names] = /^(\w+):([\s\S]*)$/.exec(n.message || '') || [];
+  return block('notice', { level: 'warning', key: why === 'turns' ? 'grp.room.leftTurns' : 'grp.room.leftHops', vars: { names: names || '' } });
 }
 
 /** Keep working: the engine's wake message (`[Wake w3] …`). */

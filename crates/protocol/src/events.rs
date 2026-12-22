@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::errors::ProviderErrorInfo;
 use crate::message::{Effort, Usage};
 use crate::ops::{AgentMode, ApprovalPolicy};
+use crate::thread::ThreadNotice;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -347,6 +348,10 @@ pub enum Event {
     },
     Warning {
         message: String,
+    },
+    /// A note kept with the conversation, as it is made (kind `room`).
+    Notice {
+        notice: ThreadNotice,
     },
     /// A failure. `error` carries a stable code + details for provider /
     /// config failures (absent for other errors).

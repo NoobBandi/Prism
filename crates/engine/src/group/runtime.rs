@@ -60,6 +60,35 @@ pub fn normalize_brief(s: &str) -> String {
         .to_string()
 }
 
+/// Whether a brief only thanks or approves ("thanks, great job", "辛苦了，做得很好！"):
+/// no work in it, so sending it would cost a turn for nothing.
+pub fn is_thanks(brief: &str) -> bool {
+    const PHRASES: [&str; 22] = [
+        "謝謝", "感謝", "多謝", "谢谢", "感谢", "辛苦", "做得很好", "做得好", "做得不錯", "很棒", "太棒", "很好", "不錯", "讚", "沒問題", "没问题", "核准", "通過", "通过", "收到", "好的", "完美",
+    ];
+    const THANKS: [&str; 18] =
+        ["thanks", "thank", "thx", "great", "good", "nice", "perfect", "excellent", "awesome", "approved", "approve", "lgtm", "ok", "okay", "well", "done", "received", "acknowledged"];
+    const FILLER: [&str; 24] =
+        ["you", "your", "so", "much", "very", "job", "work", "it", "is", "all", "the", "a", "looks", "look", "for", "this", "that", "and", "to", "me", "s", "really", "everything", "team"];
+    let mut t = brief.to_lowercase();
+    let mut thanked = false;
+    for p in PHRASES {
+        if t.contains(p) {
+            thanked = true;
+            t = t.replace(p, " ");
+        }
+    }
+    for w in t.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()) {
+        if THANKS.contains(&w) {
+            thanked = true;
+        } else if !FILLER.contains(&w) {
+            return false;
+        }
+    }
+    // What is left of it in Chinese: particles ("了", "你的") at most.
+    thanked && t.chars().filter(|c| !c.is_ascii() && c.is_alphanumeric()).count() <= 3
+}
+
 fn refuse(code: &'static str, message: impl Into<String>) -> Admit {
     Admit::Refused { code, message: message.into() }
 }
@@ -205,7 +234,7 @@ pub fn admit(g: &mut GroupThread, req: &AssignRequest, now: DateTime<Utc>) -> Ad
             Some(a) if a.member == member.id && a.status == AssignStatus::NeedsInput => {}
             _ => return refuse("bad_answer", format!("'{q}' is not an assignment of {} waiting for an answer.", member.name)),
         }
-    } else if !req.rework && !req.room && req.mode == AssignMode::Work {
+    } else if !req.rework && !req.room && req.mode == AssignMode::Work && req.done_when.trim().is_empty() && req.files.is_empty() && is_thanks(&req.brief) {
         let done = g.assignments.iter().rev().find(|a| {
             !a.room && a.run == run && a.member == member.id && a.requester == req.requester && a.status == AssignStatus::Completed && a.mode == AssignMode::Work
         });
@@ -213,7 +242,7 @@ pub fn admit(g: &mut GroupThread, req: &AssignRequest, now: DateTime<Utc>) -> Ad
             return refuse(
                 "already_completed",
                 format!(
-                    "{} already finished work for you in this run ({}). Don't send thanks or approvals as new work. If this is a fix or a follow-up to that work, call assign again with rework: true and say exactly what to change.",
+                    "{} already finished work for you in this run ({}) and gets nothing to do from thanks or approval: don't send it as work. If something has to change or be made, say exactly what.",
                     member.name, a.id
                 ),
             );
@@ -256,6 +285,7 @@ pub fn admit(g: &mut GroupThread, req: &AssignRequest, now: DateTime<Utc>) -> Ad
         status: AssignStatus::Queued,
         result: None,
         images: vec![],
+        refs_used: None,
         error: None,
         question: None,
         started_at: now.to_rfc3339(),
@@ -449,11 +479,14 @@ mod tests {
     }
 
     #[test]
-    fn finished_work_is_refused_unless_rework() {
+    fn thanks_are_no_work_but_new_work_is() {
         let mut g = thread(GroupBudgets::default());
         let a1 = run_id(admit(&mut g, &req("lead", None, "coder", "build the page"), now()));
         done(&mut g, &a1);
         assert_eq!(code(admit(&mut g, &req("lead", None, "coder", "thanks, great job"), now())), "already_completed");
+        // Another piece of work is just that, without a flag.
+        let a2 = run_id(admit(&mut g, &req("lead", None, "coder", "write the contact form"), now()));
+        done(&mut g, &a2);
         // Consult mode is fine (it changes nothing).
         let mut consult = req("lead", None, "coder", "what do you think of the colors?");
         consult.mode = AssignMode::Consult;
@@ -463,6 +496,16 @@ mod tests {
         assert!(matches!(admit(&mut g, &fix, now()), Admit::Run(_)));
         // Another requester may still give it work.
         assert!(matches!(admit(&mut g, &req(USER, None, "coder", "add a footer"), now()), Admit::Run(_)));
+    }
+
+    #[test]
+    fn only_words_of_thanks_are_thanks() {
+        for t in ["thanks, great job", "Thank you so much!", "LGTM, approved.", "謝謝，辛苦了！", "做得很好，感謝你", "OK 沒問題"] {
+            assert!(is_thanks(t), "{t}");
+        }
+        for t in ["", "the", "good, now fix the footer", "謝謝，再把頁尾改成藍色", "Approve the pull request 12", "檢查登入是否通過測試", "做一個很棒的首頁", "write a thank-you page", "把按鈕改大"] {
+            assert!(!is_thanks(t), "{t}");
+        }
     }
 
     #[test]

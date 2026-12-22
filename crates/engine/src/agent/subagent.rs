@@ -641,6 +641,7 @@ impl Thread {
             if running.is_empty() && queue.is_empty() {
                 break;
             }
+            self.tell_members(&running).await;
             let cancel = self.cancel.clone();
             let ops_closed = self.ops_closed;
             let until = deadline.unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_secs(86_400));
@@ -729,6 +730,25 @@ impl Thread {
             }
         }
         (outcomes, cancelled)
+    }
+
+    /// Members at work hear what the person just said to them in the room, in
+    /// the middle of their work (see `agent::group::Say`).
+    async fn tell_members(&mut self, running: &HashMap<usize, Running>) {
+        for i in 0..self.room_says.len() {
+            for who in self.room_says[i].waiting() {
+                let ops = running.values().find_map(|r| match &r.wrap {
+                    Wrap::Member { member, .. } if *member == who && r.reason.is_none() => r.ops.clone(),
+                    _ => None,
+                });
+                let Some(ops) = ops else { continue };
+                let images = if self.member_sees(&who).await { self.room_says[i].images.clone() } else { vec![] };
+                let text = self.room_says[i].aside();
+                if ops.send(submission(Op::UserMessage { text, images })).is_ok() {
+                    self.room_says[i].told.insert(who);
+                }
+            }
+        }
     }
 
     fn start_child(&mut self, job: ChildJob, tx: &mpsc::UnboundedSender<Msg>) -> Running {

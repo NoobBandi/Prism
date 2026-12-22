@@ -6,14 +6,15 @@
 //! state lives in one [`GroupShared`] that the lead and every member session
 //! of the conversation share; the lead's record keeps it.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 use prism_protocol::{
-    AgentMode, AskCategory, AskReply, AssignStatus, Event, FileChange, Group, GroupQuestion, GroupThread, MemberKind, MemberPermission,
-    MemberSession, Message, ModelRequest, Part, ReplyMode, Role, SubagentRecord, ToolSpec, TurnEndReason,
+    AgentMode, AskCategory, AskReply, AssignStatus, Event, FileChange, Group, GroupQuestion, GroupThread, MemberKind,
+    MemberPermission, MemberSession, Message, ModelRequest, NoticeKind, Part, ReplyMode, Role, SubagentRecord,
+    ThreadNotice, ToolSpec, TurnEndReason,
 };
 use serde_json::{json, Value};
 
@@ -58,6 +59,8 @@ impl GroupCtx {
 const MAX_HOPS: u8 = 3;
 /// Turns in the room for one message from the person, all links included.
 const MAX_ROOM_TURNS: usize = 12;
+/// Start of the call ids of turns in the room (recorded like the lead's `assign` calls).
+const ROOM_CALL: &str = "room_";
 /// The routing call (reply mode auto) gives up after this; the lead answers.
 const ROUTE_TIMEOUT_SECS: u64 = 15;
 
@@ -68,6 +71,48 @@ struct Turn {
     /// Who it answers: [`USER`] or the member that mentioned it.
     from: String,
     hop: u8,
+    /// The person's line it answers, when that came in the middle of the round.
+    said: Option<String>,
+}
+
+/// One round in the room: who speaks next and what has been asked so far.
+#[derive(Default)]
+struct Round {
+    queue: VecDeque<Turn>,
+    /// Turns each member had.
+    spoke: HashMap<String, u32>,
+    /// Asks between two members (either direction).
+    asks: HashMap<(String, String), u32>,
+    total: usize,
+    /// Asks nobody got to: (why, member id).
+    left: Vec<(&'static str, String)>,
+}
+
+/// A line the person wrote while the round went on that @mentions members.
+/// One at work hears it at once, in the middle of the work; the others answer
+/// as soon as whoever is speaking has finished (inside the lead's turn: before
+/// its next step).
+pub(crate) struct Say {
+    pub text: String,
+    pub images: Vec<prism_protocol::ImageInput>,
+    pub to: Vec<String>,
+    /// Members that heard it while they worked.
+    pub told: HashSet<String>,
+}
+
+impl Say {
+    /// Who still has to hear it.
+    pub(super) fn waiting(&self) -> Vec<String> {
+        self.to.iter().filter(|m| !self.told.contains(*m)).cloned().collect()
+    }
+
+    /// What a member at work reads.
+    pub(super) fn aside(&self) -> String {
+        format!(
+            "[The person says in the room, while you work]\n{}\n\n(This is for you. Go by it from here on; if it asks something, answer that in your final message too.)",
+            self.text
+        )
+    }
 }
 
 const SUMMARY_PROMPT: &str = "You ended without a report. Write it now in one to three lines: what you did, which files changed and what is left.";
@@ -397,38 +442,63 @@ impl Thread {
                 ReplyMode::Auto => self.route(&group, &uploads::shorten(&text)).await.map(|a| (a, true)),
             },
         };
-        let mut queue: VecDeque<Turn> = VecDeque::new();
+        let to_person = |who: String, cue: RoomCue| Turn { who, cue, from: USER.into(), hop: 0, said: None };
+        let mut round = Round::default();
         match picked {
-            None => queue.push_back(Turn { who: lead.clone(), cue: RoomCue::Named, from: USER.into(), hop: 0 }),
-            Some((grp::Addressed::Everyone, _)) => {
-                for id in grp::everyone(&group) {
-                    queue.push_back(Turn { who: id, cue: RoomCue::Everyone, from: USER.into(), hop: 0 });
-                }
-            }
+            None => round.queue.push_back(to_person(lead.clone(), RoomCue::Named)),
+            Some((grp::Addressed::Everyone, _)) => round.queue.extend(grp::everyone(&group).into_iter().map(|id| to_person(id, RoomCue::Everyone))),
             Some((grp::Addressed::Members(ids), auto)) => {
-                for id in ids {
-                    queue.push_back(Turn { who: id, cue: if auto { RoomCue::Picked } else { RoomCue::Named }, from: USER.into(), hop: 0 });
-                }
+                round.queue.extend(ids.into_iter().map(|id| to_person(id, if auto { RoomCue::Picked } else { RoomCue::Named })));
             }
         }
 
         let mut reason = TurnEndReason::Completed;
-        let mut spoke: HashMap<String, u32> = HashMap::new();
-        // Asks between two members this round (either direction).
-        let mut asks: HashMap<(String, String), u32> = HashMap::new();
         let mut first = true;
-        let mut total = 0;
-        while let Some(turn) = queue.pop_front() {
+        loop {
             if self.cancel.is_cancelled() {
                 reason = TurnEndReason::Interrupted;
                 break;
             }
-            if ctx.lock().g.run.paused.is_some() || total >= MAX_ROOM_TURNS {
-                break;
+            let paused = ctx.lock().g.run.paused.is_some();
+            // Whom the person called meanwhile is next, before the asks among members.
+            let mut next = vec![];
+            while let Some(say) = self.room_says.pop_front() {
+                if paused {
+                    // Nobody gets work now: the lead says where things stand.
+                    self.pending_user.push(user_message(say.text, say.images));
+                } else {
+                    next.extend(self.open_say(say));
+                }
             }
-            total += 1;
-            *spoke.entry(turn.who.clone()).or_default() += 1;
-            let (reply, handed_out) = if turn.who == lead {
+            round.queue.retain(|t| !(t.from == USER && next.iter().any(|n| n.who == t.who)));
+            for t in next.into_iter().rev() {
+                round.queue.push_front(t);
+            }
+            if paused {
+                round.queue.clear();
+            }
+            let Some(turn) = round.queue.pop_front() else {
+                // Lines the person typed while members spoke: the lead takes them.
+                if self.pending_user.is_empty() {
+                    break;
+                }
+                let (r, asked) = self.lead_speaks().await;
+                if r != TurnEndReason::Completed {
+                    reason = r;
+                    break;
+                }
+                self.lead_asked(&group, &mut round, 0, asked);
+                first = false;
+                continue;
+            };
+            // Whoever the person called always answers; what members ask of each other ends somewhere.
+            if turn.hop > 0 && round.total >= MAX_ROOM_TURNS {
+                round.left.push(("turns", turn.who));
+                continue;
+            }
+            round.total += 1;
+            *round.spoke.entry(turn.who.clone()).or_default() += 1;
+            if turn.who == lead {
                 if !first {
                     let why = match &turn.cue {
                         RoomCue::Teammate(who) => format!("{who} mentioned you"),
@@ -437,56 +507,183 @@ impl Thread {
                     };
                     self.nudge(&format!("[Room] Your turn: {why}. Answer in the room."));
                 }
-                let before = self.rec.messages.len();
-                let r = self.turn_loop().await;
-                let new = &self.rec.messages[before.min(self.rec.messages.len())..];
-                let reply = new.iter().rev().filter(|m| m.role == Role::Assistant).map(|m| m.text()).find(|t| !t.trim().is_empty()).unwrap_or_default();
-                let assigned = new.iter().any(|m| m.parts.iter().any(|p| matches!(p, Part::ToolCall { name, .. } if name == grp::ASSIGN_TOOL)));
+                let (r, asked) = self.lead_speaks().await;
                 if r != TurnEndReason::Completed {
                     reason = r;
                     break;
                 }
-                (reply, assigned)
+                self.lead_asked(&group, &mut round, turn.hop, asked);
             } else {
-                match self.room_turn(&turn).await {
-                    Some(reply) => (reply, false),
-                    None => {
-                        reason = TurnEndReason::Interrupted;
-                        break;
-                    }
-                }
-            };
+                let Some(reply) = self.room_turn(&turn).await else {
+                    reason = TurnEndReason::Interrupted;
+                    break;
+                };
+                self.bring_in(&group, &mut round, &turn.who, &reply, turn.hop, &HashSet::new());
+            }
             first = false;
-            if turn.hop >= MAX_HOPS || handed_out || grp::is_pass(&reply) {
-                continue;
-            }
-            // Teammates this reply asks for something: a line that starts with
-            // @Name (a name mid-sentence only refers to them). Not image
-            // members (they get work through assign), nobody twice in a row of
-            // the queue, at most two turns each, and one ask back per pair:
-            // A asks B, B may ask A once, then the round moves on.
-            let speaker = group.member(&turn.who).map(|m| m.name.clone()).unwrap_or_else(|| turn.who.clone());
-            for (id, line) in grp::requests(&group, &reply) {
-                let chat = group.member(&id).is_some_and(|m| m.kind == MemberKind::Chat);
-                let pair = if turn.who < id { (turn.who.clone(), id.clone()) } else { (id.clone(), turn.who.clone()) };
-                if id == turn.who || !chat || queue.iter().any(|t| t.who == id) || spoke.get(&id).copied().unwrap_or(0) >= 2 || asks.get(&pair).copied().unwrap_or(0) >= 2 {
-                    continue;
-                }
-                *asks.entry(pair).or_default() += 1;
-                if id == lead {
-                    self.nudge(&format!("[Room] {speaker} asks you: {line}"));
-                }
-                queue.push_back(Turn { who: id, cue: RoomCue::Teammate(speaker.clone()), from: turn.who.clone(), hop: turn.hop + 1 });
-            }
         }
-        // Lines the person typed while members spoke: the lead takes them.
-        if reason == TurnEndReason::Completed && !self.pending_user.is_empty() && !self.cancel.is_cancelled() {
-            reason = self.turn_loop().await;
-        }
+        self.note_unheard(&group, &round.left);
         self.room_inputs = RoomInputs::default();
         // Keep working: the person's round was a wake of the run.
         self.end_wake(reason).await;
         self.end_turn(turn_id, reason);
+    }
+
+    /// The lead's turn in the room: how it ended, what it said (all of it: a
+    /// line beside a hand-off counts too) and whom it handed work to.
+    async fn lead_speaks(&mut self) -> (TurnEndReason, (String, HashSet<String>)) {
+        let before = self.rec.messages.len();
+        let reason = self.turn_loop().await;
+        // (Compaction may have shortened the history meanwhile.)
+        let new = &self.rec.messages[before.min(self.rec.messages.len())..];
+        let said: Vec<String> = new.iter().filter(|m| m.role == Role::Assistant).map(|m| m.text()).filter(|t| !grp::is_pass(t)).collect();
+        let calls: HashSet<&str> = new.iter().flat_map(|m| m.tool_calls()).filter(|(id, name, _)| *name == grp::ASSIGN_TOOL && !id.starts_with(ROOM_CALL)).map(|(id, _, _)| id).collect();
+        let handed = match &self.group {
+            Some(ctx) => ctx.lock().g.assignments.iter().filter(|a| calls.contains(a.call_id.as_str())).map(|a| a.member.clone()).collect(),
+            None => HashSet::new(),
+        };
+        (reason, (said.join("\n"), handed))
+    }
+
+    /// After the lead's turn: whom it asked for something, besides those it
+    /// already gave work to ("@Coder: the header" in its summary is no ask),
+    /// and whom the members asked that answered the person inside that turn.
+    fn lead_asked(&mut self, group: &Group, round: &mut Round, hop: u8, (said, handed): (String, HashSet<String>)) {
+        self.bring_in(group, round, &group.lead, &said, hop, &handed);
+        let heard = HashSet::from([group.lead.clone()]);
+        for (who, reply) in std::mem::take(&mut self.room_replies) {
+            *round.spoke.entry(who.clone()).or_default() += 1;
+            self.bring_in(group, round, &who, &reply, 0, &heard);
+        }
+    }
+
+    /// Teammates a reply asks for something: a line that starts with @Name (a
+    /// name mid-sentence only refers to them). Not image members (they get
+    /// work through assign), nobody who is waiting to speak anyway, at most
+    /// two turns each, and one ask back per pair: A asks B, B may ask A once,
+    /// then the round moves on.
+    fn bring_in(&mut self, group: &Group, round: &mut Round, who: &str, reply: &str, hop: u8, skip: &HashSet<String>) {
+        if grp::is_pass(reply) {
+            return;
+        }
+        let speaker = group.member(who).map(|m| m.name.clone()).unwrap_or_else(|| who.to_string());
+        for (id, line) in grp::requests(group, reply) {
+            let chat = group.member(&id).is_some_and(|m| m.kind == MemberKind::Chat);
+            let pair = if *who < *id { (who.to_string(), id.clone()) } else { (id.clone(), who.to_string()) };
+            if id == who || !chat || skip.contains(&id) || round.queue.iter().any(|t| t.who == id) || round.spoke.get(&id).copied().unwrap_or(0) >= 2 || round.asks.get(&pair).copied().unwrap_or(0) >= 2 {
+                continue;
+            }
+            if hop >= MAX_HOPS {
+                round.left.push(("hops", id));
+                continue;
+            }
+            *round.asks.entry(pair).or_default() += 1;
+            if id == group.lead {
+                self.nudge(&format!("[Room] {speaker} asks you: {line}"));
+            }
+            round.queue.push_back(Turn { who: id, cue: RoomCue::Teammate(speaker.clone()), from: who.to_string(), hop: hop + 1, said: None });
+        }
+    }
+
+    /// Say in the room who was asked for something but didn't get to speak.
+    fn note_unheard(&mut self, group: &Group, left: &[(&'static str, String)]) {
+        for why in ["hops", "turns"] {
+            let mut names: Vec<String> = vec![];
+            for (_, id) in left.iter().filter(|(w, _)| *w == why) {
+                let name = group.member(id).map(|m| m.name.clone()).unwrap_or_else(|| id.clone());
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            if names.is_empty() {
+                continue;
+            }
+            let notice = ThreadNotice { at: self.rec.messages.len(), kind: NoticeKind::Room, message: format!("{why}:{}", names.join(", ")), error: None, created_at: super::now_rfc3339() };
+            self.rec.notices.push(notice.clone());
+            self.emit(Event::Notice { notice });
+        }
+    }
+
+    /// The person wrote while a turn goes on. In a group's round, a line that
+    /// @mentions members is theirs ([`Say`]); any other is handed back: it
+    /// is the lead's (or the chat's).
+    pub(super) fn say_in_round(&mut self, text: String, images: Vec<prism_protocol::ImageInput>) -> Option<(String, Vec<prism_protocol::ImageInput>)> {
+        let Some(group) = self.group.as_ref().filter(|g| g.root && self.in_round).map(|c| c.lock().g.group.clone()) else { return Some((text, images)) };
+        let to = match grp::addressed(&group, &uploads::prompt_of(&text)) {
+            Some(grp::Addressed::Everyone) => grp::everyone(&group),
+            Some(grp::Addressed::Members(ids)) if ids != [group.lead.clone()] => ids,
+            _ => return Some((text, images)),
+        };
+        let text = uploads::save(&self.upload_base(&group.id), &text, &images, &Utc::now().format("%Y-%m-%d").to_string());
+        self.room_says.push_back(Say { text, images, to, told: HashSet::new() });
+        None
+    }
+
+    /// Put a line said in the middle of the round into the conversation. The
+    /// turns it asks for: whoever hasn't heard it while at work.
+    fn open_say(&mut self, say: Say) -> Vec<Turn> {
+        if !say.told.is_empty() {
+            let names: Vec<String> = say.to.iter().filter(|m| say.told.contains(*m)).map(|m| self.member_name(m)).collect();
+            self.nudge(&format!("[Room] The person told {} directly while they worked (the person's next message). They heard it: don't pass it on.", names.join(", ")));
+        }
+        let turns = say.waiting().into_iter().map(|who| Turn { who, cue: RoomCue::Named, from: USER.into(), hop: 0, said: Some(say.text.clone()) }).collect();
+        if !uploads::parse(&say.text).is_empty() || !say.images.is_empty() {
+            self.room_inputs = RoomInputs { text: say.text.clone(), images: say.images.clone(), ..Default::default() };
+        }
+        self.rec.messages.push(user_message(say.text, say.images));
+        self.save();
+        turns
+    }
+
+    /// Inside the lead's turn, before its next step: the members the person
+    /// @mentioned meanwhile answer, and the lead goes on knowing what they
+    /// said. True: stopped.
+    pub(super) async fn answer_says(&mut self) -> bool {
+        while let Some(say) = self.room_says.pop_front() {
+            let paused = self.group.as_ref().is_some_and(|c| c.lock().g.run.paused.is_some());
+            if paused {
+                self.rec.messages.push(user_message(say.text, say.images));
+                continue;
+            }
+            let lead = self.group.as_ref().map(|c| c.lock().g.group.lead.clone()).unwrap_or_default();
+            for turn in self.open_say(say) {
+                // The lead reads the line itself, now.
+                if turn.who == lead {
+                    continue;
+                }
+                match self.room_turn(&turn).await {
+                    Some(reply) => self.room_replies.push((turn.who, reply)),
+                    None => return true,
+                }
+            }
+        }
+        false
+    }
+
+    /// The lead's turn in a Keep-working wake; whom the person called at its
+    /// very end still answers.
+    pub(super) async fn lead_turn(&mut self) -> TurnEndReason {
+        let reason = self.turn_loop().await;
+        if reason == TurnEndReason::Completed && self.answer_says().await {
+            return TurnEndReason::Interrupted;
+        }
+        reason
+    }
+
+    /// The turn ends: a line nobody got to answer (Stop) stays in the room.
+    pub(super) fn close_round(&mut self) {
+        self.in_round = false;
+        self.room_replies.clear();
+        for say in std::mem::take(&mut self.room_says) {
+            self.rec.messages.push(user_message(say.text, say.images));
+        }
+    }
+
+    /// Whether a member's model takes pictures (unknown counts as yes, like the chat's "send anyway").
+    pub(super) async fn member_sees(&self, id: &str) -> bool {
+        let def = self.group.as_ref().and_then(|c| c.lock().g.group.member(id).cloned());
+        let Some(d) = def else { return false };
+        self.services.model_info(&d.provider, &d.model).await.and_then(|m| m.supports_images) != Some(false)
     }
 
     /// Who answers a message that names nobody (reply mode auto). None: the lead.
@@ -537,10 +734,12 @@ impl Thread {
         }
     }
 
-    /// Add a line for the lead to the newest tool result (who it should answer).
+    /// Add a line for the lead: to the newest tool result, else on its own
+    /// (after the person's line or its own words).
     fn nudge(&mut self, line: &str) {
-        if let Some(Part::ToolResult { content, .. }) = self.rec.messages.last_mut().filter(|m| m.role == Role::Tool).and_then(|m| m.parts.last_mut()) {
-            content.push_str(&format!("\n\n{line}"));
+        match self.rec.messages.last_mut().filter(|m| m.role == Role::Tool).and_then(|m| m.parts.last_mut()) {
+            Some(Part::ToolResult { content, .. } | Part::Text { text: content }) => content.push_str(&format!("\n\n{line}")),
+            _ => self.rec.messages.push(Message { role: Role::Tool, parts: vec![Part::Text { text: line.to_string() }], stats: None }),
         }
     }
 
@@ -548,6 +747,7 @@ impl Thread {
     /// lead (so the lead hears the reply). The reply text; None if stopped.
     async fn room_turn(&mut self, turn: &Turn) -> Option<String> {
         let trigger = match &turn.cue {
+            _ if turn.said.is_some() => turn.said.clone().unwrap_or_default(),
             RoomCue::Teammate(_) => self.room_lines().last().map(|(_, t)| t.clone()).unwrap_or_default(),
             _ => self.rec.messages.iter().rev().find(|m| m.role == Role::User).map(|m| m.text()).unwrap_or_default(),
         };
@@ -559,7 +759,7 @@ impl Thread {
             if b.trim().is_empty() { trigger.clone() } else { b }
         };
         let call = Call {
-            id: format!("room_{}", &new_id()[..8]),
+            id: format!("{ROOM_CALL}{}", &new_id()[..8]),
             name: grp::ASSIGN_TOOL.into(),
             args: json!({ "to": [turn.who], "brief": brief.chars().take(2000).collect::<String>(), "room": true }),
             invalid: None,
@@ -716,11 +916,26 @@ impl Thread {
                 if sees.contains_key(member) {
                     continue;
                 }
+                let ok = self.member_sees(member).await;
+                sees.insert(member.clone(), ok);
+            }
+        }
+        // The pictures an image member draws from: as many as its model takes.
+        let mut refs: HashMap<String, Vec<std::path::PathBuf>> = HashMap::new();
+        for (_, entries) in &per_call {
+            for e in entries {
+                let Entry::Run { member, id } = e else { continue };
                 let def = ctx.lock().g.group.member(member).cloned();
-                if let Some(d) = def {
-                    let ok = self.services.model_info(&d.provider, &d.model).await.and_then(|m| m.supports_images) != Some(false);
-                    sees.insert(member.clone(), ok);
+                let Some(d) = def.filter(|d| d.kind == MemberKind::Image) else { continue };
+                let mut pics = self.reference_pictures(&ctx, id, room.is_some());
+                let given = pics.len();
+                if let Some(max) = self.services.reference_limit(&d.provider, &d.model).await.filter(|m| *m < given) {
+                    pics.truncate(max);
+                    if let Some(a) = ctx.lock().g.assignments.iter_mut().find(|a| a.id == *id) {
+                        a.refs_used = Some([max as u32, given as u32]);
+                    }
                 }
+                refs.insert(id.clone(), pics);
             }
         }
 
@@ -733,7 +948,7 @@ impl Thread {
             for e in entries {
                 let Entry::Run { member, id } = e else { continue };
                 let sees_pictures = sees.get(member).copied().unwrap_or(false);
-                let (job, before, writer) = self.member_job(&ctx, key, &calls[*idx].id, member, id, &requester, room.as_ref(), sees_pictures);
+                let (job, before, writer) = self.member_job(&ctx, key, &calls[*idx].id, member, id, &requester, room.as_ref(), sees_pictures, refs.remove(id).unwrap_or_default());
                 keys.insert(key, (*idx, id.clone(), before));
                 if writer {
                     writer_keys.insert(key, id.clone());
@@ -798,6 +1013,9 @@ impl Thread {
                         if let Some(err) = &a.error {
                             p.push_str(&format!("\n{err}"));
                         }
+                        if let Some([used, given]) = a.refs_used {
+                            p.push_str(&format!("\nOnly the first {used} of the {given} reference pictures were used: this image model takes no more."));
+                        }
                         if !a.images.is_empty() {
                             p.push_str("\nSaved images:");
                             for img in &a.images {
@@ -835,10 +1053,26 @@ impl Thread {
         cancelled
     }
 
+    /// The pictures handed over with assignment `id` (in the room also those
+    /// the person attached) that may be read, each once.
+    fn reference_pictures(&self, ctx: &GroupCtx, id: &str, room: bool) -> Vec<std::path::PathBuf> {
+        let mut files = runtime::find(&ctx.lock().g, id).map(|a| a.files.clone()).unwrap_or_default();
+        if room {
+            files.extend(uploads::parse(&self.room_inputs.text).into_iter().filter(|u| u.is_image()).filter_map(|u| u.path));
+        }
+        let up = self.uploads_root();
+        let mut seen = HashSet::new();
+        files
+            .iter()
+            .map(|f| self.cwd.join(f))
+            .filter(|p| is_image(p) && p.canonicalize().is_ok_and(|c| uploads::allowed(&c, &self.cwd, up.as_deref()) && seen.insert(c)))
+            .collect()
+    }
+
     /// The child for assignment `id` of `member`: a session (chat) or a drawing task (image).
     /// Returns the job, the session's length before it, and whether it writes.
     #[allow(clippy::too_many_arguments)]
-    fn member_job(&self, ctx: &GroupCtx, key: usize, call_id: &str, member: &str, id: &str, requester: &str, room: Option<&RoomCue>, sees_pictures: bool) -> (ChildJob, usize, bool) {
+    fn member_job(&self, ctx: &GroupCtx, key: usize, call_id: &str, member: &str, id: &str, requester: &str, room: Option<&RoomCue>, sees_pictures: bool, references: Vec<std::path::PathBuf>) -> (ChildJob, usize, bool) {
         let requester_name = self.member_name(requester);
         let lines = if room.is_some() { self.room_lines() } else { vec![] };
         let (plan_rev, plan_text) = self.plan_store().map(|p| p.read()).unwrap_or((0, String::new()));
@@ -849,16 +1083,12 @@ impl Thread {
         let wrap = Wrap::Member { call_id: call_id.to_string(), member: def.id.clone() };
         let label = format!("{} · {}", def.name, a.brief.chars().take(40).collect::<String>());
         if def.kind == MemberKind::Image {
-            // A picture handed over, else (in the room) one the person attached.
-            let attached: Vec<String> = if room.is_some() { uploads::parse(&self.room_inputs.text).into_iter().filter(|u| u.is_image()).filter_map(|u| u.path).collect() } else { vec![] };
-            let up = self.uploads_root();
-            let reference = a.files.iter().chain(attached.iter()).map(|f| self.cwd.join(f)).find(|p| is_image(p) && p.canonicalize().is_ok_and(|c| uploads::allowed(&c, &self.cwd, up.as_deref())));
             let dir = def.output_dir.clone().filter(|d| !d.trim().is_empty() && !d.contains("..")).unwrap_or_else(|| grp::DEFAULT_IMAGE_DIR.into());
             let job = ImageJob {
                 provider: def.provider.clone(),
                 model: def.model.clone(),
                 prompt: a.brief.clone(),
-                reference,
+                references,
                 size: def.image_size.clone().unwrap_or_else(|| "1024*1024".into()),
                 out_dir: self.cwd.join(&dir),
                 stem: format!("{}-{}", a.id, prism_config::groups::slug(&a.brief.chars().take(32).collect::<String>())),
@@ -961,6 +1191,13 @@ impl Thread {
             // A drawing is one step of the run.
             let _ = runtime::record_step(&mut ctx.lock().g, 0.0, Utc::now());
         } else if let Some(rec) = out.rec {
+            // A line the person said as it was finishing, not read any more: it gets a turn for it.
+            for say in self.room_says.iter_mut().filter(|s| s.told.contains(&member)) {
+                let line = say.aside();
+                if !rec.messages[before.min(rec.messages.len())..].iter().any(|m| m.role == Role::User && m.text() == line) {
+                    say.told.remove(&member);
+                }
+            }
             let report = super::subagent::final_report_since(&rec.messages);
             let reason = out.reason.unwrap_or(TurnEndReason::Error);
             let asked = ctx.lock().g.assignments.iter().find(|a| a.id == id).and_then(|a| a.question.clone()).filter(|q| q.answer.is_none());
@@ -1043,7 +1280,7 @@ pub(crate) struct RoomInputs {
     pub text: String,
     pub images: Vec<prism_protocol::ImageInput>,
     /// Members that already got them this round.
-    pub given: Mutex<std::collections::HashSet<String>>,
+    pub given: Mutex<HashSet<String>>,
 }
 
 /// Most characters of attached documents put into one envelope.

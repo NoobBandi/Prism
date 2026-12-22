@@ -103,6 +103,10 @@ pub trait Services: Send + Sync {
     async fn generate_image(&self, _job: crate::group::ImageJob) -> anyhow::Result<Vec<PathBuf>> {
         anyhow::bail!("image generation is not available here")
     }
+    /// How many reference pictures an image model takes. None: no known limit.
+    async fn reference_limit(&self, _provider: &str, _model: &str) -> Option<usize> {
+        None
+    }
     /// Keep working: the engine's clock, run index, kill file and presence.
     /// None: no Keep working here (runs still work, on the system clock).
     fn persistent_hub(&self) -> Option<Arc<crate::persistent::Hub>> {
@@ -278,6 +282,12 @@ pub(crate) struct Thread {
     in_turn: bool,
     turn_index: u32,
     pending_user: Vec<Message>,
+    /// A group's room: a round goes on (a message can be for a member).
+    in_round: bool,
+    /// Lines the person @mentioned members in while the round went on.
+    room_says: VecDeque<group::Say>,
+    /// What members answered to those inside the lead's turn: (who, reply).
+    room_replies: Vec<(String, String)>,
     approvals: HashMap<String, ApprovalDecision>,
     deferred: VecDeque<Op>,
     shutdown: bool,
@@ -347,6 +357,9 @@ impl Thread {
             in_turn: false,
             turn_index,
             pending_user: vec![],
+            in_round: false,
+            room_says: VecDeque::new(),
+            room_replies: vec![],
             approvals: HashMap::new(),
             deferred: VecDeque::new(),
             shutdown: false,
@@ -637,7 +650,11 @@ impl Thread {
             return;
         };
         match sub.op {
-            Op::UserMessage { text, images } => self.pending_user.push(user_message(text, images)),
+            Op::UserMessage { text, images } => {
+                if let Some((text, images)) = self.say_in_round(text, images) {
+                    self.pending_user.push(user_message(text, images));
+                }
+            }
             Op::Interrupt => self.cancel.cancel(),
             Op::Approval {
                 request_id,

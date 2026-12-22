@@ -372,12 +372,14 @@ impl Thread {
         let pending: Vec<Message> = std::mem::take(&mut self.pending_user);
         self.rec.messages.extend(pending);
         self.rec.messages.push(msg);
+        self.in_round = self.is_group_root();
         self.save();
         turn_id
     }
 
     pub(crate) fn end_turn(&mut self, turn_id: String, reason: TurnEndReason) {
         self.in_turn = false;
+        self.close_round();
         self.approvals.clear();
         self.answers.clear();
         self.drain_tool_events();
@@ -528,6 +530,10 @@ impl Thread {
             // Mid-turn interjections are appended before the next model request.
             let pending: Vec<Message> = std::mem::take(&mut self.pending_user);
             self.rec.messages.extend(pending);
+            // Members the person @mentioned meanwhile answer before the lead goes on.
+            if self.answer_says().await {
+                return TurnEndReason::Interrupted;
+            }
 
             if steps >= max_steps {
                 self.warn(format!(

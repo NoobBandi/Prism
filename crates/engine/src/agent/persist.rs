@@ -510,7 +510,7 @@ impl Thread {
         self.wake = Some(self.new_wake(id, WakeWhy::Start, now));
         let turn_id = self.begin_turn(user_message(text, images)).await;
         self.emit_persistent();
-        let reason = self.turn_loop().await;
+        let reason = self.lead_turn().await;
         self.end_wake(reason).await;
         self.end_turn(turn_id, reason);
     }
@@ -677,7 +677,7 @@ impl Thread {
         self.wake = Some(self.new_wake(id, why, now));
         let turn_id = self.begin_turn(Message::user_text(packet)).await;
         self.emit_persistent();
-        let reason = self.turn_loop().await;
+        let reason = self.lead_turn().await;
         self.end_wake(reason).await;
         self.end_turn(turn_id, reason);
     }

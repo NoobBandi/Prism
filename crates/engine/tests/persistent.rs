@@ -406,6 +406,32 @@ async fn the_person_wakes_a_resting_run_and_spend_carries_on() {
     assert_eq!(run.rest.as_ref().unwrap().then, WakeWhy::Continue);
 }
 
+#[tokio::test]
+async fn a_member_called_while_the_run_works_answers_inside_the_wake() {
+    let mut p = P::new(
+        team(ApprovalPolicy::FullAuto, "lead"),
+        vec![
+            ("lead", vec![Step::Timed(calls(&[("x", "echo", "{\"text\":\"hi\"}")]), 200, 0), rest("r1", 60.0, "waiting")]),
+            ("coder", vec![Step::Events(text("It is in docs/"))]),
+        ],
+    );
+    p.start("Keep the docs in sync", None);
+    for _ in 0..200 {
+        if !p.reqs("lead").is_empty() {
+            break;
+        }
+        tokio::time::sleep(StdDuration::from_millis(5)).await;
+    }
+    p.send(Op::UserMessage { text: "@CODER where are the docs?".into(), images: vec![] });
+    p.turn().await;
+    assert_eq!(p.reqs("coder").len(), 1);
+    let lead = p.reqs("lead");
+    assert_eq!(lead.len(), 2);
+    assert!(lead[1].messages.iter().any(|m| m.parts.iter().any(|x| matches!(x, Part::ToolResult { content, .. } if content.contains("It is in docs/")))));
+    assert_eq!(p.run().status, RunStatus::Resting, "and the run rests as it meant to");
+    assert_history_valid(&p.record().messages);
+}
+
 // ── 4. approvals while away: queued, granted once, refused otherwise, expire ─
 
 #[tokio::test]

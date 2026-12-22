@@ -292,6 +292,10 @@ pub enum NoticeKind {
     /// Keep working: the run started, paused, resumed, ended … (`message`
     /// is a code: `paused:cost`, `resumed`, `stopped`, `done`, `expired`).
     Persistent,
+    /// A group's room: a round ended with asks nobody got to (`message` is a
+    /// code and the names: `hops:Coder, Writer` after too many links in a
+    /// row, `turns:…` after too many turns).
+    Room,
     /// A kind written by a newer Prism: kept in the file, not shown.
     #[serde(other)]
     Other,

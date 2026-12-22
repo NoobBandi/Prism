@@ -143,14 +143,17 @@ function itemsOf(view, g) {
         if (!rep) continue;
         if (rep.note) out.push({ key: `${id}:n${b.id}-${r.key}`, note: rep.note, level: 'warning' });
         else if (rep.images?.length || !isPass(rep.text)) out.push({ ...base, ask: st === 'asking', text: rep.text, images: rep.images, stats: lastText(r.sub)?.stats || null });
+        // Its model takes fewer reference pictures than it was given.
+        const [used, given] = r.a?.refs_used || [];
+        if (given > used) out.push({ key: `${id}:n${b.id}-${r.key}-refs`, note: t('grp.room.refsUsed', { name: say.name, used, given }), level: 'warning' });
       }
     } else if (b.kind === 'notice' && (b.key === 'msg.summary' || b.key === 'notice.compacted')) {
       // Where the lead's memory was summarized: everything stays in the room.
       if (!out.length || !out[out.length - 1].mark) out.push({ key: `${id}:m${b.id}`, mark: true });
     } else if (b.kind === 'notice' && (b.level === 'error' || b.level === 'warning')) {
       // A wake's own warnings (the step limit) are part of its work.
-      if (wake && b.level === 'warning') continue;
-      out.push({ key: `${id}:n${b.id}`, note: b.key ? t(b.key, b.vars) : b.text, level: b.level });
+      if (wake && b.level === 'warning' && !b.key?.startsWith('grp.')) continue;
+      out.push({ key: `${id}:n${b.id}`, note: b.key ? t(b.key, b.vars?.names ? { ...b.vars, names: b.vars.names.split(', ').join(t('grp.listSep')) } : b.vars) : b.text, level: b.level });
     }
   }
   return collapseQuiet(out);

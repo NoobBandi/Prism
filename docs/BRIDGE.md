@@ -132,9 +132,18 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
       @mention), parent?, depth, run, brief, done_when, files, mode:
       "work"|"consult", rework, status: "queued"|"running"|"completed"|
       "needs_input"|"failed"|"cancelled"|"refused", result?, images: [paths
-      relative to the work folder], error?, question?: {question, category,
+      relative to the work folder], refs_used?: [used, given] (an image
+      member whose model takes fewer reference pictures), error?, question?: {question, category,
       default, from, answer?}, started_at, duration_ms}`. `paused.message` is
       written for the lead model (English); show the reason in the UI's words.
+    - `{"type":"notice","notice":ThreadNotice}`: a note kept with the
+      conversation (`ThreadRecord.notices`), as it is made. Kind `room`: a
+      group's round ended with asks nobody got to; `message` is
+      `hops:<names>` (members passed it on three times in a row) or
+      `turns:<names>` (12 turns).
+    - A `user_message` sent while a group works: one that @mentions members
+      goes to them (at once to a member at work, else before the lead's next
+      step), any other to the lead.
     - `{"type":"question","request_id":"q1","call_id":"c3","from":"coder",
       "question":"…","category":"secret"|"spend"|"publish"|"destructive"|"taste"|"other",
       "default":"…"}`: a member (or the lead) asks the person and waits. Answer
