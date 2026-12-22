@@ -10,6 +10,7 @@ import { transport } from './transport.js';
 import { confirmDialog } from './dialogs.js';
 import { preview, cachedPreview, shapeOf, countText, star, removeImages, download, fileName } from './images-data.js';
 import { openViewer } from './images-viewer.js';
+import { isVideo, clock } from './images-media.js';
 
 const EDGE = 640;
 /** Nothing in the wall is narrower or wider than this for its height. */
@@ -18,7 +19,7 @@ const clampShape = ([w, h]) => Math.min(2.6, Math.max(0.5, w / h));
 let root = null;
 let works = null; // null: not read yet
 let failed = false;
-let stars = false;
+let shows = 'all'; // 'image', 'video' (once there is one) or 'stars'
 let query = '';
 let picking = false;
 const picked = new Set(); // image paths
@@ -59,6 +60,7 @@ export function initWorks(el) {
   onLang(() => works && draw());
 }
 
+const SHOWS = { all: 'ig.all', image: 'ig.v.images', video: 'ig.v.videos', stars: 'ig.starred' };
 const shown = () => root?.offsetParent != null;
 
 export function openWorks() {
@@ -83,10 +85,11 @@ export async function refreshWorks() {
 function cells() {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const found = (works || []).filter((w) => {
+    if (shows === 'image' ? isVideo(w.images[0]) : shows === 'video' && !isVideo(w.images[0])) return false;
     const s = `${w.prompt} ${w.model} ${w.session_title}`.toLowerCase();
     return words.every((q) => s.includes(q));
   });
-  if (stars) return found.flatMap((w) => w.images.filter((p) => w.starred?.includes(p)).map((p) => ({ w, cover: p, paths: [p] })));
+  if (shows === 'stars') return found.flatMap((w) => w.images.filter((p) => w.starred?.includes(p)).map((p) => ({ w, cover: p, paths: [p] })));
   return found.map((w) => ({ w, cover: w.starred?.find((p) => w.images.includes(p)) || w.images[0], paths: w.images }));
 }
 
@@ -119,8 +122,7 @@ function drawBar() {
         </div>`
       : html`<div class="ig-works-inner" data-key="bar">
           <div class="pr-seg" role="group" aria-label="${t('ig.show')}">
-            <button type="button" data-wk="all" data-active="${!stars}" aria-pressed="${!stars}">${t('ig.all')}</button>
-            <button type="button" data-wk="stars" data-active="${stars}" aria-pressed="${stars}">${icon('star', 12)}${t('ig.starred')}</button>
+            ${['all', ...(works?.some((w) => isVideo(w.images[0])) ? ['image', 'video'] : []), 'stars'].map((k) => html`<button type="button" data-wk="show" data-v="${k}" data-active="${shows === k}" aria-pressed="${shows === k}">${k === 'stars' ? icon('star', 12) : ''}${t(SHOWS[k])}</button>`)}
           </div>
           <input class="pr-input-field ig-works-find" type="search" spellcheck="false" placeholder="${t('ig.find')}" aria-label="${t('ig.find')}" value="${query}" />
           <button type="button" class="pr-btn" data-wk="pick-start" ${works?.length ? '' : 'disabled'}>${t('ig.pick')}</button>
@@ -134,7 +136,7 @@ function cellHtml({ w, cover, paths }) {
   const on = paths.every((p) => picked.has(p));
   return html`<div class="ig-work" data-key="${cover}" data-path="${cover}" data-gen="${w.id}" data-on="${picking && on}" data-starred="${starred}" style="--ar:${clampShape(shapeOf(w, w.images.indexOf(cover))).toFixed(4)}">
     <button type="button" class="ig-work-open" data-wk="open" title="${w.prompt}" aria-label="${w.prompt}" ${picking ? html`aria-pressed="${on}"` : ''}>${src ? html`<img alt="" src="${src}" />` : html`<img alt="" />`}</button>
-    ${paths.length > 1 ? html`<span class="ig-work-n">${countText(paths.length)}</span>` : ''}
+    ${isVideo(cover) ? html`<span class="ig-work-n is-film">${icon('play', 11)}${clock(w.seconds || 0)}</span>` : paths.length > 1 ? html`<span class="ig-work-n">${countText(paths.length)}</span>` : ''}
     ${picking
       ? html`<span class="ig-work-tick" aria-hidden="true">${on ? icon('check', 12) : ''}</span>`
       : html`<button type="button" class="ig-work-star" data-wk="star" aria-pressed="${starred}" aria-label="${t(starred ? 'ig.unstar' : 'ig.star')}" title="${t(starred ? 'ig.unstar' : 'ig.star')}">${icon('star', 14)}</button>`}
@@ -145,7 +147,7 @@ function drawWall() {
   const wall = $('.ig-wall', root);
   const list = cells();
   if (!list.length) {
-    const text = works == null ? (failed ? t('ig.worksFailed') : '') : !works.length ? t('ig.worksNone') : query.trim() ? t('ig.worksNoHit', { q: query.trim() }) : t('ig.worksNoStar');
+    const text = works == null ? (failed ? t('ig.worksFailed') : '') : !works.length ? t('ig.worksNone') : query.trim() ? t('ig.worksNoHit', { q: query.trim() }) : t(shows === 'stars' ? 'ig.worksNoStar' : 'ig.worksNone');
     morph(wall, text ? html`<p class="ig-works-note" data-key="note">${text}</p>` : html``);
     return;
   }
@@ -185,9 +187,8 @@ async function onClick(e) {
   const el = e.target.closest('.ig-work');
   const cell = el && cells().find((c) => c.cover === el.dataset.path && c.w.id === el.dataset.gen);
   switch (act) {
-    case 'all':
-    case 'stars':
-      stars = act === 'stars';
+    case 'show':
+      shows = e.target.closest('[data-wk]').dataset.v;
       draw();
       $('.ig-works-scroll', root).scrollTop = 0;
       break;
@@ -221,7 +222,7 @@ async function onClick(e) {
       break;
     case 'pick-delete': {
       const n = picked.size;
-      const ok = await confirmDialog({ title: t('ig.deleteDo'), body: n === 1 ? t('ig.deleteOne') : t('ig.deleteMany', { n }), confirm: t('ig.deleteDo'), danger: true });
+      const ok = await confirmDialog({ title: t('ig.deleteDo'), body: [...picked].some(isVideo) ? t(n === 1 ? 'ig.v.deleteOne' : 'ig.v.deleteMany', { n }) : n === 1 ? t('ig.deleteOne') : t('ig.deleteMany', { n }), confirm: t('ig.deleteDo'), danger: true });
       if (ok && (await removeImages([...picked]))) endPick();
       break;
     }

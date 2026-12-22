@@ -84,6 +84,7 @@ async fn main() -> anyhow::Result<()> {
     let ui = std::fs::canonicalize(&args.ui).unwrap_or(args.ui.clone());
     let app = Router::new()
         .route("/ws", get(ws_handler))
+        .route("/media/{path}", get(media))
         .fallback_service(ServeDir::new(&ui).append_index_html_on_directories(true))
         .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
         .with_state(state);
@@ -108,6 +109,28 @@ fn real_handler(sink: EventSink) -> anyhow::Result<Arc<dyn Handler>> {
 #[cfg(not(feature = "engine"))]
 fn real_handler(_sink: EventSink) -> anyhow::Result<Arc<dyn Handler>> {
     anyhow::bail!("built without the `engine` feature; run with --mock")
+}
+
+/// A generated video, as the desktop app's `prism-media:` gives it.
+#[cfg(feature = "engine")]
+async fn media(uri: axum::http::Uri, headers: HeaderMap) -> Response {
+    let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let path = uri.path().trim_start_matches("/media/").to_string();
+    let Ok(r) = tokio::task::spawn_blocking(move || prism_bridge::media::reply(&path, range.as_deref())).await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let mut out = (StatusCode::from_u16(r.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), r.body).into_response();
+    for (k, v) in r.headers {
+        if let Ok(v) = HeaderValue::from_str(&v) {
+            out.headers_mut().insert(k, v);
+        }
+    }
+    out
+}
+
+#[cfg(not(feature = "engine"))]
+async fn media() -> StatusCode {
+    StatusCode::NOT_FOUND
 }
 
 /// Reject cross-site WebSocket connections: only pages served by this server

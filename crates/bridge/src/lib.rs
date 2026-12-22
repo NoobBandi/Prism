@@ -18,6 +18,8 @@ pub mod documents;
 pub mod files;
 pub mod hosts;
 pub mod logging;
+#[cfg(feature = "engine")]
+pub mod media;
 pub mod mock;
 pub mod mock_hosts;
 pub mod preview;
@@ -684,6 +686,30 @@ pub struct Bridge {
     /// Sign in with ChatGPT waiting for the browser (start → wait / cancel).
     signin: Arc<Mutex<Option<prism_engine::chatgpt::PendingSignIn>>>,
     signin_cancel: Arc<Mutex<Option<prism_engine::chatgpt::CancellationToken>>>,
+    /// Videos being made at a provider.
+    videos: Arc<prism_engine::images::video::Videos>,
+}
+
+/// The video jobs, asking with each provider's address and key of the moment
+/// and telling the page about every change (`image_job`).
+#[cfg(feature = "engine")]
+fn video_jobs(engine: &Engine, sink: &EventSink) -> Arc<prism_engine::images::video::Videos> {
+    use prism_engine::images::{dashscope_origin, video};
+    use prism_protocol::{ErrorCode, ProviderErrorInfo};
+    let (engine, sink) = (engine.clone(), sink.clone());
+    // A test's stand-in for a provider needn't be waited for.
+    let poll = std::env::var("PRISM_VIDEO_POLL_MS").ok().filter(|_| cfg!(debug_assertions)).and_then(|v| v.parse().ok());
+    video::Videos::new(
+        Arc::new(move |id| {
+            let cfg = engine.config();
+            let pc = cfg.provider(id).map_err(|e| anyhow::anyhow!(info_err(e.info())))?;
+            let origin = dashscope_origin(pc).ok_or_else(|| anyhow::anyhow!(info_err(ProviderErrorInfo::new(ErrorCode::Unsupported).with_provider(id))))?;
+            let key = engine.resolve_api_key(id).filter(|k| !k.is_empty()).ok_or_else(|| anyhow::anyhow!(info_err(ProviderErrorInfo::new(ErrorCode::MissingKey).with_provider(id))))?;
+            Ok(video::Access { origin, key })
+        }),
+        Arc::new(move |session, generation| sink(json!({ "thread_id": Value::Null, "event": { "type": "image_job", "session_id": session, "generation": generation } }))),
+        poll.map_or(video::POLL, std::time::Duration::from_millis),
+    )
 }
 
 #[cfg(feature = "engine")]
@@ -753,10 +779,15 @@ impl Bridge {
                 }
             });
         }
+        let videos = video_jobs(&engine, &sink);
+        if tokio::runtime::Handle::try_current().is_ok() {
+            videos.resume();
+        }
         Self {
             engine,
             threads,
             sink,
+            videos,
             waker,
             signin: Arc::new(Mutex::new(None)),
             signin_cancel: Arc::new(Mutex::new(None)),
@@ -1305,6 +1336,54 @@ impl Handler for Bridge {
                     .map_err(err)?;
                 Ok(json!({"session": session, "generation": generation}))
             }
+            // ── Video generation ─────────────────────────────────────────────
+            "video_models" => {
+                use prism_engine::images::video;
+                let cfg = self.engine.config();
+                let mut out = Vec::new();
+                for (pid, pc) in &cfg.providers {
+                    if prism_engine::images::dashscope_origin(pc).is_none() {
+                        continue;
+                    }
+                    let priced = video::priced(pc);
+                    for m in self.engine.list_models(pid).await.unwrap_or_default() {
+                        if let Some(caps) = video::of(&m.id) {
+                            out.push(json!({ "provider": pid, "id": m.id, "name": caps.name, "caps": caps, "price": match priced { Some(true) => "listed", Some(false) => "plan", None => "unknown" } }));
+                        }
+                    }
+                }
+                Ok(Value::Array(out))
+            }
+            "video_generate" => {
+                let text = |k: &str| args.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+                let (session, generation) = self
+                    .videos
+                    .start(prism_engine::images::video::Request {
+                        session_id: text("session_id"),
+                        provider: str_arg(&args, "provider")?.into(),
+                        model: str_arg(&args, "model")?.into(),
+                        prompt: str_arg(&args, "prompt")?.into(),
+                        tier: str_arg(&args, "tier")?.into(),
+                        ratio: text("ratio").unwrap_or_else(|| "auto".into()),
+                        seconds: args.get("seconds").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).ok_or("missing number argument 'seconds'")?,
+                        audio: args.get("audio").and_then(Value::as_bool).unwrap_or(true),
+                        frames: strings_arg(&args["frames"]),
+                        seed: args.get("seed").and_then(Value::as_i64),
+                    })
+                    .await
+                    .map_err(err)?;
+                Ok(json!({ "session": session, "generation": generation }))
+            }
+            "video_cancel" => {
+                let g = self.videos.cancel(str_arg(&args, "session_id")?, str_arg(&args, "generation_id")?).await.map_err(err)?;
+                Ok(serde_json::to_value(g).map_err(err)?)
+            }
+            "video_poster" => {
+                use base64::Engine as _;
+                let path = str_arg(&args, "path")?.to_string();
+                let bytes = base64::engine::general_purpose::STANDARD.decode(str_arg(&args, "data")?).map_err(err)?;
+                blocking(move || prism_engine::images::files::set_poster(&path, &bytes)).await.map(|()| Value::Null)
+            }
             "image_sessions" => {
                 Ok(serde_json::to_value(prism_engine::images::list()).map_err(err)?)
             }
@@ -1322,7 +1401,11 @@ impl Handler for Bridge {
                 let _permit = BUSY.acquire().await.map_err(err)?;
                 let path = str_arg(&args, "path")?.to_string();
                 let edge = args.get("edge").and_then(Value::as_u64).map(|e| e as u32);
-                blocking(move || prism_engine::images::files::data_url(&path, edge)).await.map(Value::String)
+                match blocking(move || prism_engine::images::files::data_url(&path, edge)).await {
+                    // A video without its picture yet: the page makes one.
+                    Err(e) if e == "no_poster" => Ok(Value::Null),
+                    r => r.map(Value::String),
+                }
             }
             "image_library" => blocking(|| Ok(prism_engine::images::library())).await.and_then(|v| serde_json::to_value(v).map_err(err)),
             "image_star" => {

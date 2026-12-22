@@ -3003,7 +3003,7 @@ impl Handler for MockBridge {
                     .collect();
                 Ok(Value::Array(out))
             }
-            "image_sessions" | "image_library" => Ok(json!([])),
+            "image_sessions" | "image_library" | "video_models" => Ok(json!([])),
             "create_thread" => {
                 let mut args = args;
                 crate::take_scratch(&mut args, false)?;

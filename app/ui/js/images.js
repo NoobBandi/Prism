@@ -1,9 +1,11 @@
-// Images: a view next to chat for image-generation models (Wan / Qwen Image on
-// DashScope). A session is a feed of generations: a prompt, its images, and
+// Images: a view next to chat for image and video models (Wan / Qwen Image and
+// Wan Video on DashScope). A session is a feed of generations: a prompt, its images, and
 // what can be done next. Reference images go in the box (picked, dropped,
 // pasted, or taken from a result) and the prompt calls them 圖1, 圖2 …. The
 // box offers what the chosen model takes (images-data.js `fit`); several
-// generations may run at once. History lives in the sidebar's list; the page
+// generations may run at once. A switch in the box turns it to videos, with
+// their own choices and price; their jobs belong to the engine and their cards
+// are images-video.js. History lives in the sidebar's list; the page
 // of all works is images-works.js.
 //
 // Motion (calm, like the rest of Prism's working signals): while waiting,
@@ -25,6 +27,10 @@ import {
 import { openViewer, CARD_EDGE } from './images-viewer.js';
 import { initWorks, openWorks } from './images-works.js';
 import { wait, handOver, settle } from './images-wait.js';
+import { isFilm, isActive, fitVideo, secsText, costText, usualText, learnFilm, filmBatch, updateFilm, filmError } from './images-video.js';
+import { videoIn, stopPreview, keepFrame, keepFirstFrame } from './images-media.js';
+import { tellFilm } from './notify.js';
+import { isFocused } from './power.js';
 
 export { imageThumb, cachedThumb };
 
@@ -58,13 +64,23 @@ let modelsRun = 0;
 let session = null; // current ImageSession (or null for a new one)
 // What the person asked for; `now()` is what the chosen model makes of it.
 let opts = { model: null, ratio: 'auto', tier: '2K', n: 1, seed: null, negative: '' };
+// The same for videos. `mode`: what the box makes, 'image' or 'video'.
+let mode = 'image';
+let film = { model: null, tier: null, ratio: 'auto', seconds: null, audio: true };
+let starting = false; // a video is on its way to the engine
 let refs = []; // reference images in the box: { id, name, path?, w?, h? } (no path: being read)
 let pop = null; // open popover of the box: 'model' | 'size' | 'more'
 
 const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches || document.getElementById('stage')?.dataset.motion === 'off';
+/** The box makes videos. */
+const filming = () => state.videoModels.length > 0 && (mode === 'video' || !models.length);
 const model = () => modelOf(opts.model);
 const caps = () => capsOf(model());
 const now = () => fit(opts, caps(), refs.length);
+const filmModel = () => filmModelOf(film.model);
+const filmNow = () => fitVideo(film, filmModel().caps);
+/** How many pictures the box takes. */
+const limits = () => (filming() ? { min: 0, max: filmModel().caps.frames } : caps().refs);
 
 // ── Data ────────────────────────────────────────────────────────────────────
 
@@ -79,28 +95,32 @@ export async function loadImageSessions() {
 
 async function loadModels() {
   const run = ++modelsRun;
-  let list = [];
-  try {
-    list = (await transport.call('image_models')) || [];
-  } catch {
-    // none: the page says so and offers to check again
-  }
+  // None: the page says so and offers to check again.
+  const [list, films] = await Promise.all(['image_models', 'video_models'].map((m) => transport.call(m).then((x) => x || [], () => [])));
   if (run !== modelsRun) return;
-  const had = modelsReady && models.length > 0;
+  const had = modelsReady && !noModels();
   const first = !modelsReady;
   models = list;
+  state.videoModels = films;
+  root.dataset.films = String(films.length > 0);
   modelsReady = true;
   const saved = lsGet('imageOpts', null);
   if (saved && first) opts = { ...opts, ...Object.fromEntries(['model', 'ratio', 'tier', 'n'].filter((k) => saved[k] != null).map((k) => [k, saved[k]])) };
-  if (!models.some((m) => key(m) === opts.model)) opts.model = models[0] ? key(models[0]) : null;
+  if (saved && first) {
+    mode = saved.mode === 'video' ? 'video' : 'image';
+    film = { ...film, ...saved.film };
+  }
+  if (!modelOf(opts.model)) opts.model = models[0] ? key(models[0]) : null;
+  if (!filmModelOf(film.model)) film.model = films[0] ? key(films[0]) : null;
   renderDock();
-  if (root.dataset.empty === 'true' && (first || had !== models.length > 0)) renderFeed();
+  if (root.dataset.empty === 'true' && (first || had === noModels())) renderFeed();
 }
 
-const noModels = () => modelsReady && !models.length;
+const noModels = () => modelsReady && !models.length && !state.videoModels.length;
 
 const key = (m) => `${m.provider}::${m.id}`;
 const modelOf = (k) => models.find((m) => key(m) === k) || null;
+const filmModelOf = (k) => state.videoModels.find((m) => key(m) === k) || null;
 
 // Learned typical duration per model×count (rolling median of the last 10).
 function typicalMs(model, n) {
@@ -143,6 +163,10 @@ export function initImages(el) {
   });
   initDrop();
   on('images-reference', (paths) => useAsRefs(paths));
+  on('images-animate', (path) => animate(path));
+  transport.on((p) => {
+    if (!p?.thread_id && p?.event?.type === 'image_job') onJob(p.event.session_id, p.event.generation);
+  });
   on('images-open', (id) => emit('open-image', id));
   on('images-changed', async (c) => {
     if (c.removed) refs = refs.filter((r) => !c.removed.includes(r.path));
@@ -151,7 +175,7 @@ export function initImages(el) {
     if (id && session) {
       const next = await transport.call('image_session', { id }).catch(() => null);
       if (state.activeImage !== id) return;
-      if (next || !pendingFor(id).length) session = next;
+      if (next || !pendingFor(id).length) session = next && current(next);
       if (session) renderFeed({ stay: true });
       else newImageSession();
     }
@@ -160,6 +184,7 @@ export function initImages(el) {
   onLang(() => {
     renderDock();
     if (root.dataset.empty === 'true') renderFeed();
+    else if (films().length) renderFeed({ stay: true });
   });
   // A provider added, removed or changed in Settings.
   let sig = '';
@@ -180,7 +205,7 @@ let pendingTimer = 0;
 function ensurePendingTimer() {
   if (pendingTimer) return;
   pendingTimer = setInterval(() => {
-    if (!state.imagePending.size) { clearInterval(pendingTimer); pendingTimer = 0; return; }
+    if (!state.imagePending.size && !films().length) { clearInterval(pendingTimer); pendingTimer = 0; return; }
     if (!document.hidden) updatePending();
   }, 250);
 }
@@ -200,7 +225,8 @@ export async function openImageSession(id) {
   renderDock();
   if (!id) return;
   try {
-    session = await transport.call('image_session', { id });
+    const got = current(await transport.call('image_session', { id }));
+    if (state.activeImage === id) session = got;
   } catch (e) {
     // One whose first generation is still running isn't written yet.
     if (!pendingFor(id).length) emit('toast', { level: 'error', text: t('err.generic', { e: e.message }) });
@@ -226,6 +252,7 @@ export function newImageSession({ keep = false } = {}) {
 }
 
 export function openImageWorks() {
+  stopPreview();
   setPage('works');
   state.activeImage = null;
   session = null;
@@ -241,6 +268,9 @@ export function currentImageTitle() {
 
 /** Generations of a session still running, in the order they were sent. */
 const pendingFor = (id) => (id ? [...state.imagePending.values()].filter((p) => p.sessionId === id) : []);
+
+/** The open session's videos still being made. */
+const films = () => (session?.generations || []).filter(isActive);
 
 /** The prompt with the references it names marked. */
 const promptHtml = (g, count) => promptParts(g.prompt, count).map((x) => (typeof x === 'string' ? x : html`<span class="ig-tag">${x.text}</span>`));
@@ -285,6 +315,7 @@ function doneCard(g, path, i) {
       <div class="ig-acts">
         <button type="button" data-ig="star" aria-pressed="${on}" title="${t(on ? 'ig.unstar' : 'ig.star')}" aria-label="${t(on ? 'ig.unstar' : 'ig.star')}">${icon('star', 13)}</button>
         <button type="button" data-ig="reference" title="${t('ig.useRef')}" aria-label="${t('ig.useRef')}">${icon('image', 13)}</button>
+        <button type="button" class="ig-animate" data-ig="animate" title="${t('ig.v.animate')}" aria-label="${t('ig.v.animate')}">${icon('film', 13)}</button>
         <button type="button" data-ig="download" title="${t('ig.download')}" aria-label="${t('ig.download')}">${icon('download', 13)}</button>
         <button type="button" data-ig="copy" title="${t('ig.copy')}" aria-label="${t('ig.copy')}">${icon('copy', 13)}</button>
       </div>
@@ -321,6 +352,10 @@ function batchNode(g, { pending = false, reveal = false } = {}) {
   sec.querySelectorAll('img[data-thumb]').forEach((img) => imageThumb(img.dataset.thumb).then((u) => (img.src = u)).catch(() => (img.parentElement.dataset.gone = 'true')));
   return sec;
 }
+
+/** A video's node: made by images-video.js, with the page's own way of coming into focus. */
+const filmNode = (g, reveal = false) =>
+  filmBatch(g, { name: filmModelOf(`${g.provider}::${g.model}`)?.name, reveal: reveal && ((card, img) => (reduce() ? img.animate({ opacity: [0, 1] }, { duration: 200 }) : develop(card, img, 0))) });
 
 async function hydrate(card, i, reveal) {
   try {
@@ -360,8 +395,9 @@ function renderFeed({ stay = false } = {}) {
   const pend = pendingFor(state.activeImage);
   const sc = $('#ig-feed', root);
   const top = sc.scrollTop;
-  feed.replaceChildren();
   const empty = !gens.length && !pend.length;
+  stopPreview();
+  if (!empty || !$('.ig-home', feed)) feed.replaceChildren();
   root.dataset.empty = String(empty);
   root.dataset.nomodels = String(noModels());
   if (state.imagesPage !== 'works') emit('image-empty', empty);
@@ -383,27 +419,30 @@ function renderFeed({ stay = false } = {}) {
   }
   if (empty) {
     // Same language as the chat home: badge · display greeting · cards, plus
-    // image-specific style presets painted in CSS.
-    setHtml(
+    // image-specific style presets painted in CSS. Only its words change with
+    // the switch between images and videos.
+    const v = filming() ? 'ig.v.' : 'ig.';
+    morph(
       feed,
       html`<div class="pr-home ig-home" data-testid="image-home">
         <div class="pr-home-badge"><span class="pr-home-dots"><i></i><i></i><i></i><i></i></span>IMAGE STUDIO</div>
-        <h1 class="pr-home-greet">${t('ig.hero')}</h1>
-        <p class="pr-home-sub">${t('ig.heroSub')}</p>
+        <h1 class="pr-home-greet">${t(`${v}hero`)}</h1>
+        <p class="pr-home-sub">${t(`${v}heroSub`)}</p>
         <div class="ig-styles" role="list">
           ${STYLES.map(
             (s, i) => html`<button type="button" class="ig-style" role="listitem" data-ig="style" data-k="${s.k}" style="--art:${s.art};--i:${i}">
               <span class="ig-style-art" aria-hidden="true"></span><span class="ig-style-name">${t(`ig.st.${s.k}`)}</span></button>`,
           )}
         </div>
-        <div class="pr-home-suggest">${['ig.sg1', 'ig.sg2', 'ig.sg3', 'ig.sg4'].map((k) => html`<button type="button" class="pr-suggest" data-ig="suggest">${icon('sparkle', 13)}<span>${t(k)}</span></button>`)}</div>
+        <div class="pr-home-suggest">${[1, 2, 3, 4].map((n) => html`<button type="button" class="pr-suggest" data-ig="suggest">${icon('sparkle', 13)}<span>${t(`${v}sg${n}`)}</span></button>`)}</div>
       </div>`,
     );
     return;
   }
   // In the order they were sent, the running ones in their places.
   const all = [...gens.map((g) => [Date.parse(g.created_at) || 0, g, false]), ...pend.map((p) => [p.started, p, true])];
-  for (const [, g, pending] of all.sort((a, b) => a[0] - b[0])) feed.appendChild(batchNode(g, { pending }));
+  for (const [, g, pending] of all.sort((a, b) => a[0] - b[0])) feed.appendChild(isFilm(g) ? filmNode(g) : batchNode(g, { pending }));
+  if (films().length) ensurePendingTimer();
   if (stay) sc.scrollTop = top;
   else scrollBottom();
 }
@@ -422,10 +461,16 @@ function scrollBottom() {
 function updatePending() {
   if (state.view !== 'images' || state.imagesPage === 'works') return;
   for (const p of pendingFor(state.activeImage)) updateOne(p);
+  for (const g of films()) {
+    const el = batchEl(g.id);
+    if (el) updateFilm(el, g);
+  }
 }
 
+const batchEl = (id) => feed?.querySelector(`.ig-batch[data-gen="${id}"]`);
+
 function updateOne(pend) {
-  const el = feed?.querySelector(`.ig-batch[data-gen="${pend.id}"]`);
+  const el = batchEl(pend.id);
   if (!el) return;
   const ms = Date.now() - pend.started;
   const m = pend.typical;
@@ -455,7 +500,8 @@ function updateOne(pend) {
 
 /** Why the references don't fit the model, or ''. */
 function refProblem() {
-  const { min, max } = caps().refs;
+  const { min, max } = limits();
+  if (filming()) return refs.length > max ? t('ig.v.framesOver', { n: max, k: refs.length - max }) : '';
   if (refs.length > max) return max ? t('ig.refsOver', { n: max, k: refs.length - max }) : t('ig.refsNone');
   if (refs.length < min) return t('ig.refsMin', { n: min });
   return '';
@@ -502,7 +548,47 @@ function morePopHtml() {
   </div>`;
 }
 
+function filmPopHtml() {
+  const m = filmModel();
+  const c = m.caps;
+  const s = filmNow();
+  const glyph = (r) => {
+    const [w, h] = r.split(':').map(Number);
+    return html`<i class="ig-ratio-glyph" style="--rw:${w};--rh:${h}"></i>`;
+  };
+  const { min, max } = c.seconds;
+  return html`<div class="ig-menu ig-pop" role="dialog" aria-label="${t('ig.v.sizePop')}" data-key="pop-film" data-testid="video-size-pop">
+    <section><h5>${t('ig.ratio')}</h5><div class="ig-opts">${['auto', ...c.ratios].map((r) => optHtml('pick-ratio', r, r === 'auto' ? t(refs.length ? 'ig.v.asFrame' : 'ig.auto') : html`${glyph(r)}${r}`, s.ratio === r))}</div></section>
+    <section><h5>${t('ig.tier')}</h5><div class="ig-opts">${c.tiers.map((x) => optHtml('pick-tier', x.id, x.id, s.tier === x.id))}</div></section>
+    <section><h5>${t('ig.v.length')}<output>${secsText(s.seconds)}</output></h5>
+      <input type="range" class="ig-range" min="${min}" max="${max}" step="1" value="${s.seconds}" aria-label="${t('ig.v.length')}" aria-valuetext="${secsText(s.seconds)}" style="--at:${(s.seconds - min) / (max - min)}" /></section>
+    <small class="ig-pop-note">${costText(m, s) ? `${costText(m, s)}${m.price === 'listed' ? ` · ${t('ig.v.costNote')}` : ''}` : t('ig.v.costUnknown')}</small>
+  </div>`;
+}
+
+/** The first and the last picture of a video, each in its place. */
+function framesHtml() {
+  const { max } = limits();
+  const problem = refProblem();
+  const label = (i) => (i ? t('ig.v.last') : t('ig.v.first'));
+  // The last one has a meaning only after a first.
+  const free = refs.length < max && (!refs.length || refs[refs.length - 1].path);
+  return html`<div class="ig-tray is-frames" data-key="frames" data-problem="${!!problem}" data-testid="video-frames">
+    ${refs.map((r, i) => {
+      const src = r.path && cachedThumb(r.path);
+      return html`<figure class="ig-frame" data-key="ref-${r.id}"><div class="ig-ref" data-ref="${r.id}" data-state="${r.path ? 'ready' : 'loading'}" data-over="${i >= max}">
+        <span class="ig-ref-pic">${src ? html`<img alt="" src="${src}" />` : html`<img alt="" />`}</span>
+        <button type="button" class="ig-ref-x" data-ig="ref-remove" aria-label="${t('ig.refRemove', { n: label(i) })}" title="${t('ig.refRemove', { n: label(i) })}">${icon('x', 10)}</button>
+      </div><figcaption>${i < max ? label(i) : ''}</figcaption></figure>`;
+    })}
+    ${free ? html`<figure class="ig-frame" data-key="ref-add"><button type="button" class="ig-ref-add" data-ig="ref-add" title="${t('ig.v.add', { n: label(refs.length) })}" aria-label="${t('ig.v.add', { n: label(refs.length) })}">${icon('plus', 16)}</button>
+      <figcaption>${label(refs.length)}<em>${t('ig.v.optional')}</em></figcaption></figure>` : ''}
+    ${problem ? html`<span class="ig-tray-note" data-key="note" role="status">${problem}</span>` : ''}
+  </div>`;
+}
+
 function trayHtml() {
+  if (filming()) return framesHtml();
   const { min, max } = caps().refs;
   if (!refs.length && !min) return '';
   const problem = refProblem();
@@ -521,53 +607,74 @@ function trayHtml() {
   </div>`;
 }
 
-function renderDock() {
-  if (!dock) return;
-  const m = model();
+const chipHtml = (id, label, cls, title) => html`<button type="button" class="pr-composer__chip ${cls}" data-ig="pop" data-v="${id}" aria-haspopup="dialog" aria-expanded="${pop === id}" title="${title}">${label}</button>`;
+
+/** The bar's right side for images: size, Advanced, send. */
+function imageEndHtml(m, blocked) {
   const c = caps();
   const s = now();
-  const running = pendingFor(state.activeImage).length > 0;
   const full = state.imagePending.size >= AT_ONCE;
   const typical = Math.round(typicalMs(m?.id, s.n) / 1000);
-  const draft = $('.ig-input', dock)?.value || '';
-  const blocked = !m || full || !!refProblem() || refs.some((r) => !r.path);
   const changed = (s.seed != null) + !!s.negative;
-  const follow = root.dataset.empty !== 'true' && atBottom();
   const sizeLabel = [s.ratio === 'auto' ? t('ig.auto') : s.ratio, c.tiers.length > 1 && !s.free ? s.tier : '', countText(s.n)].filter(Boolean).join(' · ');
-  const chip = (id, label, cls, title) => html`<button type="button" class="pr-composer__chip ${cls}" data-ig="pop" data-v="${id}" aria-haspopup="dialog" aria-expanded="${pop === id}" title="${title}">${label}</button>`;
+  return html`<div class="ig-model-wrap" data-key="size">${chipHtml('size', html`<span>${sizeLabel}</span>`, 'ig-size-btn', t('ig.sizePop'))}${pop === 'size' ? sizePopHtml() : ''}</div>
+    ${c.seed || c.negative ? html`<div class="ig-model-wrap" data-key="more">${chipHtml('more', html`<span>${changed ? t('ig.moreN', { n: changed }) : t('ig.more')}</span>`, 'ig-more-btn', t('ig.moreTip'))}${pop === 'more' ? morePopHtml() : ''}</div>` : ''}
+    ${sendKeyHtml({
+      hook: 'data-ig="generate"',
+      testid: 'image-generate',
+      label: full ? t('ig.full', { n: AT_ONCE }) : t('ig.generate'),
+      title: full ? t('ig.full', { n: AT_ONCE }) : `${t('ig.generate')} · ${t('ig.typical', { s: typical })} · Enter`,
+      disabled: blocked || full,
+    })}`;
+}
+
+/** And for videos: what it costs and takes, its choices, its sound, send. */
+function filmEndHtml(m, blocked) {
+  const s = filmNow();
+  const facts = [costText(m, s), usualText(m.id, s.tier, s.seconds)].filter(Boolean);
+  const label = [s.ratio === 'auto' ? t(refs.length ? 'ig.v.asFrame' : 'ig.auto') : s.ratio, s.tier, secsText(s.seconds)].join(' · ');
+  return html`<span class="ig-facts" data-key="facts" data-testid="video-facts">${facts.map((x) => html`<span>${x}</span>`)}</span>
+    <div class="ig-model-wrap" data-key="film">${chipHtml('film', html`<span>${label}</span>`, 'ig-size-btn', t('ig.v.sizePop'))}${pop === 'film' ? filmPopHtml() : ''}</div>
+    ${m.caps.audio ? html`<button type="button" class="pr-composer__chip ig-sound" data-key="sound" data-ig="sound" aria-pressed="${s.audio}" title="${t('ig.v.soundTip')}"><span>${t(s.audio ? 'ig.v.soundOn' : 'ig.v.soundOff')}</span></button>` : ''}
+    ${sendKeyHtml({ hook: 'data-ig="generate"', testid: 'image-generate', label: t('ig.generate'), title: [t('ig.generate'), ...facts, 'Enter'].join(' · '), disabled: blocked || starting })}`;
+}
+
+function renderDock() {
+  if (!dock) return;
+  const v = filming();
+  const m = v ? filmModel() : model();
+  const list = v ? state.videoModels : models;
+  const running = pendingFor(state.activeImage).length > 0;
+  const draft = $('.ig-input', dock)?.value || '';
+  const blocked = !m || !!refProblem() || refs.some((r) => !r.path);
+  const follow = root.dataset.empty !== 'true' && atBottom();
+  const seg = (k, label) => html`<button type="button" data-ig="mode" data-v="${k}" data-active="${v === (k === 'video')}" aria-pressed="${v === (k === 'video')}">${label}</button>`;
   morph(
     dock,
     html`
-      <div class="ig-composer ag-prism-rim pr-composer" data-keep-style data-prism-tier="1" data-busy="${running}" data-testid="image-composer">
+      <div class="ig-composer ag-prism-rim pr-composer" data-keep-style data-prism-tier="1" data-busy="${running}" data-mode="${v ? 'video' : 'image'}" data-testid="image-composer">
         ${trayHtml()}
-        <textarea class="ig-input pr-composer__input" data-key="input" data-keep-style rows="1" spellcheck="false" placeholder="${refs.length ? t('ig.phEdit') : t('ig.ph')}">
+        <textarea class="ig-input pr-composer__input" data-key="input" data-keep-style rows="1" spellcheck="false" placeholder="${t(v ? (refs.length ? 'ig.v.phFrame' : 'ig.v.ph') : refs.length ? 'ig.phEdit' : 'ig.ph')}">
 ${draft}</textarea>
         <div class="ig-tools pr-composer__bar" data-key="bar">
-          ${c.refs.max ? html`<button type="button" class="pr-composer__plus" data-key="plus" data-ig="ref-add" data-testid="image-plus" title="${t('ig.refAdd')}" aria-label="${t('ig.refAdd')}">${icon('plus', 16)}</button>` : ''}
+          ${models.length && state.videoModels.length ? html`<div class="pr-seg ig-mode" role="group" data-key="mode" aria-label="${t('ig.v.switch')}" data-testid="image-mode">${seg('image', t('ig.v.images'))}${seg('video', t('ig.v.videos'))}</div>` : ''}
+          ${!v && caps().refs.max ? html`<button type="button" class="pr-composer__plus" data-key="plus" data-ig="ref-add" data-testid="image-plus" title="${t('ig.refAdd')}" aria-label="${t('ig.refAdd')}">${icon('plus', 16)}</button>` : ''}
           <div class="ig-model-wrap" data-key="model">
-            <button type="button" class="pr-composer__chip is-pill ig-model-btn" data-ig="${models.length ? 'pop' : 'setup'}" data-v="model" aria-expanded="${pop === 'model'}" ${models.length ? html`aria-haspopup="menu"` : ''} title="${t('ig.model')}" ${modelsReady ? '' : 'disabled'}>
+            <button type="button" class="pr-composer__chip is-pill ig-model-btn" data-ig="${list.length ? 'pop' : 'setup'}" data-v="model" aria-expanded="${pop === 'model'}" ${list.length ? html`aria-haspopup="menu"` : ''} title="${t(v ? 'ig.v.model' : 'ig.model')}" ${modelsReady ? '' : 'disabled'}>
               ${m ? modelLogo(m.provider, m.id, 14) : icon('palette', 13)}<span>${m?.name || m?.id || t(modelsReady ? 'ig.setup' : 'ig.model')}</span>${m ? icon('chevron-down', 11) : ''}
             </button>
             ${pop === 'model'
-              ? html`<div class="ig-menu" role="menu" data-key="pop-model" data-glide-host>${models.map(
-                  (x) => html`<button type="button" role="menuitemradio" aria-checked="${key(x) === opts.model}" data-glide-row data-ig="pick-model" data-v="${key(x)}" data-on="${key(x) === opts.model}">
-                    ${modelLogo(x.provider, x.id, 15)}<span>${x.name || x.id}</span>${key(x) === opts.model ? icon('check', 13) : ''}</button>`,
+              ? html`<div class="ig-menu" role="menu" data-key="pop-model" data-glide-host>${list.map(
+                  (x) => html`<button type="button" role="menuitemradio" aria-checked="${x === m}" data-glide-row data-ig="pick-model" data-v="${key(x)}" data-on="${x === m}">
+                    ${modelLogo(x.provider, x.id, 15)}<span>${x.name || x.id}</span>${x === m ? icon('check', 13) : ''}</button>`,
                 )}</div>`
               : ''}
           </div>
           <div class="pr-composer__end ig-tools-end" data-key="end">
-            <div class="ig-model-wrap" data-key="size">${chip('size', html`<span>${sizeLabel}</span>`, 'ig-size-btn', t('ig.sizePop'))}${pop === 'size' ? sizePopHtml() : ''}</div>
-            ${c.seed || c.negative ? html`<div class="ig-model-wrap" data-key="more">${chip('more', html`<span>${changed ? t('ig.moreN', { n: changed }) : t('ig.more')}</span>`, 'ig-more-btn', t('ig.moreTip'))}${pop === 'more' ? morePopHtml() : ''}</div>` : ''}
-            ${sendKeyHtml({
-              hook: 'data-ig="generate"',
-              testid: 'image-generate',
-              label: full ? t('ig.full', { n: AT_ONCE }) : t('ig.generate'),
-              title: full ? t('ig.full', { n: AT_ONCE }) : `${t('ig.generate')} · ${t('ig.typical', { s: typical })} · Enter`,
-              disabled: blocked,
-            })}
+            ${v ? filmEndHtml(m, blocked) : imageEndHtml(m, blocked)}
           </div>
         </div>
-        <div class="pr-drop-veil" data-key="veil" aria-hidden="true"><span>${icon('image', 15)}${t('ig.drop')}</span></div>
+        <div class="pr-drop-veil" data-key="veil" aria-hidden="true"><span>${icon('image', 15)}${t(v ? 'ig.v.drop' : 'ig.drop')}</span></div>
       </div>`,
   );
   autosize($('.ig-input', dock));
@@ -576,6 +683,16 @@ ${draft}</textarea>
     r.asked = true;
     imageThumb(r.path).then(renderDock).catch(() => {});
   }
+}
+
+/** The box makes images or videos; what is written and put in stays. */
+function setMode(next) {
+  if (mode === next) return;
+  mode = next;
+  pop = null;
+  saveOpts();
+  renderDock();
+  if (root.dataset.empty === 'true') renderFeed();
 }
 
 function setPrompt(text) {
@@ -587,10 +704,12 @@ function setPrompt(text) {
 
 // ── Reference images ────────────────────────────────────────────────────────
 
+const fullText = (max) => (filming() ? t('ig.v.framesFull') : max ? t('ig.refsFull', { n: max }) : t('ig.refsNone'));
+
 /** How many more may be added; says why when none. */
 function room() {
-  const { max } = caps().refs;
-  if (refs.length >= max) emit('toast', { level: 'warning', text: max ? t('ig.refsFull', { n: max }) : t('ig.refsNone') });
+  const { max } = limits();
+  if (refs.length >= max) emit('toast', { level: 'warning', text: fullText(max) });
   return Math.max(0, max - refs.length);
 }
 
@@ -601,8 +720,17 @@ function useAsRefs(paths) {
   if (add.length) {
     const left = room();
     refs.push(...add.slice(0, left).map((path) => ({ id: newId(), path })));
-    if (left && add.length > left) emit('toast', { level: 'warning', text: t('ig.refsFull', { n: caps().refs.max }) });
+    if (left && add.length > left) emit('toast', { level: 'warning', text: fullText(limits().max) });
   }
+  renderDock();
+  $('.ig-input', dock).focus();
+}
+
+/** A picture of the library as the first frame of a video. */
+function animate(path) {
+  if (state.imagesPage === 'works') newImageSession({ keep: true });
+  refs = [{ id: newId(), path }];
+  setMode('video');
   renderDock();
   $('.ig-input', dock).focus();
 }
@@ -618,7 +746,7 @@ async function addRefs(list) {
   if (pics.length < list.length) emit('toast', { level: 'warning', text: t('ig.onlyImages') });
   if (!pics.length) return;
   const left = room();
-  if (left && pics.length > left) emit('toast', { level: 'warning', text: t('ig.refsFull', { n: caps().refs.max }) });
+  if (left && pics.length > left) emit('toast', { level: 'warning', text: fullText(limits().max) });
   const items = pics.slice(0, left).map((f) => ({ ...pendingFile(f.name, f.size, f.mime), read: f.read }));
   refs.push(...items);
   renderDock();
@@ -645,7 +773,7 @@ function removeRef(id) {
   const i = refs.findIndex((r) => r.id === id);
   if (i < 0) return;
   const ta = $('.ig-input', dock);
-  ta.value = withoutRef(ta.value, i + 1, refs.length);
+  if (!filming()) ta.value = withoutRef(ta.value, i + 1, refs.length);
   refs.splice(i, 1);
   renderDock();
 }
@@ -729,7 +857,7 @@ function autosize(ta) {
 }
 
 function saveOpts() {
-  lsSet('imageOpts', { model: opts.model, ratio: opts.ratio, tier: opts.tier, n: opts.n });
+  lsSet('imageOpts', { model: opts.model, ratio: opts.ratio, tier: opts.tier, n: opts.n, mode, film });
 }
 
 /** The shape to wait with: what was asked, else the last reference's. */
@@ -741,6 +869,7 @@ function waitShape(g) {
 
 /** Sends what is in the box, or `redo`: an earlier generation once more. */
 async function generate(redo = null) {
+  if (redo ? isFilm(redo) : filming()) return generateFilm(redo);
   const ta = $('.ig-input', dock);
   const m = redo ? modelOf(`${redo.provider}::${redo.model}`) : model();
   const prompt = (redo ? redo.prompt : ta.value).trim();
@@ -793,8 +922,8 @@ async function generate(redo = null) {
     if (g.status === 'done') learnMs(m.id, s.n, g.elapsed_ms);
     if (viewing()) {
       const follow = atBottom();
-      session = res.session;
-      const node = feed.querySelector(`.ig-batch[data-gen="${pend.id}"]`);
+      session = current(res.session);
+      const node = batchEl(pend.id);
       const done = batchNode(g, { reveal: true });
       if (node) {
         const was = node.querySelectorAll('.ig-card');
@@ -814,7 +943,7 @@ async function generate(redo = null) {
     // Turned down before it was sent: nothing is in the history, so what was
     // written goes back into the box.
     state.imagePending.delete(pend.id);
-    feed.querySelector(`.ig-batch[data-gen="${pend.id}"]`)?.remove();
+    batchEl(pend.id)?.remove();
     if (viewing()) {
       if (!feed.children.length) {
         state.activeImage = null;
@@ -835,9 +964,123 @@ async function generate(redo = null) {
   renderDock();
 }
 
+// ── Videos ──────────────────────────────────────────────────────────────────
+
+/** Videos being made, as last told: newer than a session read meanwhile. */
+const latest = new Map();
+const current = (s) => s && { ...s, generations: s.generations.map((g) => (isActive(g) && latest.get(g.id)) || g) };
+
+/** Hands a video to the engine, which answers at once and tells the rest. */
+async function generateFilm(redo) {
+  const ta = $('.ig-input', dock);
+  const m = redo ? filmModelOf(`${redo.provider}::${redo.model}`) : filmModel();
+  if (!m) {
+    emit('toast', { level: 'warning', text: t('ig.modelGone', { m: redo.model }) });
+    return;
+  }
+  const prompt = (redo ? redo.prompt : ta.value).trim();
+  const frames = redo ? refsOf(redo) : refs.map((r) => r.path);
+  if (!prompt || starting || (!redo && (refProblem() || frames.some((p) => !p)))) return;
+  const s = fitVideo(redo || film, m.caps);
+  const was = state.activeImage;
+  starting = true;
+  pop = null;
+  renderDock();
+  try {
+    const res = await transport.call('video_generate', { session_id: was, provider: m.provider, model: m.id, prompt, tier: s.tier, ratio: s.ratio, seconds: s.seconds, audio: s.audio, frames });
+    // Still where it was sent from: its card, and an empty box.
+    if (state.activeImage === was && state.imagesPage !== 'works') {
+      const first = !session?.generations?.length && !pendingFor(was).length;
+      state.activeImage = res.session.id;
+      session = current(res.session);
+      if (!redo) {
+        ta.value = '';
+        refs = [];
+      }
+      const g = session.generations.find((x) => x.id === res.generation.id);
+      if (first) renderFeed();
+      else {
+        feed.appendChild(filmNode(g));
+        scrollBottom();
+      }
+      ensurePendingTimer();
+      emit('image-active');
+    }
+  } catch (e) {
+    // Nothing was sent: what is in the box stays there.
+    const msg = e?.message ?? String(e);
+    emit('toast', { level: 'error', text: /^\s*\{/.test(msg) ? imageError(msg).text : t('err.generic', { e: msg }) });
+  }
+  starting = false;
+  await loadImageSessions();
+  renderDock();
+}
+
+/** A video moved on, wherever it is. */
+function onJob(id, g) {
+  const ended = !isActive(g);
+  if (ended) latest.delete(g.id);
+  else latest.set(g.id, g);
+  if (g.status === 'done') learnFilm(g);
+  const here = state.activeImage === id && state.imagesPage !== 'works';
+  const at = here && session?.id === id ? session.generations.findIndex((x) => x.id === g.id) : -1;
+  if (at >= 0) {
+    session.generations[at] = g;
+    const el = batchEl(g.id);
+    if (!el) renderFeed({ stay: true });
+    else if (!ended) updateFilm(el, g);
+    else {
+      const follow = atBottom();
+      const node = filmNode(g, true);
+      const card = node.querySelector('.ig-card');
+      if (card) handOver(el.querySelector('.ig-card'), card);
+      el.replaceWith(node);
+      if (follow) scrollBottom();
+    }
+  }
+  if (ended || g.status === 'sending') loadImageSessions();
+  if (!ended || g.status === 'canceled') return;
+  if (g.status === 'done' && state.imagesPage === 'works') emit('images-changed', {});
+  if (here && state.view === 'images' && isFocused()) return; // its card says it
+  const done = g.status === 'done';
+  tellFilm({ session: id, title: g.prompt.trim().slice(0, 40), kind: done ? 'done' : 'failed', text: done ? t('ig.v.ready') : filmError(g).text });
+}
+
+async function cancelFilm(g, button) {
+  button.disabled = true;
+  try {
+    await transport.call('video_cancel', { session_id: session.id, generation_id: g.id });
+  } catch (e) {
+    const s = e?.message ?? String(e);
+    emit('toast', { level: 'warning', text: /already_running/.test(s) ? t('ig.v.tooLate') : t('err.generic', { e: s }) });
+    button.disabled = false;
+  }
+}
+
+/** What a video's card shows, as a picture for the box. */
+async function frameToBox(card, path, button) {
+  button.disabled = true;
+  try {
+    const v = videoIn(card);
+    useAsRefs([(await (v?.readyState >= 2 ? keepFrame(v) : keepFirstFrame(path))).path]);
+  } catch (e) {
+    emit('toast', { level: 'error', text: t('ig.v.noFrame') });
+  }
+  button.disabled = false;
+}
+
 /** An earlier generation back in the box, with everything it was made from. */
 function reuse(g) {
   const k = `${g.provider}::${g.model}`;
+  if (isFilm(g)) {
+    film = { model: filmModelOf(k) ? k : film.model, tier: g.tier, ratio: g.ratio, seconds: g.seconds, audio: g.audio !== false };
+    refs = refsOf(g).map((path) => ({ id: newId(), path }));
+    setMode('video');
+    renderDock();
+    setPrompt(g.prompt);
+    return;
+  }
+  setMode('image');
   if (modelOf(k)) opts.model = k;
   opts.ratio = g.ratio || sizeText(g) || opts.ratio;
   if (g.tier) opts.tier = g.tier;
@@ -860,6 +1103,11 @@ function setPop(next) {
 function onInput(e) {
   const el = e.target;
   if (el.matches('.ig-input')) autosize(el);
+  else if (el.matches('.ig-range')) {
+    film.seconds = +el.value;
+    saveOpts();
+    renderDock();
+  }
   else if (el.matches('.ig-seed-in')) {
     const digits = el.value.replace(/\D/g, '');
     const v = digits ? Math.min(2147483647, +digits) : null;
@@ -879,7 +1127,7 @@ async function onClick(e) {
   const batch = e.target.closest('.ig-batch');
   const gen = batch && session?.generations?.find((g) => g.id === batch.dataset.gen);
   const card = e.target.closest('.ig-card');
-  const path = card?.dataset.path;
+  const path = card?.dataset.path ?? (isFilm(gen) ? gen.images[0] : undefined);
   if (!a) {
     if (gen && card?.dataset.state === 'done') openViewer(gen.images.map((p) => ({ path: p, gen })), gen.images.indexOf(path), { from: card });
     return;
@@ -919,18 +1167,26 @@ async function onClick(e) {
       if (pop === 'more') $('.ig-pop :is(input, textarea)', dock)?.focus();
       break;
     case 'pick-model':
-      opts.model = a.dataset.v;
+      (filming() ? film : opts).model = a.dataset.v;
       saveOpts();
       setPop(null);
       break;
     // The size popover stays open: its three choices belong together.
     case 'pick-ratio':
-      opts.ratio = a.dataset.v;
+      (filming() ? film : opts).ratio = a.dataset.v;
       saveOpts();
       renderDock();
       break;
     case 'pick-tier':
-      opts.tier = a.dataset.v;
+      (filming() ? film : opts).tier = a.dataset.v;
+      saveOpts();
+      renderDock();
+      break;
+    case 'mode':
+      setMode(a.dataset.v);
+      break;
+    case 'sound':
+      film.audio = !filmNow().audio;
       saveOpts();
       renderDock();
       break;
@@ -961,6 +1217,21 @@ async function onClick(e) {
       break;
     case 'reference':
       useAsRefs([path]);
+      break;
+    case 'animate':
+      animate(path);
+      break;
+    case 'v-open':
+      if (gen) openViewer([{ path, gen }], 0, { from: card });
+      break;
+    case 'v-frame':
+      if (gen) frameToBox(batch.querySelector('.ig-card'), path, a);
+      break;
+    case 'v-cancel':
+      if (gen) cancelFilm(gen, a);
+      break;
+    case 'v-task':
+      if (gen) navigator.clipboard?.writeText(gen.task).then(() => emit('toast', { level: 'success', text: t('ctx.copied') }));
       break;
     case 'refs-all':
       if (gen) useAsRefs(gen.images);

@@ -15,7 +15,7 @@
 // window is in front. You stopping a turn yourself tells nothing. Settings ›
 // General › "Notify me when work finishes" (on by default).
 
-import { state, on, getView } from './state.js';
+import { state, on, emit, getView } from './state.js';
 import { transport } from './transport.js';
 import { t } from './i18n.js';
 import { isFocused } from './power.js';
@@ -72,7 +72,9 @@ export function initNotify(actions) {
   on('active', seen);
   addEventListener('focus', seen);
   transport.on((p) => {
-    if (!p?.thread_id && p?.event?.type === 'notification_click' && p.event.thread_id) openThread(p.event.thread_id);
+    if (p?.thread_id || p?.event?.type !== 'notification_click') return;
+    if (p.event.thread_id) openThread(p.event.thread_id);
+    else if (p.event.image_id) emit('open-image', p.event.image_id);
   });
   if (notifyOn()) askPermission();
 }
@@ -97,6 +99,13 @@ function nameOf(id) {
   const th = state.threads.find((x) => x.id === id);
   const v = state.views.get(id);
   return v?.group?.group?.name || th?.group || v?.title || th?.title || t('sidebar.untitled');
+}
+
+/** Word of a finished video: `session` is the image session it belongs to. */
+export function tellFilm({ session, title, kind, text }) {
+  if (!notifyOn()) return;
+  if (transport.kind === 'tauri' && !isFocused()) transport.call('app_notify', { title, body: text, image_id: session }).catch(() => {});
+  else workToast({ key: `film-${session}`, kind, text: t('ig.v.told', { p: title, s: text }), open: t('notify.open'), onOpen: () => emit('open-image', session) });
 }
 
 /** Tells about conversation `id`; false when there was no one to tell. */

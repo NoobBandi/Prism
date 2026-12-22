@@ -2,9 +2,10 @@
 //! while the window was behind other windows or hidden. The UI decides when
 //! something is worth telling and words it (app/ui/js/notify.js); here it is
 //! shown. A click on it brings the window forward and tells the UI which
-//! conversation to open (`notification_click` on `prism://event`).
+//! conversation or image session to open (`notification_click` on
+//! `prism://event`).
 //!
-//! - `app_notify {title, body, thread_id}`: show one.
+//! - `app_notify {title, body, thread_id | image_id}`: show one.
 //! - `app_notify_permission`: ask for permission if not granted yet (on
 //!   desktop the plugin reports it granted; macOS asks on first delivery).
 
@@ -37,8 +38,10 @@ fn permission(app: &AppHandle) -> Result<Value, String> {
 fn show(app: &AppHandle, args: &Value) -> Result<Value, String> {
     let text = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
     let mut b = app.notification().builder().title(text("title")).body(text("body"));
-    if let Some(id) = args.get("thread_id").and_then(Value::as_str) {
-        b = b.extra("thread_id", id);
+    for k in ["thread_id", "image_id"] {
+        if let Some(id) = args.get(k).and_then(Value::as_str) {
+            b = b.extra(k, id);
+        }
     }
     b.show().map_err(|e| e.to_string())?;
     Ok(Value::Null)
@@ -65,11 +68,12 @@ pub fn init(app: &AppHandle) {
             let _ = w.show();
             let _ = w.set_focus();
         }
-        let thread = action.notification().and_then(|n| n.extra().get("thread_id")).and_then(Value::as_str);
-        if let Some(id) = thread {
+        let extra = |k: &str| action.notification().and_then(|n| n.extra().get(k)).and_then(Value::as_str);
+        let (thread, image) = (extra("thread_id"), extra("image_id"));
+        if thread.or(image).is_some() {
             let _ = handle.emit(
                 "prism://event",
-                json!({ "thread_id": null, "event": { "type": "notification_click", "thread_id": id } }),
+                json!({ "thread_id": null, "event": { "type": "notification_click", "thread_id": thread, "image_id": image } }),
             );
         }
     });

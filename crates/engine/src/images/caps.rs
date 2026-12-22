@@ -77,7 +77,7 @@ fn table() -> &'static Vec<Caps> {
 }
 
 /// `id` itself, or a dated snapshot of it.
-fn covers(id: &str, model: &str) -> bool {
+pub(super) fn covers(id: &str, model: &str) -> bool {
     model
         .strip_prefix(id)
         .is_some_and(|rest| rest.is_empty() || rest.strip_prefix('-').is_some_and(|d| d.starts_with("20") && d.chars().all(|c| c.is_ascii_digit() || c == '-')))

@@ -9,6 +9,8 @@
 //! - no App Nap while a turn or an image runs (see activity.rs)
 //! - `app_notify*` through `prism_call`: native notifications (see notify.rs)
 //! - one Prism at a time: a second one shows the first and leaves (see instance.rs)
+//! - `prism-media:` plays generated videos from their files (see media.rs of
+//!   the bridge); `media_open` through `prism_call` hands one to the system's player
 //! - Keep working: close to the menu bar, notifications, keep-awake, login
 //!   item, battery (see keep.rs); `app_autostart` through `prism_call`
 //!
@@ -30,6 +32,8 @@ use prism_bridge::{mock::MockBridge, EventSink, Handler};
 use serde_json::Value;
 use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
+#[cfg(feature = "engine")]
+use tauri_plugin_opener::OpenerExt;
 
 pub(crate) struct BridgeState(pub(crate) Arc<dyn Handler>);
 
@@ -66,6 +70,15 @@ async fn prism_call(
         prism_bridge::logging::client_error(args.as_ref().unwrap_or(&Value::Null));
         return Ok(Value::Null);
     }
+    #[cfg(feature = "engine")]
+    if cmd == "media_open" {
+        let path = args.as_ref().and_then(|a| a.get("path")).and_then(Value::as_str).unwrap_or_default();
+        let path = std::path::PathBuf::from(path);
+        if !prism_bridge::media::is_library_video(&path) {
+            return Err("not a video from the library".into());
+        }
+        return app.opener().open_path(path.to_string_lossy(), None::<&str>).map(|()| Value::Null).map_err(|e| e.to_string());
+    }
     let handler = state.0.clone();
     let _awake = LONG_CALLS.contains(&cmd.as_str()).then(|| work.hold());
     let out = handler.call(&cmd, args.unwrap_or(Value::Null)).await;
@@ -97,6 +110,29 @@ async fn save_text_file(app: tauri::AppHandle, name: String, text: String, ext: 
     let path = picked.into_path().map_err(|e| e.to_string())?;
     std::fs::write(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+/// Answers `prism-media:` for Prism's own window. The built-in browser's pages
+/// share the scheme table, and get nothing.
+#[cfg(feature = "engine")]
+fn media(ctx: tauri::UriSchemeContext<'_, tauri::Wry>, req: tauri::http::Request<Vec<u8>>, out: tauri::UriSchemeResponder) {
+    let own = ctx.webview_label() == "main";
+    let header = |k: &str| req.headers().get(k).and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let (path, range, origin) = (req.uri().path().to_owned(), header("range"), header("origin"));
+    tauri::async_runtime::spawn_blocking(move || {
+        let r = if own { prism_bridge::media::reply(&path, range.as_deref()) } else { prism_bridge::media::Reply { status: 403, ..Default::default() } };
+        let mut b = tauri::http::Response::builder().status(r.status);
+        for (k, v) in r.headers {
+            b = b.header(k, v);
+        }
+        // So that a frame of it can be drawn on a canvas.
+        if let Some(o) = origin.filter(|_| own) {
+            b = b.header("access-control-allow-origin", o);
+        }
+        if let Ok(r) = b.body(r.body) {
+            out.respond(r);
+        }
+    });
 }
 
 #[cfg(feature = "engine")]
@@ -187,6 +223,8 @@ pub fn run() {
     // A start at login doesn't take the keyboard away from what the person does.
     #[cfg(target_os = "macos")]
     let builder = builder.activate_ignoring_other_apps(!background);
+    #[cfg(feature = "engine")]
+    let builder = builder.register_asynchronous_uri_scheme_protocol(prism_bridge::media::SCHEME, media);
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())

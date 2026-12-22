@@ -5,7 +5,7 @@
 //! lower priority, which slows streaming and tool runs. Every engine event
 //! passes through [`Guard::observe`]; while any conversation has a turn in
 //! flight (a group's run is its lead's turn) or other long work is under way
-//! (an image being drawn), the app holds an `NSProcessInfo` activity
+//! (an image being drawn, a video being waited for), the app holds an `NSProcessInfo` activity
 //! (user-initiated, idle system sleep still allowed) and ends it as soon as
 //! all is quiet, so an idle Prism naps like any other app.
 //! Windows and Linux: no activity, only the bookkeeping.
@@ -19,6 +19,7 @@ use serde_json::Value;
 #[derive(Debug, Default)]
 pub struct Work {
     turns: HashSet<String>,
+    videos: HashSet<String>,
     other: usize,
 }
 
@@ -27,6 +28,15 @@ impl Work {
     /// conversation's own turn counts: a subagent's or a group member's
     /// events come wrapped (`subagent`, `group_member`) and are not turns.
     pub fn observe(&mut self, payload: &Value) {
+        let text = |p: &str| payload.pointer(p).and_then(Value::as_str);
+        if let (Some("image_job"), Some(id)) = (text("/event/type"), text("/event/generation/id")) {
+            if matches!(text("/event/generation/status"), Some("sending" | "queued" | "running")) {
+                self.videos.insert(id.to_owned());
+            } else {
+                self.videos.remove(id);
+            }
+            return;
+        }
         let Some(id) = payload.get("thread_id").and_then(Value::as_str) else { return };
         match payload.pointer("/event/type").and_then(Value::as_str) {
             Some("turn_started") => {
@@ -48,7 +58,7 @@ impl Work {
     }
 
     pub fn busy(&self) -> bool {
-        !self.turns.is_empty() || self.other > 0
+        !self.turns.is_empty() || !self.videos.is_empty() || self.other > 0
     }
 }
 
@@ -185,6 +195,16 @@ mod tests {
         w.observe(&json!({ "thread_id": "a", "event": { "type": "group_member", "event": { "type": "turn_started" } } }));
         w.observe(&json!({ "thread_id": null, "event": { "type": "turn_started" } }));
         assert!(!w.busy());
+    }
+
+    #[test]
+    fn a_video_counts_until_it_ends() {
+        let mut w = Work::default();
+        let job = |id: &str, status: &str| json!({ "thread_id": null, "event": { "type": "image_job", "session_id": "s", "generation": { "id": id, "status": status } } });
+        for (id, status, busy) in [("a", "sending", true), ("a", "queued", true), ("b", "running", true), ("a", "done", true), ("b", "expired", false), ("c", "canceled", false)] {
+            w.observe(&job(id, status));
+            assert_eq!(w.busy(), busy, "{id} {status}");
+        }
     }
 
     #[test]

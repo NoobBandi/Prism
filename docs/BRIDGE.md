@@ -658,15 +658,34 @@ from the preset — currently Qwen — or set in config); hosts are not sniffed.
 | `image_library` | – | `Work[]` (`{session_id, session_title, …Generation}`), newest first, only those with images |
 | `image_star` | `{ paths, on }` | number of images found |
 | `image_delete` | `{ paths }` | number of images deleted (a generation goes with its last image, a session with its last generation) |
-| `image_sessions` | – | `ImageSummary[]` (`{id, title, created_at, updated_at, image_count, cover?, model?}`) |
+| `image_sessions` | – | `ImageSummary[]` (`{id, title, created_at, updated_at, image_count, cover?, model?, running}`); `running`: videos still being made |
 | `image_session` | `{ id }` | `ImageSession` (`{id, title, created_at, updated_at, generations: Generation[]}`) |
 | `delete_image_session` | `{ id }` | `null` |
-| `image_data` | `{ path, edge? }` | `string` data URL (library images only); with `edge` a JPEG preview no larger than that, kept in `.previews` |
+| `image_data` | `{ path, edge? }` | `string` data URL (library images only); with `edge` a JPEG preview no larger than that, kept in `.previews`. For a video the preview of its poster, or `null` while it has none |
 | `image_download` | `{ path, name? }` | `string` saved path (Downloads) |
 | `image_copy` | `{ path }` | `null` (clipboard) |
 | `image_export` | `{ path, cwd? }` | `string` path under `<cwd>/assets/generated` |
+| `video_models` | – | `[{ provider, id, name, caps, price: "listed"\|"plan"\|"unknown" }]`: the enabled video models; whether the prices in `caps` apply, a plan's credits do, or it isn't known |
+| `video_generate` **E** | `{ provider, model, prompt, tier, ratio?="auto", seconds, audio?=true, frames?: string[], session_id?, seed? }` | `{ session, generation }` at once, with `status: "sending"`; the rest comes as `image_job` events. `frames`: the first and the last picture (library paths). Rejects before anything is sent when a choice isn't the model's |
+| `video_cancel` | `{ session_id, generation_id }` | `Generation`; rejects with `already_running` once it has begun |
+| `video_poster` | `{ path, data }` (base64 image) | `null`: the still that stands for a video (the page draws it; the engine has no decoder) |
 
 `Generation`: `{id, prompt, provider, model, size, n, tier?, ratio?, references?, reference?, seed?, negative?, dims?: [w, h][], starred?: string[], created_at, status: "done"|"error", error?, images: string[], elapsed_ms}`.
+
+**Videos.** A video is a `Generation` with `kind: "video"`, `seconds`, `audio?`,
+`task?` (the provider's id) and one `.mp4` in `images`. Its `status` goes
+`sending → queued → running → done`, or ends in `error`, `canceled`, `unsure`
+(sent, but no answer: it may be charged) or `expired` (results are kept for 24
+hours). The job is written down before it is sent and never sent twice; after a
+restart the engine goes on asking for it. `trouble?` says why the provider can't
+be asked right now. Every change is an event with no thread:
+`{ type: "image_job", session_id, generation }`. Models and prices:
+`crates/engine/video_models.toml`.
+
+The page plays videos from their files: `prism-media://localhost/<path>` in the
+desktop app (only for Prism's own window), `/media/<path>` from the dev server,
+both with byte ranges and only for the library's videos. `media_open {path}`
+(desktop) opens one in the system's player.
 
 `caps` (`crates/engine/image_models.toml`): `{known, tiers: [{id, side, text_only}], auto?: "tier"|"omit", ratios, count, refs: {min, max, mb}, seed, negative}`. `text_only`: not with reference images; `auto`: the model can choose the shape (`omit`: and the resolution); `negative`: characters of what to avoid, 0 without it; `known: false`: a model without a description gets the plain set.
 
@@ -723,7 +742,8 @@ Tauri-only extras: `pick_folder` → `string|null` (native dialog); `save_text_f
 `check_endpoint` in the mock: `server:"lmstudio"` → refused; host `10.0.0.9` →
 answers like LM Studio (`server_mismatch`); `location:"cloud"` without
 `api_key`/`provider_id` → `needs_key`; anything else → an Ollama with 4 models.
-Of the image commands the mock only answers `image_models` and `image_sessions`.
+Of the image commands the mock only answers `image_models`, `video_models` and
+`image_sessions` (and `image_library`), the last three empty.
 A prompt with `subagent`, `parallel`, `子任務` or `平行` runs three subagents
 at once (two explorers and a worker whose edit asks for approval). A prompt with
 `server`, `dev server`, `伺服器` or `serve` leaves an `npm run dev` running in

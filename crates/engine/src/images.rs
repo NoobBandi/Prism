@@ -22,16 +22,20 @@ use std::time::{Duration, Instant};
 
 pub mod caps;
 pub mod files;
+pub mod video;
 
 use anyhow::{anyhow, bail, Context};
 use prism_config::ProviderConfig;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// One prompt and its images.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// One prompt and its images (or its video, see [`video`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Generation {
     pub id: String,
+    /// "video"; absent: pictures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     pub prompt: String,
     pub provider: String,
     pub model: String,
@@ -53,6 +57,17 @@ pub struct Generation {
     pub seed: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub negative: Option<String>,
+    /// A video's length, and whether it has sound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<bool>,
+    /// The provider's name for the job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    /// Why the job can't be looked at just now (it is tried again).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trouble: Option<String>,
     /// Width and height of each image.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dims: Vec<[u32; 2]>,
@@ -60,7 +75,7 @@ pub struct Generation {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub starred: Vec<String>,
     pub created_at: String,
-    /// "done" | "error"
+    /// "done" | "error"; a video has more, see [`video`]
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -89,6 +104,9 @@ pub struct ImageSummary {
     pub created_at: String,
     pub updated_at: String,
     pub image_count: usize,
+    /// Videos being made.
+    #[serde(default)]
+    pub running: usize,
     /// Latest image (absolute path), for the thumbnail.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover: Option<String>,
@@ -158,6 +176,7 @@ pub fn list() -> Vec<ImageSummary> {
                 .cloned();
             ImageSummary {
                 image_count: s.generations.iter().map(|g| g.images.len()).sum(),
+                running: s.generations.iter().filter(|g| video::active(&g.status)).count(),
                 model: s.generations.last().map(|g| g.model.clone()),
                 id: s.id,
                 title: s.title,
@@ -248,6 +267,7 @@ pub fn remove(paths: &[String]) -> anyhow::Result<usize> {
     for mut s in sessions() {
         let mut files = Vec::new();
         for g in &mut s.generations {
+            // (A video being made has none yet, and stays.)
             let keep: Vec<bool> = g.images.iter().map(|p| !paths.contains(p)).collect();
             if keep.iter().all(|k| *k) {
                 continue;
@@ -261,9 +281,9 @@ pub fn remove(paths: &[String]) -> anyhow::Result<usize> {
         if files.is_empty() {
             continue;
         }
-        s.generations.retain(|g| !g.images.is_empty() || g.status == "error");
+        s.generations.retain(|g| !g.images.is_empty() || g.status != "done");
         // The record first: a file that can't be removed is only left over.
-        if s.generations.iter().all(|g| g.images.is_empty()) {
+        if s.generations.iter().all(|g| g.images.is_empty() && !video::active(&g.status)) {
             std::fs::remove_dir_all(session_dir(&s.id)?)?;
         } else {
             save(&s)?;
@@ -348,7 +368,7 @@ fn safe_stem(s: &str) -> String {
 /// return an error and the UI falls back to the web clipboard.
 pub fn copy_to_clipboard(path: &str) -> anyhow::Result<()> {
     let src = Path::new(path);
-    if !in_library(src) {
+    if !in_library(src) || video::is_video(src) {
         bail!("not an image from the library");
     }
     #[cfg(target_os = "macos")]
@@ -391,6 +411,7 @@ fn mime_of(p: &Path) -> &'static str {
         Some("jpg") | Some("jpeg") => "image/jpeg",
         Some("webp") => "image/webp",
         Some("gif") => "image/gif",
+        Some("mp4") => "video/mp4",
         _ => "image/png",
     }
 }
@@ -442,16 +463,64 @@ pub enum Size<'a> {
     Of { tier: &'a str, ratio: &'a str },
 }
 
+/// The session named, one to be made under that name, or a new one.
+fn session_for(id: Option<&str>) -> anyhow::Result<String> {
+    Ok(match id {
+        Some(id) if session_dir(id)?.join("session.json").exists() || uuid::Uuid::parse_str(id).is_ok() => id.to_string(),
+        Some(id) => bail!("image session {id} not found"),
+        None => uuid::Uuid::new_v4().to_string(),
+    })
+}
+
+/// Adds a generation to its session, which is made with its first.
+fn append(session_id: &str, generation: &Generation) -> anyhow::Result<ImageSession> {
+    // Read only now: another generation of this session may have ended meanwhile.
+    let _w = writing();
+    let title: String = generation.prompt.trim().chars().take(48).collect();
+    let mut session = load(session_id).unwrap_or_else(|_| ImageSession {
+        id: session_id.to_string(),
+        title: title.clone(),
+        created_at: generation.created_at.clone(),
+        updated_at: String::new(),
+        generations: vec![],
+    });
+    session.updated_at = now();
+    // In the order they were asked for, whichever ends first.
+    let at = session.generations.iter().rposition(|g| g.created_at <= generation.created_at).map_or(0, |i| i + 1);
+    session.generations.insert(at, generation.clone());
+    if at == 0 {
+        session.title = title;
+    }
+    save(&session)?;
+    Ok(session)
+}
+
+/// Changes a generation where it is; `None` when it is gone.
+fn change(session_id: &str, id: &str, f: impl FnOnce(&mut Generation)) -> anyhow::Result<Option<Generation>> {
+    let _w = writing();
+    if !session_dir(session_id)?.join("session.json").exists() {
+        return Ok(None);
+    }
+    let mut s = load(session_id)?;
+    let Some(g) = s.generations.iter_mut().find(|g| g.id == id) else { return Ok(None) };
+    let was = g.clone();
+    f(g);
+    let now_is = g.clone();
+    if now_is != was {
+        if now_is.status == "done" {
+            s.updated_at = now();
+        }
+        save(&s)?;
+    }
+    Ok(Some(now_is))
+}
+
 /// Generate images, save them, and append the generation to its session
 /// (a new session when `session_id` is None or names none yet, so several can
 /// be sent into a new one). API failures are recorded as an "error" generation
 /// rather than returned as `Err`, so they show in history.
 pub async fn generate(req: GenerateRequest<'_>) -> anyhow::Result<(ImageSession, Generation)> {
-    let session_id = match req.session_id {
-        Some(id) if session_dir(id)?.join("session.json").exists() || uuid::Uuid::parse_str(id).is_ok() => id.to_string(),
-        Some(id) => bail!("image session {id} not found"),
-        None => uuid::Uuid::new_v4().to_string(),
-    };
+    let session_id = session_for(req.session_id)?;
     let created = now();
     let gen_id = uuid::Uuid::new_v4().to_string();
     let started = Instant::now();
@@ -472,19 +541,12 @@ pub async fn generate(req: GenerateRequest<'_>) -> anyhow::Result<(ImageSession,
         model: req.model.to_string(),
         size: sent,
         n: req.n,
-        reference: None,
         references: req.references.to_vec(),
-        tier: None,
-        ratio: None,
         seed: req.seed.filter(|_| limits.seed),
         negative: negative(&req, &limits),
-        dims: vec![],
-        starred: vec![],
-        created_at: created.clone(),
+        created_at: created,
         status: "done".into(),
-        error: None,
-        images: vec![],
-        elapsed_ms: 0,
+        ..Default::default()
     };
     if let Size::Of { tier, ratio } = req.size {
         generation.tier = Some(tier.to_string());
@@ -501,24 +563,7 @@ pub async fn generate(req: GenerateRequest<'_>) -> anyhow::Result<(ImageSession,
         }
     }
     generation.elapsed_ms = started.elapsed().as_millis() as u64;
-    // Read only now: another generation of this session may have ended meanwhile.
-    let _w = writing();
-    let title: String = req.prompt.trim().chars().take(48).collect();
-    let mut session = load(&session_id).unwrap_or_else(|_| ImageSession {
-        id: session_id,
-        title: title.clone(),
-        created_at: created,
-        updated_at: String::new(),
-        generations: vec![],
-    });
-    session.updated_at = now();
-    // In the order they were asked for, whichever ends first.
-    let at = session.generations.iter().rposition(|g| g.created_at <= generation.created_at).map_or(0, |i| i + 1);
-    session.generations.insert(at, generation.clone());
-    if at == 0 {
-        session.title = title;
-    }
-    save(&session)?;
+    let session = append(&session_id, &generation)?;
     Ok((session, generation))
 }
 

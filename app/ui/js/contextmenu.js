@@ -92,11 +92,12 @@ function buildItems(target) {
   }
   if (imgCard) {
     const act = (sel) => imgCard.querySelector(sel)?.click();
-    items.push({ id: 'imgzoom', label: t('ig.zoom'), icon: 'search', run: () => act('[data-ig="zoom"]') });
-    items.push({ id: 'imgref', label: t('ig.useRef'), icon: 'palette', run: () => act('[data-ig="reference"]') });
+    items.push({ id: 'imgzoom', label: t('ig.zoom'), icon: 'search', run: () => imgCard.click() });
+    const film = imgCard.classList.contains('ig-film');
+    if (!film) items.push({ id: 'imgref', label: t('ig.useRef'), icon: 'palette', run: () => act('[data-ig="reference"]') });
     items.push('sep');
     items.push({ id: 'imgdownload', label: t('ig.download'), icon: 'download', run: () => act('[data-ig="download"]') });
-    items.push({ id: 'imgcopy', label: t('ig.copy'), icon: 'copy', run: () => act('[data-ig="copy"]') });
+    if (!film) items.push({ id: 'imgcopy', label: t('ig.copy'), icon: 'copy', run: () => act('[data-ig="copy"]') });
     const cp = imgCard.closest('.ig-batch')?.querySelector('[data-ig="copy-prompt"]');
     if (cp) items.push({ id: 'imgprompt', label: t('ig.copyPrompt'), icon: 'clipboard', run: () => cp.click() });
     return items;

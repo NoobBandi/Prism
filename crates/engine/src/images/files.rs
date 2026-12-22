@@ -9,7 +9,7 @@ use anyhow::{anyhow, bail, Context};
 use base64::Engine as _;
 use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageFormat, ImageReader};
 
-use super::{in_library, mime_of, root};
+use super::{in_library, mime_of, root, video::is_video};
 
 /// Bytes of reference pictures one request may carry: DashScope's older hosts
 /// take 16 MiB, and base64 adds a third.
@@ -65,6 +65,9 @@ pub fn data_url(path: &str, edge: Option<u32>) -> anyhow::Result<String> {
     if !in_library(p) {
         bail!("not an image from the library");
     }
+    if is_video(p) && edge.is_none() {
+        bail!("a video is played from its file");
+    }
     let Some(edge) = edge.map(|e| e.clamp(64, 2048)) else {
         return Ok(data_url_of(mime_of(p), &std::fs::read(p)?));
     };
@@ -73,10 +76,10 @@ pub fn data_url(path: &str, edge: Option<u32>) -> anyhow::Result<String> {
     if let Ok(b) = std::fs::read(&kept) {
         return Ok(data_url_of("image/jpeg", &b));
     }
-    let bytes = std::fs::read(p)?;
+    let bytes = if is_video(p) { std::fs::read(poster(p)).map_err(|_| anyhow!("no_poster"))? } else { std::fs::read(p)? };
     let (w, h) = dimensions(&bytes)?;
     if w.max(h) <= edge && bytes.len() < 400_000 {
-        return Ok(data_url_of(mime_of(p), &bytes));
+        return Ok(data_url_of(if is_video(p) { "image/jpeg" } else { mime_of(p) }, &bytes));
     }
     let small = jpeg(&decode(&bytes)?, edge, 85)?;
     // Written aside first: two previews made at once never leave half a file.
@@ -85,6 +88,26 @@ pub fn data_url(path: &str, edge: Option<u32>) -> anyhow::Result<String> {
         let _ = std::fs::rename(&tmp, &kept);
     }
     Ok(data_url_of("image/jpeg", &small))
+}
+
+fn poster(video: &Path) -> PathBuf {
+    video.parent().unwrap_or(video).join(".previews").join(format!("{}-poster.jpg", video.file_name().unwrap_or_default().to_string_lossy()))
+}
+
+/// Keeps the picture that stands for a video. Prism has no decoder of its
+/// own: the page draws a frame of it once and hands it over.
+pub fn set_poster(video: &str, picture: &[u8]) -> anyhow::Result<()> {
+    let p = Path::new(video);
+    if !in_library(p) || !is_video(p) {
+        bail!("not a video from the library");
+    }
+    let small = jpeg(&decode(picture)?, 1280, 86)?;
+    let to = poster(p);
+    std::fs::create_dir_all(to.parent().unwrap_or(p))?;
+    let tmp = to.with_file_name(format!(".{}", uuid::Uuid::new_v4()));
+    std::fs::write(&tmp, small)?;
+    std::fs::rename(tmp, to)?;
+    Ok(())
 }
 
 /// Remove a picture and its previews.

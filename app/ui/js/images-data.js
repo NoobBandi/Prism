@@ -6,17 +6,26 @@ import { emit } from './state.js';
 import { transport } from './transport.js';
 import { t } from './i18n.js';
 import { parseErr, errorLine } from './providers/core.js';
+import { isVideo, makePoster } from './images-media.js';
 
 // ── Pictures ────────────────────────────────────────────────────────────────
 
 const previews = new Map(); // `edge|path` → data URL (or its promise), oldest first
 const KEEP = 600;
 
+/** A video's is a frame of it, made the first time it is asked for. */
+async function read(path, edge) {
+  const url = await transport.call('image_data', { path, edge });
+  if (url || !isVideo(path)) return url;
+  await makePoster(path);
+  return transport.call('image_data', { path, edge });
+}
+
 /** A preview no larger than `edge` px, kept (the engine keeps it on disk too). */
 export async function preview(path, edge) {
   const k = `${edge}|${path}`;
   if (previews.has(k)) return previews.get(k);
-  const p = transport.call('image_data', { path, edge });
+  const p = read(path, edge);
   previews.set(k, p);
   try {
     const url = await p;
@@ -96,7 +105,7 @@ export function shapeOf(g, i = 0) {
 }
 /** "3:4", as asked for; older generations only kept the size. */
 export function ratioName(g) {
-  if (g.ratio) return g.ratio === 'auto' ? t('ig.auto') : g.ratio;
+  if (g.ratio) return g.ratio === 'auto' ? t(g.kind === 'video' && refsOf(g).length ? 'ig.v.asFrame' : 'ig.auto') : g.ratio;
   const p = pair(g.size, '*');
   if (!p) return '';
   const gcd = (a, b) => (b ? gcd(b, a % b) : a);
@@ -105,7 +114,7 @@ export function ratioName(g) {
 }
 export const countText = (n) => t(n === 1 ? 'ig.count1' : 'ig.count', { n });
 /** "3:4 · 2K" */
-export const sizeText = (g) => [ratioName(g), g.tier && !(g.ratio === 'auto' && !g.size) ? g.tier : ''].filter(Boolean).join(' · ');
+export const sizeText = (g) => [ratioName(g), g.tier && (g.kind === 'video' || g.ratio !== 'auto' || g.size) ? g.tier : ''].filter(Boolean).join(' · ');
 
 // ── 圖1, 圖2 … in the prompt ────────────────────────────────────────────────
 
@@ -168,11 +177,11 @@ export async function download(items) {
   } catch (e) {
     failed(e);
   }
-  if (done) emit('toast', { level: 'success', text: done === 1 ? t('ig.downloaded', { f: last.split(/[\\/]/).pop() }) : t('ig.downloadedN', { n: done }) });
+  if (done) emit('toast', { level: 'success', text: done === 1 ? t('ig.downloaded', { f: last.split(/[\\/]/).pop() }) : t(items.some((x) => isVideo(x.path)) ? 'ig.downloadedAny' : 'ig.downloadedN', { n: done }) });
 }
 
 /** The file name offered for image `i` of a generation. */
-export const fileName = (g, i) => `${g.prompt.trim().slice(0, 30)}-${i + 1}`;
+export const fileName = (g, i) => (isVideo(g.images[i]) ? g.prompt.trim().slice(0, 30) : `${g.prompt.trim().slice(0, 30)}-${i + 1}`);
 
 export async function copyImage(path) {
   // Native first: the web clipboard rejects image writes once the click's

@@ -136,7 +136,7 @@ export function initSidebar(el, acts) {
         const s = state.imageSessions.find((x) => x.id === a.dataset.id);
         const ok = await confirmDialog({
           title: t('ig.delete'),
-          body: t('ig.deleteConfirm', { title: s?.title || '' }),
+          body: `${t('ig.deleteConfirm', { title: s?.title || '' })}${s?.running ? ` ${t('ig.v.deleteRunning')}` : ''}`,
           confirm: t('ig.delete'),
           danger: true,
         });
@@ -424,7 +424,7 @@ const isGroupThread = (th) => !!(th.group_id || th.group);
 
 /** Image sessions (and a brand-new one being generated) as list items. */
 function imageRows(q) {
-  const rows = (state.imageSessions || []).filter((s) => !q || s.title.toLowerCase().includes(q)).map((s) => ({ ...s, kind: 'image' }));
+  const rows = (state.imageSessions || []).filter((s) => !q || s.title.toLowerCase().includes(q)).map((s) => ({ ...s, kind: 'image', pending: s.running > 0 }));
   for (const p of state.imagePending.values()) {
     const existing = rows.find((r) => r.id === p.sessionId);
     if (existing) existing.pending = true;

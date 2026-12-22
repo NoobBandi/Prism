@@ -1,16 +1,19 @@
-// One picture, large (GPL-3.0-only): opened from the image page and from all
-// works, with its prompt and what can be done with it. Shows the preview at
+// One picture or video, large (GPL-3.0-only): opened from the image page and
+// from all works, with its prompt and what can be done with it. Shows the preview at
 // once and the full picture as soon as it is read.
 
-import { emit } from './state.js';
 import { html, setHtml } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
 import { confirmDialog } from './dialogs.js';
+import { state, emit } from './state.js';
 import { preview, fullImage, shapeOf, sizeText, copyImage, download, fileName, star, removeImages } from './images-data.js';
+import { isVideo, videoNode, withVolume, stopPreview, keepFrame, canHandOver, openOutside, showInFolder } from './images-media.js';
 
 export const CARD_EDGE = 1024;
 const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches || document.getElementById('stage')?.dataset.motion === 'off';
+
+const failed = (e) => emit('toast', { level: 'error', text: t('err.generic', { e: e?.message ?? String(e) }) });
 
 let box = null; // { el, close }
 
@@ -20,6 +23,7 @@ let box = null; // { el, close }
  */
 export function openViewer(items, idx, { from = null } = {}) {
   box?.close();
+  stopPreview();
   const el = document.createElement('div');
   el.className = 'ig-lightbox';
   el.setAttribute('role', 'dialog');
@@ -29,6 +33,8 @@ export function openViewer(items, idx, { from = null } = {}) {
   const back = document.activeElement;
   const cur = () => items[idx];
   const at = () => cur().gen.images.indexOf(cur().path);
+  const film = () => isVideo(cur().path);
+  let player = null; // the <video> while one is shown
 
   setHtml(
     el,
@@ -49,18 +55,69 @@ export function openViewer(items, idx, { from = null } = {}) {
     setHtml(
       bar,
       html`<div class="ig-lb-text"><p title="${gen.prompt}">${gen.prompt}</p>
-          <small>${[gen.model, sizeText(gen), gen.dims?.length ? `${w}×${h}` : '', items.length > 1 ? `${idx + 1} / ${items.length}` : ''].filter(Boolean).join('　')}</small></div>
+          <small>${[gen.model, sizeText(gen), gen.seconds ? t('ig.secs', { s: gen.seconds }) : '', gen.dims?.length ? `${w}×${h}` : '', items.length > 1 ? `${idx + 1} / ${items.length}` : ''].filter(Boolean).join('　')}</small></div>
         <div class="ig-lb-acts">
           ${act('star', 'star', t(on ? 'ig.unstar' : 'ig.star'), on ? 'is-on' : '')}
-          ${act('ref', 'image', t('ig.useRef'))}
-          ${act('copy', 'copy', t('ig.copy'))}
+          ${film() ? act('frame', 'image', t('ig.v.frame')) : html`${act('ref', 'image', t('ig.useRef'))}
+          ${state.videoModels.length ? act('animate', 'film', t('ig.v.animate')) : ''}
+          ${act('copy', 'copy', t('ig.copy'))}`}
           ${act('download', 'download', t('ig.download'))}
+          ${film() && canHandOver() ? act('folder', 'folder', t('ig.v.folder')) : ''}
           ${session ? act('session', 'message', t('ig.toSession')) : ''}
-          ${act('delete', 'trash', t('ig.deleteImage'))}
+          ${act('delete', 'trash', t(film() ? 'ig.v.delete' : 'ig.deleteImage'))}
         </div>`,
     );
     el.querySelector('.is-prev').hidden = idx === 0;
     el.querySelector('.is-next').hidden = idx === items.length - 1;
+  };
+
+  const sized = (node, w, h, grow) => {
+    node.style.aspectRatio = `${w} / ${h}`;
+    node.style.setProperty('--ar', w / h);
+    if (!grow || !from || reduce()) return;
+    const f = from.getBoundingClientRect();
+    const l = node.getBoundingClientRect();
+    if (!l.width || !f.width) return;
+    node.animate(
+      [{ transform: `translate(${f.left + f.width / 2 - l.left - l.width / 2}px,${f.top + f.height / 2 - l.top - l.height / 2}px) scale(${f.width / l.width})` }, { transform: 'none' }],
+      { duration: 360, easing: 'cubic-bezier(.23,1,.32,1)' },
+    );
+  };
+
+  /** The player goes with the decoder and what it has read. */
+  const stop = () => {
+    el.querySelector('.ig-lb-cannot')?.remove();
+    if (!player) return;
+    player.pause();
+    player.removeAttribute('src');
+    player.load();
+    player.remove();
+    player = null;
+  };
+  const play = async (path, me, grow) => {
+    img.hidden = true;
+    const v = videoNode(path, { muted: false });
+    v.controls = true;
+    v.tabIndex = -1;
+    withVolume(v);
+    player = v;
+    v.addEventListener('error', () => player === v && cannot(path), { once: true });
+    el.insertBefore(v, img);
+    sized(v, ...shapeOf(cur().gen, at()), grow);
+    preview(path, CARD_EDGE).then((u) => me === run && (v.poster = u)).catch(() => {});
+    // Without a gesture that counts, it waits for its play button.
+    v.play().catch(() => {});
+  };
+  const cannot = (path) => {
+    stop();
+    const box = document.createElement('div');
+    box.className = 'ig-lb-cannot';
+    setHtml(
+      box,
+      html`${icon('film', 26)}<p>${t(canHandOver() ? 'ig.v.cannot' : 'ig.v.cannotWeb')}</p>
+        ${canHandOver() ? html`<span><button type="button" class="pr-btn" data-lb="outside" data-path="${path}">${t('ig.v.outside')}</button><button type="button" class="pr-btn" data-lb="folder">${t('ig.v.folder')}</button></span>` : ''}`,
+    );
+    el.insertBefore(box, img);
   };
 
   let run = 0;
@@ -68,23 +125,15 @@ export function openViewer(items, idx, { from = null } = {}) {
     const me = ++run;
     const { path } = cur();
     drawBar();
+    stop();
+    if (film()) return play(path, me, grow);
+    img.hidden = false;
     const small = await preview(path, CARD_EDGE).catch(() => '');
     if (me !== run) return;
     img.src = small;
     // The size it will have, so the full picture doesn't jump in.
     const [w, h] = shapeOf(cur().gen, at());
-    img.style.aspectRatio = `${w} / ${h}`;
-    img.style.setProperty('--ar', w / h);
-    if (grow && from && !reduce()) {
-      const f = from.getBoundingClientRect();
-      const l = img.getBoundingClientRect();
-      if (l.width && f.width) {
-        img.animate(
-          [{ transform: `translate(${f.left + f.width / 2 - l.left - l.width / 2}px,${f.top + f.height / 2 - l.top - l.height / 2}px) scale(${f.width / l.width})` }, { transform: 'none' }],
-          { duration: 360, easing: 'cubic-bezier(.23,1,.32,1)' },
-        );
-      }
-    }
+    sized(img, w, h, grow);
     try {
       const full = new Image();
       full.src = await fullImage(path);
@@ -104,8 +153,12 @@ export function openViewer(items, idx, { from = null } = {}) {
     if (box?.el !== el) return;
     box = null;
     run++;
+    player?.pause();
     document.removeEventListener('keydown', onKey, true);
-    el.animate({ opacity: [1, 0] }, { duration: reduce() ? 0 : 160, fill: 'forwards' }).finished.then(() => el.remove());
+    el.animate({ opacity: [1, 0] }, { duration: reduce() ? 0 : 160, fill: 'forwards' }).finished.then(() => {
+      stop();
+      el.remove();
+    });
     back?.isConnected && back.focus?.({ preventScroll: true });
   };
   const onKey = (e) => {
@@ -114,6 +167,9 @@ export function openViewer(items, idx, { from = null } = {}) {
       e.preventDefault();
       e.stopPropagation();
       close();
+    } else if (e.key === ' ' && player && !e.target.closest?.('button')) {
+      e.preventDefault();
+      player.paused ? player.play().catch(() => {}) : player.pause();
     } else if (e.key === 'ArrowRight') go(1);
     else if (e.key === 'ArrowLeft') go(-1);
     else if (e.key === 'Tab') {
@@ -138,7 +194,22 @@ export function openViewer(items, idx, { from = null } = {}) {
     else if (act === 'ref') {
       close();
       emit('images-reference', [it.path]);
-    } else if (act === 'session') {
+    } else if (act === 'animate') {
+      close();
+      emit('images-animate', it.path);
+    } else if (act === 'frame') {
+      if (!player) return;
+      player.pause();
+      try {
+        const kept = await keepFrame(player);
+        close();
+        emit('images-reference', [kept.path]);
+      } catch (err) {
+        failed(err);
+      }
+    } else if (act === 'folder') showInFolder(it.path).catch(failed);
+    else if (act === 'outside') openOutside(it.path).catch(failed);
+    else if (act === 'session') {
       close();
       emit('images-open', it.session);
     } else if (act === 'star') {
@@ -147,7 +218,7 @@ export function openViewer(items, idx, { from = null } = {}) {
       it.gen.starred = [...(it.gen.starred || []).filter((x) => x !== it.path), ...(on ? [it.path] : [])];
       if (box?.el === el && cur() === it) drawBar();
     } else if (act === 'delete') {
-      const ok = await confirmDialog({ title: t('ig.deleteImage'), body: t('ig.deleteOne'), confirm: t('ig.deleteDo'), danger: true });
+      const ok = await confirmDialog({ title: t(film() ? 'ig.v.delete' : 'ig.deleteImage'), body: t(film() ? 'ig.v.deleteOne' : 'ig.deleteOne'), confirm: t('ig.deleteDo'), danger: true });
       if (!ok || !(await removeImages([it.path])) || box?.el !== el) return;
       items.splice(items.indexOf(it), 1);
       if (!items.length) return close();
