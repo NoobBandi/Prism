@@ -652,17 +652,23 @@ from the preset — currently Qwen — or set in config); hosts are not sniffed.
 
 | cmd | args | result |
 | --- | --- | --- |
-| `image_models` | – | `[{ provider, id, name }]` — image-output models of providers with the capability |
-| `image_generate` **E** | `{ provider, model, prompt, size?="1024*1024", n?=1 (1–4), session_id?, reference? }` | `{ session: ImageSession, generation: Generation }`; API failures are recorded as a generation with `status:"error"`; a provider without the capability rejects with `unsupported` |
+| `image_models` | – | `[{ provider, id, name, caps }]` — image-output models of providers with the capability |
+| `image_generate` **E** | `{ provider, model, prompt, tier?, ratio?, size?="1024*1024", n?=1, session_id?, references?: string[], seed?, negative? }` | `{ session: ImageSession, generation: Generation }`; `tier` + `ratio` ("3:4", "auto") from the model's `caps`, or `size` as the API takes it without them; `references` are library paths in the order the prompt counts them (`reference`: a single one, still read); `session_id` may be a new UUID, so several can start one session at once; API failures are recorded as a generation with `status:"error"`; never sent twice; a provider without the capability rejects with `unsupported` |
+| `image_add_reference` | `{ data }` (base64) | `{ path, width, height }` — kept once under `images/refs`; rejects with `too_small` (a side under 240 px) or `too_narrow` (over 8:1). Those no generation uses go after a day |
+| `image_library` | – | `Work[]` (`{session_id, session_title, …Generation}`), newest first, only those with images |
+| `image_star` | `{ paths, on }` | number of images found |
+| `image_delete` | `{ paths }` | number of images deleted (a generation goes with its last image, a session with its last generation) |
 | `image_sessions` | – | `ImageSummary[]` (`{id, title, created_at, updated_at, image_count, cover?, model?}`) |
 | `image_session` | `{ id }` | `ImageSession` (`{id, title, created_at, updated_at, generations: Generation[]}`) |
 | `delete_image_session` | `{ id }` | `null` |
-| `image_data` | `{ path }` | `string` data URL (library images only) |
+| `image_data` | `{ path, edge? }` | `string` data URL (library images only); with `edge` a JPEG preview no larger than that, kept in `.previews` |
 | `image_download` | `{ path, name? }` | `string` saved path (Downloads) |
 | `image_copy` | `{ path }` | `null` (clipboard) |
 | `image_export` | `{ path, cwd? }` | `string` path under `<cwd>/assets/generated` |
 
-`Generation`: `{id, prompt, provider, model, size, n, reference?, created_at, status: "done"|"error", error?, images: string[], elapsed_ms}`.
+`Generation`: `{id, prompt, provider, model, size, n, tier?, ratio?, references?, reference?, seed?, negative?, dims?: [w, h][], starred?: string[], created_at, status: "done"|"error", error?, images: string[], elapsed_ms}`.
+
+`caps` (`crates/engine/image_models.toml`): `{known, tiers: [{id, side, text_only}], auto?: "tier"|"omit", ratios, count, refs: {min, max, mb}, seed, negative}`. `text_only`: not with reference images; `auto`: the model can choose the shape (`omit`: and the resolution); `negative`: characters of what to avoid, 0 without it; `known: false`: a model without a description gets the plain set.
 
 ### Misc
 

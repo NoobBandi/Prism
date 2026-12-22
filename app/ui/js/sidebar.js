@@ -124,6 +124,9 @@ export function initSidebar(el, acts) {
       case 'groups-page':
         emit('open-groups', { mode: 'list' });
         break;
+      case 'image-works':
+        actions.openWorks();
+        break;
       case 'open-image':
         if (e.target.closest('[data-action="delete-image"]')) return;
         actions.openImage(a.dataset.id);
@@ -425,15 +428,15 @@ function imageRows(q) {
   for (const p of state.imagePending.values()) {
     const existing = rows.find((r) => r.id === p.sessionId);
     if (existing) existing.pending = true;
-    else if (!p.sessionId) rows.push({ id: p.id, kind: 'image', title: p.prompt, pending: true, isNew: true, updated_at: new Date(p.started).toISOString() });
+    else rows.push({ id: p.sessionId, kind: 'image', title: p.prompt, pending: true, isNew: true, updated_at: new Date(p.started).toISOString() });
   }
   return rows;
 }
 
 function imageRowHtml(s) {
-  const active = state.view === 'images' && (state.activeImage === s.id || (s.isNew && !state.activeImage));
+  const active = state.view === 'images' && state.activeImage === s.id;
   const thumb = s.cover ? cachedThumb(s.cover) : null;
-  return html`<button type="button" data-testid="conversation-row-sidebar" class="pr-img-row" data-glide-row data-action="open-image" data-id="${s.isNew ? '' : s.id}" data-key="img-${s.id}" data-active="${active}" title="${s.title}">
+  return html`<button type="button" data-testid="conversation-row-sidebar" class="pr-img-row" data-glide-row data-action="open-image" data-id="${s.id}" data-key="img-${s.id}" data-active="${active}" title="${s.title}">
     ${active ? html`<span class="ag-v2-glide-bg" aria-hidden="true"></span>` : ''}
     <span class="pr-img-thumb" data-pending="${!!s.pending}">${thumb ? html`<img alt="" src="${thumb}" />` : s.cover ? html`<img alt="" data-thumb="${s.cover}" />` : icon('image', 11)}</span>
     <span class="ag-v2-row-title">${s.title || t('ig.new')}</span>
@@ -443,7 +446,7 @@ function imageRowHtml(s) {
 
 function hydrateThumbs() {
   root.querySelectorAll('img[data-thumb]:not([src])').forEach((img) => {
-    imageThumb(img.dataset.thumb, 56).then(() => renderSessions()).catch(() => {});
+    imageThumb(img.dataset.thumb).then(() => renderSessions()).catch(() => {});
   });
 }
 
@@ -579,7 +582,8 @@ function sessionsHtml() {
       : ''}
     ${imgs.length || !q
       ? html`<section class="pr-sb-sec">
-          <div class="pr-sb-sec-head"><span class="pr-sb-sec-title">${t('ig.section')}</span></div>
+          <div class="pr-sb-sec-head"><span class="pr-sb-sec-title">${t('ig.section')}</span>
+            ${(state.imageSessions || []).length ? html`<button type="button" class="ig-sb-works" data-action="image-works" data-testid="image-works-button" data-active="${state.view === 'images' && state.imagesPage === 'works'}">${t('ig.works')}</button>` : ''}</div>
           ${!imgs.length ? html`<div class="pr-proj-empty is-flat">${t('ig.empty')}</div>` : dateGroups(imgGroups)}
         </section>`
       : ''}`;

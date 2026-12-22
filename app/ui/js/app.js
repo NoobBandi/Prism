@@ -36,7 +36,7 @@ import { initTooltips } from './tooltip.js';
 import { initTables } from './tables.js';
 import { initExport } from './export.js';
 import { initWorkbench, toggleWorkbench } from './workbench.js';
-import { initImages, openImageSession, newImageSession, loadImageSessions, currentImageTitle } from './images.js';
+import { initImages, openImageSession, newImageSession, openImageWorks, loadImageSessions, currentImageTitle } from './images.js';
 import { initGarden, refreshGarden } from './garden.js';
 import { initProjectsView, showProjects, projectsTitle } from './projects-view.js';
 import { initGroupsView, showGroups, groupsTitle, loadGroups, groupFolder } from './groups-view.js';
@@ -92,7 +92,7 @@ const main = $('.ag-v2-main', stage);
 initComposer($('#composer-dock'), { onSend: send, onStop: stop });
 initChat({ scroll: $('#conversation'), stream: $('#stream'), planDock: $('#plan-dock') });
 initWorkbench($('#workbench'), $('#stage'));
-initSidebar($('#sidebar'), { newChat, openThread, deleteThread, deleteThreads, openSettings, newImage, openImage, deleteImage, newGarden });
+initSidebar($('#sidebar'), { newChat, openThread, deleteThread, deleteThreads, openSettings, newImage, openImage, openWorks, deleteImage, newGarden });
 initImages($('#view-images'));
 initGarden($('#view-garden'));
 initProjectsView($('#view-projects'), { openThread, startChat: startChatIn });
@@ -241,6 +241,8 @@ on('background', syncBgCount);
 on('blocks', (id) => id === state.activeId && syncBgCount());
 on('active', syncBgCount);
 on('image-active', renderTitlebar);
+on('open-works', openWorks);
+on('open-image', (id) => openImage(id));
 on('inspector', renderTitlebar);
 on('workbench', renderTitlebar);
 on('sidebar-collapsed', renderTitlebar);
@@ -501,6 +503,13 @@ function openImage(id) {
   state.activeId = null;
   emit('active');
   openImageSession(id);
+  setView('images');
+}
+
+function openWorks() {
+  state.activeId = null;
+  emit('active');
+  openImageWorks();
   setView('images');
 }
 

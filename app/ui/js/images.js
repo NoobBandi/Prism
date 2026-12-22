@@ -1,7 +1,10 @@
-// Image studio: a view next to chat for image-generation models (Wan / Qwen
-// Image on DashScope). A session is a feed of generations — prompt → 1–4
-// images — and a later prompt can refine an image used as a reference.
-// History lives in the sidebar's chat list, mixed with conversations.
+// Images: a view next to chat for image-generation models (Wan / Qwen Image on
+// DashScope). A session is a feed of generations: a prompt, its images, and
+// what can be done next. Reference images go in the box (picked, dropped,
+// pasted, or taken from a result) and the prompt calls them 圖1, 圖2 …. The
+// box offers what the chosen model takes (images-data.js `fit`); several
+// generations may run at once. History lives in the sidebar's list; the page
+// of all works is images-works.js.
 //
 // Motion (calm, like the rest of Prism's working signals): while waiting,
 // each aspect-correct card is a still, faintly frosted surface with honest
@@ -11,19 +14,20 @@
 
 import { state, emit, on } from './state.js';
 import { transport } from './transport.js';
-import { html, setHtml, $, lsGet, lsSet } from './util.js';
+import { html, setHtml, morph, $, lsGet, lsSet } from './util.js';
 import { icon, modelLogo } from './icons.js';
-import { t } from './i18n.js';
-import { parseErr, errorLine } from './providers/core.js';
+import { t, onLang } from './i18n.js';
+import { parseErr } from './providers/core.js';
 import { sendKeyHtml } from './composer-parts.js';
+import { pending as pendingFile, readFile, readPath, classify, errorText } from './attachments.js';
+import {
+  preview, imageThumb, cachedThumb, newId, capsOf, fit, refsOf, shapeOf, sizeText, countText, promptParts, withoutRef, imageError, copyImage, download, fileName, star,
+} from './images-data.js';
+import { openViewer, CARD_EDGE } from './images-viewer.js';
+import { initWorks, openWorks } from './images-works.js';
 
-const RATIOS = [
-  { key: '1:1', size: '1024*1024', w: 1, h: 1 },
-  { key: '4:3', size: '1280*960', w: 4, h: 3 },
-  { key: '3:4', size: '960*1280', w: 3, h: 4 },
-  { key: '16:9', size: '1280*720', w: 16, h: 9 },
-  { key: '9:16', size: '720*1280', w: 9, h: 16 },
-];
+export { imageThumb, cachedThumb };
+
 // Style presets: a bundled designed thumbnail + the phrase appended to the prompt.
 const STYLES = [
   { k: 'cinema', art: 'url(/assets/styles/cinema.svg)' },
@@ -33,6 +37,8 @@ const STYLES = [
   { k: 'film', art: 'url(/assets/styles/film.svg)' },
   { k: 'neon', art: 'url(/assets/styles/neon.svg)' },
 ];
+/** Generations running at once, at most (providers limit them as well). */
+const AT_ONCE = 4;
 
 const STAGES = [
   [0, 'ig.s.compose'],
@@ -46,17 +52,19 @@ const STAGES = [
 let root;
 let feed;
 let dock;
-let models = []; // [{provider, id, name}]
+let models = []; // [{provider, id, name, caps}]
 let modelsReady = false; // the first listing came back: only then can we say there are none
 let modelsRun = 0;
 let session = null; // current ImageSession (or null for a new one)
-let opts = { model: null, ratio: '1:1', n: 1, reference: null };
-const dataCache = new Map(); // path → data URL
-const thumbCache = new Map(); // path → small data URL
-let tick = 0;
+// What the person asked for; `now()` is what the chosen model makes of it.
+let opts = { model: null, ratio: 'auto', tier: '2K', n: 1, seed: null, negative: '' };
+let refs = []; // reference images in the box: { id, name, path?, w?, h? } (no path: being read)
+let pop = null; // open popover of the box: 'model' | 'size' | 'more'
 
 const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches || document.getElementById('stage')?.dataset.motion === 'off';
-const ratioOf = (size) => RATIOS.find((r) => r.size === size) || RATIOS[0];
+const model = () => modelOf(opts.model);
+const caps = () => capsOf(model());
+const now = () => fit(opts, caps(), refs.length);
 
 // ── Data ────────────────────────────────────────────────────────────────────
 
@@ -83,52 +91,16 @@ async function loadModels() {
   models = list;
   modelsReady = true;
   const saved = lsGet('imageOpts', null);
-  if (saved) opts = { ...opts, ...saved, reference: null };
+  if (saved && first) opts = { ...opts, ...Object.fromEntries(['model', 'ratio', 'tier', 'n'].filter((k) => saved[k] != null).map((k) => [k, saved[k]])) };
   if (!models.some((m) => key(m) === opts.model)) opts.model = models[0] ? key(models[0]) : null;
   renderDock();
   if (root.dataset.empty === 'true' && (first || had !== models.length > 0)) renderFeed();
 }
 
 const noModels = () => modelsReady && !models.length;
-const countText = (n) => t(n === 1 ? 'ig.count1' : 'ig.count', { n });
 
 const key = (m) => `${m.provider}::${m.id}`;
 const modelOf = (k) => models.find((m) => key(m) === k) || null;
-
-export async function imageData(path) {
-  if (dataCache.has(path)) return dataCache.get(path);
-  const p = transport.call('image_data', { path });
-  dataCache.set(path, p);
-  try {
-    const url = await p;
-    dataCache.set(path, url);
-    return url;
-  } catch (e) {
-    dataCache.delete(path);
-    throw e;
-  }
-}
-
-/** Thumbnail already made (sync), for templates. */
-export function cachedThumb(path) {
-  return thumbCache.get(path) || null;
-}
-
-/** Small JPEG thumbnail (cached) for the sidebar. */
-export async function imageThumb(path, size = 64) {
-  if (thumbCache.has(path)) return thumbCache.get(path);
-  const src = await imageData(path);
-  const img = new Image();
-  img.src = src;
-  await img.decode();
-  const c = document.createElement('canvas');
-  const s = Math.min(img.naturalWidth, img.naturalHeight);
-  c.width = c.height = size;
-  c.getContext('2d').drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, size, size);
-  const url = c.toDataURL('image/jpeg', 0.8);
-  thumbCache.set(path, url);
-  return url;
-}
 
 // Learned typical duration per model×count (rolling median of the last 10).
 function typicalMs(model, n) {
@@ -154,14 +126,40 @@ export function initImages(el) {
   setHtml(
     root,
     html`<div class="ag-v2-scroll ig-feed" id="ig-feed"><div class="ig-inner"></div></div>
-      <div class="ig-dock"><div class="ig-dock-inner"></div></div>`,
+      <div class="ig-dock"><div class="ig-dock-inner"></div></div>
+      <div class="ig-works" data-testid="image-works"></div>
+      <input type="file" class="ig-file" accept="image/*" multiple hidden tabindex="-1" data-testid="image-file" />`,
   );
   feed = $('.ig-inner', root);
   dock = $('.ig-dock-inner', root);
+  initWorks($('.ig-works', root));
   root.addEventListener('click', onClick);
   root.addEventListener('keydown', onKey);
-  root.addEventListener('input', (e) => {
-    if (e.target.matches('.ig-input')) autosize(e.target);
+  document.addEventListener('keydown', onEscape, true);
+  root.addEventListener('input', onInput);
+  $('.ig-file', root).addEventListener('change', (e) => {
+    addFiles([...e.target.files]);
+    e.target.value = '';
+  });
+  initDrop();
+  on('images-reference', (paths) => useAsRefs(paths));
+  on('images-open', (id) => emit('open-image', id));
+  on('images-changed', async (c) => {
+    if (c.removed) refs = refs.filter((r) => !c.removed.includes(r.path));
+    renderDock();
+    const id = state.activeImage;
+    if (id && session) {
+      const next = await transport.call('image_session', { id }).catch(() => null);
+      if (state.activeImage !== id) return;
+      if (next || !pendingFor(id).length) session = next;
+      if (session) renderFeed({ stay: true });
+      else newImageSession();
+    }
+    if (c.removed) loadImageSessions();
+  });
+  onLang(() => {
+    renderDock();
+    if (root.dataset.empty === 'true') renderFeed();
   });
   // A provider added, removed or changed in Settings.
   let sig = '';
@@ -187,24 +185,39 @@ function ensurePendingTimer() {
   }, 250);
 }
 
+/** Which of its pages the view shows: 'session' or 'works'. */
+function setPage(page) {
+  state.imagesPage = page;
+  root.dataset.page = page;
+  pop = null;
+}
+
 export async function openImageSession(id) {
+  setPage('session');
   state.activeImage = id;
   session = null;
   renderFeed();
+  renderDock();
   if (!id) return;
   try {
     session = await transport.call('image_session', { id });
   } catch (e) {
-    emit('toast', { level: 'error', text: t('err.generic', { e: e.message }) });
+    // One whose first generation is still running isn't written yet.
+    if (!pendingFor(id).length) emit('toast', { level: 'error', text: t('err.generic', { e: e.message }) });
   }
   if (state.activeImage === id) renderFeed();
   emit('image-active');
 }
 
-export function newImageSession() {
+export function newImageSession({ keep = false } = {}) {
+  setPage('session');
   state.activeImage = null;
   session = null;
-  opts.reference = null;
+  if (!keep) {
+    refs = [];
+    opts.seed = null;
+    opts.negative = '';
+  }
   if (noModels()) loadModels(); // a key added since, or back online
   renderFeed();
   renderDock();
@@ -212,94 +225,106 @@ export function newImageSession() {
   requestAnimationFrame(() => $('.ig-input', dock)?.focus());
 }
 
-export function currentImageTitle() {
-  return session?.title || (pendingFor(state.activeImage)?.prompt ?? '') || t('ig.new');
+export function openImageWorks() {
+  setPage('works');
+  state.activeImage = null;
+  session = null;
+  emit('image-empty', false);
+  openWorks();
+  emit('image-active');
 }
 
-// pending generations: key = session id, or 'new:<tmp>' for a session not created yet
-function pendingFor(sessionId) {
-  for (const p of state.imagePending.values()) if (p.sessionId === (sessionId || null) && (sessionId || p.viewNew)) return p;
-  return null;
+export function currentImageTitle() {
+  if (state.imagesPage === 'works') return t('ig.works');
+  return session?.title || pendingFor(state.activeImage)[0]?.prompt || t('ig.new');
 }
+
+/** Generations of a session still running, in the order they were sent. */
+const pendingFor = (id) => (id ? [...state.imagePending.values()].filter((p) => p.sessionId === id) : []);
+
+/** The prompt with the references it names marked. */
+const promptHtml = (g, count) => promptParts(g.prompt, count).map((x) => (typeof x === 'string' ? x : html`<span class="ig-tag">${x.text}</span>`));
 
 function batchHead(g, pending) {
   const m = modelOf(`${g.provider}::${g.model}`);
-  const r = ratioOf(g.size);
   const secs = g.elapsed_ms ? Math.round(g.elapsed_ms / 1000) : null;
+  const used = refsOf(g);
   return html`
     <header class="ig-head">
       <div class="ig-user">
-        <p class="ig-prompt">${g.reference ? html`<span class="ig-ref-badge">${icon('palette', 11)}${t('ig.edit')}</span>` : ''}${g.prompt}</p>
+        ${used.length ? html`<div class="ig-used">${used.map((p, i) => html`<span class="ig-used-one" title="${t('ig.refN', { n: i + 1 })}"><img alt="" data-thumb="${p}" />${used.length > 1 ? html`<i>${i + 1}</i>` : ''}</span>`)}</div>` : ''}
+        <p class="ig-prompt">${promptHtml(g, used.length)}</p>
         ${pending ? '' : html`<span class="ig-head-acts">
-          <button type="button" class="pr-icon-btn" data-ig="reuse" title="${t('ig.reuse')}">${icon('refresh', 13)}</button>
-          <button type="button" class="pr-icon-btn" data-ig="copy-prompt" title="${t('ig.copyPrompt')}">${icon('copy', 13)}</button>
+          <button type="button" class="pr-icon-btn" data-ig="reuse" title="${t('ig.reuse')}" aria-label="${t('ig.reuse')}">${icon('edit', 13)}</button>
+          <button type="button" class="pr-icon-btn" data-ig="copy-prompt" title="${t('ig.copyPrompt')}" aria-label="${t('ig.copyPrompt')}">${icon('copy', 13)}</button>
         </span>`}
       </div>
       <div class="ig-meta">
         <span class="ig-model">${modelLogo(g.provider, g.model, 12)}${m?.name || g.model}</span>
-        <span>${r.key}</span><span>${countText(g.n)}</span>
-        ${secs != null && !pending ? html`<span>${secs}s</span>` : ''}
+        <span>${sizeText(g)}</span><span>${countText(pending || !g.images.length ? g.n : g.images.length)}</span>
+        ${g.seed != null ? html`<span title="${g.seed}">${t('ig.seedN', { n: g.seed })}</span>` : ''}
+        ${g.negative ? html`<span title="${g.negative}">${t('ig.hasNegative')}</span>` : ''}
+        ${secs != null && !pending && g.images.length ? html`<span>${t('ig.secs', { s: secs })}</span>` : ''}
       </div>
       ${pending ? html`<div class="ig-bar"><i></i></div>` : ''}
     </header>`;
 }
 
-function pendingCard(i, r) {
+function pendingCard(i, [w, h]) {
   return html`
-    <figure class="ig-card" data-state="pending" style="--ar:${r.w}/${r.h};--i:${i}" aria-busy="true">
+    <figure class="ig-card" data-state="pending" style="--ar:${w}/${h};--i:${i}" aria-busy="true">
       <div class="ig-frost"></div>
       <figcaption class="ig-hud"><span class="ig-stage" aria-hidden="true">${t('ig.s.compose')}</span><time class="ig-time"></time></figcaption>
     </figure>`;
 }
 
-function doneCard(path, i, r) {
+function doneCard(g, path, i) {
+  const [w, h] = shapeOf(g, i);
+  const on = !!g.starred?.includes(path);
   return html`
-    <figure class="ig-card" data-state="loading" data-path="${path}" style="--ar:${r.w}/${r.h};--i:${i}">
+    <figure class="ig-card" data-state="loading" data-path="${path}" data-starred="${on}" style="--ar:${w}/${h};--i:${i}">
       <div class="ig-acts">
-        <button type="button" data-ig="zoom" title="${t('ig.zoom')}">${icon('search', 13)}</button>
-        <button type="button" data-ig="reference" title="${t('ig.useRef')}">${icon('palette', 13)}</button>
-        <button type="button" data-ig="download" title="${t('ig.download')}">${icon('download', 13)}</button>
-        <button type="button" data-ig="copy" title="${t('ig.copy')}">${icon('copy', 13)}</button>
+        <button type="button" data-ig="star" aria-pressed="${on}" title="${t(on ? 'ig.unstar' : 'ig.star')}" aria-label="${t(on ? 'ig.unstar' : 'ig.star')}">${icon('star', 13)}</button>
+        <button type="button" data-ig="reference" title="${t('ig.useRef')}" aria-label="${t('ig.useRef')}">${icon('image', 13)}</button>
+        <button type="button" data-ig="download" title="${t('ig.download')}" aria-label="${t('ig.download')}">${icon('download', 13)}</button>
+        <button type="button" data-ig="copy" title="${t('ig.copy')}" aria-label="${t('ig.copy')}">${icon('copy', 13)}</button>
       </div>
     </figure>`;
 }
 
+const NEXT = { retry: ['retry', 'ig.retry'], edit: ['reuse', 'ig.editPrompt'], setup: ['setup', 'ig.setup'] };
 function errorBlock(g) {
-  return html`<div class="ig-error">${icon('alert-triangle', 14)}<span>${friendlyError(g.error)}</span>
-    <button type="button" class="pr-btn-ghost" data-ig="retry">${t('ig.retry')}</button></div>`;
-}
-
-function friendlyError(e = '') {
-  const s = String(e);
-  if (/DataInspection|inappropriate|sensitive|safety|green/i.test(s)) return t('ig.err.safety');
-  if (/429|Throttl|rate/i.test(s)) return t('ig.err.rate');
-  if (/timed? ?out|timeout/i.test(s)) return t('ig.err.timeout');
-  if (/DashScope.*only|"code"\s*:\s*"unsupported"/i.test(s)) return t('ig.err.provider');
-  // A stored ProviderErrorInfo JSON string: show its plain sentence, never the JSON.
-  if (/^\s*\{/.test(s)) return errorLine(parseErr(s));
-  return s.length > 180 ? `${s.slice(0, 180)}…` : s;
+  const e = imageError(g.error);
+  const [act, label] = NEXT[e.next];
+  return html`<div class="ig-error">${icon('alert-triangle', 14)}<span>${e.text}</span>
+    <button type="button" class="pr-btn-ghost" data-ig="${act}">${t(label)}</button></div>`;
 }
 
 function batchNode(g, { pending = false, reveal = false } = {}) {
-  const r = ratioOf(g.size);
   const sec = document.createElement('section');
   sec.className = 'ig-batch';
   sec.dataset.gen = g.id;
   const n = pending ? g.n : Math.max(1, g.images.length);
+  const [w, h] = pending ? g.shape : shapeOf(g);
   setHtml(
     sec,
     html`${batchHead(g, pending)}
-      ${g.status === 'error' ? errorBlock(g) : html`<div class="ig-grid" data-n="${n}" data-wide="${r.w > r.h}" style="--ratio:${r.w / r.h}">
-        ${pending ? Array.from({ length: g.n }, (_, i) => pendingCard(i, r)) : g.images.map((p, i) => doneCard(p, i, r))}
-      </div>`}`,
+      ${g.status === 'error' ? errorBlock(g) : html`<div class="ig-grid" data-n="${n}" data-wide="${w > h}" style="--ratio:${w / h}">
+        ${pending ? Array.from({ length: g.n }, (_, i) => pendingCard(i, [w, h])) : g.images.map((p, i) => doneCard(g, p, i))}
+      </div>
+      ${pending ? '' : html`<div class="ig-next">
+        <button type="button" class="pr-btn" data-ig="again" title="${t('ig.againTip')}">${icon('refresh', 13)}${t('ig.again')}</button>
+        <button type="button" class="pr-btn" data-ig="refs-all">${icon('image', 13)}${t('ig.asRef')}</button>
+      </div>`}`}`,
   );
   if (!pending) sec.querySelectorAll('.ig-card[data-path]').forEach((card, i) => hydrate(card, i, reveal));
+  sec.querySelectorAll('img[data-thumb]').forEach((img) => imageThumb(img.dataset.thumb).then((u) => (img.src = u)).catch(() => (img.parentElement.dataset.gone = 'true')));
   return sec;
 }
 
 async function hydrate(card, i, reveal) {
   try {
-    const src = await imageData(card.dataset.path);
+    const src = await preview(card.dataset.path, CARD_EDGE);
     const img = new Image();
     img.src = src;
     img.className = 'ig-img';
@@ -327,15 +352,17 @@ function develop(card, img, i) {
   );
 }
 
-function renderFeed() {
+function renderFeed({ stay = false } = {}) {
   if (!feed) return;
   const gens = session?.generations || [];
   const pend = pendingFor(state.activeImage);
+  const sc = $('#ig-feed', root);
+  const top = sc.scrollTop;
   feed.replaceChildren();
-  const empty = !gens.length && !pend;
+  const empty = !gens.length && !pend.length;
   root.dataset.empty = String(empty);
   root.dataset.nomodels = String(noModels());
-  emit('image-empty', empty);
+  if (state.imagesPage !== 'works') emit('image-empty', empty);
   if (empty && noModels()) {
     // Nothing here could be generated: say what is missing and where to add it.
     setHtml(
@@ -372,9 +399,17 @@ function renderFeed() {
     );
     return;
   }
-  for (const g of gens) feed.appendChild(batchNode(g));
-  if (pend) feed.appendChild(batchNode(pend, { pending: true }));
-  scrollBottom();
+  // In the order they were sent, the running ones in their places.
+  const all = [...gens.map((g) => [Date.parse(g.created_at) || 0, g, false]), ...pend.map((p) => [p.started, p, true])];
+  for (const [, g, pending] of all.sort((a, b) => a[0] - b[0])) feed.appendChild(batchNode(g, { pending }));
+  if (stay) sc.scrollTop = top;
+  else scrollBottom();
+}
+
+/** At the end of the feed (nearly): only then does it follow what arrives. */
+function atBottom() {
+  const sc = $('#ig-feed', root);
+  return sc.scrollHeight - sc.scrollTop - sc.clientHeight < 48;
 }
 
 function scrollBottom() {
@@ -383,9 +418,11 @@ function scrollBottom() {
 }
 
 function updatePending() {
-  tick++;
-  const pend = pendingFor(state.activeImage);
-  if (!pend || state.view !== 'images') return;
+  if (state.view !== 'images' || state.imagesPage === 'works') return;
+  for (const p of pendingFor(state.activeImage)) updateOne(p);
+}
+
+function updateOne(pend) {
   const el = feed?.querySelector(`.ig-batch[data-gen="${pend.id}"]`);
   if (!el) return;
   const ms = Date.now() - pend.started;
@@ -416,57 +453,274 @@ function updatePending() {
   });
 }
 
-// ── Composer ────────────────────────────────────────────────────────────────
+// ── The box ─────────────────────────────────────────────────────────────────
+
+/** Why the references don't fit the model, or ''. */
+function refProblem() {
+  const { min, max } = caps().refs;
+  if (refs.length > max) return max ? t('ig.refsOver', { n: max, k: refs.length - max }) : t('ig.refsNone');
+  if (refs.length < min) return t('ig.refsMin', { n: min });
+  return '';
+}
+
+const optHtml = (act, v, label, on, off = '') => html`<button type="button" data-ig="${act}" data-v="${v}" aria-pressed="${on}" ${off ? html`disabled title="${off}"` : ''}>${label}</button>`;
+
+function sizePopHtml() {
+  const c = caps();
+  const s = now();
+  const ratios = [...(c.auto ? ['auto'] : []), ...c.ratios];
+  const glyph = (r) => {
+    const [w, h] = r.split(':').map(Number);
+    return html`<i class="ig-ratio-glyph" style="--rw:${w};--rh:${h}"></i>`;
+  };
+  return html`<div class="ig-menu ig-pop" role="dialog" aria-label="${t('ig.sizePop')}" data-key="pop-size" data-testid="image-size-pop">
+    <section><h5>${t('ig.ratio')}</h5><div class="ig-opts">${ratios.map((r) => optHtml('pick-ratio', r, r === 'auto' ? t('ig.auto') : html`${glyph(r)}${r}`, s.ratio === r))}</div>
+      ${s.ratio === 'auto' ? html`<small>${t(refs.length && !s.free ? 'ig.autoRef' : 'ig.autoFree')}</small>` : ''}</section>
+    ${c.tiers.length > 1
+      ? html`<section><h5>${t('ig.tier')}</h5><div class="ig-opts">${c.tiers.map((x) => {
+          const off = s.free ? t('ig.tierFree') : x.text_only && refs.length ? t('ig.tierText', { t: x.id }) : '';
+          return optHtml('pick-tier', x.id, x.id, !s.free && s.tier === x.id, off);
+        })}</div>
+        ${s.free ? html`<small>${t('ig.tierFree')}</small>` : refs.length && c.tiers.some((x) => x.text_only) ? html`<small>${t('ig.tierText', { t: c.tiers.find((x) => x.text_only).id })}</small>` : ''}</section>`
+      : ''}
+    <section><h5>${t('ig.countLabel')}</h5><div class="ig-opts">${Array.from({ length: c.count }, (_, i) => optHtml('pick-count', i + 1, i + 1, s.n === i + 1))}</div></section>
+    ${c.known ? '' : html`<small class="ig-pop-note">${t('ig.unknown')}</small>`}
+  </div>`;
+}
+
+function morePopHtml() {
+  const c = caps();
+  return html`<div class="ig-menu ig-pop" role="dialog" aria-label="${t('ig.more')}" data-key="pop-more" data-testid="image-more-pop">
+    ${c.seed
+      ? html`<section><h5>${t('ig.seed')}</h5>
+          <div class="ig-seed"><input class="pr-input-field ig-seed-in" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="10" placeholder="${t('ig.seedAny')}" aria-label="${t('ig.seed')}" value="${opts.seed ?? ''}" />
+            <button type="button" class="pr-btn" data-ig="${opts.seed == null ? 'seed-roll' : 'seed-clear'}">${t(opts.seed == null ? 'ig.seedRoll' : 'ig.seedClear')}</button></div>
+          <small>${t('ig.seedTip')}</small></section>`
+      : ''}
+    ${c.negative
+      ? html`<section><h5>${t('ig.negative')}</h5>
+          <textarea class="pr-input-field ig-negative" rows="2" maxlength="${c.negative}" spellcheck="false" placeholder="${t('ig.negativePh')}" aria-label="${t('ig.negative')}">${opts.negative}</textarea></section>`
+      : ''}
+  </div>`;
+}
+
+function trayHtml() {
+  const { min, max } = caps().refs;
+  if (!refs.length && !min) return '';
+  const problem = refProblem();
+  return html`<div class="ig-tray" data-key="tray" data-problem="${!!problem}" data-testid="image-tray">
+    ${refs.map((r, i) => {
+      const src = r.path && cachedThumb(r.path);
+      const name = t('ig.refN', { n: i + 1 });
+      return html`<div class="ig-ref" data-key="ref-${r.id}" data-ref="${r.id}" data-state="${r.path ? 'ready' : 'loading'}" data-over="${i >= max}">
+        <button type="button" class="ig-ref-pic" data-ig="ref-name" title="${t('ig.refInsert', { n: name })}" aria-label="${t('ig.refInsert', { n: name })}" ${r.path ? '' : 'disabled'}>${src ? html`<img alt="" src="${src}" />` : html`<img alt="" />`}</button>
+        <i aria-hidden="true">${i + 1}</i>
+        <button type="button" class="ig-ref-x" data-ig="ref-remove" aria-label="${t('ig.refRemove', { n: name })}" title="${t('ig.refRemove', { n: name })}">${icon('x', 10)}</button>
+      </div>`;
+    })}
+    ${refs.length < max ? html`<button type="button" class="ig-ref-add" data-key="ref-add" data-ig="ref-add" title="${t('ig.refAdd')}" aria-label="${t('ig.refAdd')}">${icon('plus', 16)}</button>` : ''}
+    <span class="ig-tray-note" data-key="note" role="status">${problem || t('ig.refsCount', { k: refs.length, n: max })}</span>
+  </div>`;
+}
 
 function renderDock() {
   if (!dock) return;
-  const m = modelOf(opts.model);
-  const running = !!pendingFor(state.activeImage);
-  const typical = Math.round(typicalMs(m?.id, opts.n) / 1000);
+  const m = model();
+  const c = caps();
+  const s = now();
+  const running = pendingFor(state.activeImage).length > 0;
+  const full = state.imagePending.size >= AT_ONCE;
+  const typical = Math.round(typicalMs(m?.id, s.n) / 1000);
   const draft = $('.ig-input', dock)?.value || '';
-  const cur = RATIOS.find((r) => r.key === opts.ratio) || RATIOS[0];
-  setHtml(
+  const blocked = !m || full || !!refProblem() || refs.some((r) => !r.path);
+  const changed = (s.seed != null) + !!s.negative;
+  const follow = root.dataset.empty !== 'true' && atBottom();
+  const sizeLabel = [s.ratio === 'auto' ? t('ig.auto') : s.ratio, c.tiers.length > 1 && !s.free ? s.tier : '', countText(s.n)].filter(Boolean).join(' · ');
+  const chip = (id, label, cls, title) => html`<button type="button" class="pr-composer__chip ${cls}" data-ig="pop" data-v="${id}" aria-haspopup="dialog" aria-expanded="${pop === id}" title="${title}">${label}</button>`;
+  morph(
     dock,
     html`
-      <div class="ig-composer ag-prism-rim pr-composer" data-prism-tier="1" data-busy="${running}" data-testid="image-composer">
-        ${opts.reference
-          ? html`<div class="ig-refchip"><img alt="" data-ref-src="${opts.reference}" /><span>${t('ig.refLabel')}</span><button type="button" class="pr-icon-btn" data-ig="clear-ref" aria-label="${t('msg.cancel')}">${icon('x-circle', 13)}</button></div>`
-          : ''}
-        <textarea class="ig-input pr-composer__input" rows="1" spellcheck="false" placeholder="${opts.reference ? t('ig.phEdit') : t('ig.ph')}"></textarea>
-        <div class="ig-tools pr-composer__bar">
-          <div class="ig-model-wrap">
-            <button type="button" class="pr-composer__chip is-pill ig-model-btn" data-ig="${models.length ? 'model-menu' : 'setup'}" ${models.length ? html`aria-haspopup="menu"` : ''} title="${t('ig.model')}" ${modelsReady ? '' : 'disabled'}>
+      <div class="ig-composer ag-prism-rim pr-composer" data-keep-style data-prism-tier="1" data-busy="${running}" data-testid="image-composer">
+        ${trayHtml()}
+        <textarea class="ig-input pr-composer__input" data-key="input" data-keep-style rows="1" spellcheck="false" placeholder="${refs.length ? t('ig.phEdit') : t('ig.ph')}">
+${draft}</textarea>
+        <div class="ig-tools pr-composer__bar" data-key="bar">
+          ${c.refs.max ? html`<button type="button" class="pr-composer__plus" data-key="plus" data-ig="ref-add" data-testid="image-plus" title="${t('ig.refAdd')}" aria-label="${t('ig.refAdd')}">${icon('plus', 16)}</button>` : ''}
+          <div class="ig-model-wrap" data-key="model">
+            <button type="button" class="pr-composer__chip is-pill ig-model-btn" data-ig="${models.length ? 'pop' : 'setup'}" data-v="model" aria-expanded="${pop === 'model'}" ${models.length ? html`aria-haspopup="menu"` : ''} title="${t('ig.model')}" ${modelsReady ? '' : 'disabled'}>
               ${m ? modelLogo(m.provider, m.id, 14) : icon('palette', 13)}<span>${m?.name || m?.id || t(modelsReady ? 'ig.setup' : 'ig.model')}</span>${m ? icon('chevron-down', 11) : ''}
             </button>
+            ${pop === 'model'
+              ? html`<div class="ig-menu" role="menu" data-key="pop-model" data-glide-host>${models.map(
+                  (x) => html`<button type="button" role="menuitemradio" aria-checked="${key(x) === opts.model}" data-glide-row data-ig="pick-model" data-v="${key(x)}" data-on="${key(x) === opts.model}">
+                    ${modelLogo(x.provider, x.id, 15)}<span>${x.name || x.id}</span>${key(x) === opts.model ? icon('check', 13) : ''}</button>`,
+                )}</div>`
+              : ''}
           </div>
-          <div class="pr-composer__end ig-tools-end">
-            <div class="ig-model-wrap ig-count-wrap">
-              <button type="button" class="pr-composer__chip ig-count-btn" data-ig="count-menu" aria-haspopup="menu" title="${t('ig.countLabel')}">
-                ${icon('copy', 13)}<span>${countText(opts.n)}</span>
-              </button>
-            </div>
-            <div class="ig-model-wrap ig-ratio-wrap">
-              <button type="button" class="pr-composer__chip ig-ratio-btn" data-ig="ratio-menu" aria-haspopup="menu" title="${t('ig.ratio')}">
-                <i class="ig-ratio-glyph" style="--rw:${cur.w};--rh:${cur.h}"></i><span>${cur.key}</span>
-              </button>
-            </div>
+          <div class="pr-composer__end ig-tools-end" data-key="end">
+            <div class="ig-model-wrap" data-key="size">${chip('size', html`<span>${sizeLabel}</span>`, 'ig-size-btn', t('ig.sizePop'))}${pop === 'size' ? sizePopHtml() : ''}</div>
+            ${c.seed || c.negative ? html`<div class="ig-model-wrap" data-key="more">${chip('more', html`<span>${changed ? t('ig.moreN', { n: changed }) : t('ig.more')}</span>`, 'ig-more-btn', t('ig.moreTip'))}${pop === 'more' ? morePopHtml() : ''}</div>` : ''}
             ${sendKeyHtml({
               hook: 'data-ig="generate"',
               testid: 'image-generate',
-              label: running ? t('ig.generating') : opts.reference ? t('ig.edit') : t('ig.generate'),
-              title: running ? t('ig.generating') : `${t('ig.generate')} · ${t('ig.typical', { s: typical })} · Enter`,
-              disabled: running || !m,
-              cls: running ? 'is-running' : '',
+              label: full ? t('ig.full', { n: AT_ONCE }) : t('ig.generate'),
+              title: full ? t('ig.full', { n: AT_ONCE }) : `${t('ig.generate')} · ${t('ig.typical', { s: typical })} · Enter`,
+              disabled: blocked,
             })}
           </div>
         </div>
+        <div class="pr-drop-veil" data-key="veil" aria-hidden="true"><span>${icon('image', 15)}${t('ig.drop')}</span></div>
       </div>`,
   );
+  autosize($('.ig-input', dock));
+  if (follow) scrollBottom(); // the box may have grown
+  for (const r of refs) if (r.path && !cachedThumb(r.path) && !r.asked) {
+    r.asked = true;
+    imageThumb(r.path).then(renderDock).catch(() => {});
+  }
+}
+
+function setPrompt(text) {
   const ta = $('.ig-input', dock);
-  ta.value = draft;
+  ta.value = text;
   autosize(ta);
-  const refImg = dock.querySelector('[data-ref-src]');
-  if (refImg) imageThumb(refImg.dataset.refSrc, 80).then((u) => (refImg.src = u)).catch(() => {});
+  ta.focus();
+}
+
+// ── Reference images ────────────────────────────────────────────────────────
+
+/** How many more may be added; says why when none. */
+function room() {
+  const { max } = caps().refs;
+  if (refs.length >= max) emit('toast', { level: 'warning', text: max ? t('ig.refsFull', { n: max }) : t('ig.refsNone') });
+  return Math.max(0, max - refs.length);
+}
+
+/** Images already in the library (results). */
+function useAsRefs(paths) {
+  if (state.imagesPage === 'works') newImageSession({ keep: true });
+  const add = paths.filter((p) => !refs.some((r) => r.path === p));
+  if (add.length) {
+    const left = room();
+    refs.push(...add.slice(0, left).map((path) => ({ id: newId(), path })));
+    if (left && add.length > left) emit('toast', { level: 'warning', text: t('ig.refsFull', { n: caps().refs.max }) });
+  }
+  renderDock();
+  $('.ig-input', dock).focus();
+}
+
+function addFiles(files) {
+  addRefs(files.map((f) => ({ name: f.name, size: f.size, mime: f.type, read: () => readFile(f) })));
+}
+function addPaths(paths) {
+  addRefs(paths.map((p) => ({ name: String(p).split(/[\\/]/).pop(), read: () => readPath(p) })));
+}
+async function addRefs(list) {
+  const pics = list.filter((f) => classify(f.name || 'x.png', f.mime || '') === 'image');
+  if (pics.length < list.length) emit('toast', { level: 'warning', text: t('ig.onlyImages') });
+  if (!pics.length) return;
+  const left = room();
+  if (left && pics.length > left) emit('toast', { level: 'warning', text: t('ig.refsFull', { n: caps().refs.max }) });
+  const items = pics.slice(0, left).map((f) => ({ ...pendingFile(f.name, f.size, f.mime), read: f.read }));
+  refs.push(...items);
+  renderDock();
+  await Promise.all(
+    items.map(async (r) => {
+      try {
+        const f = await r.read();
+        const kept = await transport.call('image_add_reference', { data: f.data });
+        // The same picture twice is one.
+        if (refs.some((x) => x !== r && x.path === kept.path)) refs = refs.filter((x) => x !== r);
+        else Object.assign(r, { path: kept.path, w: kept.width, h: kept.height });
+      } catch (e) {
+        refs = refs.filter((x) => x !== r);
+        const s = e?.message ?? String(e);
+        const why = /too_small/.test(s) ? t('ig.refSmall') : /too_narrow/.test(s) ? t('ig.refNarrow') : errorText(e?.code || 'read_failed');
+        emit('toast', { level: 'error', text: `${r.name}：${why}` });
+      }
+      renderDock();
+    }),
+  );
+}
+
+function removeRef(id) {
+  const i = refs.findIndex((r) => r.id === id);
+  if (i < 0) return;
+  const ta = $('.ig-input', dock);
+  ta.value = withoutRef(ta.value, i + 1, refs.length);
+  refs.splice(i, 1);
+  renderDock();
+}
+
+/** Puts 「圖2」 where the cursor is. */
+function nameRef(id) {
+  const n = refs.findIndex((r) => r.id === id) + 1;
+  if (!n) return;
+  const ta = $('.ig-input', dock);
+  const before = ta.value.slice(0, ta.selectionStart);
+  const text = t('ig.refN', { n });
+  const latin = /[a-z]$/i.test(text.replace(/\s?\d+$/, ''));
+  ta.setRangeText(latin && before && !/\s$/.test(before) ? ` ${text} ` : latin ? `${text} ` : text, ta.selectionStart, ta.selectionEnd, 'end');
+  autosize(ta);
+  ta.focus();
+}
+
+// Files dragged over the window or pasted. The browser gives DOM files; the
+// Tauri window takes file drops itself and gives their paths.
+function initDrop() {
+  let last = 0;
+  let depth = 0;
+  const here = () => state.view === 'images' && state.imagesPage !== 'works' && !noModels() && !document.querySelector('.ig-lightbox');
+  const veil = (on) => $('.ig-composer', dock)?.setAttribute('data-drop', String(!!on));
+  const files = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  const take = (add, list) => {
+    if (!here() || !list.length || Date.now() - last < 600) return;
+    last = Date.now();
+    add(list);
+    $('.ig-input', dock).focus();
+  };
+  document.addEventListener('dragenter', (e) => {
+    if (!files(e) || !here()) return;
+    e.preventDefault();
+    depth++;
+    veil(true);
+  });
+  document.addEventListener('dragover', (e) => {
+    if (!files(e) || !here()) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  });
+  document.addEventListener('dragleave', (e) => {
+    if (!files(e)) return;
+    depth = Math.max(0, depth - 1);
+    if (!depth || !e.relatedTarget) {
+      depth = 0;
+      veil(false);
+    }
+  });
+  document.addEventListener('drop', (e) => {
+    if (!files(e)) return;
+    depth = 0;
+    veil(false);
+    if (!here()) return;
+    e.preventDefault();
+    take(addFiles, [...e.dataTransfer.files]);
+  });
+  root.addEventListener('paste', (e) => {
+    const list = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/'));
+    if (!list.length || !here()) return;
+    e.preventDefault();
+    addFiles(list);
+  });
+  const ev = window.__TAURI__?.event;
+  if (ev?.listen) {
+    ev.listen('tauri://drag-enter', (e) => here() && (e.payload?.paths?.length ?? 1) && veil(true)).catch(() => {});
+    ev.listen('tauri://drag-leave', () => veil(false)).catch(() => {});
+    ev.listen('tauri://drag-drop', (e) => {
+      veil(false);
+      take(addPaths, e.payload?.paths || []);
+    }).catch(() => {});
+  }
 }
 
 function autosize(ta) {
@@ -477,100 +731,167 @@ function autosize(ta) {
 }
 
 function saveOpts() {
-  lsSet('imageOpts', { model: opts.model, ratio: opts.ratio, n: opts.n });
+  lsSet('imageOpts', { model: opts.model, ratio: opts.ratio, tier: opts.tier, n: opts.n });
 }
 
-async function generate(promptOverride, overrides = {}) {
+/** The shape to wait with: what was asked, else the last reference's. */
+function waitShape(g) {
+  if (g.ratio !== 'auto') return shapeOf(g);
+  const r = refs[refs.length - 1];
+  return r?.w ? [r.w, r.h] : [1, 1];
+}
+
+/** Sends what is in the box, or `redo`: an earlier generation once more. */
+async function generate(redo = null) {
   const ta = $('.ig-input', dock);
-  const prompt = (promptOverride ?? ta.value).trim();
-  const m = modelOf(overrides.model || opts.model);
+  const m = redo ? modelOf(`${redo.provider}::${redo.model}`) : model();
+  const prompt = (redo ? redo.prompt : ta.value).trim();
+  if (redo && !m) {
+    emit('toast', { level: 'warning', text: t('ig.modelGone', { m: redo.model }) });
+    return;
+  }
   if (!prompt || !m) return;
-  if (pendingFor(state.activeImage)) return;
-  const ratio = RATIOS.find((r) => r.key === (overrides.ratio || opts.ratio)) || RATIOS[0];
-  const n = overrides.n || opts.n;
-  const reference = overrides.reference !== undefined ? overrides.reference : opts.reference;
-  const sessionId = state.activeImage;
-  const tmp = `tmp-${Date.now()}`;
-  const pend = { id: tmp, sessionId, viewNew: !sessionId, prompt, provider: m.provider, model: m.id, size: ratio.size, n, reference, started: Date.now(), typical: typicalMs(m.id, n), images: [] };
-  state.imagePending.set(tmp, pend);
+  if (state.imagePending.size >= AT_ONCE) {
+    emit('toast', { level: 'info', text: t('ig.full', { n: AT_ONCE }) });
+    return;
+  }
+  const references = redo ? refsOf(redo) : refs.map((r) => r.path);
+  if (!redo && (refProblem() || references.some((p) => !p))) return;
+  // An older generation has no resolution; its size said the shape.
+  const wish = redo ? { ratio: redo.ratio || sizeText(redo), tier: redo.tier || '1K', n: redo.n, negative: redo.negative } : opts;
+  const s = fit(wish, capsOf(m), references.length);
+  const sessionId = state.activeImage || newId();
+  const fresh = !state.activeImage;
+  state.activeImage = sessionId;
+  const pend = {
+    id: `tmp-${newId()}`, sessionId, prompt, provider: m.provider, model: m.id, size: s.free ? '' : s.tier, tier: s.tier, ratio: s.ratio, n: s.n, references,
+    seed: s.seed, negative: s.negative, started: Date.now(), typical: typicalMs(m.id, s.n), images: [],
+  };
+  pend.shape = redo?.dims?.[0] || waitShape(pend);
+  state.imagePending.set(pend.id, pend);
   ensurePendingTimer();
   emit('image-busy', true);
-  if (promptOverride == null) ta.value = '';
-  opts.reference = null;
+  if (!redo) {
+    ta.value = '';
+    refs = [];
+  }
+  pop = null;
   renderDock();
-  if (!session?.generations?.length) renderFeed();
+  if (!session?.generations?.length && pendingFor(sessionId).length === 1) renderFeed();
   else {
-    feed.querySelector('.ig-empty')?.remove();
     feed.appendChild(batchNode(pend, { pending: true }));
     scrollBottom();
   }
+  if (fresh) emit('image-active');
   emit('image-sessions');
+  const viewing = () => state.activeImage === sessionId && state.imagesPage !== 'works';
   try {
-    const res = await transport.call('image_generate', { session_id: sessionId, provider: m.provider, model: m.id, prompt, size: ratio.size, n, reference });
-    state.imagePending.delete(tmp);
+    const res = await transport.call('image_generate', {
+      session_id: sessionId, provider: m.provider, model: m.id, prompt, tier: s.tier, ratio: s.ratio, n: s.n, references, seed: s.seed, negative: s.negative || null,
+    });
+    state.imagePending.delete(pend.id);
     const g = res.generation;
-    if (g.status === 'done') learnMs(m.id, n, g.elapsed_ms);
-    const viewing = state.view === 'images' && state.activeImage === sessionId;
-    if (viewing) {
-      state.activeImage = res.session.id;
+    const got = g.images.length;
+    if (g.status === 'done') learnMs(m.id, s.n, g.elapsed_ms);
+    if (viewing()) {
+      const follow = atBottom();
       session = res.session;
-      const node = feed.querySelector(`.ig-batch[data-gen="${tmp}"]`);
+      const node = feed.querySelector(`.ig-batch[data-gen="${pend.id}"]`);
       const done = batchNode(g, { reveal: true });
-      if (node) {
-        node.querySelector('.ig-bar')?.style.setProperty('--p', '1');
-        // let the pending layers fade while the images develop on top
-        node.replaceWith(done);
-      } else feed.appendChild(done);
-      scrollBottom();
+      if (node) node.replaceWith(done);
+      else feed.appendChild(done);
+      if (follow) scrollBottom();
       emit('image-active');
     }
-    if (g.status === 'error') emit('toast', { level: 'error', text: friendlyError(g.error) });
-    else if (!viewing) emit('toast', { level: 'success', text: t(g.images.length === 1 ? 'ig.readyToast1' : 'ig.readyToast', { n: g.images.length }) });
+    const seen = viewing() && state.view === 'images'; // its card says it
+    if (g.status === 'error') seen || emit('toast', { level: 'error', text: imageError(g.error).text });
+    else if (got < s.n) emit('toast', { level: 'warning', text: t('ig.partial', { k: got, n: s.n }) });
+    else if (!seen) emit('toast', { level: 'success', text: t(got === 1 ? 'ig.readyToast1' : 'ig.readyToast', { n: got }) });
+    if (state.imagesPage === 'works' && got) emit('images-changed', {});
   } catch (e) {
-    state.imagePending.delete(tmp);
-    feed.querySelector(`.ig-batch[data-gen="${tmp}"]`)?.remove();
-    // image_generate rejects with a ProviderErrorInfo JSON string.
+    // Turned down before it was sent: nothing is in the history, so what was
+    // written goes back into the box.
+    state.imagePending.delete(pend.id);
+    feed.querySelector(`.ig-batch[data-gen="${pend.id}"]`)?.remove();
+    if (viewing()) {
+      if (!feed.children.length) {
+        state.activeImage = null;
+        renderFeed();
+      }
+      const now = $('.ig-input', dock);
+      if (!redo && !now.value && !refs.length) {
+        now.value = prompt;
+        refs = references.map((path) => ({ id: newId(), path }));
+      }
+    }
     const msg = e?.message ?? String(e);
     const info = /^\s*\{/.test(msg) ? parseErr(msg) : null;
-    emit('toast', { level: 'error', text: info?.code === 'unsupported' ? t('ig.err.provider') : info ? errorLine(info) : t('err.generic', { e: msg }) });
+    emit('toast', { level: 'error', text: info ? imageError(msg).text : t('err.generic', { e: msg }) });
   }
   emit('image-busy', state.imagePending.size > 0);
   await loadImageSessions();
   renderDock();
 }
 
-// ── Actions ─────────────────────────────────────────────────────────────────
-
-let menu = null;
-function closeMenu() {
-  menu?.remove();
-  menu = null;
+/** An earlier generation back in the box, with everything it was made from. */
+function reuse(g) {
+  const k = `${g.provider}::${g.model}`;
+  if (modelOf(k)) opts.model = k;
+  opts.ratio = g.ratio || sizeText(g) || opts.ratio;
+  if (g.tier) opts.tier = g.tier;
+  opts.n = g.n;
+  opts.seed = g.seed ?? null;
+  opts.negative = g.negative || '';
+  refs = refsOf(g).map((path) => ({ id: newId(), path }));
+  renderDock();
+  setPrompt(g.prompt);
 }
 
-// Closes any open popover; true when it belonged to this chip (a toggle-off).
-function swapMenu(chip) {
-  const same = menu && menu.parentElement === chip.closest('.ig-model-wrap');
-  closeMenu();
-  return same;
+// ── Actions ─────────────────────────────────────────────────────────────────
+
+function setPop(next) {
+  if (pop === next) return;
+  pop = next;
+  renderDock();
+}
+
+function onInput(e) {
+  const el = e.target;
+  if (el.matches('.ig-input')) autosize(el);
+  else if (el.matches('.ig-seed-in')) {
+    const digits = el.value.replace(/\D/g, '');
+    const v = digits ? Math.min(2147483647, +digits) : null;
+    if (el.value !== String(v ?? '')) el.value = v ?? '';
+    opts.seed = v;
+    renderDock();
+  } else if (el.matches('.ig-negative')) {
+    opts.negative = el.value;
+    renderDock();
+  }
 }
 
 async function onClick(e) {
+  if (e.target.closest('.ig-works')) return; // its own page
   const a = e.target.closest('[data-ig]');
+  if (pop && !e.target.closest('.ig-menu') && a?.dataset.ig !== 'pop') setPop(null);
+  const batch = e.target.closest('.ig-batch');
+  const gen = batch && session?.generations?.find((g) => g.id === batch.dataset.gen);
+  const card = e.target.closest('.ig-card');
+  const path = card?.dataset.path;
   if (!a) {
-    if (menu && !e.target.closest('.ig-menu')) closeMenu();
-    const done = e.target.closest('.ig-card[data-state="done"]');
-    if (done) openLightbox(done);
+    if (gen && card?.dataset.state === 'done') openViewer(gen.images.map((p) => ({ path: p, gen })), gen.images.indexOf(path), { from: card });
     return;
   }
-  const card = a.closest('.ig-card');
-  const batch = a.closest('.ig-batch');
-  const gen = batch && session?.generations?.find((g) => g.id === batch.dataset.gen);
+  const refId = a.closest('.ig-ref')?.dataset.ref;
   switch (a.dataset.ig) {
     case 'generate':
       generate();
       break;
     case 'setup':
       emit('open-settings', 'providers');
+      break;
+    case 'works':
+      emit('open-works');
       break;
     case 'recheck':
       a.disabled = true;
@@ -583,221 +904,100 @@ async function onClick(e) {
     case 'style': {
       const ta = $('.ig-input', dock);
       const phrase = t(`ig.sp.${a.dataset.k}`);
-      ta.value = ta.value.trim() ? `${ta.value.trim().replace(/[，,。.]$/, '')}，${phrase}` : phrase;
-      autosize(ta);
-      ta.focus();
+      setPrompt(ta.value.trim() ? `${ta.value.trim().replace(/[，,。.]$/, '')}，${phrase}` : phrase);
       ta.setSelectionRange(0, 0);
       a.animate([{ transform: 'scale(.96)' }, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.23,1,.32,1)' });
       break;
     }
     case 'suggest':
-      $('.ig-input', dock).value = a.textContent.trim();
-      autosize($('.ig-input', dock));
-      $('.ig-input', dock).focus();
+      setPrompt(a.textContent.trim());
       break;
-    case 'ratio':
-      opts.ratio = a.dataset.v;
-      saveOpts();
-      renderDock();
-      break;
-    case 'count-menu': {
-      if (swapMenu(a)) return;
-      menu = document.createElement('div');
-      menu.className = 'ig-menu ig-count-menu';
-      menu.setAttribute('role', 'menu');
-      menu.setAttribute('data-glide-host', '');
-      setHtml(
-        menu,
-        html`<div class="ig-menu-label">${t('ig.countLabel')}</div>${[1, 2, 3, 4].map(
-          (n) => html`<button type="button" role="menuitemradio" aria-checked="${opts.n === n}" data-glide-row data-ig="pick-count" data-v="${n}" data-on="${opts.n === n}">
-            <span>${countText(n)}</span>${opts.n === n ? icon('check', 13) : ''}</button>`,
-        )}`,
-      );
-      a.closest('.ig-model-wrap').appendChild(menu);
-      break;
-    }
-    case 'pick-count':
-      opts.n = +a.dataset.v;
-      saveOpts();
-      closeMenu();
-      renderDock();
-      break;
-    case 'model-menu': {
-      if (swapMenu(a)) return;
-      menu = document.createElement('div');
-      menu.className = 'ig-menu';
-      menu.setAttribute('data-glide-host', '');
-      setHtml(
-        menu,
-        html`${models.map(
-          (m) => html`<button type="button" data-glide-row data-ig="pick-model" data-v="${key(m)}" data-on="${key(m) === opts.model}">
-            ${modelLogo(m.provider, m.id, 15)}<span>${m.name || m.id}</span>${key(m) === opts.model ? icon('check', 13) : ''}</button>`,
-        )}`,
-      );
-      a.closest('.ig-model-wrap').appendChild(menu);
-      break;
-    }
-    case 'ratio-menu': {
-      if (swapMenu(a)) return;
-      menu = document.createElement('div');
-      menu.className = 'ig-menu ig-ratio-menu';
-      menu.setAttribute('role', 'menu');
-      menu.setAttribute('data-glide-host', '');
-      setHtml(
-        menu,
-        html`<div class="ig-menu-label">${t('ig.ratio')}</div>${RATIOS.map(
-          (r) => html`<button type="button" role="menuitemradio" aria-checked="${r.key === opts.ratio}" data-glide-row data-ig="pick-ratio" data-v="${r.key}" data-on="${r.key === opts.ratio}">
-            <span class="ig-ratio-box"><i class="ig-ratio-glyph" style="--rw:${r.w};--rh:${r.h}"></i></span>
-            <span class="ig-ratio-text"><b>${r.key}</b><small>${t(`ig.rt.${r.key.replace(':', 'x')}`)}</small></span>
-            <em>${r.size.replace('*', '×')}</em>${r.key === opts.ratio ? icon('check', 13) : html`<i class="ig-check-gap"></i>`}</button>`,
-        )}`,
-      );
-      a.closest('.ig-model-wrap').appendChild(menu);
-      break;
-    }
-    case 'pick-ratio':
-      opts.ratio = a.dataset.v;
-      saveOpts();
-      closeMenu();
-      renderDock();
+    case 'pop':
+      setPop(pop === a.dataset.v ? null : a.dataset.v);
+      if (pop === 'more') $('.ig-pop :is(input, textarea)', dock)?.focus();
       break;
     case 'pick-model':
       opts.model = a.dataset.v;
       saveOpts();
-      closeMenu();
+      setPop(null);
+      break;
+    // The size popover stays open: its three choices belong together.
+    case 'pick-ratio':
+      opts.ratio = a.dataset.v;
+      saveOpts();
       renderDock();
       break;
-    case 'clear-ref':
-      opts.reference = null;
+    case 'pick-tier':
+      opts.tier = a.dataset.v;
+      saveOpts();
       renderDock();
+      break;
+    case 'pick-count':
+      opts.n = +a.dataset.v;
+      saveOpts();
+      renderDock();
+      break;
+    case 'seed-roll':
+      opts.seed = crypto.getRandomValues(new Uint32Array(1))[0] >>> 1;
+      renderDock();
+      break;
+    case 'seed-clear':
+      opts.seed = null;
+      renderDock();
+      break;
+    case 'ref-add':
+      if (room()) $('.ig-file', root).click();
+      break;
+    case 'ref-remove':
+      removeRef(refId);
+      break;
+    case 'ref-name':
+      nameRef(refId);
+      break;
+    case 'star':
+      if (gen) star([path], !gen.starred?.includes(path));
       break;
     case 'reference':
-      opts.reference = card.dataset.path;
-      renderDock();
-      $('.ig-input', dock).focus();
+      useAsRefs([path]);
       break;
-    case 'zoom':
-      openLightbox(card);
+    case 'refs-all':
+      if (gen) useAsRefs(gen.images);
       break;
     case 'download':
-      try {
-        const idx = [...card.parentElement.querySelectorAll('.ig-card')].indexOf(card);
-        const name = gen ? `${gen.prompt.trim().slice(0, 30)}-${idx + 1}` : undefined;
-        const p = await transport.call('image_download', { path: card.dataset.path, name });
-        emit('toast', { level: 'success', text: t('ig.downloaded', { f: p.split(/[\\/]/).pop() }) });
-      } catch (err) {
-        emit('toast', { level: 'error', text: t('err.generic', { e: err.message }) });
-      }
-      break;
-    case 'export':
-      try {
-        const p = await transport.call('image_export', { path: card.dataset.path, cwd: state.cwd });
-        emit('toast', { level: 'success', text: t('ig.exported', { p }) });
-      } catch (err) {
-        emit('toast', { level: 'error', text: t('err.generic', { e: err.message }) });
-      }
+      download([{ path, name: gen ? fileName(gen, gen.images.indexOf(path)) : undefined }]);
       break;
     case 'copy':
-      copyImage(card.dataset.path);
+      copyImage(path);
       break;
     case 'copy-prompt':
       if (gen) navigator.clipboard?.writeText(gen.prompt).then(() => emit('toast', { level: 'success', text: t('ctx.copied') }));
       break;
     case 'reuse':
-      if (gen) {
-        const r = RATIOS.find((x) => x.size === gen.size);
-        if (r) opts.ratio = r.key;
-        opts.n = gen.n;
-        if (modelOf(`${gen.provider}::${gen.model}`)) opts.model = `${gen.provider}::${gen.model}`;
-        renderDock();
-        $('.ig-input', dock).value = gen.prompt;
-        autosize($('.ig-input', dock));
-        $('.ig-input', dock).focus();
-      }
+      if (gen) reuse(gen);
       break;
+    case 'again':
     case 'retry':
-      if (gen) generate(gen.prompt, { model: `${gen.provider}::${gen.model}`, ratio: RATIOS.find((x) => x.size === gen.size)?.key, n: gen.n, reference: gen.reference ?? null });
+      if (gen) generate(gen);
       break;
     default:
   }
 }
 
+/** On the document: WebKit gives a clicked button no focus. */
+function onEscape(e) {
+  if (e.key !== 'Escape' || !pop || e.isComposing || state.view !== 'images') return;
+  e.preventDefault();
+  e.stopPropagation();
+  const chip = `[data-ig="pop"][data-v="${pop}"]`;
+  setPop(null);
+  $(chip, dock)?.focus();
+}
+
 function onKey(e) {
-  if (e.key === 'Escape' && menu) {
-    closeMenu();
-    return;
-  }
   if (e.target.matches('.ig-input') && e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault();
     generate();
   }
-}
-
-async function copyImage(path) {
-  // Native first: the web clipboard rejects image writes once the click's
-  // user-gesture is lost across the async image load (WebKit NotAllowedError).
-  try {
-    await transport.call('image_copy', { path });
-    emit('toast', { level: 'success', text: t('ig.copied') });
-    return;
-  } catch {}
-  try {
-    const src = await imageData(path);
-    const img = new Image();
-    img.src = src;
-    await img.decode();
-    const c = document.createElement('canvas');
-    c.width = img.naturalWidth;
-    c.height = img.naturalHeight;
-    c.getContext('2d').drawImage(img, 0, 0);
-    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-    emit('toast', { level: 'success', text: t('ig.copied') });
-  } catch (err) {
-    emit('toast', { level: 'error', text: t('err.generic', { e: err.message }) });
-  }
-}
-
-// ── Lightbox (FLIP from the card) ───────────────────────────────────────────
-
-let lb = null;
-function openLightbox(card) {
-  const cards = [...card.closest('.ig-batch').querySelectorAll('.ig-card[data-state="done"]')];
-  let idx = cards.indexOf(card);
-  lb = document.createElement('div');
-  lb.className = 'ig-lightbox';
-  setHtml(lb, html`<img alt="" /><button type="button" class="ig-lb-x" aria-label="close">${icon('x-circle', 18)}</button>`);
-  document.getElementById('stage').appendChild(lb);
-  const img = lb.querySelector('img');
-  const show = (i, animate) => {
-    const c = cards[i];
-    img.src = c.querySelector('img')?.src || '';
-    if (!animate || reduce()) return;
-    const f = c.getBoundingClientRect();
-    const l = img.getBoundingClientRect();
-    if (!l.width) return;
-    img.animate(
-      [{ transform: `translate(${f.left - l.left}px,${f.top - l.top}px) scale(${f.width / l.width})`, borderRadius: `${(14 * l.width) / f.width}px` }, { transform: 'none', borderRadius: '10px' }],
-      { duration: 420, easing: 'cubic-bezier(.23,1,.32,1)' },
-    );
-  };
-  show(idx, true);
-  lb.animate({ backgroundColor: ['rgba(0,0,0,0)', 'rgba(0,0,0,.78)'] }, { duration: 280, fill: 'forwards' });
-  const close = () => {
-    document.removeEventListener('keydown', onLbKey, true);
-    const el = lb;
-    lb = null;
-    el.animate({ opacity: [1, 0] }, { duration: 180, fill: 'forwards' }).finished.then(() => el.remove());
-  };
-  const onLbKey = (e) => {
-    if (e.key === 'Escape') close();
-    if (e.key === 'ArrowRight' && idx < cards.length - 1) show(++idx, false);
-    if (e.key === 'ArrowLeft' && idx > 0) show(--idx, false);
-  };
-  document.addEventListener('keydown', onLbKey, true);
-  lb.addEventListener('click', (e) => {
-    if (e.target === lb || e.target.closest('.ig-lb-x')) close();
-  });
 }
 
 export function refreshImagesView() {

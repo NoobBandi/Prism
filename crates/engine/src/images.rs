@@ -480,7 +480,7 @@ pub async fn generate(req: GenerateRequest<'_>) -> anyhow::Result<(ImageSession,
         negative: negative(&req, &limits),
         dims: vec![],
         starred: vec![],
-        created_at: now(),
+        created_at: created.clone(),
         status: "done".into(),
         error: None,
         images: vec![],
@@ -503,15 +503,21 @@ pub async fn generate(req: GenerateRequest<'_>) -> anyhow::Result<(ImageSession,
     generation.elapsed_ms = started.elapsed().as_millis() as u64;
     // Read only now: another generation of this session may have ended meanwhile.
     let _w = writing();
+    let title: String = req.prompt.trim().chars().take(48).collect();
     let mut session = load(&session_id).unwrap_or_else(|_| ImageSession {
         id: session_id,
-        title: req.prompt.trim().chars().take(48).collect(),
+        title: title.clone(),
         created_at: created,
         updated_at: String::new(),
         generations: vec![],
     });
     session.updated_at = now();
-    session.generations.push(generation.clone());
+    // In the order they were asked for, whichever ends first.
+    let at = session.generations.iter().rposition(|g| g.created_at <= generation.created_at).map_or(0, |i| i + 1);
+    session.generations.insert(at, generation.clone());
+    if at == 0 {
+        session.title = title;
+    }
     save(&session)?;
     Ok((session, generation))
 }
@@ -605,8 +611,9 @@ async fn call_and_download(
     let dir = session_dir(session_id)?;
     std::fs::create_dir_all(&dir)?;
     let (mut saved, mut dims, mut failed) = (vec![], vec![], None);
-    for (i, url) in urls.iter().enumerate() {
-        match download_result(&client, url).await {
+    let results = futures::future::join_all(urls.iter().map(|url| download_result(&client, url))).await;
+    for (i, got) in results.into_iter().enumerate() {
+        match got {
             Ok((bytes, ext)) => {
                 let path = dir.join(format!("{}-{}.{ext}", &gen_id[..8], i + 1));
                 std::fs::write(&path, &bytes)?;

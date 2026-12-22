@@ -172,15 +172,18 @@ async fn images_end_to_end() {
         assert_eq!(r.unwrap().0.id, id);
     }
     let all = images::load(id).unwrap();
-    assert_eq!(all.generations.iter().map(|g| g.prompt.as_str()).collect::<Vec<_>>(), ["second 100", "third 200", "first 300"]);
+    assert_eq!(all.generations.iter().map(|g| g.prompt.as_str()).collect::<Vec<_>>(), ["first 300", "second 100", "third 200"]);
+    assert_eq!(all.title, "first 300");
     assert!(images::generate(GenerateRequest { session_id: Some("nope"), ..req(&p, "wan2.7-image", "x", &[]) }).await.is_err());
 
     // ── Fetching results: tried again, never asked for again; the ones that came are kept ──
     let n = f.asked.lock().unwrap().len();
-    assert_eq!(images::generate(req(&p, "wan2.7-image", "flaky", &[])).await.unwrap().1.images.len(), 2);
-    let (_, half) = images::generate(req(&p, "wan2.7-image", "half", &[])).await.unwrap();
+    let one = |t| images::generate(req(&p, "wan2.7-image", t, &[]));
+    let (flaky, half, gone) = tokio::join!(one("flaky"), one("half"), one("gone"));
+    assert_eq!(flaky.unwrap().1.images.len(), 2);
+    let half = half.unwrap().1;
     assert_eq!((half.status.as_str(), half.images.len(), half.dims.len()), ("done", 1, 1));
-    assert_eq!(images::generate(req(&p, "wan2.7-image", "gone", &[])).await.unwrap().1.status, "error");
+    assert_eq!(gone.unwrap().1.status, "error");
     assert_eq!(f.asked.lock().unwrap().len(), n + 3);
 
     // ── Too heavy together: smaller, within the budget ──

@@ -31,6 +31,7 @@ export const state = {
   imageSessions: [],
   /** Open image session id (null = a new one) while view === 'images'. */
   activeImage: null,
+  imagesPage: 'session', // or 'works': the page of everything generated
   /** Generations in flight: tmp id → { sessionId, prompt, started, … }. */
   imagePending: new Map(),
   /** Projects from projects.json: { id, name, cwd, instructions } */

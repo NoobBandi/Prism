@@ -1253,8 +1253,12 @@ impl Handler for Bridge {
                         continue;
                     }
                     if let Ok(models) = self.engine.list_models(pid).await {
-                        for m in models.into_iter().filter(|m| m.outputs_image == Some(true)) {
-                            out.push(json!({"provider": pid, "id": m.id, "name": m.name, "caps": prism_engine::images::caps::of(&m.id)}));
+                        for m in models {
+                            let caps = prism_engine::images::caps::of(&m.id);
+                            // The catalog says what a model makes; one it doesn't know yet, our own table.
+                            if m.outputs_image.unwrap_or(caps.known) {
+                                out.push(json!({"provider": pid, "id": m.id, "name": m.name, "caps": caps}));
+                            }
                         }
                     }
                 }

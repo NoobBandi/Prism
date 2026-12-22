@@ -2998,11 +2998,12 @@ impl Handler for MockBridge {
                 let cfg = self.inner.config.lock().unwrap().clone();
                 let out: Vec<Value> = cfg.providers.iter()
                     .filter(|(_, p)| p.effective_image_generation().as_deref() == Some("dashscope"))
-                    .flat_map(|(id, _)| [json!({"provider": id, "id": "qwen-image-plus", "name": "Qwen Image Plus"}), json!({"provider": id, "id": "wan2.5-t2i-preview", "name": "Wan 2.5"})])
+                    .flat_map(|(id, _)| [("wan2.7-image-pro", "Wan 2.7 Image Pro"), ("qwen-image-3.0-pro", "Qwen Image 3.0 Pro"), ("qwen-image-plus", "Qwen Image Plus")]
+                        .map(|(m, name)| json!({"provider": id, "id": m, "name": name, "caps": prism_engine::images::caps::of(m)})))
                     .collect();
                 Ok(Value::Array(out))
             }
-            "image_sessions" => Ok(json!([])),
+            "image_sessions" | "image_library" => Ok(json!([])),
             "create_thread" => {
                 let mut args = args;
                 crate::take_scratch(&mut args, false)?;
