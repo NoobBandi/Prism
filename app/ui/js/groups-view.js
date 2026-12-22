@@ -1916,7 +1916,8 @@ function memberDialog(g, i, opts = {}) {
   });
   document.addEventListener('keydown', onKey, true);
   paint();
-  requestAnimationFrame(() => $('[data-f="name"]', el)?.focus());
+  // Not away from a field someone is in already (a busy computer draws late).
+  requestAnimationFrame(() => el.contains(document.activeElement) || $('[data-f="name"]', el)?.focus());
 }
 
 /** The group's own folder differs from where its conversation runs: a new thread there. */
