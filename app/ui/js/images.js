@@ -7,10 +7,9 @@
 // of all works is images-works.js.
 //
 // Motion (calm, like the rest of Prism's working signals): while waiting,
-// each aspect-correct card is a still, faintly frosted surface with honest
-// stage words + elapsed time and an asymptotic neutral hairline that never
-// passes 90% on its own; when the images arrive they "develop" from
-// blur/grey into focus, staggered.
+// each aspect-correct card is a photograph out of focus (images-wait.js); the
+// head has the stage in words, the time, and a neutral hairline that never
+// passes 90% on its own. The images come into focus out of it, staggered.
 
 import { state, emit, on } from './state.js';
 import { transport } from './transport.js';
@@ -25,6 +24,7 @@ import {
 } from './images-data.js';
 import { openViewer, CARD_EDGE } from './images-viewer.js';
 import { initWorks, openWorks } from './images-works.js';
+import { wait, handOver, settle } from './images-wait.js';
 
 export { imageThumb, cachedThumb };
 
@@ -264,6 +264,7 @@ function batchHead(g, pending) {
         <span>${sizeText(g)}</span><span>${countText(pending || !g.images.length ? g.n : g.images.length)}</span>
         ${g.seed != null ? html`<span title="${g.seed}">${t('ig.seedN', { n: g.seed })}</span>` : ''}
         ${g.negative ? html`<span title="${g.negative}">${t('ig.hasNegative')}</span>` : ''}
+        ${pending ? html`<span class="ig-stage" data-k="ig.s.compose">${t('ig.s.compose')}</span><time class="ig-time"></time>` : ''}
         ${secs != null && !pending && g.images.length ? html`<span>${t('ig.secs', { s: secs })}</span>` : ''}
       </div>
       ${pending ? html`<div class="ig-bar"><i></i></div>` : ''}
@@ -273,8 +274,6 @@ function batchHead(g, pending) {
 function pendingCard(i, [w, h]) {
   return html`
     <figure class="ig-card" data-state="pending" style="--ar:${w}/${h};--i:${i}" aria-busy="true">
-      <div class="ig-frost"></div>
-      <figcaption class="ig-hud"><span class="ig-stage" aria-hidden="true">${t('ig.s.compose')}</span><time class="ig-time"></time></figcaption>
     </figure>`;
 }
 
@@ -317,7 +316,8 @@ function batchNode(g, { pending = false, reveal = false } = {}) {
         <button type="button" class="pr-btn" data-ig="refs-all">${icon('image', 13)}${t('ig.asRef')}</button>
       </div>`}`}`,
   );
-  if (!pending) sec.querySelectorAll('.ig-card[data-path]').forEach((card, i) => hydrate(card, i, reveal));
+  if (pending) sec.querySelectorAll('.ig-card').forEach((card, i) => wait(card, g, i, g.references.length ? imageThumb(g.references[0]) : null));
+  else sec.querySelectorAll('.ig-card[data-path]').forEach((card, i) => hydrate(card, i, reveal));
   sec.querySelectorAll('img[data-thumb]').forEach((img) => imageThumb(img.dataset.thumb).then((u) => (img.src = u)).catch(() => (img.parentElement.dataset.gone = 'true')));
   return sec;
 }
@@ -332,23 +332,25 @@ async function hydrate(card, i, reveal) {
     await img.decode();
     card.prepend(img);
     card.dataset.state = 'done';
+    settle(card, img);
     if (reveal && !reduce()) develop(card, img, i);
     else if (reveal) img.animate({ opacity: [0, 1] }, { duration: 200 });
   } catch {
     card.dataset.state = 'broken';
+    settle(card, null);
   }
 }
 
-/** "Light develops the photo": blur/grey → sharp, then one spectral sheen. */
+/** Out of the blur of the same colours, into focus. */
 function develop(card, img, i) {
   const d = i * 120;
   img.animate(
     [
-      { opacity: 0, filter: 'blur(24px) saturate(0) brightness(1.15)', transform: 'scale(1.06)' },
-      { opacity: 1, filter: 'blur(14px) saturate(.3) brightness(1.1)', offset: 0.25 },
-      { opacity: 1, filter: 'blur(0px) saturate(1) brightness(1)', transform: 'scale(1)' },
+      { opacity: 0, filter: 'blur(28px)', transform: 'scale(1.05)' },
+      { opacity: 1, filter: 'blur(16px)', offset: 0.35 },
+      { opacity: 1, filter: 'blur(0px)', transform: 'none' },
     ],
-    { duration: 900, delay: d, easing: 'cubic-bezier(.23,1,.32,1)', fill: 'backwards' },
+    { duration: 1100, delay: 160 + d, easing: 'cubic-bezier(.23,1,.32,1)', fill: 'backwards' },
   );
 }
 
@@ -437,20 +439,16 @@ function updateOne(pend) {
   let stage = STAGES[0][1];
   for (const [f, k] of STAGES) if (ms >= f * m) stage = k;
   const secs = Math.floor(ms / 1000);
-  const timeTxt = secs >= 60 ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}` : `${secs}s`;
-  el.querySelectorAll('.ig-card[data-state="pending"]').forEach((c) => {
-    const st = c.querySelector('.ig-stage');
-    if (st && st.dataset.k !== stage) {
-      st.dataset.k = stage;
-      st.textContent = t(stage);
-      if (!reduce()) st.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: 'ease-out' });
-    }
-    const tm = c.querySelector('.ig-time');
-    if (tm) {
-      tm.textContent = timeTxt;
-      tm.classList.toggle('on', ms > 3000);
-    }
-  });
+  const timeTxt = secs >= 60 ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}` : t('ig.secs', { s: secs });
+  const st = el.querySelector('.ig-stage');
+  if (st.dataset.k !== stage) {
+    st.dataset.k = stage;
+    st.textContent = t(stage);
+    if (!reduce()) st.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: 'ease-out' });
+  }
+  const tm = el.querySelector('.ig-time');
+  tm.textContent = timeTxt;
+  tm.classList.toggle('on', ms > 3000);
 }
 
 // ── The box ─────────────────────────────────────────────────────────────────
@@ -798,7 +796,11 @@ async function generate(redo = null) {
       session = res.session;
       const node = feed.querySelector(`.ig-batch[data-gen="${pend.id}"]`);
       const done = batchNode(g, { reveal: true });
-      if (node) node.replaceWith(done);
+      if (node) {
+        const was = node.querySelectorAll('.ig-card');
+        done.querySelectorAll('.ig-card').forEach((card, i) => handOver(was[i], card));
+        node.replaceWith(done);
+      }
       else feed.appendChild(done);
       if (follow) scrollBottom();
       emit('image-active');

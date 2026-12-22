@@ -1,8 +1,6 @@
 /* Image studio (GPL-3.0-only).
-   Pending cards: a slow spectral light leak under frosted grain, an occasional
-   glint, honest stage words + elapsed time; results "develop" into focus.
-   Only transform/opacity animate in loops; the static blur is on a child so it
-   rasterises once (cheap in WKWebView). */
+   Pending cards: a photograph out of focus (images-wait.js), into which the
+   finished image comes sharp. */
 
 #stage[data-view="images"] .pr-view-images { display: flex; }
 .pr-view-images { flex-direction: column; }
@@ -60,18 +58,15 @@
 .ig-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; cursor: zoom-in; }
 .ig-card[data-state="broken"]::after { content: "⚠"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--placeholder); }
 
-/* pending: a calm, still card (a faint frost over the surface; no light
-   leak, grain or glint): its stage in words, the time, a neutral hairline
-   that grows. The arrival keeps its blur-to-focus, without a spectral sheen
-   or a coloured flash. */
-.ig-frost { position: absolute; inset: 0; background: color-mix(in srgb, var(--foreground) 3%, transparent); }
-.ig-hud { position: absolute; inset: auto 12px 10px; z-index: 2; display: flex; justify-content: space-between; align-items: baseline;
-  font: 500 12px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); }
-.ig-stage { display: inline-block; color: var(--secondary-foreground); }
-.ig-time { font: 11.5px var(--ag-v2-font-mono); font-variant-numeric: tabular-nums; color: var(--placeholder); opacity: 0; transition: opacity .4s; }
-.ig-time.on { opacity: .9; }
-.ig-card[data-state="done"] > :is(.ig-frost, .ig-hud) { display: none; }
-
+/* While it is made (images-wait.js): a photograph out of focus, its small
+   canvas enlarged, under a still grain. The image comes into focus on top. */
+.ig-wait { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.ig-card:has(> .ig-wait)::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; border-radius: inherit;
+  background: var(--grain) 0 0 / 128px 128px; box-shadow: inset 0 0 0 1px var(--border-etched); }
+.ig-card[data-state="done"]:has(> .ig-wait)::after { opacity: 0; transition: opacity 900ms ease 300ms; }
+.ig-stage { color: var(--secondary-foreground); }
+.ig-time { opacity: 0; transition: opacity .4s; }
+.ig-time.on { opacity: 1; }
 
 /* hover actions */
 .ig-acts { position: absolute; top: 8px; right: 8px; z-index: 3; display: flex; gap: 4px; opacity: 0; transform: translateY(-2px);
