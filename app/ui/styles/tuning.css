@@ -35,8 +35,8 @@
 @media (prefers-reduced-motion: reduce) { .pr-rstats-dot { animation: none; } }
 /* The shared tooltip keeps the explanation's lines; the stats' one is wider. */
 .pr-tip-desc { white-space: pre-line; }
-.pr-tip[data-wide] { max-width: 420px; }
-.pr-tip[data-wide] .pr-tip-desc { line-height: 1.55; }
+.pr-tip-desc.is-rows { display: grid; grid-template-columns: auto auto; column-gap: 20px; row-gap: 3px; margin-top: 5px; }
+.pr-tip-desc.is-rows > :nth-child(even) { text-align: right; color: var(--foreground); font-variant-numeric: tabular-nums; }
 
 /* Group rooms: one number under the bubble's time, beside the bubble (the tooltip has the rest). */
 .gp-msg-meta:has(.gp-rstats) { flex-direction: column; align-items: flex-start; gap: 3px; }

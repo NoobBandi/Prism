@@ -25,8 +25,6 @@ function ensure() {
 function fill(el) {
   const t = ensure();
   t.replaceChildren();
-  // `data-tip-wide`: a longer explanation gets a wider tip.
-  t.toggleAttribute('data-wide', el.dataset.tipWide !== undefined);
   const title = document.createElement('div');
   title.className = 'pr-tip-title';
   title.textContent = el.dataset.tip || '';
@@ -34,7 +32,13 @@ function fill(el) {
   if (el.dataset.tipDesc) {
     const d = document.createElement('div');
     d.className = 'pr-tip-desc';
-    d.textContent = el.dataset.tipDesc;
+    // `data-tip-rows`: a name and a value on each line (a tab between them).
+    if (el.dataset.tipRows !== undefined) {
+      d.classList.add('is-rows');
+      for (const line of el.dataset.tipDesc.split('\n')) {
+        for (const text of line.split('\t')) d.appendChild(document.createElement('span')).textContent = text;
+      }
+    } else d.textContent = el.dataset.tipDesc;
     t.appendChild(d);
   }
 }
