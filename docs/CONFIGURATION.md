@@ -313,8 +313,9 @@ Creating `$PRISM_HOME/persistent/STOP` pauses every run (Pause all does the
 same); `persistent/index.json` lists the runs.
 Only one Prism opens at a time (per `$PRISM_HOME`): opening it again, from
 another copy of the app too, brings the open one's window forward.
-On macOS, quitting while a run works asks first; logging out, restarting or
-shutting down doesn't wait for an answer, and the runs go on at the next launch.
+Quitting while a run works asks first (from ⌘Q, the Dock and the menu-bar icon
+alike). Logging out, restarting or shutting down doesn't wait for an answer,
+and the runs go on at the next launch.
 
 ```toml
 [persistent]

@@ -17,7 +17,7 @@
 //!   `--background` (hidden, in the menu bar).
 //! - **On battery**: the power source is polled once a minute and handed to the
 //!   engine (runs on local models pause on battery).
-//! - **Quit** (⌘Q, the Dock) with runs working asks first, a logout or a
+//! - **Quit** (⌘Q, the Dock, the menu-bar icon) with runs working asks first, a logout or a
 //!   shutdown doesn't; the next launch resumes them.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,7 +37,7 @@ pub struct Keep {
     /// `[persistent]` settings the host acts on.
     pub keep_running_when_closed: AtomicBool,
     pub keep_awake: AtomicBool,
-    /// Quit was chosen (the tray, the confirm dialog): let the app go.
+    /// Quitting is settled (nothing at work, or the question was answered): let the app go.
     pub quitting: AtomicBool,
     /// The question before quitting is on screen.
     asking: AtomicBool,
@@ -230,8 +230,10 @@ fn build_tray(app: &AppHandle, keep: &Arc<Keep>) -> tauri::Result<TrayIcon> {
         match id.as_str() {
             "keep:open" => show_window(app, &k),
             "keep:quit" => {
-                k.quitting.store(true, Ordering::SeqCst);
-                app.exit(0);
+                if !on_exit_requested(app, &k) {
+                    k.quitting.store(true, Ordering::SeqCst);
+                    app.exit(0);
+                }
             }
             "keep:all" => {
                 let pause = !k.stopped();
@@ -330,7 +332,7 @@ fn after_fullscreen(_: &tauri::Window, then: impl Fn() + 'static) {
     then();
 }
 
-/// ⌘Q (or the app menu's Quit) while runs are working: ask first. Returns
+/// ⌘Q (or the app menu's, the Dock's or the menu-bar icon's Quit) while runs are working: ask first. Returns
 /// true when the exit should wait for the answer.
 pub fn on_exit_requested(app: &AppHandle, keep: &Arc<Keep>) -> bool {
     // The last window already closed (keep-running off): nothing to come back to, let it go.
@@ -349,8 +351,11 @@ pub fn on_exit_requested(app: &AppHandle, keep: &Arc<Keep>) -> bool {
     };
     let (app2, k) = (app.clone(), keep.clone());
     let mut ask = app.dialog().message(msg).title("Prism").buttons(MessageDialogButtons::OkCancelCustom(keep.word("結束", "Quit").into(), keep.word("取消", "Cancel").into()));
-    // On the window when it is there; on its own while Prism is in the menu bar.
-    if let Some(w) = app.get_webview_window("main").filter(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false)) {
+    // On the window, brought back for it from the menu bar or the Dock (a
+    // dialog on its own is the system's: it would outlive Prism).
+    let was_hidden = keep.hidden.load(Ordering::SeqCst);
+    show_window(app, keep);
+    if let Some(w) = app.get_webview_window("main") {
         ask = ask.parent(&w);
     }
     ask.show(move |yes| {
@@ -358,6 +363,16 @@ pub fn on_exit_requested(app: &AppHandle, keep: &Arc<Keep>) -> bool {
         if yes {
             k.quitting.store(true, Ordering::SeqCst);
             app2.exit(0);
+        } else if was_hidden {
+            // Back to the menu bar, where it was.
+            let (a, k) = (app2.clone(), k.clone());
+            let _ = app2.run_on_main_thread(move || {
+                k.hidden.store(true, Ordering::SeqCst);
+                if let Some(w) = a.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+                sync(&a, &k);
+            });
         }
     });
     true
