@@ -193,11 +193,13 @@ body[data-theme="light"] { background: #f4f7fb; }
 .pr-md :not(pre) > code { white-space: normal; word-break: break-word; }
 .pr-md > :first-child { margin-top: 0; }
 .pr-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--ag-v2-r-sm); scrollbar-width: thin; }
-/* A table's copy control (tables.js): top-right over the header band, shown
+/* A table's copy control (tables.js): on the table's top edge at the right, in
+   the space between the text above and the header's words (12px gap + 8px
+   padding), so it covers neither and nothing moves. Shown
    on hover or keyboard focus, and while its menu is open or it says Copied. */
 .pr-table { position: relative; }
 .pr-table-tools {
-  position: absolute; top: 5px; right: 5px; z-index: 2; display: inline-flex; align-items: center; padding: 2px; border-radius: 8px;
+  position: absolute; top: -13px; right: 8px; z-index: 2; display: inline-flex; align-items: center; padding: 1px; border-radius: 7px;
   background: var(--surface-2); box-shadow: 0 0 0 1px var(--border), 0 6px 16px -10px rgba(0, 0, 0, 0.55);
   opacity: 0; transform: translateY(-2px); pointer-events: none;
   transition: opacity 140ms ease, transform 180ms var(--ag-ease-out, ease);
@@ -206,7 +208,7 @@ body[data-theme="light"] { background: #f4f7fb; }
 .pr-table:hover > .pr-table-tools, .pr-table-tools:focus-within,
 .pr-table-tools:has(> [aria-expanded="true"], > [data-copied="true"]) { opacity: 1; transform: none; pointer-events: auto; }
 .pr-table-btn {
-  all: unset; box-sizing: border-box; display: inline-grid; place-items: center; height: 22px; border-radius: 6px; cursor: pointer;
+  all: unset; box-sizing: border-box; display: inline-grid; place-items: center; height: 20px; border-radius: 6px; cursor: pointer;
   color: var(--muted-foreground); transition: background 100ms ease, color 100ms ease;
 }
 .pr-table-copy { width: 24px; }
