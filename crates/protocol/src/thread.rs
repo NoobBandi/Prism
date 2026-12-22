@@ -47,6 +47,11 @@ pub struct ThreadRecord {
     pub updated_at: String,
     /// Full model-visible history (after any compaction, the summary appears as a message).
     pub messages: Vec<Message>,
+    /// What the summary at the start of `messages` replaced, as it was, up to
+    /// and including the latest prompt in it: that prompt can still be taken
+    /// back, edited or answered again. Never part of a model request.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folded: Vec<Message>,
     #[serde(default)]
     pub plan: Vec<PlanItem>,
     #[serde(default)]

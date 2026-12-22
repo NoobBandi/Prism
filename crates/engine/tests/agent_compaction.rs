@@ -222,3 +222,99 @@ async fn summary_failure_only_warns() {
         .any(|e| matches!(e, Event::Warning { message } if message.contains("summary failed"))));
     assert_history_valid(&h.record().messages);
 }
+
+/// One huge prompt and a tool step, then the context is full: the summary
+/// takes the prompt's place.
+async fn folded_prompt(more: Vec<Step>) -> (Harness, String) {
+    let big = format!("fix this page\n{}", "<div>x</div>\n".repeat(1_500));
+    let mut steps = vec![
+        Step::Events(calls(&[("c1", "echo", r#"{"text":"x"}"#)])),
+        Step::ContextOverflow,
+        Step::Events(text("SUM")),
+        Step::Events(text("done")),
+    ];
+    steps.extend(more);
+    let mut h = start(steps, Opts { window: 6_000, ..Default::default() });
+    h.say(&big);
+    let (evs, reason) = h.until_turn_complete().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    assert!(evs.iter().any(|e| matches!(e, Event::Compacted { .. })));
+    let rec = h.record();
+    assert!(is_summary(&rec.messages[0]) && !rec.messages.iter().any(|m| m.text() == big));
+    assert_eq!(rec.folded.last().unwrap().text(), big);
+    let sent = h.provider.requests();
+    assert!(!sent.last().unwrap().messages.iter().any(|m| m.text() == big), "what was folded is not sent");
+    (h, big)
+}
+
+#[tokio::test]
+async fn a_folded_prompt_can_be_taken_back() {
+    let (mut h, big) = folded_prompt(vec![]).await;
+    h.send(Op::RewindToUserMessage { from_end: 0, original: big });
+    // Refused: nothing is left to take back.
+    h.send(Op::RewindToUserMessage { from_end: 0, original: "nope".into() });
+    let evs = h.until(|e| matches!(e, Event::Error { .. })).await;
+    assert_eq!(evs.iter().filter(|e| matches!(e, Event::Error { .. })).count(), 1);
+    let rec = h.record();
+    assert!(rec.messages.is_empty() && rec.folded.is_empty(), "{:?}", rec.messages);
+    assert_eq!(rec.context_tokens, 0, "the full context goes with the messages");
+}
+
+#[tokio::test]
+async fn a_folded_prompt_can_be_edited() {
+    let (mut h, big) = folded_prompt(vec![Step::Events(text("short answer"))]).await;
+    h.send(Op::EditUserMessage { from_end: 0, original: big, text: "just say hi".into() });
+    let (evs, reason) = h.until_turn_complete().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    assert!(!evs.iter().any(|e| matches!(e, Event::Error { .. } | Event::Compacted { .. })));
+    let texts: Vec<String> = h.record().messages.iter().map(|m| m.text()).collect();
+    assert_eq!(texts, ["just say hi", "short answer"]);
+}
+
+#[tokio::test]
+async fn a_folded_prompt_can_be_answered_again() {
+    let (mut h, big) = folded_prompt(vec![Step::Events(text("second answer"))]).await;
+    h.send(Op::Regenerate { original: big.clone(), adjust: None, restore_checkpoint: None });
+    let (evs, reason) = h.until_turn_complete().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    assert!(!evs.iter().any(|e| matches!(e, Event::Error { .. })));
+    let rec = h.record();
+    let texts: Vec<String> = rec.messages.iter().map(|m| m.text()).collect();
+    assert_eq!(texts, [big, "second answer".into()]);
+    assert_eq!((rec.replies[0].at, rec.replies[0].count()), (0, 2));
+}
+
+/// The words of a folded prompt can't be changed in place (the summary was
+/// made from the old ones), and another prompt's text never matches it.
+#[tokio::test]
+async fn a_folded_prompt_is_only_brought_back_for_what_cuts_after_it() {
+    let (mut h, big) = folded_prompt(vec![]).await;
+    let before = h.record();
+    h.send(Op::SaveUserMessage { from_end: 0, original: big, text: "other".into() });
+    h.until(|e| matches!(e, Event::Error { .. })).await;
+    h.send(Op::RewindToUserMessage { from_end: 0, original: "not it".into() });
+    h.until(|e| matches!(e, Event::Error { .. })).await;
+    let after = h.record();
+    assert_eq!((after.messages, after.folded), (before.messages, before.folded));
+}
+
+/// Prompts before the kept turns, too; the later one stays an ordinary one.
+#[tokio::test]
+async fn the_prompt_before_the_kept_turns_can_be_taken_back() {
+    let mut h = start(
+        vec![Step::Events(text("SUM")), Step::Events(text("answer"))],
+        Opts { window: 3_000, messages: long_history(3, 6_000), ..Default::default() },
+    );
+    h.say("next task");
+    h.until_turn_complete().await;
+    let rec = h.record();
+    let live = rec.messages.iter().filter(|m| m.role == Role::User && !is_summary(m)).count();
+    let last = rec.folded.last().unwrap().text();
+    h.send(Op::RewindToUserMessage { from_end: live, original: last.clone() });
+    h.send(Op::RewindToUserMessage { from_end: 9, original: "nope".into() });
+    h.until(|e| matches!(e, Event::Error { .. })).await;
+    let now = h.record();
+    assert_eq!(now.messages, rec.folded[..rec.folded.len() - 1]);
+    assert!(!now.messages.iter().any(|m| m.text() == last || is_summary(m)));
+    assert_history_valid(&now.messages);
+}

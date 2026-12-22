@@ -3046,6 +3046,7 @@ impl Handler for MockBridge {
                     subagents: Default::default(),
                     notices: vec![],
                     group: None,
+                    folded: Vec::new(),
                     repo_map: None,
                     ssh_hosts: args
                         .get("ssh_hosts")

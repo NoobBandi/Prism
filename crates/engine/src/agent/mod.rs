@@ -163,6 +163,7 @@ pub fn new_record(
         subagents: Default::default(),
         notices: vec![],
         group: None,
+        folded: Vec::new(),
         repo_map: None,
         ssh_hosts: vec![],
         persistent: None,
@@ -446,7 +447,9 @@ impl Thread {
     fn save(&mut self) {
         self.sync_group();
         self.sync_chat_run();
-        if self.rec.messages.is_empty() {
+        // Nothing said yet: no file. One that was written is brought up to
+        // date (its first message was taken back).
+        if self.rec.messages.is_empty() && !self.store.as_ref().is_some_and(|s| s.exists(&self.rec.id)) {
             return;
         }
         self.rec.updated_at = now_rfc3339();
@@ -737,6 +740,39 @@ impl Thread {
         self.save();
     }
 
+    /// Bring back the prompts a compaction folded away when the one meant
+    /// (`from_end`, `original`) is among them: they take the summary's place.
+    /// For what cuts the history right after that prompt (rewind, edit,
+    /// answer again); the steps the summary told of between them are gone.
+    fn unfold_to(&mut self, from_end: usize, original: &str) {
+        let live = user_prompts(&self.rec.messages).len();
+        let head = context::compact::summary_len(&self.rec.messages);
+        if from_end < live || head == 0 {
+            return;
+        }
+        let Some(at) = user_prompt_index(&self.rec.folded, from_end - live) else { return };
+        if self.rec.folded[at].text().trim() != original.trim() {
+            return;
+        }
+        let mut messages = std::mem::take(&mut self.rec.folded);
+        let n = messages.len();
+        messages.extend(self.rec.messages.drain(head..));
+        self.rec.messages = messages;
+        self.rec.notices.retain(|x| x.at >= head);
+        for x in &mut self.rec.notices {
+            x.at = x.at - head + n;
+        }
+        self.rec.shift_replies(head, n);
+        self.recount();
+    }
+
+    /// The history was cut: count what is left (the last reported usage was
+    /// for the longer one).
+    fn recount(&mut self) {
+        self.rec.context_tokens = if self.rec.messages.is_empty() { 0 } else { self.full_request_estimate() };
+        self.msgs_at_usage = self.rec.messages.len();
+    }
+
     /// Rewrite a past user prompt: truncate history before it, then run a new
     /// turn with the edited text (images from the original are kept).
     /// Index of the user prompt `from_end` if its text matches `original`;
@@ -756,11 +792,14 @@ impl Thread {
     }
 
     fn rewind_to_user_message(&mut self, from_end: usize, original: &str) {
+        self.unfold_to(from_end, original);
         let Some(idx) = self.checked_prompt(from_end, original) else { return };
         self.rec.messages.truncate(idx);
         self.rec.drop_replies_from(idx);
         self.rec.turn_checkpoint = None;
         self.prune_file_changes();
+        self.recount();
+        self.emit_token_usage();
         self.save();
     }
 
@@ -787,6 +826,7 @@ impl Thread {
     /// and the prompt is answered again (with `adjust` for this run). A
     /// checkpoint to restore first must restore, or nothing changes.
     async fn regenerate(&mut self, original: &str, adjust: Option<prism_protocol::Adjust>, restore: Option<String>) {
+        self.unfold_to(0, original);
         let Some(idx) = self.checked_prompt(0, original) else { return };
         if let Some(cp) = restore {
             if !self.rec.checkpoints.iter().any(|c| c.id == cp) {
@@ -801,6 +841,7 @@ impl Thread {
         self.rec.set_aside_reply(idx, adjust, &now_rfc3339());
         // The prompt goes back in as the turn's message (run_turn adds it).
         self.rec.messages.truncate(idx);
+        self.recount();
         self.adjust = adjust.filter(|a| a.instruction().is_some()).map(|a| (idx, a));
         self.save();
         self.run_turn(prompt).await;
@@ -835,6 +876,7 @@ impl Thread {
     }
 
     async fn edit_user_message(&mut self, from_end: usize, original: &str, text: String) {
+        self.unfold_to(from_end, original);
         let Some(idx) = self.checked_prompt(from_end, original) else { return };
         let images = self.rec.messages[idx]
             .parts
@@ -850,6 +892,7 @@ impl Thread {
         self.rec.messages.truncate(idx);
         self.rec.drop_replies_from(idx);
         self.prune_file_changes();
+        self.recount();
         self.save();
         self.run_turn(user_message(text, images)).await;
     }
@@ -998,7 +1041,13 @@ impl Thread {
 /// Index in `messages` of the user prompt `from_end` positions before the
 /// latest one. Compaction summaries are not prompts and are skipped.
 fn user_prompt_index(messages: &[Message], from_end: usize) -> Option<usize> {
-    let prompts: Vec<usize> = messages
+    let prompts = user_prompts(messages);
+    prompts.len().checked_sub(from_end + 1).map(|k| prompts[k])
+}
+
+/// Where the person's own prompts are (not summaries, not wake messages).
+fn user_prompts(messages: &[Message]) -> Vec<usize> {
+    messages
         .iter()
         .enumerate()
         .filter(|(_, m)| {
@@ -1008,8 +1057,7 @@ fn user_prompt_index(messages: &[Message], from_end: usize) -> Option<usize> {
                 && !prism_protocol::is_wake_text(&m.text())
         })
         .map(|(i, _)| i)
-        .collect();
-    prompts.len().checked_sub(from_end + 1).map(|k| prompts[k])
+        .collect()
 }
 
 fn user_message(text: String, images: Vec<prism_protocol::ImageInput>) -> Message {

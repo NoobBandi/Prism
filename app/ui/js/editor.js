@@ -90,7 +90,8 @@ export function parseFences(md) {
     if (before || !out.length) out.push({ kind: 'text', text: before });
     out.push({ kind: 'code', lang: m[1] || '', text: m[2] });
     last = m.index + m[0].length;
-    if (md[last] === '\n') last += 1;
+    // Blank lines after a block only set it apart (value() writes one).
+    while (md[last] === '\n') last += 1;
   }
   out.push({ kind: 'text', text: md.slice(last) });
   return out;

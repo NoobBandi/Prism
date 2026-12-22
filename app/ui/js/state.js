@@ -3,6 +3,7 @@
 
 import { lsGet } from './util.js';
 import { estTokens } from './reply-stats.js';
+import { t } from './i18n.js';
 
 const bus = new Map();
 
@@ -489,6 +490,15 @@ export function applyEvent(view, ev) {
       if (ev.notice?.kind === 'room') view.blocks.push(roomNotice(ev.notice));
       break;
     case 'error':
+      // The engine turned down an edit, a rewind or another answer: nothing
+      // changed there, so the conversation shown goes back to what it was.
+      if (REFUSED[ev.message] && view.undoEdit) {
+        const undo = view.undoEdit;
+        view.undoEdit = null;
+        undo();
+        emit('toast', { level: 'error', text: t(REFUSED[ev.message]) });
+        break;
+      }
       // `more`: raw error (HTTP body …) shown in the notice's 「詳細資訊」 dropdown.
       view.blocks.push(block('notice', { level: 'error', text: ev.message, more: ev.detail || '' }));
       break;
@@ -549,6 +559,37 @@ export function addUserBlock(view, text, meta) {
   if (meta?.images?.length) b.images = meta.images;
   if (meta?.imageMeta?.length) b.imageMeta = meta.imageMeta;
   view.blocks.push(b);
+}
+
+/** The engine's words for a message it can't find (agent/mod.rs `checked_prompt`). */
+const REFUSED = {
+  'that message is no longer in the conversation history (it may have been compacted)': 'msg.folded',
+  'the message to edit does not match the conversation history': 'msg.mismatch',
+};
+
+/**
+ * Before asking the engine to change a past message: how to put the
+ * conversation shown back if it refuses (it answers with an error event, not
+ * from the call). `more` undoes what isn't in the list of blocks. Returns
+ * whether it was refused, to ask once the call is back; with `wait` (ms) it
+ * gives the answer that long to come.
+ */
+export function guardEdit(view, more) {
+  const kept = view.blocks.slice();
+  let refused = false;
+  let told;
+  const answer = new Promise((r) => (told = r));
+  view.undoEdit = () => {
+    refused = true;
+    told();
+    view.blocks.splice(0, view.blocks.length, ...kept);
+    more?.();
+    emit('blocks', view.id);
+  };
+  return async (wait = 0) => {
+    if (wait && !refused) await Promise.race([answer, new Promise((r) => setTimeout(r, wait))]);
+    return refused;
+  };
 }
 
 /** Rebuild a view from a persisted ThreadRecord. `opts.errorText(info, provider)`

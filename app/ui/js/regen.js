@@ -16,7 +16,7 @@
 // ends, `replies` is read again from the record, so the numbering is the
 // engine's.
 
-import { emit, newView, loadRecord } from './state.js';
+import { emit, newView, loadRecord, guardEdit } from './state.js';
 import { transport } from './transport.js';
 import { t } from './i18n.js';
 import { aggregate } from './changes.js';
@@ -135,17 +135,20 @@ export async function regenerate(view, u, adjust = null) {
   view.regenFor = u;
   emit('blocks', view.id);
   const op = { type: 'regenerate', original: u.text };
-  if (adjust) op.adjust = adjust;
-  if (restore) op.restore_checkpoint = restore;
-  try {
-    await transport.call('submit', { thread_id: view.id, op });
-  } catch (e) {
-    // Put everything back as it was.
+  const putBack = () => {
     view.blocks.splice(i + 1, view.blocks.length - i - 1, ...blocks);
     view.turnCheckpoint = cpBefore;
     view.regenFor = null;
     if (before) u.replies = { ...before, others: before.others.map((o, k) => ({ ...o, blocks: keptBlocks[k] })) };
     else delete u.replies;
+  };
+  guardEdit(view, putBack);
+  if (adjust) op.adjust = adjust;
+  if (restore) op.restore_checkpoint = restore;
+  try {
+    await transport.call('submit', { thread_id: view.id, op });
+  } catch (e) {
+    putBack();
     emit('blocks', view.id);
     emit('toast', { level: 'error', text: t('rg.failed', { e: e.message }) });
   }
@@ -171,15 +174,19 @@ export async function showVersion(view, u, n) {
   }
   emit('blocks', view.id);
   if (!latest) return;
-  try {
-    await transport.call('submit', { thread_id: view.id, op: { type: 'select_reply', original: u.text, version: n } });
-  } catch (e) {
+  const putBack = () => {
     const now = view.blocks.slice(i + 1);
     view.blocks.splice(i + 1, now.length, ...blocks);
     r.current = old.current;
     r.others = old.others;
     r.live = r.current.n;
     view.turnCheckpoint = old.cp;
+  };
+  guardEdit(view, putBack);
+  try {
+    await transport.call('submit', { thread_id: view.id, op: { type: 'select_reply', original: u.text, version: n } });
+  } catch (e) {
+    putBack();
     emit('blocks', view.id);
     emit('toast', { level: 'error', text: t('err.generic', { e: e.message }) });
   }

@@ -4,7 +4,7 @@
 // (https://github.com/RMvdesi/obsidian-prism, Copyright (C) 2026 RMvdesi, GPL-3.0);
 // modified for the Prism desktop app, 2026-11-28 to 2026-12-05.
 
-import { state, activeView, emit, on, addUserBlock, findBlock, attachJobs, exitOnly } from './state.js';
+import { state, activeView, emit, on, addUserBlock, guardEdit, findBlock, attachJobs, exitOnly } from './state.js';
 import { transport } from './transport.js';
 import { html, raw, setHtml, toNode, morph, morphElement, $, fmtDuration, fmtTime, modelBrand, reveal, stopReveal } from './util.js';
 import { icon, modelGlyph, modelLogo } from './icons.js';
@@ -486,17 +486,23 @@ function onStreamClick(e) {
 /** "Rewind to here": take a past prompt and everything after it out of the
  *  conversation; its text goes back into the composer. */
 export async function rewindTo(view, b) {
-  if (!b || view.running) return;
+  if (!b || view.running || view.rewinding) return;
   const users = view.blocks.filter((x) => x.kind === 'user');
   const fromEnd = users.length - 1 - users.indexOf(b);
   const idx = view.blocks.indexOf(b);
   if (idx < 0 || fromEnd < 0) return;
+  const refused = guardEdit(view);
+  view.rewinding = true; // a second click must not ask again
   try {
     await transport.call('submit', { thread_id: view.id, op: { type: 'rewind_to_user_message', from_end: fromEnd, original: b.text } });
   } catch (e) {
     emit('toast', { level: 'error', text: t('msg.rewindFail', { e: e.message }) });
+    view.rewinding = false;
     return;
   }
+  const no = await refused(150);
+  view.rewinding = false;
+  if (no) return;
   view.blocks.splice(idx);
   // Plan / checkpoints from the removed turns stay as they were: files are not reverted.
   emit('blocks', view.id);
@@ -522,12 +528,14 @@ async function resendEdited(view, b, value) {
   // The attachment blocks are kept exactly as they were; only the typed prompt changes.
   const kept = parseMessage(original);
   const full = kept.blocks.length ? withPrompt(kept.blocks, text) : text;
+  const refused = guardEdit(view);
   try {
     await transport.call('submit', { thread_id: view.id, op: { type: 'edit_user_message', from_end: fromEnd, original, text: full } });
   } catch (e) {
     emit('toast', { level: 'error', text: t('err.generic', { e: e.message }) });
     return;
   }
+  if (await refused()) return;
   view.blocks.splice(idx);
   addUserBlock(view, full, { images: b.images, imageMeta: b.imageMeta });
   setFollow(true);
@@ -548,12 +556,19 @@ async function saveEdited(view, b, value) {
   const fromEnd = users.length - 1 - users.indexOf(b);
   const kept = parseMessage(b.text);
   const full = kept.blocks.length ? withPrompt(kept.blocks, text) : text;
+  const old = b.text;
+  const refused = guardEdit(view, () => {
+    b.text = old;
+    b.editing = false;
+    b.rev++;
+  });
   try {
     await transport.call('submit', { thread_id: view.id, op: { type: 'save_user_message', from_end: fromEnd, original: b.text, text: full } });
   } catch (e) {
     emit('toast', { level: 'error', text: t('err.generic', { e: e.message }) });
     return;
   }
+  if (await refused()) return;
   b.text = full;
   b.editing = false;
   b.rev++;

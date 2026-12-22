@@ -34,6 +34,14 @@ impl Thread {
                     Ok(summary) if !summary.trim().is_empty() => {
                         // A group's room still shows what the summary replaces.
                         self.archive_room(&msgs[..boundary]);
+                        // The latest prompt that goes is kept as it was, with
+                        // what came before it (a chat's; a room keeps its own).
+                        // None in this part: what was kept before stays.
+                        if self.group.is_none() && self.subagent.is_none() {
+                            if let Some(at) = super::user_prompt_index(&self.rec.messages[..boundary], 0) {
+                                self.rec.folded = self.rec.messages[..=at].to_vec();
+                            }
+                        }
                         let old_len = msgs.len();
                         msgs = cc::apply_summary(&msgs, boundary, &summary);
                         changed = true;
@@ -75,7 +83,7 @@ impl Thread {
         context::estimate_request_tokens(Some(&sys), &tools, msgs)
     }
 
-    fn full_request_estimate(&self) -> u64 {
+    pub(super) fn full_request_estimate(&self) -> u64 {
         self.request_estimate_for(&self.rec.messages)
     }
 

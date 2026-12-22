@@ -211,6 +211,15 @@ pub fn apply_summary(msgs: &[Message], boundary: usize, summary: &str) -> Vec<Me
     out
 }
 
+/// How many messages at the start of `msgs` stand for a summarized part (0: none).
+pub fn summary_len(msgs: &[Message]) -> usize {
+    match msgs {
+        [a, b, ..] if is_summary(a) && b.role == Role::Assistant && b.text() == SUMMARY_ACK => 2,
+        [a, ..] if is_summary(a) => 1,
+        _ => 0,
+    }
+}
+
 /// Whether the message is a compaction summary.
 pub fn is_summary(m: &Message) -> bool {
     m.role == Role::User && m.text().starts_with(SUMMARY_PREFIX)
