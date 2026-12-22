@@ -27,15 +27,6 @@ import { openPending } from './persist.js';
 import { parseAnswer, answerRows, answeredHtml } from './ask-card.js';
 import { statsLine } from './reply-stats.js';
 import { openQuiet, openSig, restUntil, wakeHtml, restHtml, quietHtml, persistMarkHtml, pendingHtml, awayHtml, verificationFor, verificationHtml } from './persist-rows.js';
-import { zhOn, isSimplified, wantZh, zhReady } from './zh.js';
-
-/** Bubbles shown as written (their 原文 toggle), by Markdown key. */
-const zhOriginal = new Set();
-/** The 原文 / 繁體 toggle of bubble `key`. */
-export function toggleZh(key) {
-  if (zhOriginal.has(key)) zhOriginal.delete(key);
-  else zhOriginal.add(key);
-}
 
 export { toggleOpen } from './persist-rows.js';
 
@@ -303,12 +294,7 @@ function sayHtml(it, first, g) {
         ${it.finish ? verificationHtml(it.verification) : ''}
         ${it.streaming
           ? ''
-          : html`<div class="gp-msg-meta">${it.when ? html`<time>${hhmm(it.when)}</time>` : ''}${it.bell ? html`<span class="gp-kw-bell" title="${t('kw.notified')}" aria-label="${t('kw.notified')}">${icon('bell', 11)}</span>` : ''}${it.stats ? statsLine(it.stats, { cls: 'gp-rstats', compact: true })?.tpl || '' : ''}${it.text && it.mdKey && zhOn() && isSimplified(it.text)
-              ? html`<span class="pr-zh-seg is-room" role="group" data-tip="${t('zh.toggleTip')}" data-testid="room-zh-toggle">
-                  <button type="button" data-gp="zh" data-zh-key="${it.mdKey}" aria-pressed="${zhOriginal.has(it.mdKey)}">${t('zh.original')}</button>
-                  <button type="button" data-gp="zh" data-zh-key="${it.mdKey}" aria-pressed="${!zhOriginal.has(it.mdKey)}">${t('zh.converted')}</button>
-                </span>`
-              : ''}</div>`}
+          : html`<div class="gp-msg-meta">${it.when ? html`<time>${hhmm(it.when)}</time>` : ''}${it.bell ? html`<span class="gp-kw-bell" title="${t('kw.notified')}" aria-label="${t('kw.notified')}">${icon('bell', 11)}</span>` : ''}${it.stats ? statsLine(it.stats, { cls: 'gp-rstats', compact: true })?.tpl || '' : ''}</div>`}
       </div>
     </div>
   </div>`;
@@ -446,15 +432,12 @@ export function fillRoom(node, rows, g, viewOf) {
   for (const el of node.querySelectorAll('[data-md]')) {
     const s = src.get(el.dataset.md);
     if (!s) continue;
-    // A bubble in Simplified Chinese: shown in 台灣繁體 unless toggled back.
-    const zh = !zhOriginal.has(el.dataset.md) && wantZh(s.text) && zhReady();
-    if (el._text !== s.text || el._streaming !== s.streaming || el._zh !== zh) {
-      renderMarkdown(el, s.text, { streaming: s.streaming, zh });
+    // Group rooms show members' words as written (no 台灣繁體 display).
+    if (el._text !== s.text || el._streaming !== s.streaming) {
+      renderMarkdown(el, s.text, { streaming: s.streaming });
       markMentions(el, g);
       el._text = s.text;
       el._streaming = s.streaming;
-      el._zh = zh;
-      el.dataset.zh = String(zh);
     }
   }
   for (const th of node.matches?.('.gp-thread[data-thread]') ? [node] : node.querySelectorAll('.gp-thread[data-thread]')) {

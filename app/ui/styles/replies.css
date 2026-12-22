@@ -41,8 +41,6 @@
 ::highlight(pr-find) { background-color: color-mix(in srgb, var(--warning, #d9a441) 34%, transparent); color: inherit; }
 
 /* Group room: the toggle in a bubble's meta line */
-.pr-zh-seg.is-room { height: 18px; margin-left: 4px; }
-.pr-zh-seg.is-room > button { height: 14px; line-height: 14px; padding: 0 6px; font-size: 10.5px; }
 
 /* ── ⌘K: message hits ────────────────────────────────────────────────────── */
 .pr-search-row.is-msg { align-items: flex-start; padding-top: 7px; padding-bottom: 7px; }
