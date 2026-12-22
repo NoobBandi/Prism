@@ -81,7 +81,8 @@ function reportOf(r, st, view) {
   if (st === 'stopped') return { note: t('grp.room.stopped', { name: r.m?.name || r.key }) + aside };
   if (st !== 'done' && st !== 'asking') return null;
   if (r.m?.kind === 'image') return { images: a?.images || [], text: '' };
-  const text = (a?.result || lastText(r.sub)?.text || '').trim();
+  // Where the engine put its changes is told to the lead, not to you.
+  const text = (a?.result || lastText(r.sub)?.text || '').replace(/\n+Merged into the work folder \([^\n]*\)\.[ \t]*/g, '').trim();
   return text ? { text } : null;
 }
 
@@ -358,8 +359,9 @@ function typingHtml(view, g, quiet = false) {
   let faces;
   let words;
   if (awaiting) {
-    faces = faceHtml(lead, { size: 22 });
-    words = t('grp.room.waitApprove', { name: lead?.name || '' });
+    const who = askersOf(view, lead);
+    faces = facesHtml(who, { max: 3, size: 22 });
+    words = t('grp.room.waitApprove', { name: namesOf(who) });
   } else if (busy.length) {
     faces = facesHtml(busy, { max: 3, size: 22 });
     words = t(talking ? 'grp.room.membersReply' : 'grp.room.membersWork', { names: namesOf(busy) });
@@ -374,6 +376,21 @@ function typingHtml(view, g, quiet = false) {
     <span class="gp-typing-text">${words}</span>
     ${secs >= 2 ? html`<time>${fmtDuration(secs * 1000)}</time>` : ''}
   </div>`;
+}
+
+/** Whose steps wait for your approval: the members that asked, else the lead. */
+function askersOf(view, lead) {
+  const out = [];
+  for (const req of view.approvals || []) {
+    let m = lead;
+    if (req.subagent) {
+      const b = view.blocks.find((x) => x.kind === 'tool' && x.call_id === req.call_id);
+      const id = Object.keys(b?.members || {}).find((k) => b.members[k].blocks.some((x) => x.kind === 'tool' && x.call_id === req.subagent.call_id));
+      m = (id && memberOf(view, id)) || lead;
+    }
+    if (m && !out.includes(m)) out.push(m);
+  }
+  return out.length ? out : [lead].filter(Boolean);
 }
 
 const noteHtml = (it) => html`<div class="gp-note" data-key="${it.key}" data-level="${it.level}" data-quiet="${it.quiet}">${icon(it.level === 'error' ? 'x-circle' : 'info', 12)}<span>${it.note}</span></div>`;

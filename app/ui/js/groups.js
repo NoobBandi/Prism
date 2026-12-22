@@ -41,6 +41,9 @@ function refusal(b, name) {
   return out.slice(i).split('\n').slice(1).join('\n').split('\n## ')[0].trim();
 }
 
+/** The hand-off call is still going: running, or a member in it waits for your approval. */
+const going = (b) => b.status === 'running' || b.status === 'awaiting';
+
 /** One row per member handed this call's work (the assignment once the engine has admitted it). */
 export function rowsOf(b, view) {
   const list = [...view.assignments.values()].filter((a) => a.call_id === b.call_id).sort((x, y) => num(x.id) - num(y.id));
@@ -50,8 +53,8 @@ export function rowsOf(b, view) {
     const m = memberOf(view, k);
     const id = m?.id || k;
     if (rows.some((r) => r.key === id)) continue;
-    const why = b.status === 'running' ? '' : refusal(b, m?.name || k);
-    rows.push({ key: id, a: null, m, sub: b.members?.[id], refused: why || (b.status !== 'running' ? t('grp.notAssigned') : '') });
+    const why = going(b) ? '' : refusal(b, m?.name || k);
+    rows.push({ key: id, a: null, m, sub: b.members?.[id], refused: why || (!going(b) ? t('grp.notAssigned') : '') });
   }
   return rows;
 }
@@ -59,11 +62,11 @@ export function rowsOf(b, view) {
 /** Row state: queued | working | waiting | asking | done | failed | stopped | refused. */
 export function stateOf(r, b) {
   const a = r.a;
-  if (!a) return b.status === 'running' ? 'queued' : 'refused';
+  if (!a) return going(b) ? 'queued' : 'refused';
   if (a.status === 'running' && a.question && a.question.answer == null) return 'waiting';
   return {
     queued: 'queued',
-    running: b.status === 'running' ? 'working' : 'stopped',
+    running: going(b) ? 'working' : 'stopped',
     completed: 'done',
     needs_input: 'asking',
     failed: 'failed',

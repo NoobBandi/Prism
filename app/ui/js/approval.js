@@ -455,7 +455,7 @@ function boxHtml(view, req) {
     <div class="pr-ap-head">
       <span class="pr-approve-glyph" aria-hidden="true">${icon(glyph, 15)}</span>
       <div class="pr-approve-title" id="pr-approve-title">
-        ${req.subagent ? html`<span class="pr-approve-from">${icon('agents', 12)}${t('agents.askedBy', { label: req.subagent.label })}</span>` : ''}
+        ${req.subagent ? html`<span class="pr-approve-from">${icon('agents', 12)}${view.group ? req.subagent.label.split(' · ')[0] : t('agents.askedBy', { label: req.subagent.label })}</span>` : ''}
         ${titleOf(req)}
       </div>
       ${queueHtml(more)}
