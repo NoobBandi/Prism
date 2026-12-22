@@ -164,7 +164,7 @@ async fn ssh_it_host_key_master_reuse_kill_and_files() {
     assert!(m.facts("it").unwrap().os.len() > 2);
 
     // Commands reuse the master: the second one is fast.
-    let echo = || RemoteOp::Command { command: "echo \"hi $USER\"".into(), cwd: RemotePath::dir(""), login_shell: false };
+    let echo = || RemoteOp::Command { command: "echo \"hi $USER\"".into(), cwd: RemotePath::dir(""), login_shell: false, path: None };
     let r = m.run("it", echo(), None, Duration::from_secs(20)).await.unwrap();
     assert!(String::from_utf8_lossy(&r.stdout).starts_with("hi "));
     let t0 = Instant::now();
@@ -175,7 +175,7 @@ async fn ssh_it_host_key_master_reuse_kill_and_files() {
 
     // A long command reports its pid; killing its group ends it.
     let sink: prism_engine::ssh::Sink = Arc::new(|_, _| {});
-    let h = m.start("it", RemoteOp::Command { command: "sleep 30 & sleep 30; wait".into(), cwd: RemotePath::dir(""), login_shell: false }, None, sink).await.unwrap();
+    let h = m.start("it", RemoteOp::Command { command: "sleep 30 & sleep 30; wait".into(), cwd: RemotePath::dir(""), login_shell: false, path: None }, None, sink).await.unwrap();
     let t0 = Instant::now();
     while h.remote_pid.get().is_none() {
         assert!(t0.elapsed() < Duration::from_secs(5), "no pid");

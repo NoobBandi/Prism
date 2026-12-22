@@ -13,6 +13,12 @@ pub struct ShellAnalysis {
     /// Chaining, pipes, background jobs, redirection, command/process
     /// substitution, subshells or unterminated quotes were found.
     pub compound: bool,
+    /// Something other than `;`, `&&`, `||`, `|`, line breaks, or output
+    /// sent to `/dev/null` (`2>/dev/null`, `>/dev/null`, `2>&1`) made it
+    /// compound: redirection to a file, substitution, a subshell, a
+    /// background job or an unterminated quote. Without it, the segments are
+    /// all the commands the line runs.
+    pub risky: bool,
 }
 
 impl ShellAnalysis {
@@ -32,6 +38,7 @@ pub fn analyze(cmd: &str) -> ShellAnalysis {
     let mut tok = String::new();
     let mut tok_started = false;
     let mut compound = false;
+    let mut risky = false;
 
     #[derive(PartialEq)]
     enum St {
@@ -74,8 +81,14 @@ pub fn analyze(cmd: &str) -> ShellAnalysis {
                 }
                 '&' => {
                     compound = true;
-                    if next == Some('&') || next == Some('>') {
+                    if next == Some('&') {
                         i += 1;
+                    } else {
+                        // A background job, or `&>` (output to a file).
+                        risky = true;
+                        if next == Some('>') {
+                            i += 1;
+                        }
                     }
                     end_seg!();
                 }
@@ -89,15 +102,33 @@ pub fn analyze(cmd: &str) -> ShellAnalysis {
                 '>' | '<' => {
                     // Redirection (including `2>&1`, `<(...)`, `>(...)`).
                     compound = true;
-                    end_tok!();
+                    // Output thrown away (`2>/dev/null`, `>/dev/null`) or
+                    // stderr into stdout (`2>&1`) changes nothing on disk.
+                    let rest: String = chars[i + 1..].iter().collect();
+                    let fd_only = !tok_started || tok == "1" || tok == "2";
+                    let null = rest.trim_start().strip_prefix("/dev/null").filter(|r| r.is_empty() || r.starts_with([' ', '\t', ';', '|', '&', '\n']));
+                    if c == '>' && fd_only && (rest.starts_with("&1") || rest.starts_with("&2")) {
+                        tok.clear();
+                        tok_started = false;
+                        i += 2;
+                    } else if c == '>' && fd_only && next != Some('>') && null.is_some() {
+                        tok.clear();
+                        tok_started = false;
+                        i += rest.chars().count() - null.unwrap().chars().count();
+                    } else {
+                        risky = true;
+                        end_tok!();
+                    }
                 }
                 '`' | '(' | ')' | '{' | '}' if c != '{' && c != '}' || tok.is_empty() && !tok_started => {
                     // Command substitution / subshell / brace group at word start.
                     compound = true;
+                    risky = true;
                     end_tok!();
                 }
                 '$' if next == Some('(') => {
                     compound = true;
+                    risky = true;
                     end_tok!();
                     i += 1;
                 }
@@ -138,10 +169,12 @@ pub fn analyze(cmd: &str) -> ShellAnalysis {
                 }
                 '`' => {
                     compound = true;
+                    risky = true;
                     tok.push(c);
                 }
                 '$' if next == Some('(') => {
                     compound = true;
+                    risky = true;
                     tok.push(c);
                 }
                 _ => tok.push(c),
@@ -152,9 +185,10 @@ pub fn analyze(cmd: &str) -> ShellAnalysis {
     if st != St::Normal {
         // Unterminated quote: refuse to reason about it.
         compound = true;
+        risky = true;
     }
     end_seg!();
-    ShellAnalysis { segments, compound }
+    ShellAnalysis { segments, compound, risky }
 }
 
 /// Wrapper commands that run another command (skipped to find the real program).
@@ -199,6 +233,18 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn chains_and_redirects_to_dev_null_are_not_risky() {
+        for c in ["a | b", "a && b || c; d", "a 2>/dev/null", "a > /dev/null 2>&1", "a 2>&1 | b", "a >&2"] {
+            let x = analyze(c);
+            assert!(x.compound && !x.risky, "{c}: {x:?}");
+        }
+        assert_eq!(analyze("a 2>/dev/null | b").segments, vec![s(&["a"]), s(&["b"])]);
+        for c in ["a > f", "a >> /dev/null", "a 2> f", "a < f", "a &", "a &> f", "$(a)", "`a`", "(a)", "a \"$(b)\"", "echo 'x", "a >/dev/nullx"] {
+            assert!(analyze(c).risky, "{c}");
+        }
     }
 
     #[test]

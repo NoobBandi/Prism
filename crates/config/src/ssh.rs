@@ -187,6 +187,16 @@ pub const DEFAULT_READ_ALLOW: &[&str] = &[
     "docker inspect", "docker images", "docker stats --no-stream", "podman ps", "podman logs", "podman inspect",
     "podman images", "podman stats --no-stream", "kubectl get", "kubectl describe", "kubectl logs", "kubectl top",
     "ss", "netstat", "ip addr", "ip route", "lsblk", "mount", "nginx -t", "apachectl -t",
+    // Hardware, load and who is on.
+    "nvidia-smi", "lspci", "lsusb", "lscpu", "lsmem", "nproc", "vmstat", "iostat", "mpstat", "sensors", "top -b", "w",
+    "who", "last", "groups", "hostnamectl", "timedatectl", "dmesg",
+    // Printing and filtering what another read printed.
+    "echo", "sort", "uniq", "cut", "tr", "column", "jq", "tree", "realpath", "readlink", "basename", "dirname",
+    "sha256sum", "md5sum", "lsof", "getent", "dig", "nslookup",
+    // Containers and services, read-only forms.
+    "docker compose ps", "docker compose logs", "docker version", "docker info", "docker network ls",
+    "docker volume ls", "docker system df", "docker service ls", "docker service ps", "docker service logs",
+    "docker stack ls", "docker stack ps", "docker node ls", "systemctl --failed", "systemctl list-unit-files",
 ];
 
 /// Commands always refused on a host (`[ssh] deny`), in addition to the

@@ -159,9 +159,16 @@ pub struct SshFacts {
     /// The login shell (`$SHELL`).
     #[serde(default)]
     pub shell: String,
-    /// Which of rg, git, sudo, sha256sum, python3 … it has.
+    /// Which of rg, git, sudo, bash, sha256sum, python3 … it has.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<String>,
+    /// `PATH` as the user's interactive login shell sets it (nvm, pyenv,
+    /// ~/.local/bin …): commands run with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_path: Option<String>,
+    /// `sudo -n` was seen to need a password here (nobody can type it).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sudo_password: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latency_ms: Option<u64>,
     /// RFC 3339.

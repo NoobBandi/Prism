@@ -110,8 +110,11 @@ fn tidy(p: &str) -> String {
 /// What to do on the host.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RemoteOp {
-    /// Run a command in `cwd` (output: the command's own stdout and stderr).
-    Command { command: String, cwd: RemotePath, login_shell: bool },
+    /// Run a command in `cwd` (output: the command's own stdout and stderr):
+    /// in bash where the host has it, else `/bin/sh`, with `path` as `PATH`
+    /// (the login shell's, from the facts). `login_shell`: through
+    /// `"$SHELL" -l` instead (an explicit host setting).
+    Command { command: String, cwd: RemotePath, login_shell: bool, path: Option<String> },
     /// Type, size, hash and the first `max` bytes of a file (a directory: its listing).
     Read { path: RemotePath, max: usize },
     /// Replace a file with stdin. `expect`: the hash it must still have
@@ -154,16 +157,24 @@ impl RemoteOp {
     /// The `sh` script for this operation.
     pub fn script(&self) -> String {
         match self {
-            RemoteOp::Command { command, cwd, login_shell } => {
-                let sh = if *login_shell { "\"${SHELL:-/bin/sh}\" -l" } else { "/bin/sh" };
+            RemoteOp::Command { command, cwd, login_shell, path } => {
+                let run = if *login_shell {
+                    format!("exec \"${{SHELL:-/bin/sh}}\" -l -c {}", quote(command))
+                } else {
+                    format!("if command -v bash >/dev/null 2>&1; then exec bash -c {c}; else exec /bin/sh -c {c}; fi", c = quote(command))
+                };
+                let path = match path.as_deref().filter(|p| !*login_shell && p.contains('/')) {
+                    Some(p) => format!("export PATH={}\n", quote(p)),
+                    None => String::new(),
+                };
                 format!(
                     "export PAGER=cat GIT_PAGER=cat SYSTEMD_PAGER=cat MANPAGER=cat TERM=dumb DEBIAN_FRONTEND=noninteractive GIT_TERMINAL_PROMPT=0 NO_COLOR=1\n\
+                     {path}\
                      cd -- {dir} 2>/dev/null || {{ echo 'prism: no such directory: '{disp} >&2; exit {EXIT_NO_DIR}; }}\n\
                      printf '\\036PRISM-PID %s\\036\\n' \"$$\" >&2\n\
-                     exec {sh} -c {cmd}",
+                     {run}",
                     dir = cwd.shell(),
                     disp = quote(&cwd.display()),
-                    cmd = quote(command),
                 )
             }
             RemoteOp::Read { path, max } => format!(
@@ -215,7 +226,12 @@ impl RemoteOp {
                  if [ -r /etc/os-release ]; then sed -n 's/^PRETTY_NAME=//p' /etc/os-release | head -n 1 | sed 's/^\"//;s/\"$//;s/^/pretty=/'; fi\n\
                  if command -v sw_vers >/dev/null 2>&1; then printf 'pretty=macOS %s\\n' \"$(sw_vers -productVersion)\"; fi\n\
                  printf 'shell=%s\\n' \"${SHELL:-}\"\n\
-                 for t in rg git sudo sha256sum shasum python3 docker systemctl; do command -v \"$t\" >/dev/null 2>&1 && printf 'has=%s\\n' \"$t\"; done\n\
+                 for t in rg git sudo bash sha256sum shasum python3 docker systemctl; do command -v \"$t\" >/dev/null 2>&1 && printf 'has=%s\\n' \"$t\"; done\n\
+                 t=$(mktemp 2>/dev/null || echo \"/tmp/.prism-path-$$\")\n\
+                 \"${SHELL:-/bin/sh}\" -i -l -c env </dev/null >\"$t\" 2>/dev/null & p=$!\n\
+                 i=0; while kill -0 \"$p\" 2>/dev/null && [ \"$i\" -lt 40 ]; do sleep 0.1 2>/dev/null || sleep 1; i=$((i+1)); done\n\
+                 kill -9 \"$p\" 2>/dev/null\n\
+                 sed -n 's/^PATH=/login_path=/p' \"$t\" 2>/dev/null | head -n 1; rm -f -- \"$t\"\n\
                  true\n"
                 .to_string(),
         }
@@ -357,6 +373,7 @@ pub fn parse_facts(out: &str) -> SshFacts {
             "pretty" if !v.is_empty() && f.pretty.is_none() => f.pretty = Some(v.to_string()),
             "shell" => f.shell = v.to_string(),
             "has" => f.tools.push(v.to_string()),
+            "login_path" if v.contains('/') => f.login_path = Some(v.to_string()),
             _ => {}
         }
     }
@@ -453,7 +470,7 @@ mod tests {
         #[test]
         fn command_wrapper_runs_in_its_folder_and_reports_its_pid() {
             let dir = tempfile::tempdir().unwrap();
-            let op = RemoteOp::Command { command: "pwd; echo \"it's $((1+1))\"; echo err >&2; exit 3".into(), cwd: abs(dir.path()), login_shell: false };
+            let op = RemoteOp::Command { command: "pwd; echo \"it's $((1+1))\"; echo err >&2; exit 3".into(), cwd: abs(dir.path()), login_shell: false, path: None };
             let (code, out, err) = run(&op, b"");
             assert_eq!(code, 3);
             let out = String::from_utf8_lossy(&out);
@@ -464,10 +481,35 @@ mod tests {
             e.extend(f.finish());
             assert!(f.pid.is_some(), "{err:?}");
             assert_eq!(String::from_utf8_lossy(&e), "err\n");
-            let missing = RemoteOp::Command { command: "true".into(), cwd: abs(&dir.path().join("nope")), login_shell: false };
+            let missing = RemoteOp::Command { command: "true".into(), cwd: abs(&dir.path().join("nope")), login_shell: false, path: None };
             let (code, _, err) = run(&missing, b"");
             assert_eq!(code, EXIT_NO_DIR, "{err}");
             assert!(err.contains("no such directory"));
+        }
+
+        #[test]
+        fn commands_run_in_bash_with_the_login_path() {
+            let dir = tempfile::tempdir().unwrap();
+            let bin = dir.path().join("bin");
+            std::fs::create_dir(&bin).unwrap();
+            let tool = bin.join("prism-only-here");
+            std::fs::write(&tool, "#!/bin/sh\necho found-it\n").unwrap();
+            std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            let path = format!("{}:/usr/bin:/bin", bin.display());
+            // bash syntax works, and the login PATH finds the tool.
+            let op = RemoteOp::Command { command: "a=(x y); echo ${#a[@]} $BASH_VERSION | cut -c1-1; prism-only-here".into(), cwd: abs(dir.path()), login_shell: false, path: Some(path) };
+            let (code, out, err) = run(&op, b"");
+            assert_eq!(code, 0, "{err}");
+            assert_eq!(String::from_utf8_lossy(&out), "2\nfound-it\n");
+        }
+
+        #[test]
+        fn facts_include_the_login_path() {
+            let (code, out, err) = run(&RemoteOp::Facts, b"");
+            assert_eq!(code, 0, "{err}");
+            let f = parse_facts(&String::from_utf8_lossy(&out));
+            assert!(f.tools.iter().any(|t| t == "bash"), "{f:?}");
+            assert!(f.login_path.as_deref().is_some_and(|p| p.contains("/bin")), "{f:?}");
         }
 
         #[test]

@@ -99,11 +99,14 @@ fn deny_rules_reject_everywhere() {
 
 #[test]
 fn sudo_rows() {
-    // Off for the host: refused, whatever the level.
-    row(&rc("sudo -n systemctl restart nginx", false), host(Ask), [R, R, R, R, R]);
-    let mut h = host(Ask);
-    h.sudo = true;
-    row(&rc("sudo -n systemctl restart nginx", false), h.clone(), [R, Q, Q, Q, A]);
+    // No setting for it: `sudo -n` asks every time, Full auto included
+    // (read only refuses it). The old per-host switch changes nothing.
+    let h = host(Ask);
+    row(&rc("sudo -n systemctl restart nginx", false), h.clone(), [R, Q, Q, Q, Q]);
+    let mut on = host(Ask);
+    on.sudo = true;
+    row(&rc("sudo -n systemctl restart nginx", false), on, [R, Q, Q, Q, Q]);
+    row(&rc("sudo -n tail /var/log/syslog | grep x", false), h.clone(), [R, Q, Q, Q, Q]);
     // Without -n it would wait for a password: refused, with a hint.
     row(&rc("sudo systemctl restart nginx", false), h.clone(), [R, R, R, R, R]);
     let Decision::Reject(why) = eval(&rc("sudo systemctl restart nginx", false), &h, AlwaysAsk) else { panic!() };
@@ -116,7 +119,12 @@ fn sudo_rows() {
 
 #[test]
 fn compound_simple_and_read_rows() {
-    row(&rc("cat /etc/hosts | grep web", true), host(Ask), [R, Q, Q, Q, A]);
+    // Reads joined with |, && or ; are reads; one command that isn't makes it ask.
+    row(&rc("cat /etc/hosts | grep web", true), host(Ask), [A, A, A, A, A]);
+    row(&rc("df -h && free -h 2>/dev/null", true), host(Ask), [A, A, A, A, A]);
+    row(&rc("cat /etc/hosts | sh", true), host(Ask), [R, Q, Q, Q, A]);
+    row(&rc("cat /etc/hosts > /tmp/h", true), host(Ask), [R, Q, Q, Q, A]);
+    row(&rc("cat /srv/app/.env | grep KEY", true), host(Ask), [Q, Q, Q, Q, A]);
     row(&rc("cd /srv && git pull", true), host(Ask), [R, Q, Q, Q, A]);
     row(&rc("tail -n 100 /var/log/nginx/error.log", true), host(Ask), [A, A, A, A, A]);
     row(&rc("systemctl status nginx", true), host(Ask), [A, A, A, A, A]);

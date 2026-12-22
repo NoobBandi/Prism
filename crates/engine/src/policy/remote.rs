@@ -388,6 +388,22 @@ fn writes_anyway(words: &[String]) -> bool {
         "apachectl" | "apache2ctl" => has(&["-k"]),
         "file" => has(&["-C", "--compile"]),
         "docker" | "podman" => has(&["--rm", "-d", "--detach"]) && words.get(1).map(String::as_str) != Some("ps"),
+        "timedatectl" | "hostnamectl" => !(words.len() == 1 || matches!(words[1].as_str(), "status" | "show" | "list-timezones" | "timesync-status" | "show-timesync")),
+        "dmesg" => has(&["-C", "--clear", "-c", "--read-clear", "-n", "--console-level", "-D", "--console-off", "-E", "--console-on"]),
+        "sort" | "tree" => words[1..].iter().any(|w| w.starts_with("-o") || w.starts_with("--output")),
+        // `uniq IN OUT` writes OUT.
+        "uniq" => words[1..].iter().filter(|w| !w.starts_with('-')).count() > 1,
+        "sensors" => has(&["-s", "--set"]),
+        "nvidia-smi" => {
+            matches!(words.get(1).map(String::as_str), Some("mig" | "drain" | "conf-compute" | "vgpu"))
+                || has(&[
+                    "-pm", "--persistence-mode", "-pl", "--power-limit", "-r", "--gpu-reset", "-c", "--compute-mode", "-e", "--ecc-config", "-ac",
+                    "--applications-clocks", "-rac", "--reset-applications-clocks", "-lgc", "--lock-gpu-clocks", "-rgc", "--reset-gpu-clocks", "-lmc",
+                    "--lock-memory-clocks", "-rmc", "--reset-memory-clocks", "-mig", "--multi-instance-gpu", "-am", "--accounting-mode", "-caa",
+                    "--clear-accounted-apps", "--auto-boost-default", "--auto-boost-permission", "-dm", "--driver-model", "-fdm", "--force-driver-model",
+                ])
+                || any_prefix("--persistence-mode=") || any_prefix("--power-limit=") || any_prefix("--compute-mode=")
+        }
         _ => false,
     }
 }
@@ -401,13 +417,16 @@ fn names_sensitive(words: &[String]) -> bool {
     })
 }
 
-/// Whether a command runs on a host without asking: one simple command
-/// that starts with an entry of `[ssh] read_allow` or the host's `allow`,
-/// in no form that writes (`find -delete`, `git branch -D`, `date -s` …).
+/// Whether a command runs on a host without asking: every command of the
+/// line (one, or several joined by `|`, `;`, `&&`, `||`) starts with an
+/// entry of `[ssh] read_allow` or the host's `allow`, in no form that writes
+/// (`find -delete`, `git branch -D`, `date -s` …), and nothing but
+/// `/dev/null` is redirected to (no files, no substitution, no subshell).
 pub fn read_allowed(command: &str, ssh: &SshConfig, host: &SshHost) -> bool {
     let a = analyze(command);
-    let Some(words) = a.simple() else { return false };
-    !writes_anyway(words) && ssh.read_allow.iter().chain(host.allow.iter()).any(|p| starts_with_words(words, p))
+    !a.risky
+        && !a.segments.is_empty()
+        && a.segments.iter().all(|words| !writes_anyway(words) && ssh.read_allow.iter().chain(host.allow.iter()).any(|p| starts_with_words(words, p)))
 }
 
 /// Files that are sensitive to read or change on a host: ssh keys and
@@ -478,21 +497,15 @@ pub fn evaluate_remote(tool: &str, kind: &ApprovalKind, policy: ApprovalPolicy, 
             }
             match sudo_use(command) {
                 Sudo::No => {}
-                _ if !rules.host.sudo => {
-                    return Decision::Reject(format!(
-                        "sudo is turned off for {}. Ask the user to allow it in Settings › Hosts if it's needed.",
-                        rules.host_id
-                    ))
-                }
                 Sudo::Interactive => {
                     return Decision::Reject(
                         "sudo would wait for a password nobody can type here. Use `sudo -n …` (it fails instead of asking); su and pkexec can't be used.".into(),
                     )
                 }
+                // `sudo -n`: the user says yes each time, Full auto included.
                 Sudo::NonInteractive => {
                     return match level {
                         HostAccess::ReadOnly => Decision::Reject(read_only_reason(rules.host_id)),
-                        _ if auto => Decision::Allow,
                         _ => Decision::Ask,
                     }
                 }
@@ -504,6 +517,10 @@ pub fn evaluate_remote(tool: &str, kind: &ApprovalKind, policy: ApprovalPolicy, 
                 };
             }
             let analysis = analyze(command);
+            if read_allowed(command, rules.ssh, rules.host) {
+                let sensitive = analysis.segments.iter().any(|w| names_sensitive(w));
+                return if sensitive && !full_auto { Decision::Ask } else { Decision::Allow };
+            }
             let Some(words) = analysis.simple() else {
                 return match level {
                     HostAccess::ReadOnly => Decision::Reject(read_only_reason(rules.host_id)),
@@ -511,9 +528,6 @@ pub fn evaluate_remote(tool: &str, kind: &ApprovalKind, policy: ApprovalPolicy, 
                     _ => Decision::Ask,
                 };
             };
-            if read_allowed(command, rules.ssh, rules.host) {
-                return if names_sensitive(words) && !full_auto { Decision::Ask } else { Decision::Allow };
-            }
             if level == HostAccess::ReadOnly {
                 return Decision::Reject(read_only_reason(rules.host_id));
             }
@@ -724,8 +738,44 @@ mod tests {
             "sudo cat /etc/shadow",
             "env",
             "printenv",
+            // Chains are reads only when every command is one, with nothing written.
+            "ps aux | sh",
+            "cat x | tee y",
+            "ls > out.txt",
+            "ls 2>err.log",
+            "ls >> /dev/null",
+            "echo $(rm -rf /)",
+            "echo `id`",
+            "ls &",
+            "ls &> /tmp/x",
+            "df -h; rm -rf /tmp/x",
+            "nvidia-smi -pm 1",
+            "nvidia-smi mig -cgi 9",
+            "timedatectl set-time 10:00",
+            "hostnamectl set-hostname x",
+            "sort -o out in",
+            "tree -o listing.txt",
+            "uniq in out",
+            "dmesg -C",
+            "sensors -s",
         ] {
             assert!(!read_allowed(c, &s, &h), "{c}");
+        }
+        for c in [
+            "lspci | grep -i -E 'vga|3d'",
+            "nvidia-smi 2>/dev/null || echo no-gpu",
+            "ps aux | grep python | head -5",
+            "df -h && free -h; uptime",
+            "echo $HOME",
+            "docker ps 2>&1 | grep web",
+            "ls -l /var/log/syslog; id",
+            "nvidia-smi --query-gpu=name,memory.used --format=csv",
+            "timedatectl",
+            "docker service ls",
+            "journalctl -u nginx -n 50 --no-pager | tail -20",
+            "cat /proc/meminfo > /dev/null",
+        ] {
+            assert!(read_allowed(c, &s, &h), "{c}");
         }
     }
 

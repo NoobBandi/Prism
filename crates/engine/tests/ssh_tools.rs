@@ -108,6 +108,36 @@ async fn remote_command_asks_with_the_host_and_runs_after_approval() {
 }
 
 #[tokio::test]
+async fn sudo_asks_each_time_and_a_password_prompt_is_remembered() {
+    // No per-host sudo setting: `sudo -n` asks (Full auto included) and runs.
+    let fake = FakeHost::default().command("sudo -n systemctl restart nginx", "sudo: a password is required\n", 1).command("sudo -n true", "", 0);
+    let s = setup(&[("staging", HostAccess::Trusted)], fake);
+    let mut h = start(
+        vec![
+            Step::Events(calls(&[("c1", "ssh_exec", r#"{"host":"staging","command":"sudo -n systemctl restart nginx"}"#)])),
+            Step::Events(text("it needs a password")),
+            Step::Events(calls(&[("c2", "ssh_exec", r#"{"host":"staging","command":"sudo -n true"}"#)])),
+            Step::Events(text("works now")),
+        ],
+        opts(&s, &["staging"], ApprovalPolicy::FullAuto),
+    );
+    h.say("restart nginx");
+    let kind = approve_next(&mut h, ApprovalDecision::Approve).await;
+    assert!(matches!(&kind, ApprovalKind::RemoteCommand { session_ok: false, .. }), "{kind:?}");
+    let (evs, _) = h.until_turn_complete().await;
+    let (out, err) = end_of(&evs, "c1");
+    assert!(err && out.contains("needs a password") && out.contains("Don't try sudo again"), "{out}");
+    assert!(s.mgr.facts("staging").unwrap().sudo_password);
+    let exec = h.provider.requests()[0].tools.iter().find(|t| t.name == "ssh_exec").unwrap().description.clone();
+    assert!(exec.contains("sudo only as `sudo -n`") && exec.contains("commands run in bash"), "{exec}");
+    // Once it works (NOPASSWD set up since), it is forgotten.
+    h.say("try again");
+    approve_next(&mut h, ApprovalDecision::Approve).await;
+    h.until_turn_complete().await;
+    assert!(!s.mgr.facts("staging").unwrap().sudo_password);
+}
+
+#[tokio::test]
 async fn read_only_hosts_refuse_changes_and_unattached_hosts_are_unknown() {
     let s = setup(&[("db", HostAccess::ReadOnly), ("web", HostAccess::Ask)], FakeHost::default().file("/srv/app/a.txt", "x\n"));
     let mut h = start(

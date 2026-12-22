@@ -206,6 +206,21 @@ impl SshManager {
         self.facts.lock().unwrap().get(id).cloned()
     }
 
+    /// `sudo -n` on host `id` asked for a password (`true`), or worked
+    /// (`false`, say after NOPASSWD was set up): remembered with its facts.
+    pub fn note_sudo_password(&self, id: &str, needs: bool) {
+        let changed = match self.facts.lock().unwrap().get_mut(id) {
+            Some(f) if f.sudo_password != needs => {
+                f.sudo_password = needs;
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.save_facts();
+        }
+    }
+
     fn save_facts(&self) {
         let f = self.facts.lock().unwrap().clone();
         let _ = std::fs::create_dir_all(&self.dir);
@@ -395,7 +410,11 @@ impl SshManager {
         facts.latency_ms = Some(latency);
         facts.updated_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         if !rh.id.starts_with("__test") {
-            self.facts.lock().unwrap().insert(rh.id.clone(), facts);
+            let mut all = self.facts.lock().unwrap();
+            // Learned while running commands, not probed: kept across connections.
+            facts.sudo_password = all.get(&rh.id).is_some_and(|f| f.sudo_password);
+            all.insert(rh.id.clone(), facts);
+            drop(all);
             self.save_facts();
         }
         self.set_status(&rh.id, SshState::Connected, Some(latency), None);
@@ -693,7 +712,7 @@ mod tests {
         m.connect("web").await.unwrap();
         fake.drop_connection("web");
         assert_eq!(m.status("web").state, SshState::Idle);
-        let r = m.run("web", RemoteOp::Command { command: "uptime".into(), cwd: RemotePath::dir(""), login_shell: false }, None, OP_TIMEOUT).await.unwrap();
+        let r = m.run("web", RemoteOp::Command { command: "uptime".into(), cwd: RemotePath::dir(""), login_shell: false, path: None }, None, OP_TIMEOUT).await.unwrap();
         assert_eq!(String::from_utf8_lossy(&r.stdout), "up 3 days\n");
         assert_eq!(m.status("web").state, SshState::Connected);
         // Removing the host from settings forgets it.
