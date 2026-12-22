@@ -4,7 +4,7 @@
 // (https://github.com/RMvdesi/obsidian-prism, Copyright (C) 2026 RMvdesi, GPL-3.0);
 // modified for the Prism desktop app, 2026-11-28 to 2026-12-05.
 
-import { state, activeView, emit, on, addUserBlock, findBlock, attachJobs } from './state.js';
+import { state, activeView, emit, on, addUserBlock, findBlock, attachJobs, exitOnly } from './state.js';
 import { transport } from './transport.js';
 import { html, raw, setHtml, toNode, morph, morphElement, $, fmtDuration, fmtTime, modelBrand, reveal, stopReveal } from './util.js';
 import { icon, modelGlyph, modelLogo } from './icons.js';
@@ -1326,7 +1326,8 @@ function groupState(seg, view, isLast) {
 const secsSince = (t0) => (t0 ? Math.max(0, Math.round((Date.now() - t0) / 1000)) : 0);
 
 function traceHeadHtml(seg, st) {
-  const failed = st.tools.filter((b) => b.status === 'error').length;
+  // A command that ran and exited non-zero isn't a failure here either (its row shows the code).
+  const failed = st.tools.filter((b) => b.status === 'error' && exitOnly(b.name, b.output) == null).length;
   let title;
   if (st.live) {
     // Collapsed, the header still says what is happening right now.

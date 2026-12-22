@@ -13,7 +13,7 @@
 // second line of defence any field named like a secret (api_key, password,
 // access_token …) is left out.
 
-import { state, getView, on, emit } from './state.js';
+import { state, getView, on, emit, exitOnly } from './state.js';
 import { transport } from './transport.js';
 import { t } from './i18n.js';
 import { parseMessage } from './attachments.js';
@@ -136,7 +136,8 @@ export function toolLine(b) {
   const a = b.args && typeof b.args === 'object' ? b.args : {};
   let what = b.name === 'spawn_agent' ? oneLine(a.description || a.prompt || '', 100) : oneLine(argsSummary(b.name, a).replace(/^\$ /, ''));
   if (what && CODEY.test(b.name)) what = code(what);
-  const end = b.status === 'error' ? t('exp.toolFailed') : b.status === 'denied' ? t('exp.toolDenied') : '';
+  const exit = b.status === 'error' ? exitOnly(b.name, b.output) : null;
+  const end = exit != null ? t('exp.toolExit', { n: exit }) : b.status === 'error' ? t('exp.toolFailed') : b.status === 'denied' ? t('exp.toolDenied') : '';
   return `${toolVerb(b.name)}${what ? ` ${what}` : ''}${end}`;
 }
 
