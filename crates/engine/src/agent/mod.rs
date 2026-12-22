@@ -280,6 +280,12 @@ pub(crate) struct Thread {
     // Turn state.
     cancel: CancellationToken,
     in_turn: bool,
+    /// How the latest turn ended.
+    ended: Option<prism_protocol::TurnEndReason>,
+    /// A group member at work in its own copy of the work folder (`cwd` is the copy).
+    copy: Option<Arc<crate::group::copies::WorkCopy>>,
+    /// The work folder itself, in such a copy (also for a member's helpers there).
+    project: Option<PathBuf>,
     turn_index: u32,
     pending_user: Vec<Message>,
     /// A group's room: a round goes on (a message can be for a member).
@@ -355,6 +361,9 @@ impl Thread {
             tool_events_rx,
             cancel: CancellationToken::new(),
             in_turn: false,
+            ended: None,
+            copy: None,
+            project: None,
             turn_index,
             pending_user: vec![],
             in_round: false,

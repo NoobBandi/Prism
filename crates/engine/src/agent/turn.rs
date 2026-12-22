@@ -379,6 +379,7 @@ impl Thread {
 
     pub(crate) fn end_turn(&mut self, turn_id: String, reason: TurnEndReason) {
         self.in_turn = false;
+        self.ended = Some(reason);
         self.close_round();
         self.approvals.clear();
         self.answers.clear();
@@ -400,16 +401,19 @@ impl Thread {
     }
 
     pub(super) fn build_request(&self) -> ModelRequest {
-        let agents_md = context::load_agents_md(&self.cwd);
+        // In a copy of the work folder the project is still the work folder.
+        let project = self.project.as_deref().unwrap_or(&self.cwd);
+        let agents_md = context::load_agents_md(project);
         let date = prompt::conversation_date(&self.rec.created_at);
         let mut system = match &self.subagent {
             Some(role) if self.group.is_some() => prompt::member_prompt(&self.cwd, self.rec.mode, agents_md.as_deref(), &date, &role.agent, &role.instructions),
             Some(role) => prompt::subagent_prompt(&self.cwd, self.rec.mode, agents_md.as_deref(), &date, &role.agent, &role.instructions),
+            None if self.lead_only_reads() => prompt::read_only_lead_prompt(&self.cwd, agents_md.as_deref(), &date),
             None => prompt::system_prompt_on(&self.cwd, self.rec.mode, agents_md.as_deref(), &date),
         };
         self.push_group_prompt(&mut system);
         self.push_persist_prompt(&mut system);
-        if let Some((name, ins)) = prism_config::projects::project_instructions(&self.cwd) {
+        if let Some((name, ins)) = prism_config::projects::project_instructions(project) {
             prompt::push_project_instructions(&mut system, &name, &ins);
         }
         let extra = self.config.extra_prompt(&self.rec.provider, &self.rec.model, self.rec.extra_prompt.as_ref());
@@ -434,7 +438,7 @@ impl Thread {
                 first.parts.insert(0, Part::Text { text: map.to_string() });
             }
         }
-        let mut tools = self.tools.specs(self.rec.mode);
+        let mut tools = self.tools.specs(self.mode());
         if self.subagents_enabled() {
             tools.push(super::subagent::spawn_spec(&self.agent_defs()));
         }
@@ -960,7 +964,9 @@ impl Thread {
             let early_error = if let Some(reason) = &call.invalid {
                 Some(reason.clone())
             } else if let Some(t) = &tool {
-                if self.rec.mode == AgentMode::Plan && t.changes_files() {
+                if self.lead_only_reads() && t.changes_files() {
+                    Some(format!("You lead this group without changing anything yourself, so '{}' is not available. Hand this to a member with assign.", call.name))
+                } else if self.rec.mode == AgentMode::Plan && t.changes_files() {
                     Some(format!("Tool '{}' is not available in plan mode (read-only). Propose the change in your plan instead.", call.name))
                 } else {
                     None

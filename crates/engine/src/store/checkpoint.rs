@@ -103,6 +103,9 @@ pub struct CheckpointStore {
     workspace: PathBuf,
     git_dir: PathBuf,
     limits: Limits,
+    /// An index of its own, when several folders share the git directory
+    /// (see `group::copies`).
+    index: Option<PathBuf>,
 }
 
 /// Size limits for snapshots (see the module docs).
@@ -165,10 +168,26 @@ impl CheckpointStore {
             bail!("refusing to checkpoint {} ({why})", workspace.display());
         }
         let git_dir = shadow_root.join(store_name(&workspace));
-        let store = Self { workspace, git_dir, limits: Limits::default() };
+        let store = Self { workspace, git_dir, limits: Limits::default(), index: None };
         let _g = GIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         store.init()?;
         Ok(store)
+    }
+
+    /// One of several folders over one git directory, each with its own index
+    /// file (copies of a work folder: their contents are compared).
+    pub(crate) fn shared(workspace: PathBuf, git_dir: PathBuf, index: PathBuf) -> anyhow::Result<Self> {
+        let store = Self { workspace, git_dir, limits: Limits::default(), index: Some(index) };
+        store.init()?;
+        Ok(store)
+    }
+
+    /// The folder's contents now as a git tree id, and whether it holds
+    /// repositories of its own (which are left out).
+    pub(crate) fn tree(&self) -> anyhow::Result<(String, bool)> {
+        let nested = self.write_excludes()?;
+        self.git_raw(["add", "--all"])?;
+        Ok((String::from_utf8(self.git_raw(["write-tree"])?)?.trim().to_string(), nested))
     }
 
     /// Other size limits (tests).
@@ -212,7 +231,7 @@ impl CheckpointStore {
         Ok(())
     }
 
-    fn base_command(&self) -> Command {
+    pub(crate) fn base_command(&self) -> Command {
         let mut c = Command::new("git");
         c.arg("--git-dir").arg(&self.git_dir).arg("--work-tree").arg(&self.workspace);
         c.current_dir(&self.workspace);
@@ -228,13 +247,16 @@ impl CheckpointStore {
         ] {
             c.env_remove(v);
         }
+        if let Some(i) = &self.index {
+            c.env("GIT_INDEX_FILE", i);
+        }
         c.env("GIT_TERMINAL_PROMPT", "0").env("GIT_OPTIONAL_LOCKS", "0");
         c.stdin(Stdio::null());
         c
     }
 
     /// Run git with the shadow dir/worktree; return stdout bytes.
-    fn git_raw<I, S>(&self, args: I) -> anyhow::Result<Vec<u8>>
+    pub(crate) fn git_raw<I, S>(&self, args: I) -> anyhow::Result<Vec<u8>>
     where
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
@@ -281,8 +303,8 @@ impl CheckpointStore {
 
     /// Rewrite `info/exclude`: defaults, nested git repositories and files
     /// over [`MAX_FILE_BYTES`]. Fails with [`TooLarge`] when what's left is
-    /// over [`MAX_FILES`] or [`MAX_TOTAL_BYTES`].
-    fn write_excludes(&self) -> anyhow::Result<()> {
+    /// over [`MAX_FILES`] or [`MAX_TOTAL_BYTES`]. True: there are nested repositories.
+    fn write_excludes(&self) -> anyhow::Result<bool> {
         let mut lines: Vec<String> = DEFAULT_EXCLUDES.iter().map(|s| s.to_string()).collect();
         let ws = self.workspace.clone();
         let skip_dirs: HashSet<&str> = DEFAULT_EXCLUDES
@@ -337,7 +359,7 @@ impl CheckpointStore {
         let info = self.git_dir.join("info");
         std::fs::create_dir_all(&info)?;
         std::fs::write(info.join("exclude"), lines.join("\n") + "\n")?;
-        Ok(())
+        Ok(!nested.is_empty())
     }
 
     /// Remove what an interrupted or failed git write leaves behind.
@@ -647,7 +669,7 @@ pub fn existing(workspace: &Path, root: &Path, ids: &[String]) -> HashSet<String
     if ids.is_empty() || !git_dir.join("HEAD").exists() {
         return HashSet::new();
     }
-    let store = CheckpointStore { workspace: ws, git_dir, limits: Limits::default() };
+    let store = CheckpointStore { workspace: ws, git_dir, limits: Limits::default(), index: None };
     let input: String = ids.iter().map(|id| format!("{id}^{{commit}}\n")).collect();
     let _g = GIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let Ok(out) = store.git_with_input(["cat-file", "--batch-check=%(objecttype)"], Some(input.as_bytes())) else {

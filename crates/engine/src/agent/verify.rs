@@ -485,7 +485,7 @@ impl Thread {
         let mut rec = new_record(new_id(), &self.cwd, provider, model, self.rec.effort, AgentMode::Plan, self.rec.approval_policy);
         rec.title = "Review".into();
         let tools = self.tools.filtered(Arc::new(|t: &dyn Tool| matches!(t.name(), "read_file" | "grep" | "list_dir" | "repo_map")));
-        let spec = ChildSpec { rec, tools, role: SubagentRole { agent: by.clone(), instructions }, prompt, images: vec![], follow_up: Some("Give your verdict now: `VERDICT: PASS`, or `VERDICT: ISSUES` and a numbered list.".into()), group: None };
+        let spec = ChildSpec { rec, tools, role: SubagentRole { agent: by.clone(), instructions }, prompt, images: vec![], follow_up: Some("Give your verdict now: `VERDICT: PASS`, or `VERDICT: ISSUES` and a numbered list.".into()), group: None, copy: None };
         let job = ChildJob { key: 0, wrap: Wrap::Subagent { call_id: call.id.clone() }, label: "Review".into(), work: ChildWork::Thread(Box::new(spec)) };
         let (mut outcomes, cancelled) = self.run_children(vec![job], &mut NoHooks).await;
         if cancelled {

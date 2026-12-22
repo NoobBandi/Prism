@@ -139,6 +139,10 @@ pub struct Group {
     /// Keep working: always on, and the limits a new run starts with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persistent: Option<crate::persistent::PersistentDefaults>,
+    /// Members that write work at the same time, each in its own copy of the
+    /// work folder (off: one after another in the folder itself).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub parallel: bool,
     #[serde(default)]
     pub created_at: String,
     #[serde(default)]
@@ -428,6 +432,24 @@ pub fn ask_text(question: &str, items: &[AskItem]) -> String {
     out.join("\n")
 }
 
+/// Where the work a member does in its own copy of the folder stands
+/// (see [`Group::parallel`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeState {
+    /// At work in its own copy.
+    Copy,
+    /// It changed the same places as someone else: doing those again on the latest version.
+    Redo,
+    /// In the work folder.
+    Merged,
+    /// Not in the work folder: its changes are kept as a patch.
+    Kept,
+    /// Written by a newer Prism.
+    #[serde(other)]
+    Other,
+}
+
 /// One hand-off.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Assignment {
@@ -469,6 +491,9 @@ pub struct Assignment {
     /// (the model takes fewer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refs_used: Option<[u32; 2]>,
+    /// Work done in the member's own copy of the folder: where that stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge: Option<MergeState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -23,6 +23,10 @@ const PLAN_MODE: &str = "Mode: PLAN (read-only). You can only use tools that don
 Investigate the code as needed, then propose a clear, step-by-step implementation plan (files to change and how). \
 Use the update_plan tool if available to record the steps. Do not claim to have made changes.";
 
+/// A group's lead whose permission is read-only (a chat member's own is [`SUBAGENT_READ_ONLY`]).
+const LEAD_READ_ONLY: &str = "Mode: READ-ONLY. The person set you, the group's lead, to change nothing yourself: you only have tools that look (reading files and web pages). \
+You plan, hand every change and every command to members with `assign` (say exactly what to do), read what they made, and report. Never say you changed something yourself.";
+
 const SUBAGENT_BASE: &str = "You are a Prism subagent: a focused worker that the main Prism agent started for one task in the user's project. \
 You have your own context. The main agent sees only your final message; the user sees your steps only if they open them.
 
@@ -87,15 +91,25 @@ pub fn conversation_date(created_at: &str) -> String {
         .unwrap_or_else(|_| chrono::Local::now().format("%Y-%m-%d").to_string())
 }
 
+/// The system prompt of a group's lead that may only look.
+pub fn read_only_lead_prompt(cwd: &Path, agents_md: Option<&str>, date: &str) -> String {
+    base_prompt(cwd, LEAD_READ_ONLY, agents_md, date)
+}
+
 pub fn system_prompt_on(cwd: &Path, mode: AgentMode, agents_md: Option<&str>, date: &str) -> String {
+    let mode = match mode {
+        AgentMode::Build => BUILD_MODE,
+        AgentMode::Plan => PLAN_MODE,
+    };
+    base_prompt(cwd, mode, agents_md, date)
+}
+
+fn base_prompt(cwd: &Path, mode: &str, agents_md: Option<&str>, date: &str) -> String {
     let mut s = String::with_capacity(4096);
     s.push_str(BASE);
     push_environment(&mut s, cwd, date);
     s.push_str("\n# Mode\n");
-    s.push_str(match mode {
-        AgentMode::Build => BUILD_MODE,
-        AgentMode::Plan => PLAN_MODE,
-    });
+    s.push_str(mode);
     push_agents_md(&mut s, agents_md);
     s
 }

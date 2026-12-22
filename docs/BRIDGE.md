@@ -133,14 +133,18 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
       "work"|"consult", rework, status: "queued"|"running"|"completed"|
       "needs_input"|"failed"|"cancelled"|"refused", result?, images: [paths
       relative to the work folder], refs_used?: [used, given] (an image
-      member whose model takes fewer reference pictures), error?, question?: {question, category,
+      member whose model takes fewer reference pictures), merge?:
+      "copy"|"redo"|"merged"|"kept" (work done in the member's own copy of
+      the folder, see `Group.parallel`), error?, question?: {question, category,
       default, from, answer?}, started_at, duration_ms}`. `paused.message` is
       written for the lead model (English); show the reason in the UI's words.
     - `{"type":"notice","notice":ThreadNotice}`: a note kept with the
       conversation (`ThreadRecord.notices`), as it is made. Kind `room`: a
       group's round ended with asks nobody got to; `message` is
       `hops:<names>` (members passed it on three times in a row) or
-      `turns:<names>` (12 turns).
+      `turns:<names>` (12 turns); or members set to work at the same time
+      took turns because the folder can't be copied: `serial:large|space|
+      nested|failed`.
     - A `user_message` sent while a group works: one that @mentions members
       goes to them (at once to a member at work, else before the lead's next
       step), any other to the lead.
@@ -560,7 +564,9 @@ member's steps for one hand-off are in `ThreadRecord.subagents` under
 model, kind: "chat"|"image", permission: "writer"|"reviewer"|"advisor",
 can_assign, output_dir?, image_size?}], lead (member id, a chat member),
 approval_policy, budgets: {max_assignments, max_steps, max_cost_usd,
-max_minutes}, created_at, updated_at}`.
+max_minutes}, parallel? (true: members that write work at the same time, each
+in its own copy of the work folder, merged as they finish; absent: one after
+another), created_at, updated_at}`.
 
 | cmd | args | result |
 | --- | --- | --- |

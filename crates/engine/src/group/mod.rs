@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use prism_protocol::{AskCategory, AskItem, AskOption, AskReply, AssignMode, Assignment, Group, GroupMember, MemberKind, ToolSpec};
 use serde_json::{json, Value};
 
+pub mod copies;
 pub mod plan;
 pub mod uploads;
 pub mod runtime;
@@ -498,6 +499,18 @@ pub fn envelope(group: &Group, a: &Assignment, requester_name: &str, read_only: 
     s
 }
 
+/// The envelope's part for a member that works in its own copy of the folder.
+pub fn copy_section(copy: &std::path::Path) -> String {
+    format!(
+        "\n## Your own copy\nOther members work at the same time. You work in your own copy of the work folder, {}: everything in it is as it was a moment ago, installed packages included. When you finish, Prism merges your changes into the work folder (you hear about it only when someone changed the same places).\n\
+- Work only in your copy. Don't commit, push or switch branches in it: whoever assigned this does that after the merge.\n\
+- What the others are doing now isn't in it. If your part depends on theirs, go by the brief and the plan, and say so in your report.\n\
+- Whole folders git ignores (build output, installed packages) stay in your copy: say in your report if a package has to be installed.\n\
+- To try something with a server, use a free port of your own.\n",
+        copy.display()
+    )
+}
+
 /// Words after `@` that address the whole group.
 pub const EVERYONE: [&str; 6] = ["everyone", "all", "所有人", "大家", "全體", "全部人"];
 
@@ -792,6 +805,7 @@ mod tests {
             reply: Default::default(),
             folder: None,
             persistent: None,
+            parallel: false,
             created_at: String::new(),
             updated_at: String::new(),
         }
@@ -817,6 +831,7 @@ mod tests {
             result: None,
             images: vec![],
             refs_used: None,
+            merge: None,
             error: None,
             question: None,
             started_at: String::new(),

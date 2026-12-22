@@ -286,6 +286,7 @@ pub fn admit(g: &mut GroupThread, req: &AssignRequest, now: DateTime<Utc>) -> Ad
         result: None,
         images: vec![],
         refs_used: None,
+        merge: None,
         error: None,
         question: None,
         started_at: now.to_rfc3339(),
@@ -411,6 +412,7 @@ mod tests {
             reply: Default::default(),
             folder: None,
             persistent: None,
+            parallel: false,
             created_at: String::new(),
             updated_at: String::new(),
         });

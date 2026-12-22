@@ -94,6 +94,7 @@ fn studio(budgets: GroupBudgets) -> Group {
         reply: ReplyMode::Lead,
         folder: None,
         persistent: None,
+        parallel: false,
         created_at: String::new(),
         updated_at: String::new(),
     }
@@ -109,6 +110,11 @@ struct G {
 
 fn start_group(group: Group, scripts: Vec<(&'static str, Vec<Step>)>) -> G {
     let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().to_path_buf();
+    start_group_in(group, scripts, dir, &work, registry(Arc::new(Writer::default())))
+}
+
+fn start_group_in(group: Group, scripts: Vec<(&'static str, Vec<Step>)>, dir: tempfile::TempDir, work: &Path, tools: prism_engine::tools::ToolRegistry) -> G {
     let home = tempfile::tempdir().unwrap();
     let mut p = HashMap::new();
     for id in ["lead", "coder", "rev", "img", "helper"] {
@@ -124,14 +130,14 @@ fn start_group(group: Group, scripts: Vec<(&'static str, Vec<Step>)>) -> G {
     let env = ThreadEnv {
         config: Config::default(),
         services: services.clone(),
-        tools: registry(Arc::new(Writer::default())),
+        tools,
         store: Some(prism_engine::store::ThreadStore::new(dir.path())),
         checkpoints: Some(Arc::new(move |_p: &Path| Ok(cps.clone() as Arc<dyn Checkpointer>))),
         skills_home: Some(home.path().to_path_buf()),
         background: None,
         ssh: None,
     };
-    let mut rec = agent::new_record("t1".into(), dir.path(), "lead".into(), "lead-model".into(), Effort::Medium, AgentMode::Build, group.approval_policy);
+    let mut rec = agent::new_record("t1".into(), work, "lead".into(), "lead-model".into(), Effort::Medium, AgentMode::Build, group.approval_policy);
     rec.group = Some(Box::new(GroupThread::new(group)));
     let handle = agent::spawn_thread(env, rec);
     G { p, services, handle, dir, home }
@@ -1085,3 +1091,280 @@ async fn compaction_keeps_the_rooms_earlier_messages() {
     assert_history_valid(&rec.messages);
 }
 
+
+// ── Members that write at the same time ────────────────────────────────────
+
+const PAGE: &str = "title\n\none\ntwo\nthree\nfour\nfive\nsix\nend\n";
+
+/// A group with "at the same time" on, the real tools and a real work folder
+/// (`site`) with `files` in it. Also returns that folder.
+fn start_parallel(edit: impl FnOnce(&mut Group), files: &[(&str, &str)], scripts: Vec<(&'static str, Vec<Step>)>) -> (G, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().canonicalize().unwrap().join("site");
+    std::fs::create_dir(&work).unwrap();
+    for (n, t) in files {
+        let p = work.join(n);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, t).unwrap();
+    }
+    let mut group = studio(GroupBudgets { max_cost_usd: 1000.0, ..Default::default() });
+    group.parallel = true;
+    edit(&mut group);
+    (start_group_in(group, scripts, dir, &work, prism_engine::tools::ToolRegistry::builtin()), work)
+}
+
+fn write(id: &str, path: &str, content: &str) -> Vec<StreamEvent> {
+    calls(&[(id, "write_file", &json!({"path": path, "content": content}).to_string())])
+}
+
+fn split() -> Step {
+    Step::Events(assign("c1", json!({"to": ["coder", "helper"], "brief": "Do your part of the page", "done_when": "it reads well"})))
+}
+
+fn read(work: &Path, f: &str) -> String {
+    std::fs::read_to_string(work.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"))
+}
+
+fn state(g: &G) -> Vec<(AssignStatus, Option<MergeState>)> {
+    g.record().group.unwrap().assignments.iter().map(|a| (a.status, a.merge)).collect()
+}
+
+fn no_copies_left(g: &G) {
+    assert!(!g.home.path().join("parallel").exists(), "the copies are gone");
+}
+
+#[tokio::test]
+async fn members_write_at_the_same_time_and_their_work_comes_together() {
+    let (mut g, work) = start_parallel(
+        |_| {},
+        &[("page.txt", PAGE), ("node_modules/dep/index.js", "dep"), ("AGENTS.md", "Speak softly.")],
+        vec![
+            ("lead", vec![split(), Step::Events(text("All done."))]),
+            ("coder", vec![
+                Step::Delayed(write("w1", "page.txt", &PAGE.replace("title", "Title")), 150),
+                Step::Events(calls(&[("r1", "read_file", r#"{"path":"node_modules/dep/index.js"}"#)])),
+                Step::Events(text("Title done")),
+            ]),
+            ("helper", vec![
+                Step::Delayed(write("w1", "page.txt", &PAGE.replace("end", "The end")), 150),
+                Step::Events(calls(&[("s1", "shell", r#"{"command":"pwd; echo '{}' > package.json"}"#)])),
+                Step::Events(text("End done")),
+            ]),
+        ],
+    );
+    g.say("go");
+    let (evs, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    let pos = |who: &str, end: bool| {
+        evs.iter().position(|e| matches!(e, Event::GroupMember { member, event, .. } if member == who && (!end || matches!(**event, Event::TurnComplete { .. })))).unwrap()
+    };
+    assert!(pos("helper", false) < pos("coder", true) && pos("coder", false) < pos("helper", true), "both are at work at once");
+    assert_eq!(read(&work, "page.txt"), PAGE.replace("title", "Title").replace("end", "The end"));
+    assert_eq!(read(&work, "package.json"), "{}\n", "what a command made comes along");
+    assert_eq!(state(&g), [(AssignStatus::Completed, Some(MergeState::Merged)); 2]);
+    no_copies_left(&g);
+
+    // A member knows it is in a copy, with the project's own instructions.
+    let coder = g.reqs("coder");
+    let env = coder[0].messages[0].text();
+    assert!(env.contains("## Your own copy") && env.contains("Don't commit"), "{env}");
+    assert!(coder[0].system.as_deref().unwrap().contains("Speak softly."));
+    assert!(tool_result(&coder[2], "r1").contains("dep"), "installed packages are there");
+    // The lead hears what came of it, once, and what to do now.
+    let lead = g.reqs("lead");
+    let out = tool_result(&lead[1], "c1");
+    for part in ["Merged into the work folder (1 file(s)).", "Changed by commands: package.json", "Nobody has run it all together yet", "install them again first (package.json changed)"] {
+        assert!(out.contains(part), "missing {part:?}:\n{out}");
+    }
+    assert_eq!(out.matches("Nobody has run it").count(), 1);
+    // The copy is gone: what is kept names the folder itself.
+    let rec = g.record();
+    let kept = serde_json::to_string(&rec).unwrap();
+    assert!(!kept.contains("/parallel/"), "a path of the copy stayed: …{}…", &kept[kept.find("/parallel/").unwrap_or(0).saturating_sub(200)..][..400]);
+    let shown = evs.iter().find_map(|e| match e {
+        Event::GroupMember { member, event, .. } if member == "helper" => match &**event {
+            Event::ToolCallEnd { call_id, output, .. } if call_id == "s1" => Some(output.clone()),
+            _ => None,
+        },
+        _ => None,
+    });
+    assert!(shown.unwrap().contains(work.to_str().unwrap()), "the person sees the folder itself");
+}
+
+#[tokio::test]
+async fn the_later_member_settles_a_conflict_on_the_latest_version() {
+    let (mut g, work) = start_parallel(
+        |_| {},
+        &[("page.txt", PAGE)],
+        vec![
+            ("lead", vec![split(), Step::Events(text("ok"))]),
+            ("coder", vec![Step::Events(write("w1", "page.txt", &PAGE.replace("one", "ONE"))), Step::Events(text("coder's report"))]),
+            ("helper", vec![
+                Step::Events(write("w1", "page.txt", &PAGE.replace("one", "one!"))),
+                Step::Delayed(text("helper's first report"), 600),
+                Step::Events(calls(&[("r1", "read_file", r#"{"path":"page.txt"}"#)])),
+                Step::Events(write("w2", "page.txt", &PAGE.replace("one", "ONE!"))),
+                Step::Events(text("helper's last report")),
+            ]),
+        ],
+    );
+    g.say("go");
+    let (evs, _) = g.turn().await;
+    assert_eq!(read(&work, "page.txt"), PAGE.replace("one", "ONE!"));
+    assert_eq!(state(&g), [(AssignStatus::Completed, Some(MergeState::Merged)); 2]);
+    assert!(evs.iter().any(|e| matches!(e, Event::GroupUpdate { status } if status.assignments.iter().any(|a| a.member == "helper" && a.merge == Some(MergeState::Redo)))), "the room shows it");
+    let helper = g.reqs("helper");
+    let asked = helper[2].messages.last().unwrap().text();
+    assert!(asked.contains("could not merge") && asked.contains("- page.txt"), "{asked}");
+    let seen = tool_result(&helper[3], "r1");
+    assert!(seen.contains("<<<<<<< yours") && seen.contains("ONE") && seen.contains("one!"), "{seen}");
+    let lead = g.reqs("lead");
+    let out = tool_result(&lead[1], "c1");
+    assert!(out.contains("coder's report") && out.contains("helper's last report"), "{out}");
+    no_copies_left(&g);
+}
+
+#[tokio::test]
+async fn a_conflict_nobody_settles_is_kept_as_a_patch() {
+    let (mut g, work) = start_parallel(
+        |_| {},
+        &[("page.txt", PAGE)],
+        vec![
+            ("lead", vec![split(), Step::Events(text("ok"))]),
+            ("coder", vec![Step::Events(write("w1", "page.txt", &PAGE.replace("one", "ONE"))), Step::Events(text("coder done"))]),
+            ("helper", vec![
+                Step::Events(write("w1", "page.txt", &PAGE.replace("one", "one!"))),
+                Step::Delayed(text("done"), 600),
+                Step::Events(text("still done")),
+                Step::Events(text("done, really")),
+            ]),
+        ],
+    );
+    g.say("go");
+    g.turn().await;
+    assert_eq!(read(&work, "page.txt"), PAGE.replace("one", "ONE"), "the folder has the first one's work only");
+    assert_eq!(g.reqs("helper").len(), 4, "two tries, no more");
+    assert_eq!(state(&g), [(AssignStatus::Completed, Some(MergeState::Merged)), (AssignStatus::Failed, Some(MergeState::Kept))]);
+    let lead = g.reqs("lead");
+    let out = tool_result(&lead[1], "c1");
+    assert!(out.contains("NOT in the work folder") && out.contains("page.txt"), "{out}");
+    let at = out.find("kept as a patch: ").unwrap() + "kept as a patch: ".len();
+    let patch = &out[at..at + out[at..].find(".patch").unwrap() + 6];
+    assert!(std::fs::read_to_string(patch).unwrap().contains("one!"));
+    no_copies_left(&g);
+}
+
+#[tokio::test]
+async fn stopping_leaves_the_folder_as_it_was() {
+    let (mut g, work) = start_parallel(
+        |_| {},
+        &[("page.txt", PAGE)],
+        vec![
+            ("lead", vec![split()]),
+            ("coder", vec![Step::Events(write("w1", "page.txt", "half")), Step::EventsThenHang(vec![])]),
+            ("helper", vec![Step::EventsThenHang(vec![])]),
+        ],
+    );
+    g.say("go");
+    asked(&g, "coder", 2).await;
+    asked(&g, "helper", 1).await;
+    assert_eq!(read(&work, "page.txt"), PAGE);
+    g.send(Op::Interrupt);
+    let (_, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Interrupted);
+    assert_eq!(read(&work, "page.txt"), PAGE);
+    assert_eq!(state(&g), [(AssignStatus::Cancelled, Some(MergeState::Kept)), (AssignStatus::Cancelled, None)]);
+    let rec = g.record();
+    assert_history_valid(&rec.messages);
+    let a = rec.group.unwrap().assignments[0].clone();
+    assert!(a.result.unwrap().contains(".patch"), "what was made so far is kept aside");
+    no_copies_left(&g);
+}
+
+#[tokio::test]
+async fn members_take_turns_when_the_folder_cannot_be_copied_or_nobody_asked() {
+    let two = || {
+        vec![
+            ("lead", vec![split(), Step::Events(text("ok"))]),
+            ("coder", vec![Step::Delayed(write("w1", "a.txt", "a"), 100), Step::Events(text("a"))]),
+            ("helper", vec![Step::Events(write("w1", "b.txt", "b")), Step::Events(text("b"))]),
+        ]
+    };
+    for (on, files, told) in [(false, vec![("x", "x")], false), (true, vec![("x", "x"), ("lib/.git/HEAD", "ref: x")], true)] {
+        let (mut g, work) = start_parallel(|g| g.parallel = on, &files, two());
+        g.say("go");
+        let (evs, _) = g.turn().await;
+        let first = evs.iter().position(|e| matches!(e, Event::GroupMember { member, .. } if member == "helper")).unwrap();
+        let done = evs.iter().position(|e| matches!(e, Event::GroupMember { member, event, .. } if member == "coder" && matches!(**event, Event::TurnComplete { .. }))).unwrap();
+        assert!(done < first, "one after the other");
+        assert_eq!((read(&work, "a.txt"), read(&work, "b.txt")), ("a".into(), "b".into()));
+        let said = |n: &ThreadNotice| n.kind == NoticeKind::Room && n.message == "serial:nested";
+        assert_eq!(evs.iter().any(|e| matches!(e, Event::Notice { notice } if said(notice))), told);
+        assert_eq!(g.record().notices.iter().any(said), told);
+        assert_eq!(state(&g), [(AssignStatus::Completed, None); 2]);
+    }
+}
+
+#[tokio::test]
+async fn a_member_goes_on_from_its_work_in_a_copy() {
+    let (mut g, work) = start_parallel(
+        |_| {},
+        &[("page.txt", PAGE)],
+        vec![
+            ("lead", vec![
+                split(),
+                Step::Events(text("ok")),
+                Step::Events(assign("c2", json!({"to": ["coder"], "brief": "One more line", "done_when": "it is there"}))),
+                Step::Events(text("ok")),
+            ]),
+            ("coder", vec![
+                Step::Events(calls(&[("s1", "shell", r#"{"command":"pwd"}"#)])),
+                Step::Events(text("looked")),
+                Step::Events(write("w2", "more.txt", "more")),
+                Step::Events(text("added")),
+            ]),
+            ("helper", vec![Step::Events(text("nothing to do"))]),
+        ],
+    );
+    g.say("go");
+    g.turn().await;
+    assert_eq!(state(&g), [(AssignStatus::Completed, None); 2], "nothing changed: nothing to say");
+    g.say("and one more");
+    g.turn().await;
+    // Alone it works in the folder itself; its memory names that folder.
+    assert_eq!(read(&work, "more.txt"), "more");
+    let coder = g.reqs("coder");
+    let later = &coder[2];
+    assert!(tool_result(later, "s1").contains(work.to_str().unwrap()) && !all_text(later).contains("/parallel/"));
+    assert!(!later.messages.last().unwrap().text().contains("Your own copy"));
+}
+
+// ── A lead that may only look ──────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_read_only_lead_plans_and_hands_out() {
+    let (mut g, work) = start_parallel(
+        |g| g.members[0].permission = MemberPermission::Reviewer,
+        &[("page.txt", PAGE)],
+        vec![
+            ("lead", vec![
+                Step::Events(write("w0", "page.txt", "mine")),
+                Step::Events(assign("c1", json!({"to": ["coder"], "brief": "Write the page", "done_when": "it is there"}))),
+                Step::Events(text("ok")),
+            ]),
+            ("coder", vec![Step::Events(write("w1", "page.txt", "by coder")), Step::Events(text("done"))]),
+        ],
+    );
+    g.say("go");
+    g.turn().await;
+    let lead = g.reqs("lead");
+    let tools = names(&lead[0]);
+    assert!(!tools.contains(&"write_file".to_string()) && !tools.contains(&"shell".to_string()), "{tools:?}");
+    for t in ["read_file", "assign", "group_plan", "ask"] {
+        assert!(tools.contains(&t.to_string()), "{tools:?}");
+    }
+    let sys = lead[0].system.as_deref().unwrap();
+    assert!(sys.contains("Mode: READ-ONLY") && !sys.contains("Mode: BUILD") && !sys.contains("Mode: PLAN"), "{sys}");
+    assert!(tool_result(&lead[1], "w0").contains("Hand this to a member"), "asked anyway: refused");
+    assert_eq!(read(&work, "page.txt"), "by coder", "its members still write");
+}

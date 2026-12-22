@@ -70,8 +70,8 @@ impl Thread {
 
     fn request_estimate_for(&self, msgs: &[prism_protocol::Message]) -> u64 {
         // System prompt + tool specs are roughly constant; estimate them once per call.
-        let sys = super::prompt::system_prompt(&self.cwd, self.rec.mode, None);
-        let tools = self.tools.specs(self.rec.mode);
+        let sys = super::prompt::system_prompt(&self.cwd, self.mode(), None);
+        let tools = self.tools.specs(self.mode());
         context::estimate_request_tokens(Some(&sys), &tools, msgs)
     }
 

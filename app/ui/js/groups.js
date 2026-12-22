@@ -73,6 +73,8 @@ export function stateOf(r, b) {
 }
 
 const LIVE = new Set(['queued', 'working', 'waiting']);
+/** Where work done in a member's own copy of the folder stands. */
+const MERGE = new Set(['copy', 'redo', 'merged', 'kept']);
 
 function secsOf(r, st) {
   const a = r.a;
@@ -171,6 +173,7 @@ function rowHtml(b, r, view) {
         <span class="pr-gh-who">${fromM ? faceHtml(fromM, { size: 18 }) : ''}<span class="pr-gh-from">${from}</span><span class="pr-gh-arrow" aria-hidden="true">→</span>${r.m ? faceHtml(r.m, { size: 18, state: st === 'working' ? 'working' : '' }) : ''}<span class="pr-gh-to">${to}</span></span>
         <span class="pr-gh-state">· ${t(`grp.st.${st}`)}</span>
         ${tag ? html`<span class="pr-agent-type">${tag}</span>` : ''}
+        ${MERGE.has(a?.merge) ? html`<span class="pr-agent-type" data-merge="${a.merge}" title="${t(`grp.merge.${a.merge}Tip`)}">${t(`grp.merge.${a.merge}`)}</span>` : ''}
         ${now
           ? html`<span class="pr-agent-now" data-warn="${!!now.warn}" data-bad="${!!now.bad}">${now.verb ? html`<b>${now.verb}</b> ` : ''}${now.text}</span>`
           : html`<span class="pr-agent-gap"></span>`}

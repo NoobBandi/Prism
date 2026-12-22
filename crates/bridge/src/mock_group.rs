@@ -137,6 +137,7 @@ fn assignment(id: &str, call: &str, member: &str, requester: &str, run: u32, bri
         result: None,
         images: vec![],
         refs_used: None,
+        merge: None,
         error: None,
         question: None,
         started_at: now(),

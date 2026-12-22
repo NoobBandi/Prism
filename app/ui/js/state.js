@@ -687,9 +687,11 @@ function savedNotice(n, rec, opts) {
   ];
 }
 
-/** A group's round ended with asks nobody got to: `hops:Coder, Writer` or `turns:…`. */
+/** A group's round ended with asks nobody got to (`hops:Coder, Writer`, `turns:…`),
+ *  or its members worked in turn because the folder can't be copied (`serial:large` …). */
 function roomNotice(n) {
   const [, why, names] = /^(\w+):([\s\S]*)$/.exec(n.message || '') || [];
+  if (why === 'serial') return block('notice', { level: 'warning', key: `grp.room.serial.${['large', 'space', 'nested'].includes(names) ? names : 'failed'}`, vars: {} });
   return block('notice', { level: 'warning', key: why === 'turns' ? 'grp.room.leftTurns' : 'grp.room.leftHops', vars: { names: names || '' } });
 }
 

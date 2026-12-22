@@ -1195,6 +1195,7 @@ function panelHtml(g, work) {
       ${row('folder', 'folder', t('grp.folderRow'), none ? t('grp.scratch') : folderLabel(path), () => folderMenuHtml(g, 'pp'), none ? t('grp.scratchSub') : path)}
       ${groupFree(g) ? '' : row('cost', 'coins', t('grp.costRow'), money(b.max_cost_usd), () => costMenuHtml(g))}
       ${row('reply', 'message', t('grp.reply.label'), t(`grp.reply.${reply}`), () => replyMenuHtml(g))}
+      ${row('parallel', 'git-branch', t('grp.par.label'), t(g.parallel ? 'grp.par.on' : 'grp.par.off'), () => parallelMenuHtml(g))}
       ${row('approval', 'shield', t('grp.approvals'), t(`policy.${g.approval_policy}`), () => approvalMenuHtml(g))}
       ${row('keep', 'infinity', t('kw.p.row'), g.persistent?.always_on ? t('kw.p.always') : t('kw.p.manual'), () => keepMenuHtml(g))}
       <p class="gp-p-note">${t('grp.autoLimits')}</p>
@@ -1245,6 +1246,13 @@ function keepMenuHtml(g) {
 function replyMenuHtml(g) {
   const cur = g.reply || 'auto';
   return popHtml('reply', t('grp.reply.label'), REPLY_MODES.map((v) => choiceHtml('reply', v, cur === v, REPLY_ICON[v], t(`grp.reply.${v}`), t(`grp.reply.${v}Desc`))), t('grp.reply.atAlways'));
+}
+
+/** Members that change files: one after another, or each in its own copy at once. */
+function parallelMenuHtml(g) {
+  return popHtml('parallel', t('grp.par.label'), html`
+    ${choiceHtml('parallel', 'off', !g.parallel, 'list', t('grp.par.off'), t('grp.par.offDesc'))}
+    ${choiceHtml('parallel', 'on', !!g.parallel, 'git-branch', t('grp.par.on'), t('grp.par.onDesc'))}`, t('grp.par.foot'));
 }
 
 function approvalMenuHtml(g) {
@@ -1363,6 +1371,7 @@ function pick(which, v) {
   if (!g) return;
   if (which === 'reply' && v !== (g.reply || 'auto')) patch(g.id, which, (n) => (n.reply = v), t('grp.reply.label'), t(`grp.reply.${v}`));
   else if (which === 'approval' && v !== g.approval_policy) patch(g.id, which, (n) => (n.approval_policy = v), t('grp.approvals'), t(`policy.${v}`));
+  else if (which === 'parallel' && (v === 'on') !== !!g.parallel) patch(g.id, which, (n) => (n.parallel = v === 'on'), t('grp.par.label'), t(`grp.par.${v}`));
   else if (which === 'cost' && +v !== +g.budgets.max_cost_usd) patch(g.id, which, (n) => (n.budgets.max_cost_usd = +v), t('grp.costRow'), money(v));
   else if (which === 'keep' || which.startsWith('keep-')) {
     const base = { always_on: false, max_cost_usd: 10, deadline_hours: 24, ...(g.persistent || {}) };

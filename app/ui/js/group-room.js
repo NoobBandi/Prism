@@ -72,9 +72,13 @@ function doneAt(a) {
 /** A member's answer, or why there is none. */
 function reportOf(r, st, view) {
   const a = r.a;
-  if (st === 'failed') return { note: t('grp.room.failed', { name: r.m?.name || r.key, e: clip(a?.error || '', 140) }) };
+  // It worked in its own copy, and that is not in the work folder.
+  const kept = a?.merge === 'kept';
+  const aside = kept ? t('grp.room.aside') : '';
+  if (st === 'failed' && kept && /^Its changes are NOT/.test(a.error || '')) return { note: t('grp.room.kept', { name: r.m?.name || r.key }) };
+  if (st === 'failed') return { note: t('grp.room.failed', { name: r.m?.name || r.key, e: clip(a?.error || '', 140) }) + aside };
   if (st === 'refused') return { note: t('grp.room.refused', { name: r.m?.name || r.key, e: clip(whyNot(r.refused || '', view), 140) }) };
-  if (st === 'stopped') return { note: t('grp.room.stopped', { name: r.m?.name || r.key }) };
+  if (st === 'stopped') return { note: t('grp.room.stopped', { name: r.m?.name || r.key }) + aside };
   if (st !== 'done' && st !== 'asking') return null;
   if (r.m?.kind === 'image') return { images: a?.images || [], text: '' };
   const text = (a?.result || lastText(r.sub)?.text || '').trim();
@@ -135,6 +139,8 @@ function itemsOf(view, g) {
         const base = { key, say, to, mdKey: key, thread: id, block: b.id, member: r.key, t: doneAt(r.a) };
         // A reply in the room shows while it is written; a report when it is done.
         if (st === 'working') {
+          // Someone else changed the same places meanwhile.
+          if (r.a?.merge === 'redo') out.push({ key: `${id}:n${b.id}-${r.key}-redo`, note: t('grp.room.redo', { name: say.name }), level: 'warning' });
           const live = r.a?.room ? liveText(r.sub) : null;
           if (live?.text?.trim() && !isPass(live.text)) out.push({ ...base, text: live.text, streaming: true, t: 0 });
           continue;

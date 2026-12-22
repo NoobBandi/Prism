@@ -13,14 +13,16 @@ use std::sync::{Arc, Mutex};
 use chrono::Utc;
 use prism_protocol::{
     AgentMode, AskCategory, AskReply, AssignStatus, Event, FileChange, Group, GroupQuestion, GroupThread, MemberKind,
-    MemberPermission, MemberSession, Message, ModelRequest, NoticeKind, Part, ReplyMode, Role, SubagentRecord,
-    ThreadNotice, ToolSpec, TurnEndReason,
+    MemberPermission, MemberSession, MergeState, Message, ModelRequest, NoticeKind, Part, ReplyMode, Role, SubagentRecord,
+    ThreadNotice, ThreadRecord, ToolSpec, TurnEndReason,
 };
 use serde_json::{json, Value};
 
 use super::subagent::{ChildHooks, ChildJob, ChildOutcome, ChildSpec, ChildWork, SubagentRole, Wrap};
 use super::turn::Call;
 use super::{collect_text, new_id, new_record, user_message, Cancelled, Thread};
+use crate::context::compact::drop_reasoning;
+use crate::group::copies::{Aside, Copies, End, Merge, WorkCopy};
 use crate::group::plan::{PlanError, PlanStore};
 use crate::group::runtime::{self, Admit, AssignRequest, Outcome, USER};
 use crate::group::{self as grp, uploads, ImageJob, RoomCue};
@@ -114,6 +116,10 @@ impl Say {
         )
     }
 }
+
+/// Times a member settles a conflict on the latest version before its work is
+/// kept aside.
+const MAX_REDOS: usize = 2;
 
 const SUMMARY_PROMPT: &str = "You ended without a report. Write it now in one to three lines: what you did, which files changed and what is left.";
 
@@ -292,6 +298,20 @@ impl Thread {
         if let Some(lead) = sh.g.group.member(&ctx.me) {
             system.push_str(&grp::lead_section(&sh.g.group, lead));
         }
+    }
+
+    /// The conversation's lead may only look (its permission in the group):
+    /// it plans and hands out, members change things.
+    pub(super) fn lead_only_reads(&self) -> bool {
+        self.group.as_ref().filter(|g| g.root).is_some_and(|c| {
+            let sh = c.lock();
+            sh.g.group.member(&c.me).is_some_and(|m| m.read_only())
+        })
+    }
+
+    /// The mode this thread works in.
+    pub(super) fn mode(&self) -> AgentMode {
+        if self.lead_only_reads() { AgentMode::Plan } else { self.rec.mode }
     }
 
     fn plan_store(&self) -> Option<PlanStore> {
@@ -836,9 +856,125 @@ impl Thread {
         out
     }
 
+    /// A member that worked in its own copy of the folder is done: bring its
+    /// changes into the work folder. Where someone else changed the same
+    /// places, it does those again on the latest version. What became of it
+    /// is read from the copy (`WorkCopy::end`).
+    pub(super) fn bring_back(&mut self) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+        Box::pin(async move {
+            let Some(copy) = self.copy.clone() else { return };
+            for redo in 0..=MAX_REDOS {
+                if self.ended != Some(TurnEndReason::Completed) || self.cancel.is_cancelled() {
+                    return;
+                }
+                let c = copy.clone();
+                let Ok(Ok(Merge::Conflict { files })) = tokio::task::spawn_blocking(move || c.merge()).await else { return };
+                if redo == MAX_REDOS {
+                    return;
+                }
+                self.set_merge(MergeState::Redo);
+                self.run_turn(user_message(redo_prompt(&files), vec![])).await;
+            }
+        })
+    }
+
+    /// Where this member's own copy stands, for the room.
+    fn set_merge(&self, state: MergeState) {
+        let Some(ctx) = &self.group else { return };
+        let Some(id) = &ctx.assignment else { return };
+        if let Some(a) = ctx.lock().g.assignments.iter_mut().find(|a| a.id == *id) {
+            a.merge = Some(state);
+        }
+        self.emit_group_update();
+    }
+
+    /// Copies of the work folder for the writers admitted together, by
+    /// assignment id. Empty: they work one after another in the folder itself
+    /// (the group doesn't ask for more, there is one, or it can't be copied).
+    async fn copies_for(&mut self, ctx: &GroupCtx, ids: Vec<(String, String)>) -> Result<HashMap<String, Arc<WorkCopy>>, Cancelled> {
+        let members: HashSet<&str> = ids.iter().map(|(_, m)| m.as_str()).collect();
+        if !ctx.root || members.len() < 2 || self.config.agents.max_parallel < 2 || !ctx.lock().g.group.parallel {
+            return Ok(HashMap::new());
+        }
+        let Some(home) = ctx.home.clone() else { return Ok(HashMap::new()) };
+        let main = self.cwd.clone();
+        let names: Vec<String> = ids.iter().map(|(_, m)| m.clone()).collect();
+        let made = self.drive(tokio::task::spawn_blocking(move || Copies::make(&main, &names, &home))).await?;
+        let why = match made {
+            Ok(Ok(copies)) => {
+                let mut sh = ctx.lock();
+                for (id, _) in &ids {
+                    if let Some(a) = sh.g.assignments.iter_mut().find(|a| a.id == *id) {
+                        a.merge = Some(MergeState::Copy);
+                    }
+                }
+                drop(sh);
+                return Ok(ids.into_iter().map(|(id, _)| id).zip(copies).collect());
+            }
+            Ok(Err(why)) => why.code(),
+            Err(_) => "failed",
+        };
+        let notice = ThreadNotice { at: self.rec.messages.len(), kind: NoticeKind::Room, message: format!("serial:{why}"), error: None, created_at: super::now_rfc3339() };
+        // Once is enough while the reason stays.
+        if !self.rec.notices.iter().any(|n| n.kind == NoticeKind::Room && n.message == notice.message) {
+            self.rec.notices.push(notice.clone());
+            self.emit(Event::Notice { notice });
+        }
+        Ok(HashMap::new())
+    }
+
+    /// Where the work done in assignment `id`'s copy ended up: told to
+    /// whoever assigned it, and kept as a patch when it could not be merged.
+    /// Returns what to say and whether it is in the folder.
+    fn copy_ended(ctx: &GroupCtx, id: &str, end: End, listed: &[FileChange]) -> (String, bool, Vec<String>) {
+        let state;
+        let mut note = String::new();
+        let mut merged = vec![];
+        match end {
+            End::Merged { files, left } => {
+                state = (!files.is_empty()).then_some(MergeState::Merged);
+                if !files.is_empty() {
+                    note = format!("Merged into the work folder ({} file(s)).", files.len());
+                    let known: HashSet<&str> = listed.iter().map(|c| c.path.as_str()).collect();
+                    let more: Vec<&str> = files.iter().map(String::as_str).filter(|f| !known.contains(f)).collect();
+                    if !more.is_empty() {
+                        note.push_str(&format!(" Changed by commands: {}.", few(&more, 20)));
+                    }
+                }
+                if !left.is_empty() {
+                    note.push_str(&format!(" Not taken over, because these files git ignores also changed in the work folder meanwhile: {}.", few(&left, 20)));
+                }
+                merged = files;
+            }
+            // It changed nothing (that git sees).
+            End::Kept { aside: Aside::Nothing, .. } => state = None,
+            End::Kept { aside, files, conflicts, error } => {
+                state = Some(MergeState::Kept);
+                let why = match (&error, conflicts.is_empty()) {
+                    (Some(e), _) => format!("merging them failed: {e}"),
+                    (None, false) => format!("others changed the same places in {} and it did not get settled", few(&conflicts, 10)),
+                    (None, true) => "it did not finish".to_string(),
+                };
+                note = format!("Its changes are NOT in the work folder ({why}).");
+                if !files.is_empty() {
+                    note.push_str(&format!(" Files: {}.", few(&files, 20)));
+                }
+                note.push_str(&match aside {
+                    Aside::Copy(dir) => format!(" They could not be saved as a patch, so the member's copy of the folder stays for a day: {}. Tell the person.", dir.display()),
+                    Aside::Patch(path) => format!(" They are kept as a patch: {}. Read it to decide: apply it with `git apply --reject`, or assign the work again.", path.display()),
+                    Aside::Nothing => String::new(),
+                });
+            }
+        }
+        if let Some(a) = ctx.lock().g.assignments.iter_mut().find(|a| a.id == id) {
+            a.merge = state;
+        }
+        (note, !matches!(state, Some(MergeState::Kept)), merged)
+    }
+
     /// Run the `assign` calls `batch` (indices into `calls`): check every
     /// target with the guards, run the admitted ones together (one writer at
-    /// a time) and give each call its members' reports. `requester`: who
+    /// a time, or each in its own copy of the folder: see `copies_for`) and give each call its members' reports. `requester`: who
     /// asks (default: this thread's member). Returns true if interrupted.
     pub(super) async fn run_assigns(&mut self, calls: &[Call], batch: Vec<usize>, results: &mut [Option<Part>], requester: Option<String>, room: Option<RoomCue>) -> bool {
         let ctx = self.group.clone().expect("assign outside a group");
@@ -878,6 +1014,13 @@ impl Thread {
                     room: room.is_some(),
                 };
                 let member = sh.g.group.member(to).map(|m| m.id.clone()).unwrap_or_else(|| to.clone());
+                // Members at work at the same time can't wait for each other.
+                let busy = !ctx.root && sh.g.assignments.iter().any(|a| a.member == member && !a.status.settled() && a.merge.is_some());
+                if busy {
+                    let message = "It is working on something else at the moment, at the same time as you. Do this yourself, or say in your report what it should do next.".into();
+                    entries.push(Entry::Refused { member, message });
+                    continue;
+                }
                 entries.push(match runtime::admit(&mut sh.g, &req, now) {
                     Admit::Run(id) => Entry::Run { member, id },
                     Admit::Existing(id) => Entry::Existing { member, id },
@@ -890,16 +1033,18 @@ impl Thread {
         self.emit_group_update();
 
         // One snapshot before writers start: restoring it undoes their edits too.
-        let writers: Vec<String> = {
+        let (writers, writing): (Vec<String>, Vec<(String, String)>) = {
             let sh = ctx.lock();
-            per_call
+            let chat = |m: &str| sh.g.group.member(m).is_some_and(|m| m.kind == MemberKind::Chat);
+            let all: Vec<_> = per_call
                 .iter()
                 .flat_map(|(_, es)| es.iter())
                 .filter_map(|e| match e {
-                    Entry::Run { id, .. } if !runtime::read_only(&sh.g, id) => runtime::find(&sh.g, id).map(|a| a.brief.clone()),
+                    Entry::Run { id, member } if !runtime::read_only(&sh.g, id) => runtime::find(&sh.g, id).map(|a| (a.brief.clone(), id.clone(), member.clone())),
                     _ => None,
                 })
-                .collect()
+                .collect();
+            (all.iter().map(|(b, ..)| b.clone()).collect(), all.into_iter().filter(|(_, _, m)| chat(m)).map(|(_, id, m)| (id, m)).collect())
         };
         if !writers.is_empty() {
             let label = format!("before assign: {}", writers.join(", ").chars().take(60).collect::<String>());
@@ -907,6 +1052,8 @@ impl Thread {
                 return true;
             }
         }
+
+        let Ok(copies) = self.copies_for(&ctx, writing).await else { return true };
 
         // Whose model takes pictures (unknown counts as yes, like the chat's "send anyway").
         let mut sees: HashMap<String, bool> = HashMap::new();
@@ -943,14 +1090,17 @@ impl Thread {
         let mut jobs = vec![];
         let mut keys: HashMap<usize, (usize, String, usize)> = HashMap::new(); // key → (call idx, assignment id, session length before)
         let mut writer_keys: HashMap<usize, String> = HashMap::new();
+        let mut members: HashMap<usize, String> = HashMap::new();
         let mut key = 0usize;
         for (idx, entries) in &per_call {
             for e in entries {
                 let Entry::Run { member, id } = e else { continue };
                 let sees_pictures = sees.get(member).copied().unwrap_or(false);
-                let (job, before, writer) = self.member_job(&ctx, key, &calls[*idx].id, member, id, &requester, room.as_ref(), sees_pictures, refs.remove(id).unwrap_or_default());
+                let (job, before, writer) = self.member_job(&ctx, key, &calls[*idx].id, member, id, &requester, room.as_ref(), sees_pictures, refs.remove(id).unwrap_or_default(), copies.get(id));
                 keys.insert(key, (*idx, id.clone(), before));
-                if writer {
+                if copies.contains_key(id) {
+                    members.insert(key, member.clone());
+                } else if writer {
                     writer_keys.insert(key, id.clone());
                 }
                 jobs.push(job);
@@ -964,6 +1114,8 @@ impl Thread {
                 ctx: ctx.clone(),
                 ids: keys.iter().map(|(k, (_, id, _))| (*k, id.clone())).collect(),
                 writers: writer_keys,
+                members,
+                at_work: HashSet::new(),
                 last_cost: HashMap::new(),
                 events: self.events.clone(),
                 hub: self.hub(),
@@ -971,17 +1123,52 @@ impl Thread {
             self.run_children(jobs, &mut hooks).await
         };
         let (outcomes, cancelled) = outcomes;
+        // What became of each copy, then they go.
+        let mut ends: HashMap<String, End> = HashMap::new();
+        if !copies.is_empty() {
+            let patches = self.upload_base(&ctx.lock().g.group.id).join("patches");
+            let conversation: String = ctx.conversation.chars().take(8).collect();
+            let read = tokio::task::spawn_blocking(move || {
+                let ends = copies.iter().map(|(id, c)| (id.clone(), c.end(&patches.join(format!("{conversation}-{id}.patch"))))).collect();
+                if let Some(c) = copies.values().next() {
+                    c.copies().remove();
+                }
+                ends
+            });
+            ends = read.await.unwrap_or_default();
+        }
+        let together = !ends.is_empty();
+        let mut merged_files: Vec<String> = vec![];
         let mut by_id: HashMap<String, Outcome> = HashMap::new();
         let mut changes_by_call: HashMap<usize, Vec<FileChange>> = HashMap::new();
-        for (k, out) in outcomes {
+        for (k, mut out) in outcomes {
             let Some((idx, id, before)) = keys.get(&k).cloned() else { continue };
+            let mut note = None;
+            if let Some(end) = ends.remove(&id) {
+                let (text, there, files) = Self::copy_ended(&ctx, &id, end, &out.changes);
+                merged_files.extend(files);
+                if !there {
+                    out.changes.clear();
+                }
+                note = Some((text, there));
+            }
             changes_by_call.entry(idx).or_default().extend(out.changes.iter().cloned());
-            let outcome = self.settle_assignment(&ctx, &calls[idx].id, &id, before, out);
+            let outcome = self.settle_assignment(&ctx, &calls[idx].id, &id, before, out, note);
             by_id.insert(id, outcome);
         }
         self.emit_group_update();
 
-        for (idx, entries) in per_call {
+        // Said once, with the last call of the batch.
+        let mut check = String::new();
+        if together && !merged_files.is_empty() {
+            check = "These members worked at the same time, each in its own copy, and Prism merged what they made. Nobody has run it all together yet: have the project's checks run now (build, tests) before you report, and fix what doesn't fit.".into();
+            let packages: Vec<&String> = merged_files.iter().filter(|f| names_packages(f)).collect();
+            if !packages.is_empty() {
+                check.push_str(&format!(" Installed packages were not brought along: install them again first ({} changed).", few(&packages, 5)));
+            }
+        }
+        let last = per_call.len().saturating_sub(1);
+        for (n, (idx, entries)) in per_call.into_iter().enumerate() {
             let call = &calls[idx];
             let sh = ctx.lock();
             let mut parts = vec![];
@@ -1045,6 +1232,9 @@ impl Thread {
             if !changes.is_empty() {
                 parts.push(format!("Files changed:\n{}", super::subagent::changes_summary_of(&changes)));
             }
+            if n == last && !check.is_empty() {
+                parts.push(std::mem::take(&mut check));
+            }
             let content = parts.join("\n\n");
             let is_error = ok == 0;
             results[idx] = Some(self.finish_call(call, Ok(ToolOutput { content, is_error, changes, sandbox_denied: None, audit: None }), by_id.values().map(|o| o.duration_ms).max().unwrap_or(0)));
@@ -1072,7 +1262,7 @@ impl Thread {
     /// The child for assignment `id` of `member`: a session (chat) or a drawing task (image).
     /// Returns the job, the session's length before it, and whether it writes.
     #[allow(clippy::too_many_arguments)]
-    fn member_job(&self, ctx: &GroupCtx, key: usize, call_id: &str, member: &str, id: &str, requester: &str, room: Option<&RoomCue>, sees_pictures: bool, references: Vec<std::path::PathBuf>) -> (ChildJob, usize, bool) {
+    fn member_job(&self, ctx: &GroupCtx, key: usize, call_id: &str, member: &str, id: &str, requester: &str, room: Option<&RoomCue>, sees_pictures: bool, references: Vec<std::path::PathBuf>, copy: Option<&Arc<WorkCopy>>) -> (ChildJob, usize, bool) {
         let requester_name = self.member_name(requester);
         let lines = if room.is_some() { self.room_lines() } else { vec![] };
         let (plan_rev, plan_text) = self.plan_store().map(|p| p.read()).unwrap_or((0, String::new()));
@@ -1108,8 +1298,14 @@ impl Thread {
         session.model = def.model.clone();
         let before = session.messages.len();
         let mode = if read_only { AgentMode::Plan } else { AgentMode::Build };
-        let mut rec = new_record(new_id(), &self.cwd, def.provider.clone(), def.model.clone(), self.rec.effort, mode, self.rec.approval_policy);
+        let cwd = copy.map(|c| c.dir.as_path()).unwrap_or(&self.cwd);
+        let mut rec = new_record(new_id(), cwd, def.provider.clone(), def.model.clone(), self.rec.effort, mode, self.rec.approval_policy);
         rec.messages = session.messages.clone();
+        if let Some(c) = copy {
+            // Its earlier work names files in the folder itself: here they are the copy's.
+            move_paths(&mut rec.messages, &|t| c.into_copy(t));
+            drop_reasoning(&mut rec.messages);
+        }
         rec.title = a.brief.chars().take(60).collect();
         let mut images = vec![];
         let envelope = match room {
@@ -1131,6 +1327,12 @@ impl Thread {
             }
             None => {
                 let mut env = grp::envelope(&sh.g.group, &a, &requester_name, read_only, plan_rev, &plan_text);
+                if let Some(c) = copy {
+                    env = c.into_copy(&env);
+                    if let Some(i) = env.find("\n## Rules") {
+                        env.insert_str(i, &grp::copy_section(&c.dir));
+                    }
+                }
                 // Pictures among the files: given to a model that can see them.
                 if sees_pictures {
                     let up = self.uploads_root();
@@ -1160,13 +1362,27 @@ impl Thread {
             images,
             follow_up: Some(SUMMARY_PROMPT.into()),
             group: Some(GroupCtx { shared: ctx.shared.clone(), me: def.id.clone(), assignment: Some(id.to_string()), root: false, home: ctx.home.clone(), conversation: ctx.conversation.clone() }),
+            copy: copy.cloned(),
         };
         (ChildJob { key, wrap, label, work: ChildWork::Thread(Box::new(spec)) }, before, !read_only)
     }
 
     /// Record how an assignment ended: its status, the member's session and
     /// its steps (for the UI), and its usage in this conversation's totals.
-    fn settle_assignment(&mut self, ctx: &GroupCtx, call_id: &str, id: &str, before: usize, out: ChildOutcome) -> Outcome {
+    /// `own`: it worked in its own copy; what became of that, and whether it
+    /// is in the work folder.
+    fn settle_assignment(&mut self, ctx: &GroupCtx, call_id: &str, id: &str, before: usize, mut out: ChildOutcome, own: Option<(String, bool)>) -> Outcome {
+        // In a copy (or as a helper in one) its messages name the copy's files.
+        let paths = |c: &Option<Arc<WorkCopy>>, rec: &mut ThreadRecord| {
+            if let Some(c) = c {
+                move_paths(&mut rec.messages, &|t| c.out_of_copy(t));
+            }
+        };
+        if let Some(rec) = out.rec.as_mut() {
+            paths(&out.copy, rec);
+            paths(&self.copy, rec);
+        }
+        let moved = out.copy.is_some() || self.copy.is_some();
         let member = ctx.lock().g.assignments.iter().find(|a| a.id == id).map(|a| a.member.clone()).unwrap_or_default();
         let mut outcome = Outcome { duration_ms: out.ms, ..Default::default() };
         if out.not_started {
@@ -1229,6 +1445,15 @@ impl Thread {
                 let r = outcome.result.get_or_insert_with(String::new);
                 r.push_str(&format!("\n\nFiles changed:\n{}", super::subagent::changes_summary_of(&out.changes)));
             }
+            if let Some((note, there)) = own.filter(|(n, _)| !n.is_empty()) {
+                if there || outcome.status != AssignStatus::Completed {
+                    let r = outcome.result.get_or_insert_with(String::new);
+                    r.push_str(&format!("\n\n{note}"));
+                } else {
+                    outcome.status = AssignStatus::Failed;
+                    outcome.error = Some(note);
+                }
+            }
             // Its tokens count toward this conversation.
             self.rec.total_usage.add(&rec.total_usage);
             if let Some(c) = out.cost {
@@ -1240,6 +1465,9 @@ impl Thread {
                 let mut sh = ctx.lock();
                 let s = sh.g.sessions.entry(member.clone()).or_default();
                 s.messages = rec.messages.clone();
+                if moved {
+                    drop_reasoning(&mut s.messages);
+                }
                 s.total_usage.add(&rec.total_usage);
                 s.cost_usd += out.cost.unwrap_or(0.0);
             }
@@ -1270,6 +1498,66 @@ impl Thread {
             self.warn("The group paused: too many failed assignments in a row.");
         }
         outcome
+    }
+}
+
+/// The turn a member gets when others changed the same places meanwhile.
+fn redo_prompt(files: &[String]) -> String {
+    format!(
+        "Prism could not merge your changes yet: while you worked, others changed the same places. Your copy now has the latest version of everything. Files to settle:\n- {}\n\n\
+In text files both versions stand between conflict markers (`<<<<<<< yours` … `=======` … `>>>>>>> latest`): keep what each side was for, not just yours, and remove the markers. \
+A file without markers was deleted on one side or can't be merged by line: make it what it should be now. Look at whatever else your work depends on, check it again, then write your final report for the whole assignment once more.",
+        files.join("\n- ")
+    )
+}
+
+/// The first `n` of a list, for a sentence.
+fn few<S: AsRef<str>>(v: &[S], n: usize) -> String {
+    let mut s = v.iter().take(n).map(|x| x.as_ref()).collect::<Vec<_>>().join(", ");
+    if v.len() > n {
+        s.push_str(&format!(" and {} more", v.len() - n));
+    }
+    s
+}
+
+/// A file that says which packages a project installs.
+fn names_packages(path: &str) -> bool {
+    matches!(
+        path.rsplit('/').next().unwrap_or(path),
+        "package.json" | "package-lock.json" | "pnpm-lock.yaml" | "yarn.lock" | "bun.lock" | "bun.lockb" | "requirements.txt" | "pyproject.toml" | "uv.lock" | "poetry.lock" | "Gemfile" | "Gemfile.lock" | "composer.json" | "composer.lock"
+    )
+}
+
+/// Rewrite the paths in what was said, called and returned (reasoning and
+/// the provider's own copy of a message must stay as they are).
+fn move_paths(messages: &mut [Message], f: &dyn Fn(&str) -> String) {
+    for p in messages.iter_mut().flat_map(|m| m.parts.iter_mut()) {
+        match p {
+            Part::Text { text } => *text = f(text),
+            Part::ToolResult { content, .. } => *content = f(content),
+            Part::ToolCall { arguments, .. } => move_json(arguments, f),
+            _ => {}
+        }
+    }
+}
+
+fn move_json(v: &mut serde_json::Value, f: &dyn Fn(&str) -> String) {
+    match v {
+        serde_json::Value::String(s) => *s = f(s),
+        serde_json::Value::Array(a) => a.iter_mut().for_each(|x| move_json(x, f)),
+        serde_json::Value::Object(o) => o.values_mut().for_each(|x| move_json(x, f)),
+        _ => {}
+    }
+}
+
+/// A member's step as the person sees it: files by their place in the work
+/// folder. (An approval request keeps the path a command really uses.)
+pub(super) fn event_out_of_copy(copy: &WorkCopy, ev: &mut Event) {
+    match ev {
+        Event::ToolCallBegin { arguments, .. } => move_json(arguments, &|t| copy.out_of_copy(t)),
+        Event::ToolCallEnd { output, .. } => *output = copy.out_of_copy(output),
+        Event::GroupMember { event, .. } | Event::Subagent { event, .. } => event_out_of_copy(copy, event),
+        _ => {}
     }
 }
 
@@ -1353,6 +1641,9 @@ struct GroupHooks {
     ctx: GroupCtx,
     ids: HashMap<usize, String>,
     writers: HashMap<usize, String>,
+    /// Who works in a copy of its own (several at once, each on one thing).
+    members: HashMap<usize, String>,
+    at_work: HashSet<String>,
     /// A member session's cumulative cost so far (its `TokenUsage` events carry the total).
     last_cost: HashMap<usize, f64>,
     events: tokio::sync::mpsc::UnboundedSender<Event>,
@@ -1369,12 +1660,16 @@ impl GroupHooks {
 
 impl ChildHooks for GroupHooks {
     fn can_start(&mut self, key: usize) -> bool {
+        if self.members.get(&key).is_some_and(|m| self.at_work.contains(m)) {
+            return false;
+        }
         let Some(id) = self.writers.get(&key) else { return true };
         let sh = self.ctx.lock();
         runtime::writer_may_start(&sh.g, sh.writer.as_deref(), id)
     }
 
     fn started(&mut self, key: usize) {
+        self.at_work.extend(self.members.get(&key).cloned());
         if let Some(id) = self.ids.get(&key) {
             let mut sh = self.ctx.lock();
             runtime::mark_running(&mut sh.g, id, Utc::now());
@@ -1426,6 +1721,9 @@ impl ChildHooks for GroupHooks {
     }
 
     fn finished(&mut self, key: usize) {
+        if let Some(m) = self.members.get(&key) {
+            self.at_work.remove(m);
+        }
         if let Some(w) = self.writers.get(&key) {
             let mut sh = self.ctx.lock();
             if sh.writer.as_deref() == Some(w.as_str()) {

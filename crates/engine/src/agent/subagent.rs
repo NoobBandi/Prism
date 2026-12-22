@@ -428,6 +428,8 @@ pub(super) struct ChildSpec {
     /// Sent once more when the first turn ends without a report.
     pub follow_up: Option<String>,
     pub group: Option<crate::agent::group::GroupCtx>,
+    /// A group member's own copy of the work folder (its record's folder).
+    pub copy: Option<Arc<crate::group::copies::WorkCopy>>,
 }
 
 pub(super) type TaskFuture = Pin<Box<dyn Future<Output = Result<Vec<String>, String>> + Send>>;
@@ -460,6 +462,8 @@ pub(super) struct ChildOutcome {
     pub task: Option<Result<Vec<String>, String>>,
     /// It never started (the run was stopped).
     pub not_started: bool,
+    /// It worked in its own copy of the folder.
+    pub copy: Option<Arc<crate::group::copies::WorkCopy>>,
 }
 
 /// What [`Thread::run_children`] asks its caller while it runs.
@@ -506,6 +510,7 @@ struct Running {
     changes: Vec<FileChange>,
     /// The child's own id: owner of the background processes it starts.
     owner: String,
+    copy: Option<Arc<crate::group::copies::WorkCopy>>,
 }
 
 #[allow(clippy::large_enum_variant)] // one per select; boxing the message buys nothing
@@ -598,6 +603,7 @@ impl Thread {
             images: vec![],
             follow_up: None,
             group: None,
+            copy: None,
         }
     }
 
@@ -704,7 +710,7 @@ impl Thread {
                             None => (None, None),
                         };
                         let ms = r.started.elapsed().as_millis() as u64;
-                        outcomes.push((key, ChildOutcome { rec, cost, reason: r.reason, error: r.error, changes: r.changes, ms, task: None, not_started: false }));
+                        outcomes.push((key, ChildOutcome { rec, cost, reason: r.reason, error: r.error, changes: r.changes, ms, task: None, not_started: false, copy: r.copy }));
                     }
                 }
                 Wake::Msg(Some(Msg::TaskDone(key, res))) => {
@@ -761,7 +767,7 @@ impl Thread {
                 tokio::spawn(async move {
                     let _ = tx.send(Msg::TaskDone(key, task.await.ok()));
                 });
-                return Running { ops: None, abort, started: Instant::now(), wrap, label, reason: None, error: None, changes: Vec::new(), owner: String::new() };
+                return Running { ops: None, abort, started: Instant::now(), wrap, label, reason: None, error: None, changes: Vec::new(), owner: String::new(), copy: None };
             }
             ChildWork::Thread(spec) => *spec,
         };
@@ -786,6 +792,9 @@ impl Thread {
         // away); a group's member works in the group's state instead.
         child.chat_run = if spec.group.is_some() { None } else { self.chat_run.clone() };
         child.group = spec.group;
+        child.project = spec.copy.as_ref().map(|c| c.main().to_path_buf()).or_else(|| self.project.clone());
+        child.copy = spec.copy;
+        let (copy, kept) = (child.copy.clone(), child.copy.clone());
         child.session = self.session.clone();
         child.native_search_refused = self.native_search_refused;
         let prompt = spec.prompt;
@@ -803,12 +812,17 @@ impl Thread {
                     turn.await;
                 }
             }
+            // Its own copy of the folder: bring the work into the real one.
+            child.bring_back().await;
             (child.rec, child.cost)
         });
         let abort = task.abort_handle();
         let tx = tx.clone();
         tokio::spawn(async move {
-            while let Some(ev) = ev_rx.recv().await {
+            while let Some(mut ev) = ev_rx.recv().await {
+                if let Some(c) = &copy {
+                    super::group::event_out_of_copy(c, &mut ev);
+                }
                 if tx.send(Msg::Event(key, ev)).is_err() {
                     break;
                 }
@@ -816,7 +830,7 @@ impl Thread {
             let out = task.await.ok().map(Box::new);
             let _ = tx.send(Msg::Done(key, out));
         });
-        Running { ops: Some(op_tx), abort, started: Instant::now(), wrap, label, reason: None, error: None, changes: Vec::new(), owner }
+        Running { ops: Some(op_tx), abort, started: Instant::now(), wrap, label, reason: None, error: None, changes: Vec::new(), owner, copy: kept }
     }
 
     /// Pass the user's answers to children's approval requests and questions on.
