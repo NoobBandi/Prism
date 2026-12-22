@@ -506,6 +506,15 @@ export function applyEvent(view, ev) {
       // The thread rebuilt its connection after the provider settings changed.
       view.blocks.push(block('notice', { level: 'info', key: 'pv.notice.updated', vars: {} }));
       break;
+    case 'images_refused': {
+      // The model takes no images: the answer goes on without them, and the
+      // box says so before the next one is sent.
+      view.blocks.push(block('notice', { level: 'warning', key: 'notice.imagesRefused', vars: { model: ev.model, n: ev.count } }));
+      const m = state.models.get(ev.provider)?.models?.find((x) => x.id === ev.model);
+      if (m) m.supports_images = false;
+      emit('models', ev.provider);
+      break;
+    }
     case 'shutdown_complete':
       view.running = false;
       hint.running = true;

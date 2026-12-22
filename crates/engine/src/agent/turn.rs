@@ -472,6 +472,16 @@ impl Thread {
         }
     }
 
+    /// The server refused this model's pictures: requests leave them out from
+    /// now on, and the conversation says so.
+    fn go_without_images(&mut self, count: usize) {
+        let (provider, model) = (self.rec.provider.clone(), self.rec.model.clone());
+        self.services.images_refused(&provider, &model);
+        self.model_info.get_or_insert_with(|| prism_protocol::ModelInfo { id: model.clone(), ..Default::default() }).supports_images = Some(false);
+        tracing::info!(target: "prism::provider", thread = %self.rec.id, provider = %provider, model = %model, "the model takes no images; going on without them");
+        self.emit(Event::ImagesRefused { provider, model, count });
+    }
+
     /// Answering again with an adjustment: its instruction goes after the
     /// prompt's words in this turn's requests (never into the history).
     fn add_adjust(&self, messages: &mut [Message]) {
@@ -520,6 +530,7 @@ impl Thread {
         let mut steps = 0u32;
         self.output_boost = None;
         let mut retried_overflow = false;
+        let mut retried_images = false;
         // The model was asked once this turn to bring its plan up to date.
         let mut plan_nudged = false;
         loop {
@@ -560,6 +571,7 @@ impl Thread {
             };
             let mut req = self.build_request();
             let asked_search = req.web_search;
+            let pictures = req.messages.iter().flat_map(|m| &m.parts).filter(|p| matches!(p, Part::Image { .. })).count();
             let req_estimate =
                 context::estimate_request_tokens(req.system.as_deref(), &req.tools, &req.messages);
             req.max_output_tokens = self.fit_max_tokens(req.max_output_tokens, req_estimate);
@@ -579,6 +591,14 @@ impl Thread {
                     // Some models / accounts don't offer the hosted search: retry without it.
                     if asked_search && partial.is_none() && refuses_web_search(&error) {
                         self.native_search_refused = true;
+                        steps -= 1;
+                        continue;
+                    }
+                    // The model takes no pictures: go on without them, or every
+                    // later message here would be refused for the same one.
+                    if pictures > 0 && !retried_images && partial.is_none() && refuses_images(&error) {
+                        retried_images = true;
+                        self.go_without_images(pictures);
                         steps -= 1;
                         continue;
                     }
@@ -1384,6 +1404,27 @@ impl Thread {
     }
 }
 
+/// An error that says the model takes no images at all (not that this one is
+/// too large, broken or of a type it doesn't read). Some local servers answer
+/// it with a 500.
+fn refuses_images(e: &ProviderError) -> bool {
+    let info = e.info();
+    if matches!(info.status, None | Some(401 | 402 | 403 | 429)) {
+        return false;
+    }
+    let text = format!("{e} {}", info.detail.unwrap_or_default()).to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    let about_one = has(&["image format", "image type", "media type", "media_type", "mime", "too large", "too big", "exceed", "dimension", "resolution", "corrupt", "decode", "download", "base64"]);
+    if about_one {
+        return false;
+    }
+    // DeepSeek: "unknown variant `image_url`, expected `text`"; vLLM: "… is not a
+    // multimodal model", "At most 0 image(s) may be provided".
+    has(&["unknown variant `image", "not a multimodal", "not multimodal", "at most 0 image", "missing data required for image"])
+        || (has(&["image", "vision", "multimodal", "multi-modal"])
+            && has(&["not support", "n't support", "unsupported", "not take image", "not accept", "n't accept", "not enabled", "no endpoints found"]))
+}
+
 /// A 4xx that says the hosted `web_search` tool isn't available here.
 fn refuses_web_search(e: &ProviderError) -> bool {
     let info = e.info();
@@ -1396,6 +1437,32 @@ fn refuses_web_search(e: &ProviderError) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_a_model_without_vision_from_a_bad_picture() {
+        let e = |status, body: &str| ProviderError::Http { status, body: body.into() };
+        for (s, b) in [
+            (400, "this server does not take images for this model yet"),
+            (400, "Qwen3 is not a multimodal model"),
+            (400, "At most 0 image(s) may be provided in one prompt."),
+            (400, "Failed to deserialize the JSON body: messages[1]: unknown variant `image_url`, expected `text`"),
+            (404, "No endpoints found that support image input"),
+            (500, "image input is not supported - hint: if this is unexpected, you may need to provide the mmproj"),
+            (400, "Model does not support vision"),
+        ] {
+            assert!(refuses_images(&e(s, b)), "{b}");
+        }
+        for (s, b) in [
+            (400, "image exceeds 5 MB maximum"),
+            (400, "Unsupported image type: image/tiff"),
+            (400, "Could not process image"),
+            (400, "The media type image/bmp is not supported"),
+            (400, "temperature is not supported with this model"),
+            (403, "images are not supported on your plan"),
+        ] {
+            assert!(!refuses_images(&e(s, b)), "{b}");
+        }
+    }
 
     fn plan(statuses: &[prism_protocol::PlanStatus]) -> Vec<prism_protocol::PlanItem> {
         statuses.iter().enumerate().map(|(i, s)| prism_protocol::PlanItem { step: format!("s{i}"), status: *s }).collect()

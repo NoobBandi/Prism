@@ -366,6 +366,13 @@ pub enum Event {
         provider: String,
         generation: u64,
     },
+    /// The server said this model takes no images: the turn goes on without
+    /// the conversation's pictures (`count`), which stay in its record.
+    ImagesRefused {
+        provider: String,
+        model: String,
+        count: usize,
+    },
     ShutdownComplete,
 }
 

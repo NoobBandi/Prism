@@ -91,6 +91,9 @@ pub trait Services: Send + Sync {
     fn provider_config(&self, _provider_id: &str) -> Option<prism_config::ProviderConfig> {
         None
     }
+    /// The provider's server said this model takes no images: `model_info`
+    /// says so from now on.
+    fn images_refused(&self, _provider_id: &str, _model: &str) {}
     /// The host's current settings. Threads re-read them before every model
     /// request, so a change in Settings (step limit, shell rules, output limit,
     /// compaction threshold) reaches conversations that are already open.

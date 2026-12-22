@@ -27,6 +27,8 @@ pub enum Step {
     Timed(Vec<StreamEvent>, u64, u64),
     ContextOverflow,
     HttpError,
+    /// An HTTP error with this status and body.
+    Refused(u16, &'static str),
 }
 
 #[derive(Default)]
@@ -90,6 +92,7 @@ impl Provider for MockProvider {
             }
             Step::ContextOverflow => Err(ProviderError::ContextLengthExceeded("too long".into())),
             Step::HttpError => Err(ProviderError::Http { status: 400, body: "bad request".into() }),
+            Step::Refused(status, body) => Err(ProviderError::Http { status, body: body.into() }),
         }
     }
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {

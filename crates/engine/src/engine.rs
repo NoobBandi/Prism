@@ -220,6 +220,9 @@ struct Inner {
     models: Mutex<HashMap<String, CachedModels>>,
     /// (provider, model) → tool probe passed.
     tool_probes: Mutex<HashMap<String, bool>>,
+    /// Models whose server refused pictures since Prism started. Not saved: a
+    /// server can learn to take them (a model refresh forgets it too).
+    blind: Mutex<HashSet<(String, String)>>,
     keys: Arc<dyn KeyStore>,
     /// Sign in with ChatGPT (credentials in `home/auth/chatgpt.json`).
     chatgpt: Arc<crate::chatgpt::ChatGptAuth>,
@@ -334,6 +337,20 @@ impl Inner {
         }
     }
 
+    /// What a server's refusal taught, unless you set the model's vision yourself.
+    fn apply_blind(&self, provider_id: &str, models: &mut [ModelInfo]) {
+        let blind = self.blind.lock().unwrap_or_else(|e| e.into_inner());
+        if blind.is_empty() {
+            return;
+        }
+        let pc = self.config().providers.get(provider_id).cloned().unwrap_or_default();
+        for m in models {
+            if blind.contains(&(provider_id.to_string(), m.id.clone())) && pc.model_override(&m.id).and_then(|o| o.vision).is_none() {
+                m.supports_images = Some(false);
+            }
+        }
+    }
+
     /// Fill unknown fields of `info` from the catalog (with config overrides).
     fn enrich(
         &self,
@@ -351,6 +368,7 @@ impl Inner {
             info.provider_id = Some(provider_id.to_string());
         }
         self.apply_probes(provider_id, std::slice::from_mut(&mut info));
+        self.apply_blind(provider_id, std::slice::from_mut(&mut info));
         info
     }
 
@@ -372,6 +390,9 @@ impl Inner {
             ProviderErrorInfo::new(ErrorCode::UnknownProvider).with_provider(provider_id)
         })?;
         let gen = self.generation(provider_id).unwrap_or(0);
+        if refresh {
+            self.blind.lock().unwrap_or_else(|e| e.into_inner()).retain(|(p, _)| p != provider_id);
+        }
         if !refresh {
             let cache = self.models.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(c) = cache
@@ -434,6 +455,7 @@ impl Inner {
             }
         }
         self.apply_probes(provider_id, &mut models);
+        self.apply_blind(provider_id, &mut models);
         // Only cache if the config did not change meanwhile.
         if self.generation(provider_id).unwrap_or(0) == gen {
             self.models
@@ -481,6 +503,13 @@ impl Services for Inner {
     }
     fn persistent_hub(&self) -> Option<Arc<crate::persistent::Hub>> {
         Some(self.persistent.clone())
+    }
+    fn images_refused(&self, provider_id: &str, model: &str) {
+        self.blind.lock().unwrap_or_else(|e| e.into_inner()).insert((provider_id.to_string(), model.to_string()));
+        // The list already fetched says it too.
+        if let Some(c) = self.models.lock().unwrap_or_else(|e| e.into_inner()).get_mut(provider_id) {
+            self.apply_blind(provider_id, &mut c.models);
+        }
     }
     fn current_config(&self) -> Option<Config> {
         Some(self.config.read().unwrap_or_else(|e| e.into_inner()).clone())
@@ -673,6 +702,7 @@ impl Engine {
                 gen_counter: AtomicU64::new(1),
                 models: Mutex::new(HashMap::new()),
                 tool_probes: Mutex::new(HashMap::new()),
+                blind: Mutex::new(HashSet::new()),
                 keys,
                 chatgpt: crate::chatgpt::ChatGptAuth::open(&home),
                 services_override,

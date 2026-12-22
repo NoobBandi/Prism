@@ -454,6 +454,9 @@ impl Renderer {
             Event::ProviderUpdated { provider, .. } => self.line(&format!(
                 "{DIM}provider '{provider}' settings changed; reconnected{RESET}"
             )),
+            Event::ImagesRefused { model, count, .. } => self.line(&format!(
+                "{DIM}{model} takes no images; went on without {count} picture(s){RESET}"
+            )),
             Event::ShutdownComplete => {}
         }
     }

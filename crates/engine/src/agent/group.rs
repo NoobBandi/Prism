@@ -190,14 +190,21 @@ impl Thread {
         ctx.lock().g.earlier.extend(keep);
     }
 
-    /// The lead's model can't see pictures: they stay in the room (and the
-    /// record) but its requests carry only their markers with the saved paths.
+    /// The model can't see pictures: they stay in the conversation (and the
+    /// record) but its requests go without them. In a room their markers with
+    /// the saved paths say so; elsewhere a line does.
     pub(super) fn strip_unseen_images(&self, messages: &mut [Message]) {
-        if !self.is_group_root() || self.model_info.as_ref().and_then(|m| m.supports_images) != Some(false) {
+        if self.model_info.as_ref().and_then(|m| m.supports_images) != Some(false) {
             return;
         }
+        let room = self.is_group_root();
         for m in messages.iter_mut().filter(|m| m.role == Role::User) {
+            let n = m.parts.len();
             m.parts.retain(|p| !matches!(p, Part::Image { .. }));
+            let dropped = n - m.parts.len();
+            if dropped > 0 && !room {
+                m.parts.push(Part::Text { text: format!("\n\n({dropped} picture(s) attached here. You can't see them: this model takes no images. Say so if they matter.)") });
+            }
             if m.parts.is_empty() {
                 m.parts.push(Part::Text { text: "(pictures you can't see)".into() });
             }
