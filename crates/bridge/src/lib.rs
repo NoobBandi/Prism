@@ -34,6 +34,18 @@ use async_trait::async_trait;
 use prism_config::Config;
 /// Prism's folder (`$PRISM_HOME` or `~/.prism`), for the desktop shell.
 pub use prism_config::prism_home;
+
+/// Another Prism process looks after this home's Keep-working runs.
+pub fn runs_elsewhere() -> bool {
+    #[cfg(feature = "engine")]
+    {
+        prism_engine::persistent::owner::elsewhere(&prism_home())
+    }
+    #[cfg(not(feature = "engine"))]
+    {
+        false
+    }
+}
 #[cfg(feature = "engine")]
 use prism_engine::{Engine, ThreadHandle, ThreadOptions};
 use prism_protocol::Event;

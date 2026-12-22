@@ -25,6 +25,7 @@ use prism_protocol::{
 };
 
 pub mod hub;
+pub mod owner;
 pub mod prompt;
 pub mod scheduler;
 pub mod verify;

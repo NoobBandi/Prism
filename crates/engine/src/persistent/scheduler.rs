@@ -46,6 +46,9 @@ pub struct Scheduler {
     state: Mutex<State>,
 }
 
+/// How often a second Prism on the same home looks whether the first is gone.
+const OWNER_POLL: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// How often output watches are looked at while a run rests on one.
 const OUTPUT_POLL: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -214,13 +217,22 @@ impl Scheduler {
     }
 
     /// The scheduler task: start-up wakes, then ticks until the engine goes.
+    /// Only one Prism per home does this (owner.rs); another one waits its turn.
     pub async fn run(self: Arc<Self>) {
         let mut changed = self.hub.subscribe();
         let mut jobs = self.background.as_ref().map(|b| b.subscribe());
-        self.startup();
+        let mut owner = false;
         loop {
-            self.tick();
-            let wait = self.wait();
+            if !owner && self.hub.claim() {
+                owner = true;
+                self.startup();
+            }
+            let wait = if owner {
+                self.tick();
+                self.wait()
+            } else {
+                OWNER_POLL
+            };
             let mut closed = false;
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {}
@@ -236,11 +248,11 @@ impl Scheduler {
                     }
                 } => {
                     match j {
-                        Ok((thread, job)) => {
+                        Ok((thread, job)) if owner => {
                             self.on_job(&thread, &job);
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => closed = true,
-                        Err(_) => {}
+                        _ => {}
                     }
                 }
             }

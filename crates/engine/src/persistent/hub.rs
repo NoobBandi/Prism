@@ -121,6 +121,8 @@ pub struct Hub {
     on_battery: AtomicBool,
     /// Whether the host can sandbox commands (Full auto while away needs it).
     sandbox: AtomicBool,
+    /// Held while this Prism wakes the runs (owner.rs).
+    owner: Mutex<Option<super::owner::Owner>>,
 }
 
 impl Hub {
@@ -143,6 +145,7 @@ impl Hub {
             config: RwLock::new(config),
             on_battery: AtomicBool::new(false),
             sandbox: AtomicBool::new(crate::sandbox::backend().is_some()),
+            owner: Mutex::new(None),
         })
     }
 
@@ -197,6 +200,38 @@ impl Hub {
 
     pub fn sandbox(&self) -> bool {
         self.sandbox.load(Ordering::SeqCst)
+    }
+
+    // ── one Prism per home (owner.rs) ──
+
+    /// Take charge of the runs; false: another Prism has them. Newly in
+    /// charge, what the other one last wrote about the runs is read first.
+    pub fn claim(&self) -> bool {
+        let mut owner = self.owner.lock().unwrap_or_else(|e| e.into_inner());
+        if owner.is_some() {
+            return true;
+        }
+        let Some(dir) = &self.dir else { return true };
+        *owner = super::owner::claim(dir);
+        if owner.is_some() {
+            self.reload();
+        }
+        owner.is_some()
+    }
+
+    /// Entries newer on disk than here replace the ones here.
+    fn reload(&self) {
+        let Some(file) = self.dir.as_ref().and_then(|d| std::fs::read(d.join("index.json")).ok()).and_then(|b| serde_json::from_slice::<IndexFile>(&b).ok()) else { return };
+        let mut s = self.lock();
+        for e in file.runs {
+            if s.runs.get(&e.thread_id).is_none_or(|old| parse(&old.updated_at) < parse(&e.updated_at)) {
+                s.runs.insert(e.thread_id.clone(), e);
+            }
+        }
+        if file.global_day > s.global_day || (file.global_day == s.global_day && file.global_cost_usd > s.global_cost) {
+            s.global_day = file.global_day;
+            s.global_cost = file.global_cost_usd;
+        }
     }
 
     // ── the kill file ──
@@ -420,6 +455,25 @@ mod tests {
         assert_eq!(again.global_today(), 0.0, "a new day");
         again.remove("t1");
         assert!(again.entries().is_empty());
+    }
+
+    /// A second Prism on the same home stays out until the first is gone, then
+    /// goes by what the first wrote last.
+    #[test]
+    fn one_hub_in_charge_per_home() {
+        let home = tempfile::tempdir().unwrap();
+        let clock = Arc::new(FakeClock::new(t("2026-12-19T06:00:00Z")));
+        let entry = |status, at: &str| IndexEntry { status, updated_at: at.into(), ..serde_json::from_str(r#"{"thread_id":"a","status":"resting"}"#).unwrap() };
+        let first = Hub::with_clock(clock.clone(), Some(home.path()), PersistentConfig::default());
+        first.update(entry(RunStatus::Working, "2026-12-19T06:00:00.000Z"));
+        let second = Hub::with_clock(clock.clone(), Some(home.path()), PersistentConfig::default());
+        assert!(first.claim() && first.claim());
+        assert!(!second.claim());
+        first.update(entry(RunStatus::Paused, "2026-12-19T06:05:00.000Z"));
+        assert_eq!(second.entry("a").unwrap().status, RunStatus::Working);
+        drop(first);
+        assert!(second.claim());
+        assert_eq!(second.entry("a").unwrap().status, RunStatus::Paused);
     }
 
     #[test]

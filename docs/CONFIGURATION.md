@@ -311,6 +311,11 @@ run with a summary of what was tried.
 These are the app-wide settings; the switches are also in Settings › General.
 Creating `$PRISM_HOME/persistent/STOP` pauses every run (Pause all does the
 same); `persistent/index.json` lists the runs.
+With two Prisms open on one `$PRISM_HOME`, only the first wakes the runs (it
+holds `persistent/owner.lock`); the other takes over when the first is gone,
+and one started by the login item leaves at once.
+On macOS, quitting while a run works asks first; logging out, restarting or
+shutting down doesn't wait for an answer, and the runs go on at the next launch.
 
 ```toml
 [persistent]
