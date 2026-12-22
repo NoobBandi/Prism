@@ -19,7 +19,7 @@ Prism reads, edits and runs commands in your project folder, and asks before it 
 - **A workbench beside the chat.** Open changed files as diffs, edit code, read PDFs, Word, spreadsheets and slides, or browse the web.
 - **Extensible.** MCP servers, Skills and custom subagents, in the same formats Codex and Claude use.
 - **Groups.** A team of AIs in one room: a lead and members on their own models, who answer as you @ them, hand work to each other and ask you with choices.
-- **Keep working.** In a group or an ordinary chat, turn a message into a standing order: the agents work in bursts for hours, rest at no cost in between, wake on time or on events, and stay within spending limits (preview in v0.3.0-beta05).
+- **Keep working.** In a group or an ordinary chat, turn a message into a standing order: the agents work in bursts for hours, rest at no cost in between, wake on time or on events, and stay within spending limits (preview in v0.3.0-beta06).
 - **Your servers over SSH.** Attach hosts to a conversation and the agent can run commands and read and edit files on them, using your own `ssh` setup. Every host has its own access level, writes show a diff first and can be restored, and passwords and keys never reach Prism or the model.
 - **Subagents and background processes.** The agent can hand tasks to subagents that work in parallel with their own context and report back, and leave a dev server or a long build running while it carries on. The inspector's Background tab lists both.
 - **Pleasant to use.** Plan dock, collapsible thinking, attachments, math, English and Traditional Chinese, and updates that install themselves.
