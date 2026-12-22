@@ -9,6 +9,8 @@
 //   (Docs, Notion, Word and Mail paste a real table). Its menu copies the
 //   table as Markdown or CSV, or saves a CSV file.
 //
+// - Selecting: across cells, whole cells are selected and painted.
+//
 // Cells are copied as text: no Markdown syntax, a formula as its TeX source.
 
 import { icon } from './icons.js';
@@ -200,12 +202,92 @@ function menuItems(table) {
   ];
 }
 
+// ── Selecting across cells ──────────────────────────────────────────────────
+// The browser paints only the lines of text it selects: across cells that is a
+// row of loose blocks, the first and last cut in half. A selection that leaves
+// its cell takes whole cells instead, painted edge to edge ([data-sel],
+// app.css), and what is copied is what is painted. Within one cell it stays the
+// browser's own. Code diffs are tables too, but read as text: not these.
+const SELECTABLE = '.ag-v2-md-table, .pr-docx table, .pr-sh-table table';
+const cellOf = (node) => {
+  const c = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('td, th');
+  return c?.closest('table')?.matches(SELECTABLE) ? c : null;
+};
+let marked = new Set();
+
+/** Whether the range holds anything of this cell (an empty one: passes over it). */
+function holds(range, cell) {
+  const r = document.createRange();
+  r.selectNodeContents(cell);
+  if (range.compareBoundaryPoints(Range.START_TO_START, r) > 0) r.setStart(range.startContainer, range.startOffset);
+  if (range.compareBoundaryPoints(Range.END_TO_END, r) < 0) r.setEnd(range.endContainer, range.endOffset);
+  return !r.collapsed && (r.toString().trim() !== '' || !cell.textContent.trim());
+}
+
+/** The cells a selection takes whole, in order; none while it stays inside one. */
+function selectedCells(sel) {
+  if (!sel?.rangeCount || sel.isCollapsed) return [];
+  const range = sel.getRangeAt(0);
+  const root = range.commonAncestorContainer;
+  const el = root.nodeType === 1 ? root : root.parentElement;
+  if (!el || cellOf(el)) return [];
+  const own = el.closest('table');
+  const tables = own ? (own.matches(SELECTABLE) ? [own] : []) : [...el.querySelectorAll(SELECTABLE)].filter((tb) => range.intersectsNode(tb));
+  const first = cellOf(range.startContainer);
+  const last = cellOf(range.endContainer);
+  const cells = tables.flatMap((tb) => [...tb.rows].filter((tr) => range.intersectsNode(tr)).flatMap((tr) => [...tr.cells]))
+    // Only the cells at the two ends can be touched without being selected.
+    .filter((c) => range.intersectsNode(c) && ((c !== first && c !== last) || holds(range, c)));
+  return cells;
+}
+
+function paintSelection() {
+  const next = new Set(selectedCells(window.getSelection()));
+  marked.forEach((c) => next.has(c) || c.removeAttribute('data-sel'));
+  next.forEach((c) => marked.has(c) || c.setAttribute('data-sel', ''));
+  marked = next;
+}
+
+/** Move the selection's ends out to the edges of the cells they are in. */
+function snapSelection() {
+  const sel = window.getSelection();
+  const cells = selectedCells(sel);
+  if (!cells.length) return;
+  const range = sel.getRangeAt(0);
+  const from = cellOf(range.startContainer);
+  const to = cellOf(range.endContainer);
+  const out = document.createRange();
+  out.setStart(range.startContainer, range.startOffset);
+  out.setEnd(range.endContainer, range.endOffset);
+  if (from) out.setStart(cells[0], 0);
+  if (to) out.setEnd(cells.at(-1), cells.at(-1).childNodes.length);
+  if (out.compareBoundaryPoints(Range.START_TO_START, range) === 0 && out.compareBoundaryPoints(Range.END_TO_END, range) === 0) return;
+  // The same direction, so ⇧ + arrows go on from the end that was moving.
+  const back = sel.anchorNode === range.endContainer && sel.anchorOffset === range.endOffset;
+  if (back) sel.setBaseAndExtent(out.endContainer, out.endOffset, out.startContainer, out.startOffset);
+  else sel.setBaseAndExtent(out.startContainer, out.startOffset, out.endContainer, out.endOffset);
+}
+
+function initSelection() {
+  let frame = 0;
+  document.addEventListener('selectionchange', () => {
+    frame ||= requestAnimationFrame(() => {
+      frame = 0;
+      paintSelection();
+    });
+  });
+  // When the drag ends (the browser settles the selection first), and when ⇧ is let go.
+  document.addEventListener('pointerup', (e) => e.button === 0 && setTimeout(snapSelection), true);
+  document.addEventListener('keyup', (e) => e.key === 'Shift' && snapSelection(), true);
+}
+
 let ready = false;
 
 /** The copy controls' clicks, for every rendered table (once). */
 export function initTables() {
   if (ready) return;
   ready = true;
+  initSelection();
   document.addEventListener('click', (e) => {
     const btn = e.target.closest?.('[data-table]');
     if (!btn) return;
