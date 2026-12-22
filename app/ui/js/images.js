@@ -9,7 +9,7 @@
 // passes 90% on its own; when the images arrive they "develop" from
 // blur/grey into focus, staggered.
 
-import { state, emit } from './state.js';
+import { state, emit, on } from './state.js';
 import { transport } from './transport.js';
 import { html, setHtml, $, lsGet, lsSet } from './util.js';
 import { icon, modelLogo } from './icons.js';
@@ -47,6 +47,8 @@ let root;
 let feed;
 let dock;
 let models = []; // [{provider, id, name}]
+let modelsReady = false; // the first listing came back: only then can we say there are none
+let modelsRun = 0;
 let session = null; // current ImageSession (or null for a new one)
 let opts = { model: null, ratio: '1:1', n: 1, reference: null };
 const dataCache = new Map(); // path → data URL
@@ -68,16 +70,27 @@ export async function loadImageSessions() {
 }
 
 async function loadModels() {
+  const run = ++modelsRun;
+  let list = [];
   try {
-    models = (await transport.call('image_models')) || [];
+    list = (await transport.call('image_models')) || [];
   } catch {
-    models = [];
+    // none: the page says so and offers to check again
   }
+  if (run !== modelsRun) return;
+  const had = modelsReady && models.length > 0;
+  const first = !modelsReady;
+  models = list;
+  modelsReady = true;
   const saved = lsGet('imageOpts', null);
   if (saved) opts = { ...opts, ...saved, reference: null };
   if (!models.some((m) => key(m) === opts.model)) opts.model = models[0] ? key(models[0]) : null;
   renderDock();
+  if (root.dataset.empty === 'true' && (first || had !== models.length > 0)) renderFeed();
 }
+
+const noModels = () => modelsReady && !models.length;
+const countText = (n) => t(n === 1 ? 'ig.count1' : 'ig.count', { n });
 
 const key = (m) => `${m.provider}::${m.id}`;
 const modelOf = (k) => models.find((m) => key(m) === k) || null;
@@ -150,6 +163,14 @@ export function initImages(el) {
   root.addEventListener('input', (e) => {
     if (e.target.matches('.ig-input')) autosize(e.target);
   });
+  // A provider added, removed or changed in Settings.
+  let sig = '';
+  on('config', () => {
+    const next = JSON.stringify(state.config?.providers || {});
+    if (next === sig) return;
+    sig = next;
+    loadModels();
+  });
   loadModels();
   renderFeed();
   renderDock();
@@ -184,6 +205,7 @@ export function newImageSession() {
   state.activeImage = null;
   session = null;
   opts.reference = null;
+  if (noModels()) loadModels(); // a key added since, or back online
   renderFeed();
   renderDock();
   emit('image-active');
@@ -215,7 +237,7 @@ function batchHead(g, pending) {
       </div>
       <div class="ig-meta">
         <span class="ig-model">${modelLogo(g.provider, g.model, 12)}${m?.name || g.model}</span>
-        <span>${r.key}</span><span>${t('ig.count', { n: g.n })}</span>
+        <span>${r.key}</span><span>${countText(g.n)}</span>
         ${secs != null && !pending ? html`<span>${secs}s</span>` : ''}
       </div>
       ${pending ? html`<div class="ig-bar"><i></i></div>` : ''}
@@ -267,7 +289,7 @@ function batchNode(g, { pending = false, reveal = false } = {}) {
   setHtml(
     sec,
     html`${batchHead(g, pending)}
-      ${g.status === 'error' ? errorBlock(g) : html`<div class="ig-grid" data-n="${n}" data-wide="${r.w > r.h}">
+      ${g.status === 'error' ? errorBlock(g) : html`<div class="ig-grid" data-n="${n}" data-wide="${r.w > r.h}" style="--ratio:${r.w / r.h}">
         ${pending ? Array.from({ length: g.n }, (_, i) => pendingCard(i, r)) : g.images.map((p, i) => doneCard(p, i, r))}
       </div>`}`,
   );
@@ -312,7 +334,24 @@ function renderFeed() {
   feed.replaceChildren();
   const empty = !gens.length && !pend;
   root.dataset.empty = String(empty);
+  root.dataset.nomodels = String(noModels());
   emit('image-empty', empty);
+  if (empty && noModels()) {
+    // Nothing here could be generated: say what is missing and where to add it.
+    setHtml(
+      feed,
+      html`<div class="pr-home ig-home" data-testid="image-nomodels">
+        <div class="pr-home-badge"><span class="pr-home-dots"><i></i><i></i><i></i><i></i></span>IMAGE STUDIO</div>
+        <h1 class="pr-home-greet">${t('ig.noModelsTitle')}</h1>
+        <p class="pr-home-sub">${t('ig.noModels')}</p>
+        <div class="ig-setup">
+          <button type="button" class="pr-btn is-primary" data-ig="setup">${t('ig.setup')}</button>
+          <button type="button" class="pr-btn" data-ig="recheck">${t('ig.recheck')}</button>
+        </div>
+      </div>`,
+    );
+    return;
+  }
   if (empty) {
     // Same language as the chat home: badge · display greeting · cards, plus
     // image-specific style presets painted in CSS.
@@ -321,7 +360,7 @@ function renderFeed() {
       html`<div class="pr-home ig-home" data-testid="image-home">
         <div class="pr-home-badge"><span class="pr-home-dots"><i></i><i></i><i></i><i></i></span>IMAGE STUDIO</div>
         <h1 class="pr-home-greet">${t('ig.hero')}</h1>
-        <p class="pr-home-sub">${models.length ? t('ig.heroSub') : t('ig.noModels')}</p>
+        <p class="pr-home-sub">${t('ig.heroSub')}</p>
         <div class="ig-styles" role="list">
           ${STYLES.map(
             (s, i) => html`<button type="button" class="ig-style" role="listitem" data-ig="style" data-k="${s.k}" style="--art:${s.art};--i:${i}">
@@ -396,14 +435,14 @@ function renderDock() {
         <textarea class="ig-input pr-composer__input" rows="1" spellcheck="false" placeholder="${opts.reference ? t('ig.phEdit') : t('ig.ph')}"></textarea>
         <div class="ig-tools pr-composer__bar">
           <div class="ig-model-wrap">
-            <button type="button" class="pr-composer__chip is-pill ig-model-btn" data-ig="model-menu" aria-haspopup="menu" title="${t('ig.model')}" ${models.length ? '' : 'disabled'}>
-              ${m ? modelLogo(m.provider, m.id, 14) : icon('palette', 13)}<span>${m?.name || m?.id || t('ig.noModel')}</span>${icon('chevron-down', 11)}
+            <button type="button" class="pr-composer__chip is-pill ig-model-btn" data-ig="${models.length ? 'model-menu' : 'setup'}" ${models.length ? html`aria-haspopup="menu"` : ''} title="${t('ig.model')}" ${modelsReady ? '' : 'disabled'}>
+              ${m ? modelLogo(m.provider, m.id, 14) : icon('palette', 13)}<span>${m?.name || m?.id || t(modelsReady ? 'ig.setup' : 'ig.model')}</span>${m ? icon('chevron-down', 11) : ''}
             </button>
           </div>
           <div class="pr-composer__end ig-tools-end">
             <div class="ig-model-wrap ig-count-wrap">
               <button type="button" class="pr-composer__chip ig-count-btn" data-ig="count-menu" aria-haspopup="menu" title="${t('ig.countLabel')}">
-                ${icon('copy', 13)}<span>${t('ig.count', { n: opts.n })}</span>
+                ${icon('copy', 13)}<span>${countText(opts.n)}</span>
               </button>
             </div>
             <div class="ig-model-wrap ig-ratio-wrap">
@@ -486,7 +525,7 @@ async function generate(promptOverride, overrides = {}) {
       emit('image-active');
     }
     if (g.status === 'error') emit('toast', { level: 'error', text: friendlyError(g.error) });
-    else if (!viewing) emit('toast', { level: 'success', text: t('ig.readyToast', { n: g.images.length }) });
+    else if (!viewing) emit('toast', { level: 'success', text: t(g.images.length === 1 ? 'ig.readyToast1' : 'ig.readyToast', { n: g.images.length }) });
   } catch (e) {
     state.imagePending.delete(tmp);
     feed.querySelector(`.ig-batch[data-gen="${tmp}"]`)?.remove();
@@ -530,6 +569,17 @@ async function onClick(e) {
     case 'generate':
       generate();
       break;
+    case 'setup':
+      emit('open-settings', 'providers');
+      break;
+    case 'recheck':
+      a.disabled = true;
+      await loadModels();
+      if (a.isConnected) {
+        a.disabled = false;
+        emit('toast', { level: 'info', text: t('ig.stillNone') });
+      }
+      break;
     case 'style': {
       const ta = $('.ig-input', dock);
       const phrase = t(`ig.sp.${a.dataset.k}`);
@@ -560,7 +610,7 @@ async function onClick(e) {
         menu,
         html`<div class="ig-menu-label">${t('ig.countLabel')}</div>${[1, 2, 3, 4].map(
           (n) => html`<button type="button" role="menuitemradio" aria-checked="${opts.n === n}" data-glide-row data-ig="pick-count" data-v="${n}" data-on="${opts.n === n}">
-            <span>${t('ig.count', { n })}</span>${opts.n === n ? icon('check', 13) : ''}</button>`,
+            <span>${countText(n)}</span>${opts.n === n ? icon('check', 13) : ''}</button>`,
         )}`,
       );
       a.closest('.ig-model-wrap').appendChild(menu);

@@ -42,9 +42,12 @@
 .ig-bar i { position: absolute; inset: 0; transform-origin: left; transform: scaleX(var(--p, 0)); transition: transform 400ms linear;
   background: color-mix(in srgb, var(--foreground) 50%, transparent); }
 
-.ig-grid { display: grid; gap: 10px; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); }
-.ig-grid[data-n="1"] { --cols: 1; max-width: 520px; }
-.ig-grid[data-n="1"][data-wide="true"] { max-width: 680px; }
+/* No picture is taller than about half the window, so a prompt, its result
+   and the next one stay in view together; the whole picture is a click away. */
+.ig-grid { --cols: 2; --tall: clamp(260px, 50vh, 480px); --widest: 100%; display: grid; gap: 10px; grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  max-width: min(var(--widest), calc(var(--cols) * var(--tall) * var(--ratio, 1) + (var(--cols) - 1) * 10px)); }
+.ig-grid[data-n="1"] { --cols: 1; --widest: 520px; }
+.ig-grid[data-n="1"][data-wide="true"] { --widest: 680px; }
 .ig-grid[data-n="2"] { --cols: 2; }
 .ig-grid[data-n="3"] { --cols: 3; }
 .ig-grid[data-n="4"] { --cols: 2; }
@@ -154,6 +157,9 @@
 .pr-view-images[data-empty="true"] .ig-feed { display: flex; }
 .pr-view-images[data-empty="true"] .ig-inner { flex: 1; justify-content: center; }
 .ig-home { padding: 4vh 0 2vh; }
+.ig-setup { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 18px; }
+/* Without a model the page has one thing to do, and the box couldn't send. */
+.pr-view-images[data-empty="true"][data-nomodels="true"] .ig-dock { display: none; }
 .ig-styles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; width: min(640px, 100%); margin-top: 18px; }
 .ig-style { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 7px; cursor: pointer; animation: prRise 420ms var(--pr-ease-out) both; animation-delay: calc(120ms + var(--i) * 45ms); }
 .ig-style-art { display: block; aspect-ratio: 1; border-radius: 12px; background: var(--art); background-size: cover;

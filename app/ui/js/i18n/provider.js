@@ -5,7 +5,7 @@ export const zhTW = {
   // v0.1 strings with new wording
   'composer.noModel': '選擇模型',
   'err.noProvider': '還沒有接上任何模型',
-  'ig.noModels': '目前接上的 Provider 都沒有圖片模型。目前只有 Qwen 支援。',
+  'ig.noModels': '目前支援 Qwen（DashScope）。已經設定過的話，請確認金鑰和網路連線。',
   'ig.err.provider': '目前只有 Qwen 支援',
   'gen.pickModelFirst': '這個 Provider 還沒有啟用的模型，先到 Provider 頁勾選模型',
 
@@ -310,7 +310,7 @@ export const zhTW = {
 export const en = {
   'composer.noModel': 'Choose a model',
   'err.noProvider': 'No model is connected yet',
-  'ig.noModels': 'None of your providers offers an image model. Only Qwen is supported for now.',
+  'ig.noModels': 'Qwen (DashScope) is supported for now. If you have set it up, check its key and your connection.',
   'ig.err.provider': 'Only Qwen is supported for now',
   'gen.pickModelFirst': 'This provider has no enabled models yet — enable some on the Provider page first',
 
