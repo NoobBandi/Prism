@@ -21,6 +21,7 @@ const OUT = { coral: 1.2, blue: 1.52 }; // seconds: when each colour leaves the 
 const ARRIVE = 3.2; // until everything has settled
 const PAUSE = 6; // of breathing between two numbers
 const FIRST = 0.15; // the first number follows on from the coming in
+const AWAY = 120000; // ms without a hand on the mouse or keys: nobody is watching, it holds still
 const REACH = 260; // px from the mark within which the pointer is noticed
 
 // Middle of each shape, in the logo's own units; the prism turns on its foot.
@@ -92,12 +93,15 @@ let next = 0; // its place in ORDER
 let since = 0; // when the last one ended (or, coming in, stands for it)
 let shown = null; // the mark that is on screen
 let last = 0;
+let touched = 0; // the last input
 let frame = 0; // the waiting requestAnimationFrame
 const lean = { x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0 }; // towards the pointer, −1 … 1
 
+const lively = () => time < ARRIVE || !!number || [lean.x, lean.y, lean.vx, lean.vy, lean.tx, lean.ty].some((v) => Math.abs(v) > 0.005);
 const resting = () => powerSaver() || state.prefs.motion === 'off' || prefersReducedMotion();
 
 export function homeMarkHtml() {
+  touched = performance.now();
   // Drawn again in place (another language): it carries on, it does not come in again.
   if (!document.querySelector('.pr-home-mark')) { time = 0; since = ARRIVE + FIRST - PAUSE; next = 0; number = null; }
   queueMicrotask(watch);
@@ -139,11 +143,13 @@ function tick() {
   frame = 0;
   if (!shown?.isConnected) return;
   const now = performance.now();
+  // Breathing moves some 0.1 px a picture: every other one is enough for it.
+  if (!lively() && now - last < 30) { frame = requestAnimationFrame(tick); return; }
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
   last = now;
   time += dt;
   if (number && time - number.at > NUMBERS[number.name].secs) { number = null; since = time; }
-  if (!isFocused() && time >= ARRIVE && !number) return;
+  if ((!isFocused() || now - touched > AWAY) && time >= ARRIVE && !number) return;
   if (!number && time > ARRIVE && time - since > PAUSE) number = { name: ORDER[next++ % ORDER.length], at: time };
   // The pointer's pull, in small steps so a slow frame cannot make it fly off.
   for (let left = dt; left > 0; left -= 1 / 120) {
@@ -348,7 +354,10 @@ function paint(m, at, t) {
 
 /* ── Events ──────────────────────────────────────────────── */
 
-addEventListener('focus', sync);
+addEventListener('focus', () => { touched = performance.now(); sync(); });
+for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel']) {
+  addEventListener(ev, () => { touched = performance.now(); if (!frame && shown) sync(); }, { capture: true, passive: true });
+}
 addEventListener('blur', () => { lean.tx = lean.ty = 0; sync(); });
 document.addEventListener('visibilitychange', sync);
 on('power', sync);
