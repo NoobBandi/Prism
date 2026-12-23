@@ -59,6 +59,7 @@ fn data_url(mime: &str, data: &str) -> String {
 
 /// Convert neutral messages into Responses `input` items (+ system texts).
 pub fn convert_input(messages: &[Message]) -> (Vec<Value>, Vec<String>) {
+    let messages = &*super::common::portable_call_ids(messages, super::common::CallIds::OPENAI_RESPONSES, |_| false);
     let mut system = Vec::new();
     let mut items = Vec::new();
     for m in messages {

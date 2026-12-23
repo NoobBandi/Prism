@@ -191,6 +191,8 @@ pub fn summary_request(model: &str, old: &[Message], max_transcript_chars: usize
         web_search: false,
         sampling: Default::default(),
         continue_final: false,
+        conversation: None,
+        paid_cache_writes: false,
     }
 }
 

@@ -4,7 +4,8 @@
 //! Never log API keys: request headers are never logged; only URLs, status codes
 //! and (truncated) response bodies are.
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::time::Duration;
 
@@ -12,7 +13,7 @@ use futures::{Stream, StreamExt};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 
 use super::{EventStream, ProviderError};
-use prism_protocol::{ErrorCode, StreamEvent};
+use prism_protocol::{ErrorCode, Message, Part, Role, StreamEvent};
 
 /// Max retries (in addition to the first attempt) for retryable failures that
 /// happen before the first stream event.
@@ -498,7 +499,86 @@ pub const GEMINI_SIG_PREFIX: &str = "gemini:";
 pub const OPENROUTER_DETAILS_PREFIX: &str = "openrouter:";
 
 pub fn is_foreign_signature(sig: &str) -> bool {
-    sig.starts_with(GEMINI_SIG_PREFIX) || sig.starts_with(OPENROUTER_DETAILS_PREFIX)
+    // The Responses API's are stored as JSON.
+    sig.starts_with(GEMINI_SIG_PREFIX) || sig.starts_with(OPENROUTER_DETAILS_PREFIX) || sig.starts_with('{')
+}
+
+/// Which tool call ids a service takes. After a switch of models the history
+/// carries ids another service made up (Kimi's are `functions.read_file:0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallIds {
+    /// `^[a-zA-Z0-9_-]+$` (Claude), at most this long (OpenAI: 40).
+    UpTo(usize),
+    /// Exactly nine letters and digits (Mistral).
+    Nine,
+}
+
+impl CallIds {
+    pub const CLAUDE: Self = Self::UpTo(64);
+    pub const OPENAI_CHAT: Self = Self::UpTo(40);
+    pub const OPENAI_RESPONSES: Self = Self::UpTo(64);
+
+    fn takes(self, id: &str) -> bool {
+        match self {
+            Self::UpTo(n) => !id.is_empty() && id.len() <= n && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'),
+            Self::Nine => id.len() == 9 && id.bytes().all(|b| b.is_ascii_alphanumeric()),
+        }
+    }
+
+    /// An id this service takes, always the same for the same `id` and `nth`.
+    fn make(self, id: &str, nth: usize) -> String {
+        // FNV-1a: must not change between runs, the ids are part of the cached prompt.
+        let mut h = format!("{id}#{nth}").bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
+        match self {
+            Self::Nine => (0..9)
+                .map(|_| {
+                    let c = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"[(h % 62) as usize];
+                    h /= 62;
+                    c as char
+                })
+                .collect(),
+            Self::UpTo(n) => {
+                let word: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).take(n - 17).collect();
+                format!("{word}_{h:016x}")
+            }
+        }
+    }
+}
+
+/// The history with every tool call id in a form the service takes and used
+/// once; results follow their calls. Messages that are `verbatim` (sent back
+/// as the service wrote them) keep theirs.
+pub fn portable_call_ids<'a>(messages: &'a [Message], rule: CallIds, verbatim: impl Fn(&Message) -> bool) -> Cow<'a, [Message]> {
+    // How often each id was called so far, and what its last call is named now.
+    let mut seen: HashMap<String, (usize, String)> = HashMap::new();
+    let mut out = Cow::Borrowed(messages);
+    for (i, m) in messages.iter().enumerate() {
+        let keep = m.role == Role::Assistant && verbatim(m);
+        for (j, p) in m.parts.iter().enumerate() {
+            let (id, now) = match p {
+                Part::ToolCall { id, .. } => {
+                    let nth = seen.get(id).map_or(0, |(n, _)| n + 1);
+                    let now = if keep || (nth == 0 && rule.takes(id)) { id.clone() } else { rule.make(id, nth) };
+                    seen.insert(id.clone(), (nth, now.clone()));
+                    (id, now)
+                }
+                Part::ToolResult { call_id, .. } => match seen.get(call_id) {
+                    Some((_, now)) => (call_id, now.clone()),
+                    None if rule.takes(call_id) => continue,
+                    None => (call_id, rule.make(call_id, 0)),
+                },
+                _ => continue,
+            };
+            if *id != now {
+                match &mut out.to_mut()[i].parts[j] {
+                    Part::ToolCall { id, .. } => *id = now,
+                    Part::ToolResult { call_id, .. } => *call_id = now,
+                    _ => {}
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Short random suffix for synthesized ids.

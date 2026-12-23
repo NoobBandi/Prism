@@ -73,7 +73,7 @@ use serde_json::{json, Map, Value};
 
 use super::common::{
     self, drive_parser, in_stream_error, join_url, send_checked, short_id, stream_with_retry,
-    tool_args_string, SseEvent, SseParser, GEMINI_SIG_PREFIX, OPENROUTER_DETAILS_PREFIX,
+    tool_args_string, CallIds, SseEvent, SseParser, GEMINI_SIG_PREFIX, OPENROUTER_DETAILS_PREFIX,
 };
 use super::{EventStream, Provider, ProviderError};
 
@@ -148,9 +148,38 @@ pub struct CompatOptions {
     pub sampling: SamplingRules,
     /// The server continues a final assistant message (vLLM).
     pub continue_final: bool,
+    /// OpenRouter: conversations are named and their prompt cache is marked
+    /// (see [`mark_cache`]).
+    pub openrouter: bool,
+    /// The tool call ids this service takes, when it is known to be picky.
+    pub call_ids: Option<CallIds>,
+}
+
+fn call_ids(cfg: &ProviderConfig) -> Option<CallIds> {
+    let host = common::host_of(&cfg.base_url);
+    if SamplingRules::from_config(cfg).openai {
+        Some(CallIds::OPENAI_CHAT)
+    } else if cfg.preset.as_deref() == Some("mistral") || host.ends_with("mistral.ai") {
+        Some(CallIds::Nine)
+    } else {
+        None
+    }
 }
 
 impl CompatOptions {
+    /// The rule for this request: on OpenRouter it depends on the model.
+    fn call_ids_for(&self, model: &str) -> Option<CallIds> {
+        if !self.openrouter {
+            return self.call_ids;
+        }
+        match model.trim_start_matches('~').split_once('/')?.0 {
+            "anthropic" => Some(CallIds::CLAUDE),
+            "openai" => Some(CallIds::OPENAI_CHAT),
+            "mistralai" => Some(CallIds::Nine),
+            _ => None,
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             stream_usage: true,
@@ -167,6 +196,8 @@ impl CompatOptions {
             stream_usage: q.stream_usage.unwrap_or(true),
             sampling: SamplingRules::from_config(cfg),
             continue_final: cfg.server.as_deref() == Some("vllm") && cfg.location != Some(prism_config::Location::Cloud),
+            call_ids: call_ids(cfg),
+            openrouter: cfg.preset.as_deref() == Some("openrouter") || common::host_of(&cfg.base_url).ends_with("openrouter.ai"),
         }
     }
 
@@ -432,10 +463,20 @@ pub fn build_request_body(req: &ModelRequest, opts: &CompatOptions) -> Value {
         .or(opts.reasoning_echo.as_deref());
     let mut body = Map::new();
     body.insert("model".into(), json!(req.model));
-    body.insert(
-        "messages".into(),
-        Value::Array(convert_messages(req.system.as_deref(), &req.messages, echo)),
-    );
+    let history = match opts.call_ids_for(&req.model) {
+        Some(rule) => common::portable_call_ids(&req.messages, rule, |_| false),
+        None => std::borrow::Cow::Borrowed(&req.messages[..]),
+    };
+    let mut messages = convert_messages(req.system.as_deref(), &history, echo);
+    if let (true, Some(id)) = (opts.openrouter, &req.conversation) {
+        // Every request of a conversation goes to the same upstream provider,
+        // which is where its cache is.
+        body.insert("session_id".into(), json!(id.chars().take(256).collect::<String>()));
+        if needs_cache_marks(req) {
+            mark_cache(&mut messages);
+        }
+    }
+    body.insert("messages".into(), Value::Array(messages));
     body.insert("stream".into(), json!(true));
     if opts.stream_usage {
         body.insert("stream_options".into(), json!({"include_usage": true}));
@@ -465,6 +506,51 @@ pub fn build_request_body(req: &ModelRequest, opts: &CompatOptions) -> Value {
         body.insert("add_generation_prompt".into(), json!(false));
     }
     Value::Object(body)
+}
+
+/// OpenRouter models whose prompt cache only works where a request marks it:
+/// Claude, and the Qwen models that charge for cache writes. The others cache
+/// on their own.
+/// https://openrouter.ai/docs/guides/best-practices/prompt-caching.md (checked 2026-12-23)
+fn needs_cache_marks(req: &ModelRequest) -> bool {
+    match req.model.trim_start_matches('~').split_once('/') {
+        Some(("anthropic", _)) => true,
+        Some(("qwen", _)) => req.paid_cache_writes,
+        _ => false,
+    }
+}
+
+/// Mark the end of the system prompt and of the conversation, and where the
+/// conversation ended one step ago: that is where the last request wrote its
+/// cache, and a step with many tool results can put it out of reach of the
+/// search back from the end (20 blocks). Text goes in the same shape on every
+/// request, marked or not, so that the earlier part stays the same.
+fn mark_cache(messages: &mut [Value]) {
+    let role = |m: &Value| m["role"].as_str().unwrap_or_default().to_string();
+    for m in messages.iter_mut().filter(|m| role(m) != "assistant") {
+        if let Some(t) = m["content"].as_str().filter(|t| !t.trim().is_empty()) {
+            m["content"] = json!([{"type": "text", "text": t}]);
+        }
+    }
+    let markable = |m: &Value| role(m) != "assistant" && m["content"].as_array().is_some_and(|c| c.iter().any(|b| b["type"] == "text"));
+    let system = messages.iter().position(|m| role(m) != "system").unwrap_or(messages.len()).checked_sub(1);
+    let end = messages.iter().rposition(markable);
+    let before = end
+        .and_then(|e| messages[..e].iter().rposition(|m| role(m) == "assistant"))
+        .and_then(|a| messages[..a].iter().rposition(markable));
+    let mut at: Vec<usize> = [system, before, end].into_iter().flatten().collect();
+    at.dedup();
+    for i in at {
+        let last = messages[i]["content"].as_array_mut().and_then(|c| c.iter_mut().rev().find(|b| b["type"] == "text"));
+        if let Some(block) = last {
+            block["cache_control"] = json!({"type": "ephemeral"});
+        }
+    }
+}
+
+/// A 400 about the cache marks: an upstream provider that doesn't take them.
+fn rejects_cache_marks(e: &ProviderError) -> bool {
+    matches!(e, ProviderError::Http { status: 400, body } if body.contains("cache_control"))
 }
 
 /// A reasoning model by its id (OpenAI / xAI naming) or its reasoning levels.
@@ -526,6 +612,7 @@ pub(crate) fn parse_usage(u: &Value) -> Usage {
     };
     if let Some(d) = u.get("prompt_tokens_details") {
         usage.cached_input_tokens = g(d, "cached_tokens");
+        usage.cache_write_tokens = g(d, "cache_write_tokens"); // OpenRouter
     }
     if usage.cached_input_tokens == 0 {
         usage.cached_input_tokens = g(u, "prompt_cache_hit_tokens"); // DeepSeek
@@ -989,6 +1076,8 @@ pub fn parse_models(provider_id: &str, v: &Value) -> Vec<ModelInfo> {
                 context_source: ctx.map(|_| "server".to_string()),
                 input_price_per_mtok: price("prompt"),
                 output_price_per_mtok: price("completion"),
+                cache_read_price_per_mtok: price("input_cache_read"),
+                cache_write_price_per_mtok: price("input_cache_write"),
                 ..Default::default()
             })
         })
@@ -1117,6 +1206,10 @@ impl Provider for OpenAiCompatProvider {
                     o.remove("stream_options");
                 }
                 self.send(&body).await
+            }
+            Err(e) if opts.openrouter && request.conversation.is_some() && rejects_cache_marks(&e) => {
+                tracing::warn!(provider = %self.id, model = %request.model, "cache marks refused; resending without them");
+                self.send(&build_request_body(&ModelRequest { conversation: None, ..request }, &opts)).await
             }
             other => other,
         }

@@ -130,6 +130,28 @@ pub fn sanitize_schema(v: &Value) -> Value {
     Value::Object(out)
 }
 
+/// Gemini 3 answers 400 when a step of the current turn has a tool call and no
+/// signature, as after a switch to it in the middle of a turn. This value
+/// stands for calls it didn't make itself.
+/// https://ai.google.dev/gemini-api/docs/generate-content/thought-signatures
+fn sign_foreign_calls(contents: &mut [Value]) {
+    // A turn starts where the person says something. Prism's own reminders come
+    // after tool results, and those may share a message with the next prompt.
+    let said = |c: &Value| {
+        c["parts"].as_array().is_some_and(|p| p.iter().any(|p| p.get("functionResponse").is_none() && !p["text"].as_str().is_some_and(|t| t.starts_with("<system-reminder>"))))
+    };
+    let turn = contents.iter().rposition(|c| c["role"] == "user" && said(c)).unwrap_or(0);
+    for c in contents[turn..].iter_mut().filter(|c| c["role"] == "model") {
+        let Some(parts) = c["parts"].as_array_mut() else { continue };
+        if parts.iter().any(|p| p.get("thoughtSignature").is_some()) {
+            continue;
+        }
+        if let Some(call) = parts.iter_mut().find(|p| p.get("functionCall").is_some()) {
+            call["thoughtSignature"] = json!("skip_thought_signature_validator");
+        }
+    }
+}
+
 /// Convert neutral messages to Gemini `contents` (+ system texts from `Role::System`).
 pub fn convert_messages(messages: &[Message]) -> (Vec<Value>, Vec<String>) {
     // call_id → function name (functionResponse needs the name).
@@ -273,7 +295,10 @@ fn thinking_config(model: &str, effort: Effort, caps: Option<&ReasoningCaps>) ->
 
 /// Build the `streamGenerateContent` request body.
 pub fn build_request_body(req: &ModelRequest) -> Value {
-    let (contents, extra_system) = convert_messages(&req.messages);
+    let (mut contents, extra_system) = convert_messages(&req.messages);
+    if req.model.rsplit('/').next().unwrap_or_default().starts_with("gemini-3") {
+        sign_foreign_calls(&mut contents);
+    }
     let mut system: Vec<String> = req
         .system
         .iter()

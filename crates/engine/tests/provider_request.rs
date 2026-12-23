@@ -97,6 +97,7 @@ fn request(effort: Option<Effort>) -> ModelRequest {
         compat: None,
         sampling: Default::default(),
         continue_final: false,
+        ..Default::default()
     }
 }
 

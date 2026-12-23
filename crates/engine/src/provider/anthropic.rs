@@ -251,6 +251,7 @@ pub fn turn_container(messages: &[Message], host: &str) -> Option<String> {
 /// `server_tools`: the request offers the hosted tools; without them their
 /// blocks are left out (a call to a tool the request doesn't have is refused).
 pub fn convert_messages_for(messages: &[Message], host: Option<&str>, server_tools: bool) -> (Vec<Value>, Vec<String>) {
+    let messages = &*common::portable_call_ids(messages, common::CallIds::CLAUDE, |m| native_content(m, host).is_some());
     let mut extra_system = Vec::new();
     let mut out: Vec<(String, Vec<Value>)> = Vec::new();
     // Set after a reply that waits on a hosted tool: only tool results may follow.

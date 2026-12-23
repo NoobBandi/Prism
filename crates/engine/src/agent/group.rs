@@ -734,6 +734,8 @@ impl Thread {
             web_search: false,
             sampling: Default::default(),
             continue_final: false,
+            conversation: None,
+            paid_cache_writes: false,
         };
         let provider = self.ensure_provider().await.ok()?;
         let cost_before = self.cost.unwrap_or(0.0);

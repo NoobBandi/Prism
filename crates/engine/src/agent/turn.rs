@@ -470,6 +470,8 @@ impl Thread {
             web_search: self.config.web.native_search && !self.native_search_refused,
             sampling,
             continue_final: false,
+            conversation: Some(self.rec.id.clone()),
+            paid_cache_writes: self.model_info.as_ref().and_then(|m| m.cache_write_price_per_mtok).is_some_and(|p| p > 0.0),
         }
     }
 

@@ -12,6 +12,8 @@ The full feature list. For what changed in each version, see the [release notes]
 - **Sign in with ChatGPT**: use the usage included in a ChatGPT Go, Plus, Pro or Business plan instead of an API key. Plan models are listed under **Subscriptions**, apart from the API providers.
 - Addresses are normalised (missing scheme or port, a pasted `/v1/chat/completions`), and the exact URL that will be called is shown.
 - Errors come back as plain sentences (connection refused, wrong key, rate limited…) instead of raw HTTP text. The error stays in the conversation, with its code, HTTP status and the server's message under **Details**, also after reopening it or restarting Prism; it is never sent to a model.
+- **Switching models in a conversation**: the next model gets the whole conversation, in a form it takes (tool call ids and reasoning differ between services). Each model has its own prompt cache, so its first request reads everything at the full price.
+- **Prompt caching** on OpenRouter: Claude and the Qwen models that need it are marked for caching, and a conversation stays with one upstream provider. Cache reads and writes count at their own price.
 - Settings changes (step limit, shell rules, output limit) reach conversations that are already open, at their next model request.
 
 ### Tools

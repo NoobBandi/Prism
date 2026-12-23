@@ -91,6 +91,7 @@ fn req() -> ModelRequest {
         web_search: false,
         sampling: Default::default(),
         continue_final: false,
+        ..Default::default()
     }
 }
 

@@ -369,6 +369,14 @@ pub struct ModelRequest {
     /// have no such tool ignore it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub web_search: bool,
+    /// The conversation this request is a step of (a random id). Unset for
+    /// one-off requests (summaries, titles): nothing comes back to their cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
+    /// Writing to this model's prompt cache has a price of its own, so the
+    /// cache may only work when a request marks what to keep.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paid_cache_writes: bool,
 }
 
 /// Per-model request quirks (models.dev v2 `api.*.compatibility`).
