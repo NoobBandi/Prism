@@ -20,7 +20,7 @@ import { current, setMode, setPolicy } from './session.js';
 import { togglePicker, closePicker, isPickerOpen, modelLabel, loadModels } from './picker.js';
 import { ctxTriggerHtml, toggleVial, closeVial, isVialOpen, refreshVial } from './vial.js';
 import { loadJobs } from './background.js';
-import { folderLabel, folderMenuHtml, projectFor, isScratch } from './projects.js';
+import { folderLabel, folderMenuHtml, projectFor, currentProject, isScratch } from './projects.js';
 import { sweep } from './motion.js';
 import { levelsFor, nearest, GENERIC_LEVELS, modelInfo } from './reasoning.js';
 import { effortLabel } from './effort.js';
@@ -432,6 +432,7 @@ export function initComposer(root, { onSend, onStop }) {
     render();
   });
   for (const ev of ['cwd', 'projects', 'threads', 'hosts']) on(ev, renderMeta);
+  for (const ev of ['cwd', 'projects', 'view']) on(ev, renderPlaceholder);
   on('turn-complete', refreshHead);
   on('skills-changed', () => {
     skillCache.at = 0;
@@ -784,6 +785,13 @@ function renderMeta() {
   );
 }
 
+function renderPlaceholder() {
+  const running = !!activeView()?.running;
+  // After "拒絕，告訴 Prism 怎麼做": what to tell it, until the next message.
+  const newIn = state.activeId ? null : currentProject();
+  els.input.placeholder = approvalHint(state.activeId) || (running ? t('composer.placeholderRunning') : keepWanted() ? t('kw.chat.orderPh') : runGoing() ? t('kw.chat.replyPh') : activeView()?.group ? t('grp.placeholder') : newIn ? t('pp.startPh', { name: newIn.name }) : t('composer.placeholder'));
+}
+
 function render() {
   renderLeft();
   renderRight();
@@ -791,8 +799,7 @@ function render() {
   renderKeep();
   syncVision();
   const running = !!activeView()?.running;
-  // After "拒絕，告訴 Prism 怎麼做": what to tell it, until the next message.
-  els.input.placeholder = approvalHint(state.activeId) || (running ? t('composer.placeholderRunning') : keepWanted() ? t('kw.chat.orderPh') : runGoing() ? t('kw.chat.replyPh') : activeView()?.group ? t('grp.placeholder') : t('composer.placeholder'));
+  renderPlaceholder();
   els.root.dataset.running = String(running);
   els.box.dataset.busy = String(running);
 }

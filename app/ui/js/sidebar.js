@@ -14,7 +14,7 @@ import { t, onLang } from './i18n.js';
 import { confirmDialog } from './dialogs.js';
 import { featureOn } from './features.js';
 import { newProject } from './projects-view.js';
-import { projectFor, chatsOf, removeProject } from './projects.js';
+import { projectFor, currentProject, chatsOf, removeProject } from './projects.js';
 import { imageThumb, cachedThumb } from './images.js';
 import { updateState, installUpdate, hideUpdateCard } from './updater.js';
 import { writeClipboard } from './contextmenu.js';
@@ -515,17 +515,26 @@ function rowHtml(th) {
   </button>`;
 }
 
-function currentCwd() {
-  return state.activeId ? state.views.get(state.activeId)?.session?.cwd || state.cwd : state.cwd;
+/** Opening a conversation of a project unfolds the project, once: it can be folded again. */
+let unfoldedFor = null;
+function unfoldCurrent() {
+  if (state.activeId === unfoldedFor) return;
+  const p = state.activeId ? currentProject() : null;
+  if (state.activeId && !p) return;
+  unfoldedFor = state.activeId;
+  if (!p || openProjects.has(p.id)) return;
+  openProjects.add(p.id);
+  persistOpen();
 }
 
 function projectHtml(p, q) {
   const all = chatsOf(p).filter((th) => !isGroupThread(th) && matches(th, q));
   if (q && !all.length && !p.name.toLowerCase().includes(q)) return '';
   const open = q ? true : openProjects.has(p.id);
-  const current = projectFor(currentCwd())?.id === p.id;
+  const current = currentProject()?.id === p.id;
   const running = all.some((th) => state.views.get(th.id)?.running);
-  const list = showAll.has(p.id) || q ? all : all.slice(0, PREVIEW);
+  // The open conversation is always listed, however old.
+  const list = showAll.has(p.id) || q ? all : all.filter((th, i) => i < PREVIEW || th.id === state.activeId);
   return html`<div class="pr-proj" data-key="proj-${p.id}" data-open="${open}" data-current="${current}" data-menu="${menuFor === p.id}">
     <div class="pr-proj-line">
       <button type="button" class="pr-proj-row" data-glide-row data-action="proj-toggle" data-pid="${p.id}" aria-expanded="${open}" title="${p.cwd}">
@@ -563,6 +572,7 @@ function projectHtml(p, q) {
 function sessionsHtml() {
   const q = query.trim().toLowerCase();
   const projects = state.projects || [];
+  unfoldCurrent();
   if (!seededOpen && projects.length) {
     // First run: open the project of the current folder.
     const cur = projectFor(state.cwd);

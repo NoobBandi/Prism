@@ -27,6 +27,17 @@ export function projectFor(cwd) {
   return (state.projects || []).find((p) => norm(p.cwd) === c) || null;
 }
 
+/** The project of what is on screen: the open conversation's, or the one a new
+ *  chat would start in. null elsewhere, and for a group's conversation. */
+export function currentProject() {
+  if (state.view !== 'chat' && state.view !== 'home') return null;
+  const id = state.activeId;
+  if (!id) return state.noFolder ? null : projectFor(state.cwd);
+  const th = state.threads.find((x) => x.id === id);
+  if (th?.group_id || state.views.get(id)?.group) return null;
+  return projectFor(state.views.get(id)?.session?.cwd || th?.cwd);
+}
+
 /** True for a conversation's own scratch folder (a conversation without a folder). */
 export function isScratch(cwd) {
   const root = state.paths?.scratch;

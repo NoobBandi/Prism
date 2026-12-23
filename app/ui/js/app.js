@@ -26,7 +26,7 @@ import { openAddPalette } from './providers/palette.js';
 import './providers/onboard.js';
 import { closeVial } from './vial.js';
 import { featureOn } from './features.js';
-import { loadProjects } from './projects.js';
+import { loadProjects, currentProject } from './projects.js';
 import { loadHosts, draftHosts, onSshEvent } from './hosts.js';
 import { initGlide } from './motion.js';
 import { initUpdater } from './updater.js';
@@ -197,7 +197,10 @@ titlebar.addEventListener('click', (e) => {
   const act = e.target.closest('[data-action]')?.dataset.action;
   if (!act) return;
   if (act === 'sidebar-toggle') emit('sidebar-toggle');
-  else if (act === 'tb-search') openSearch({ openThread, openImage });
+  else if (act === 'tb-project') {
+    const p = currentProject();
+    if (p) openProjectsView({ mode: 'detail', pid: p.id });
+  } else if (act === 'tb-search') openSearch({ openThread, openImage });
   else if (panelsOff() && (act === 'inspector' || act === 'workbench' || act === 'usage')) return;
   else if (act === 'inspector') setInspectorOpen(!state.prefs.inspectorOpen);
   else if (act === 'workbench') toggleWorkbench();
@@ -220,6 +223,7 @@ let titlebarHtml = '';
 function renderTitlebar() {
   const v = activeView();
   const title = state.view === 'images' ? currentImageTitle() : state.view === 'projects' ? projectsTitle() : state.view === 'groups' ? groupsTitle() : v ? v.title || state.threads.find((x) => x.id === v.id)?.title || t('sidebar.untitled') : t('sidebar.new');
+  const project = currentProject();
   const conn = transport.status;
   // A group's room has no inspector or workbench: its people and work are in the room.
   const panels = !panelsOff();
@@ -230,6 +234,7 @@ function renderTitlebar() {
       </div>
       <div class="ag-v2-titlebar-left" data-tauri-drag-region>
         <span class="pr-tb-title" data-tauri-drag-region>
+          ${project ? html`<button type="button" class="pr-tb-proj" data-action="tb-project" data-testid="title-project" title="${t('pp.openPage')}">${icon('folder', 13)}<span>${project.name}</span></button><span class="pr-tb-slash" aria-hidden="true">/</span>` : ''}
           <span class="ag-v2-session-title" data-tauri-drag-region data-title-of="${state.view === 'chat' && v ? v.id : ''}">${title}</span>
           ${v?.running ? html`<span class="pr-run-chip" data-testid="title-running"><span class="ag-v2-live-dot" data-tone="live"></span>${t('tb.running')}</span>` : ''}
         </span>
