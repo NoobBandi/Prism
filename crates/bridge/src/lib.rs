@@ -530,6 +530,7 @@ pub fn projects_call(cmd: &str, args: &Value) -> Option<Result<Value, String>> {
                 serde_json::from_value(raw).map_err(|e| format!("invalid project: {e}"))?;
             p.name = p.name.trim().to_string();
             p.cwd = p.cwd.trim().to_string();
+            p.description = p.description.split_whitespace().collect::<Vec<_>>().join(" ");
             if p.name.is_empty() || p.cwd.is_empty() {
                 return Err("project needs a name and a folder".to_string());
             }

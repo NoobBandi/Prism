@@ -60,12 +60,18 @@ const SUBAGENT_BUILD: &str = "Mode: BUILD. You may read and modify files and run
 const SUBAGENT_READ_ONLY: &str = "Mode: READ-ONLY. You can only use tools that don't change anything (reading files and web pages); you must not modify files or run commands that change anything.";
 
 /// Build the full system prompt for a request.
-/// Instructions the user attached to the project (folder) of this conversation.
-pub fn push_project_instructions(s: &mut String, name: &str, instructions: &str) {
-    s.push_str(&format!(
-        "\n\n# Project instructions (project \"{name}\")\nThe user set these instructions for every conversation in this project; follow them unless they conflict with the current request.\n\n"
-    ));
-    s.push_str(instructions);
+/// What the user wrote about the project (folder) of this conversation: what
+/// it is, and instructions.
+pub fn push_project(s: &mut String, p: &prism_config::projects::Project) {
+    let (name, about, instructions) = (&p.name, p.description.trim(), p.instructions.trim());
+    if !about.is_empty() {
+        s.push_str(&format!("\n\n# Project\nThis conversation belongs to the user's project \"{name}\". They describe it as: {about}"));
+    }
+    if !instructions.is_empty() {
+        s.push_str(&format!(
+            "\n\n# Project instructions (project \"{name}\")\nThe user set these instructions for every conversation in this project; follow them unless they conflict with the current request.\n\n{instructions}"
+        ));
+    }
 }
 
 /// The user's extra system prompt (a model's 「額外系統提示詞」 or a preset
@@ -187,6 +193,21 @@ mod tests {
         let p = system_prompt(Path::new("/tmp/x"), AgentMode::Build, None);
         assert!(p.contains("BUILD"));
         assert!(!p.contains("AGENTS.md"));
+    }
+
+    #[test]
+    fn a_project_says_what_it_is_and_its_instructions() {
+        let mut p: prism_config::projects::Project = serde_json::from_str(r#"{"id":"a","name":"Site","cwd":"/w","description":"Our website"}"#).unwrap();
+        let said = |p: &_| {
+            let mut s = String::new();
+            push_project(&mut s, p);
+            s
+        };
+        assert!(said(&p).contains("project \"Site\". They describe it as: Our website") && !said(&p).contains("# Project instructions"));
+        p.instructions = "Use pnpm.".into();
+        assert!(said(&p).ends_with("Use pnpm."));
+        p.description.clear();
+        assert!(said(&p).starts_with("\n\n# Project instructions (project \"Site\")"));
     }
 
     #[test]

@@ -14,6 +14,9 @@ pub struct Project {
     pub name: String,
     /// Absolute folder path; conversations whose `cwd` equals it belong here.
     pub cwd: String,
+    /// What the project is, in a line or two.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
     #[serde(default)]
     pub instructions: String,
     #[serde(default)]
@@ -63,12 +66,12 @@ pub fn project_for_cwd<'a>(projects: &'a [Project], cwd: &str) -> Option<&'a Pro
     projects.iter().find(|p| norm(&p.cwd) == c)
 }
 
-/// Non-empty instructions of the project for `cwd`, if any.
-pub fn project_instructions(cwd: &Path) -> Option<(String, String)> {
+/// The project for `cwd`, if there is one and it says anything about itself
+/// (a description or instructions).
+pub fn described_project(cwd: &Path) -> Option<Project> {
     let projects = load_projects();
     let p = project_for_cwd(&projects, &cwd.to_string_lossy())?;
-    let ins = p.instructions.trim();
-    (!ins.is_empty()).then(|| (p.name.clone(), ins.to_string()))
+    (!p.description.trim().is_empty() || !p.instructions.trim().is_empty()).then(|| p.clone())
 }
 
 #[cfg(test)]
@@ -76,7 +79,7 @@ mod tests {
     use super::*;
 
     fn proj(id: &str, cwd: &str, ins: &str) -> Project {
-        Project { id: id.into(), name: id.into(), cwd: cwd.into(), instructions: ins.into(), created_at: String::new(), ssh_hosts: vec![], pinned: false }
+        Project { id: id.into(), name: id.into(), cwd: cwd.into(), description: String::new(), instructions: ins.into(), created_at: String::new(), ssh_hosts: vec![], pinned: false }
     }
 
     #[test]
@@ -100,7 +103,8 @@ mod tests {
         let old: Project = serde_json::from_str(r#"{"id":"a","name":"a","cwd":"/w"}"#).unwrap();
         assert!(old.ssh_hosts.is_empty());
         let mut p = proj("a", "/w", "");
-        assert!(!serde_json::to_string(&p).unwrap().contains("ssh_hosts"));
+        let text = serde_json::to_string(&p).unwrap();
+        assert!(!text.contains("ssh_hosts") && !text.contains("description"));
         p.ssh_hosts = vec!["staging".into()];
         let back: Project = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
         assert_eq!(back.ssh_hosts, ["staging"]);

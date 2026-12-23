@@ -414,8 +414,8 @@ impl Thread {
         };
         self.push_group_prompt(&mut system);
         self.push_persist_prompt(&mut system);
-        if let Some((name, ins)) = prism_config::projects::project_instructions(project) {
-            prompt::push_project_instructions(&mut system, &name, &ins);
+        if let Some(p) = prism_config::projects::described_project(project) {
+            prompt::push_project(&mut system, &p);
         }
         let extra = self.config.extra_prompt(&self.rec.provider, &self.rec.model, self.rec.extra_prompt.as_ref());
         let mut messages = self.rec.messages.clone();

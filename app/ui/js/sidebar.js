@@ -13,7 +13,7 @@ import { icon } from './icons.js';
 import { t, onLang } from './i18n.js';
 import { confirmDialog } from './dialogs.js';
 import { featureOn } from './features.js';
-import { openAddMenu } from './projects-view.js';
+import { newProject } from './projects-view.js';
 import { projectFor, chatsOf, removeProject } from './projects.js';
 import { imageThumb, cachedThumb } from './images.js';
 import { updateState, installUpdate, hideUpdateCard } from './updater.js';
@@ -244,7 +244,7 @@ export function initSidebar(el, acts) {
         toggleCollapsed();
         break;
       case 'proj-add':
-        openAddMenu(a, { focus: e.detail === 0 });
+        newProject();
         break;
       case 'proj-page':
         menuFor = null;
@@ -602,7 +602,7 @@ function sessionsHtml() {
     ${projHtml.length
       ? html`<section class="pr-sb-sec" data-key="sec-projects">
           <div class="pr-sb-sec-head"><span class="pr-sb-sec-title">${t('proj.section')}</span>
-            <button type="button" class="pr-icon-btn pr-sb-sec-act" data-action="proj-add" data-testid="sidebar-project-add" aria-haspopup="menu" aria-expanded="false" title="${t('pp.new')}" aria-label="${t('pp.new')}">${icon('plus', 13)}</button></div>
+            <button type="button" class="pr-icon-btn pr-sb-sec-act" data-action="proj-add" data-testid="sidebar-project-add" title="${t('pp.new')}" aria-label="${t('pp.new')}">${icon('plus', 13)}</button></div>
           ${projHtml}
         </section>`
       : ''}

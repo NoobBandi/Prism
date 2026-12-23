@@ -61,6 +61,8 @@
 .pp-card-name > span:first-child, .pp-card-chats > span > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pp-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11.5px/1.4 var(--ag-v2-font-mono); color: var(--placeholder); }
 .pp-card > .pp-path { margin-top: 6px; }
+.pp-about { margin-top: 8px; font-size: 12.5px; line-height: 1.5; color: var(--muted-foreground); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.pp-dhead-about { margin: 0; max-width: 640px; font-size: 13.5px; line-height: 1.6; color: var(--muted-foreground); overflow-wrap: anywhere; }
 .is-quiet > .pp-card > .pp-path { pointer-events: auto; }
 .pp-card-chats { flex: 1; display: flex; flex-direction: column; gap: 6px; margin: 12px 0; min-width: 0; font-size: 12.5px; line-height: 1.4; color: var(--secondary-foreground); }
 /* Titles under the name: the small glyphs take the folder's width. */
@@ -160,4 +162,12 @@
 .pp-pathrow .pv-input { flex: 1; min-width: 0; }
 .pp-pathrow .pv-btn { flex: none; }
 .pp-opt { display: block; margin-top: 2px; font-size: 12px; font-style: normal; font-weight: 400; color: var(--placeholder); }
-.pv-pal .pp-instr-box { min-height: 120px; padding: 9px 12px; line-height: 1.6; resize: vertical; }
+.pv-pal textarea.pv-input.pp-about-box { min-height: 60px; padding: 9px 12px; line-height: 1.6; resize: none; }
+.pp-recents { display: flex; flex-wrap: wrap; gap: 6px; }
+.pp-recent-chip { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; max-width: 180px; height: 26px; padding: 0 10px; border-radius: 13px; font: 12px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); box-shadow: inset 0 0 0 1px var(--border); cursor: pointer; }
+.pp-recent-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }
+.pp-recent-chip svg { flex: none; color: var(--placeholder); }
+.pp-recent-chip:hover { background: var(--hover-wash); color: var(--foreground); }
+.pp-recent-chip[aria-pressed="true"] { box-shadow: inset 0 0 0 1.5px var(--foreground); color: var(--foreground); }
+.pp-recent-chip:focus-visible { box-shadow: var(--focus-glow); }
+.pv-pal textarea.pv-input.pp-instr-box { min-height: 120px; padding: 9px 12px; line-height: 1.6; resize: vertical; }
