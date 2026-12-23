@@ -291,7 +291,7 @@ function serverRow(s) {
   const on = s.config?.enabled !== false;
   const st = on ? s.status?.state || 'starting' : 'disabled';
   const n = (s.status?.tools || []).filter((x) => x.enabled !== false).length;
-  const line = st === 'ready' ? t(n === 1 ? 'mcp.tools1' : 'mcp.tools', { n }) : t(`mcp.state.${st}`);
+  const line = st === 'ready' ? t(n === 1 ? 'mcp.tools1' : 'mcp.tools', { n }) : t(st === 'failed' && s.status?.sign_in === 'ready' ? 'mcp.state.signin' : `mcp.state.${st}`);
   return html`<button type="button" class="pr-ctx-item pr-plus-row" role="menuitemcheckbox" aria-checked="${on}" data-plus="toggle" data-name="${s.name}" title="${s.status?.error || s.name}">
     <span class="pr-mcp-dot" data-tone="${TONE[st] || 'off'}" aria-hidden="true">${st === 'starting' ? html`<span class="pr-spin is-xs"></span>` : ''}</span>
     <span class="pr-plus-copy"><span class="pr-plus-name">${s.name}</span><span class="pr-plus-desc">${line}</span></span>

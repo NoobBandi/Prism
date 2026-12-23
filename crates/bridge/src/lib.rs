@@ -737,6 +737,10 @@ impl prism_engine::persistent::WakeSink for Waker {
 }
 
 /// Real bridge over [`Engine`].
+/// One MCP server's sign-in: how to stop it, and what waits for the browser.
+#[cfg(feature = "engine")]
+type McpSignIn = (prism_engine::chatgpt::CancellationToken, Option<prism_engine::mcp::oauth::PendingSignIn>);
+
 #[cfg(feature = "engine")]
 pub struct Bridge {
     engine: Engine,
@@ -747,6 +751,8 @@ pub struct Bridge {
     /// Sign in with ChatGPT waiting for the browser (start → wait / cancel).
     signin: Arc<Mutex<Option<prism_engine::chatgpt::PendingSignIn>>>,
     signin_cancel: Arc<Mutex<Option<prism_engine::chatgpt::CancellationToken>>>,
+    /// Sign-ins to MCP servers in the browser, by server name.
+    mcp_signins: Arc<Mutex<HashMap<String, McpSignIn>>>,
     /// Videos being made at a provider.
     videos: Arc<prism_engine::images::video::Videos>,
 }
@@ -870,6 +876,7 @@ impl Bridge {
             waker,
             signin: Arc::new(Mutex::new(None)),
             signin_cancel: Arc::new(Mutex::new(None)),
+            mcp_signins: Arc::default(),
         }
     }
 
@@ -894,6 +901,60 @@ impl Bridge {
             }
         }
         Ok(json!({ "affected": n }))
+    }
+
+    /// Signing in to MCP servers: start → the browser → wait, or cancel.
+    async fn mcp_sign_in_call(&self, cmd: &str, args: &Value) -> Result<Value, String> {
+        use prism_engine::{chatgpt::CancellationToken, mcp::OAuthError};
+        let fail = |e: OAuthError| json!({ "code": e.code(), "message": e.to_string() }).to_string();
+        let name = str_arg(args, "name")?.trim().to_string();
+        match cmd {
+            "mcp_sign_in_start" => {
+                let cancel = CancellationToken::new();
+                if let Some((old, _)) = self.mcp_signins.lock().unwrap().insert(name.clone(), (cancel.clone(), None)) {
+                    old.cancel();
+                }
+                let started = tokio::select! {
+                    _ = cancel.cancelled() => Err(OAuthError::Cancelled),
+                    r = self.engine.mcp_sign_in(&name) => r,
+                };
+                let mut all = self.mcp_signins.lock().unwrap();
+                // Cancelled, or started again, while this one asked the server.
+                if cancel.is_cancelled() {
+                    return Err(fail(OAuthError::Cancelled));
+                }
+                match started {
+                    Ok(pending) => {
+                        let url = pending.url.clone();
+                        all.insert(name, (cancel, Some(pending)));
+                        Ok(json!({ "url": url }))
+                    }
+                    Err(e) => {
+                        all.remove(&name);
+                        Err(fail(e))
+                    }
+                }
+            }
+            "mcp_sign_in_wait" => {
+                let waiting = self.mcp_signins.lock().unwrap().get_mut(&name).and_then(|(c, p)| Some((c.clone(), p.take()?)));
+                let (cancel, pending) = waiting.ok_or_else(|| fail(OAuthError::Cancelled))?;
+                let done = pending.finish(cancel.clone()).await;
+                if !cancel.is_cancelled() {
+                    self.mcp_signins.lock().unwrap().remove(&name);
+                }
+                done.map_err(fail)?;
+                self.engine.mcp_signed_in(&name)?;
+                Ok(Value::Null)
+            }
+            "mcp_sign_in_cancel" => {
+                if let Some((c, _)) = self.mcp_signins.lock().unwrap().remove(&name) {
+                    c.cancel();
+                }
+                Ok(Value::Null)
+            }
+            "mcp_sign_out" => Ok(json!({ "revoked": self.engine.mcp_sign_out(&name).await })),
+            _ => Err(format!("unknown command '{cmd}'")),
+        }
     }
 
     /// Sign in with ChatGPT commands.
@@ -1062,17 +1123,22 @@ impl Handler for Bridge {
                     .map(|(name, cfg)| {
                         let mut cfg = serde_json::to_value(cfg).unwrap_or_default();
                         hide_token(&mut cfg);
+                        cfg["has_client_secret"] = json!(self.engine.mcp_auth().has_client_secret(name));
                         json!({ "name": name, "config": cfg, "status": status.iter().find(|s| &s.name == name) })
                     })
                     .collect();
-                Ok(json!({ "servers": servers }))
+                Ok(json!({ "servers": servers, "callback": self.engine.mcp_auth().callback() }))
             }
             "mcp_save" => {
                 let server: prism_config::McpServerConfig =
                     serde_json::from_value(args.get("server").cloned().unwrap_or_default()).map_err(err)?;
                 let old = args.get("old_name").and_then(Value::as_str);
                 let token = args.get("token").and_then(Value::as_str);
-                self.engine.save_mcp_server(str_arg(&args, "name")?, old, server, token)?;
+                let name = str_arg(&args, "name")?.trim();
+                self.engine.save_mcp_server(name, old, server, token)?;
+                if let Some(secret) = args.get("client_secret").and_then(Value::as_str) {
+                    self.engine.set_mcp_client_secret(name, secret)?;
+                }
                 Ok(Value::Null)
             }
             "mcp_delete" => {
@@ -1574,6 +1640,7 @@ impl Handler for Bridge {
                 Ok(Value::Null)
             }
             "persistent_settings" => Ok(persistent_settings(&self.engine.config(), false)),
+            c if c.starts_with("mcp_sign_") => self.mcp_sign_in_call(c, &args).await,
             c if c.starts_with("chatgpt_") => self.chatgpt_call(c, &args).await,
             "extract_document" | "read_attachment" => {
                 documents::call(cmd, &args).await.unwrap_or(Ok(Value::Null))

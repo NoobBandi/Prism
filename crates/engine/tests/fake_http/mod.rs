@@ -33,6 +33,8 @@ pub enum Resp {
     Json(u16, String),
     Text(u16, String),
     Sse(String),
+    /// JSON with extra headers.
+    With(u16, Vec<(&'static str, String)>, String),
     /// Never answer (timeouts).
     Hang,
 }
@@ -137,7 +139,12 @@ pub async fn serve(router: impl Fn(&Req) -> Resp + Send + Sync + 'static) -> Ser
                         body,
                     };
                     log.lock().unwrap().push(req.clone());
+                    let mut extra = String::new();
                     let (code, ctype, body) = match router(&req) {
+                        Resp::With(c, h, b) => {
+                            extra = h.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
+                            (c, "application/json", b)
+                        }
                         Resp::Json(c, b) => (c, "application/json", b),
                         Resp::Text(c, b) => (c, "text/plain", b),
                         Resp::Sse(b) => (200, "text/event-stream", b),
@@ -147,7 +154,7 @@ pub async fn serve(router: impl Fn(&Req) -> Resp + Send + Sync + 'static) -> Ser
                         }
                     };
                     let resp = format!(
-                        "HTTP/1.1 {code} {}\r\ncontent-type: {ctype}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        "HTTP/1.1 {code} {}\r\ncontent-type: {ctype}\r\ncontent-length: {}\r\nconnection: close\r\n{extra}\r\n{body}",
                         reason(code),
                         body.len()
                     );

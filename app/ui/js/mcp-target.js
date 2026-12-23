@@ -140,6 +140,9 @@ function item(name, server, { given = true } = {}) {
   return it;
 }
 
+/** A client ID made by hand, and the port of its callback address. */
+const oauthOf = (id, port) => (id && typeof id === 'string' && !isHole(id) ? { client_id: id, ...(+port > 0 && +port < 65536 ? { callback_port: +port } : {}) } : null);
+
 /** One entry of an `mcpServers` map, whatever the app calls its fields. */
 export function fromEntry(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
@@ -148,6 +151,9 @@ export function fromEntry(v) {
   if (url) {
     const server = { enabled, url: String(url), http_headers: str(v.headers || v.http_headers) };
     if (v.bearer_token_env_var) server.bearer_token_env_var = v.bearer_token_env_var;
+    // Claude Code writes camelCase, Codex snake_case.
+    const oauth = oauthOf(v.oauth?.clientId || v.oauth?.client_id, v.oauth?.callbackPort || v.oauth?.callback_port);
+    if (oauth) server.oauth = oauth;
     return { server, sse: v.type === 'sse' || v.transport === 'sse' };
   }
   let command = v.command;
@@ -219,6 +225,8 @@ function fromCli(w) {
   let tokenVar = '';
   let transport = '';
   let cwd = '';
+  let clientId = '';
+  let port = '';
   let command = null;
   for (let i = 0; i < rest.length; i++) {
     let a = rest[i];
@@ -247,7 +255,9 @@ function fromCli(w) {
     else if (a === '--bearer-token-env-var') tokenVar = val();
     else if (a === '-t' || a === '--transport' || a === '--type') transport = val();
     else if (a === '--cwd') cwd = val();
-    else if (/^(?:-s|--scope|--client-id|--callback-port|--timeout|--description|--include-tools|--exclude-tools)$/.test(a)) val();
+    else if (a === '--client-id') clientId = val();
+    else if (a === '--callback-port') port = val();
+    else if (/^(?:-s|--scope|--timeout|--description|--include-tools|--exclude-tools)$/.test(a)) val();
     else if (a[0] === '-' && a.length > 1) continue;
     else {
       free.push(a);
@@ -269,6 +279,8 @@ function fromCli(w) {
   if (url) {
     const server = { enabled: true, url, http_headers: headers };
     if (tokenVar) server.bearer_token_env_var = tokenVar;
+    const oauth = oauthOf(clientId, port);
+    if (oauth) server.oauth = oauth;
     return { kind: 'cli', items: [item(name, server)], sse: transport === 'sse' };
   }
   if (!command?.length) return fail('cli');

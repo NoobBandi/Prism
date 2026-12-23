@@ -6,7 +6,7 @@
 
 import { emit, on } from './state.js';
 import { transport } from './transport.js';
-import { html, setHtml } from './util.js';
+import { html, setHtml, prefersReducedMotion } from './util.js';
 import { icon } from './icons.js';
 import { t, getLang } from './i18n.js';
 import { confirmDialog } from './dialogs.js';
@@ -14,12 +14,17 @@ import { openMenuAt, writeClipboard } from './contextmenu.js';
 import { formModal, formHead, field, secretInput, onEyes, pairs, saveOnEnter, focusOnOpen } from './form-modal.js';
 import { parseServers, fromTomlServers, targetOf, nameFor, cleanName, holesIn, holeName, secretName, setWindows } from './mcp-target.js';
 import { SUGGESTED, INSTALL } from './mcp-suggest.js';
+import { openUrl } from './providers/chatgpt.js';
 
 setWindows(/Win/.test(navigator.platform || navigator.userAgent));
 
 let list = null; // [{ name, config, status }]
 let found = []; // servers other apps have: [{ app, name, command, args, url }]
 let error = '';
+let callback = ''; // where the browser comes back to, for client IDs made by hand
+const signing = new Map(); // server name → { url, turn } while its sign-in is in the browser
+const signErr = new Map(); // server name → { code, message } of a sign-in that failed
+const signNext = new Set(); // just added: sign in as soon as the server says it can
 const open = new Set(); // names of servers whose tools show
 const adding = new Set(); // suggestions and found servers being added
 let rerender = () => {};
@@ -36,6 +41,7 @@ export async function loadMcp() {
   const [mine, others] = await Promise.allSettled([transport.call('mcp_list', {}), transport.call('mcp_found', {})]);
   if (mine.status === 'fulfilled') {
     list = mine.value?.servers || [];
+    callback = mine.value?.callback || '';
     error = '';
   } else {
     error = String(mine.reason?.message || mine.reason);
@@ -43,6 +49,69 @@ export async function loadMcp() {
   }
   found = others.status === 'fulfilled' ? others.value?.servers || [] : [];
   rerender();
+  for (const s of list) {
+    if (!signNext.has(s.name) || stateOf(s) === 'starting') continue;
+    signNext.delete(s.name);
+    if (s.status?.sign_in === 'ready') signIn(s.name);
+  }
+}
+
+// ── Signing in in the browser ───────────────────────────────────────────────
+
+const parseErr = (e) => {
+  const message = String(e?.message || e);
+  try {
+    return JSON.parse(message);
+  } catch {
+    return { code: 'failed', message };
+  }
+};
+
+let turns = 0;
+async function signIn(name) {
+  if (signing.has(name)) return;
+  const mine = { url: '', turn: ++turns };
+  const current = () => signing.get(name)?.turn === mine.turn;
+  signing.set(name, mine);
+  signErr.delete(name);
+  rerender();
+  try {
+    const { url } = await transport.call('mcp_sign_in_start', { name });
+    if (!current()) return;
+    mine.url = url;
+    rerender();
+    openUrl(url);
+    await transport.call('mcp_sign_in_wait', { name });
+  } catch (e) {
+    const err = parseErr(e);
+    if (current() && err.code !== 'cancelled') signErr.set(name, err);
+  }
+  if (!current()) return;
+  signing.delete(name);
+  await loadMcp();
+}
+
+function cancelSignIn(name) {
+  signing.delete(name);
+  rerender();
+  transport.call('mcp_sign_in_cancel', { name }).catch(() => {});
+}
+
+async function signOut(name) {
+  const r = await call('mcp_sign_out', { name });
+  if (r && r.revoked === false) emit('toast', { level: 'info', text: t('mcp.signOutUnconfirmed', { name }) });
+}
+
+function signErrHtml(name) {
+  const e = signErr.get(name);
+  if (!e) return '';
+  const known = `mcp.signErr.${e.code}`;
+  const text = t(known) === known ? '' : t(known, { url: callback });
+  return html`<div class="pr-host-under"><div class="pr-host-err pr-mcp-error" data-code="signin">
+    <div class="pr-host-err-title">${icon('x-circle', 13)}<span>${t('mcp.signErr')}</span></div>
+    ${text ? html`<p>${text}</p>` : ''}
+    ${e.message && !['declined', 'timed_out'].includes(e.code) ? html`<details class="pr-host-details"><summary>${t('hosts.details')}</summary><pre class="pr-mono pr-selectable">${e.message}</pre></details>` : ''}
+  </div></div>`;
 }
 
 const STATE_TONE = { ready: 'ok', starting: 'busy', failed: 'bad', disabled: 'off' };
@@ -59,6 +128,7 @@ function shownTarget(cfg) {
 
 function problem(s) {
   const err = s.status?.error || '';
+  if (s.status?.sign_in === 'client' && !s.config.has_token) return { code: 'auth', title: t('mcp.err.client'), text: t('mcp.err.clientDesc') };
   if (s.status?.needs_auth) return { code: 'auth', title: t('mcp.err.auth'), text: t(s.config.has_token ? 'mcp.err.authAgain' : 'mcp.err.authDesc') };
   const missing = err.match(/command not found: (\S+)/)?.[1];
   if (missing) {
@@ -99,28 +169,40 @@ function serverHtml(s) {
   const target = shownTarget(s.config);
   const n = (s.status?.tools || []).filter((x) => x.enabled !== false).length;
   const on = s.config.enabled !== false;
-  return html`<div class="pr-host-card pr-mcp-card" data-name="${s.name}" data-state="${st}" data-open="${isOpen}">
+  const going = signing.get(s.name);
+  const canSignIn = st === 'failed' && s.status?.sign_in === 'ready';
+  // Only the first sign-in is missing: the row says so, and that is all.
+  const quiet = going || signErr.has(s.name) || (canSignIn && !s.config.has_token);
+  return html`<div class="pr-host-card pr-mcp-card" data-name="${s.name}" data-state="${st}" data-signing="${!!going}" data-open="${isOpen}">
     <div class="pr-host-row">
       <span class="pr-host-tile" aria-hidden="true">${icon(s.config.url ? 'globe' : 'terminal', 16)}</span>
       <div class="pr-host-copy">
         <div class="pr-host-name">${s.name}</div>
         <div class="pr-host-line">
-          <span class="pr-mcp-dot" data-tone="${STATE_TONE[st]}" aria-hidden="true">${st === 'starting' ? html`<span class="pr-spin is-xs"></span>` : ''}</span>
-          ${st === 'ready'
+          <span class="pr-mcp-dot" data-tone="${going ? 'busy' : STATE_TONE[st]}" aria-hidden="true">${going || st === 'starting' ? html`<span class="pr-spin is-xs"></span>` : ''}</span>
+          ${going
+            ? html`<span class="pr-host-state">${t(going.url ? 'mcp.state.browser' : 'mcp.state.opening')}</span>`
+            : st === 'ready'
             ? html`<button type="button" class="pr-mcp-count" data-mcpact="expand" aria-expanded="${isOpen}"><span>${t(n === 1 ? 'mcp.tools1' : 'mcp.tools', { n })}</span>${icon('chevron-down', 11, 'pr-mcp-chev')}</button>`
-            : html`<span class="pr-host-state">${t(s.status?.needs_auth && on ? 'mcp.state.auth' : `mcp.state.${st}`)}</span>`}
+            : html`<span class="pr-host-state">${t(canSignIn && on ? 'mcp.state.signin' : s.status?.needs_auth && on ? 'mcp.state.auth' : `mcp.state.${st}`)}</span>`}
           <span class="pr-host-sep" aria-hidden="true">·</span>
           <span class="pr-host-target pr-mono pr-selectable" title="${target}">${target}</span>
         </div>
       </div>
       <div class="pr-host-ctrl">
-        ${st === 'failed' && s.status?.needs_auth ? html`<button type="button" class="pv-btn pr-host-go" data-mcpact="token">${t(s.config.has_token ? 'mcp.changeToken' : 'mcp.enterToken')}</button>` : ''}
-        ${st === 'failed' && !s.status?.needs_auth ? html`<button type="button" class="pv-btn pr-host-go" data-mcpact="restart">${t('mcp.retry')}</button>` : ''}
+        ${going?.url ? html`<button type="button" class="pv-btn pr-host-go is-quiet" data-mcpact="signin-copy">${t('cg.copyLink')}</button>` : ''}
+        ${going ? html`<button type="button" class="pv-btn pr-host-go" data-mcpact="signin-cancel">${t('common.cancel')}</button>` : ''}
+        ${!going && canSignIn ? html`<button type="button" class="pv-btn is-ink pr-host-go" data-mcpact="signin">${t('mcp.signIn')}</button>` : ''}
+        ${!going && st === 'ready' && s.status?.wants_more ? html`<button type="button" class="pv-btn pr-host-go" data-mcpact="signin">${t('mcp.signInAgain')}</button>` : ''}
+        ${!going && st === 'failed' && s.status?.needs_auth && !canSignIn ? html`<button type="button" class="pv-btn pr-host-go" data-mcpact="token">${t(s.config.has_token ? 'mcp.changeToken' : 'mcp.enterToken')}</button>` : ''}
+        ${!going && st === 'failed' && !s.status?.needs_auth ? html`<button type="button" class="pv-btn pr-host-go" data-mcpact="restart">${t('mcp.retry')}</button>` : ''}
         <button type="button" class="pr-host-menu" data-mcpact="more" aria-haspopup="menu" aria-expanded="false" aria-label="${t('hosts.more', { name: s.name })}">${icon('more', 16)}</button>
         <button type="button" class="ag-v2-switch pr-switch" data-mcpact="toggle" data-on="${on}" aria-pressed="${on}" aria-label="${s.name}"></button>
       </div>
     </div>
-    ${st === 'failed' && s.status?.error ? html`<div class="pr-host-under">${problemHtml(s)}</div>` : ''}
+    ${going ? '' : signErrHtml(s.name)}
+    ${!going && st === 'ready' && s.status?.wants_more ? html`<div class="pr-host-under pr-mcp-more-access">${t('mcp.wantsMore')}</div>` : ''}
+    ${st === 'failed' && s.status?.error && !quiet ? html`<div class="pr-host-under">${problemHtml(s)}</div>` : ''}
     ${isOpen ? toolsHtml(s) : ''}
   </div>`;
 }
@@ -155,7 +237,7 @@ function suggestHtml() {
   if (!items.length) return '';
   return html`<section class="pr-host-sec" data-testid="mcp-suggested">
     <div class="pr-host-sechead"><div><h3 class="pr-host-h">${t('mcp.suggested')}</h3><p class="pr-set-desc">${t('mcp.suggestedDesc')}</p></div></div>
-    <div class="pr-host-box">${items.map((x) => offerHtml({ key: x.id, act: 'add-suggested', name: x.label, iconName: x.icon, line: t(`mcp.s.${x.id}`), button: t(x.token ? 'mcp.enterToken' : x.folder ? 'mcp.pickFolder' : 'hosts.addOne') }))}</div>
+    <div class="pr-host-box">${items.map((x) => offerHtml({ key: x.id, act: 'add-suggested', name: x.label, iconName: x.icon, line: t(`mcp.s.${x.id}`), button: t(x.signIn ? 'mcp.signIn' : x.token ? 'mcp.enterToken' : x.folder ? 'mcp.pickFolder' : 'hosts.addOne') }))}</div>
   </section>`;
 }
 
@@ -199,6 +281,10 @@ function freeName(base, taken = new Set((list || []).map((x) => x.name))) {
   return name;
 }
 
+/** Added from a list further down: show where it went. */
+const reveal = (name) =>
+  requestAnimationFrame(() => document.querySelector(`.pr-mcp-card[data-name="${CSS.escape(name)}"]`)?.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' }));
+
 async function addOffer(key, run) {
   if (adding.has(key)) return;
   adding.add(key);
@@ -220,7 +306,12 @@ async function addSuggested(x) {
     if (!dir) return undefined;
     server.args = server.args.map((a) => (a === '<folder>' ? dir : a));
   }
-  return call('mcp_save', { name: freeName(x.id), old_name: null, server });
+  const name = freeName(x.id);
+  if (x.signIn) signNext.add(name);
+  const ok = await call('mcp_save', { name, old_name: null, server });
+  if (ok) reveal(name);
+  else signNext.delete(name);
+  return ok;
 }
 
 /** The server as other apps write it, without its secrets. */
@@ -235,9 +326,16 @@ function asJson(s) {
 }
 
 function moreMenu(btn, s, focus) {
+  const st = s.status || {};
+  const isIn = !!st.signed_in;
+  // A server that answers without a sign-in may still have one (Hugging Face).
+  const could = !isIn && s.config.url && !s.config.has_token && !s.config.bearer_token_env_var && st.state === 'ready';
   openMenuAt(
     btn,
     [
+      ...(isIn ? [{ id: 'signin', label: t('mcp.signInAgain'), icon: 'key', run: () => signIn(s.name) }, { id: 'signout', label: t('mcp.signOut'), icon: 'arrow-left', run: () => signOut(s.name) }, 'sep'] : []),
+      ...(could ? [{ id: 'signin', label: t('mcp.signInMenu'), icon: 'key', run: () => signIn(s.name) }, 'sep'] : []),
+      ...(st.sign_in === 'ready' ? [{ id: 'token', label: t('mcp.useToken'), icon: 'key', run: () => openForm(s, { focus: 'token' }) }, 'sep'] : []),
       { id: 'edit', label: t('mcp.editMenu'), icon: 'pencil', run: () => openForm(s) },
       { id: 'restart', label: t('mcp.restart'), icon: 'refresh', disabled: s.config.enabled === false, run: () => restart(s) },
       { id: 'copy', label: t('mcp.copyJson'), icon: 'copy', run: () => writeClipboard(asJson(s)) },
@@ -258,6 +356,8 @@ async function remove(s) {
   const ok = await confirmDialog({ title: t('mcp.deleteTitle', { name: s.name }), body: t('mcp.deleteBody'), confirm: t('mcp.delete'), danger: true });
   if (!ok) return;
   open.delete(s.name);
+  if (signing.has(s.name)) cancelSignIn(s.name);
+  signErr.delete(s.name);
   await call('mcp_delete', { name: s.name });
 }
 
@@ -287,6 +387,15 @@ export async function onMcpClick(e) {
     case 'restart':
       if (s) await restart(s);
       break;
+    case 'signin':
+      if (s) signIn(name);
+      break;
+    case 'signin-cancel':
+      cancelSignIn(name);
+      break;
+    case 'signin-copy':
+      writeClipboard(signing.get(name)?.url || '');
+      break;
     case 'token':
       if (s) openForm(s, { focus: 'token' });
       break;
@@ -295,7 +404,11 @@ export async function onMcpClick(e) {
       break;
     case 'add-found': {
       const f = found.find((x) => `${x.app}/${x.name}` === offer);
-      if (f) await addOffer(offer, () => call('mcp_add_found', { app: f.app, name: f.name }));
+      if (f)
+        await addOffer(offer, async () => {
+          const r = await call('mcp_add_found', { app: f.app, name: f.name });
+          if (r?.name) reveal(r.name);
+        });
       break;
     }
     case 'add-suggested': {
@@ -333,7 +446,7 @@ function openForm(s, preset = {}) {
           <div class="pr-mcp-holes" data-holes></div>
           <div class="pv-field" data-for="http"><span class="pv-field-label">Token</span><span class="pv-field-ctrl">
             ${secretInput(html`name="token" aria-label="Token" placeholder="${t(c.has_token ? 'mcp.f.tokenKept' : 'mcp.f.optional')}"`)}
-            <span class="pr-mcp-hint">${t('mcp.f.tokenHint')}${preset.tokenLink ? html` <a class="pr-mcp-link" href="${preset.tokenLink}">${t('mcp.f.tokenGet')}</a>` : ''}${c.has_token ? html` <button type="button" class="pr-mcp-link" data-token-clear>${t('mcp.f.tokenClear')}</button>` : ''}</span>
+            <span class="pr-mcp-hint">${t(preset.tokenLink ? 'mcp.f.tokenHint' : 'mcp.f.tokenHintUrl')}${preset.tokenLink ? html` <a class="pr-mcp-link" href="${preset.tokenLink}">${t('mcp.f.tokenGet')}</a>` : ''}${c.has_token ? html` <button type="button" class="pr-mcp-link" data-token-clear>${t('mcp.f.tokenClear')}</button>` : ''}</span>
           </span></div>
           <div class="pv-field" data-for="stdio"><span class="pv-field-label">${t('mcp.f.env')}</span><span class="pv-field-ctrl"><div class="pr-kv" data-env></div></span></div>
           <details class="pr-mcp-more" data-more>
@@ -341,6 +454,11 @@ function openForm(s, preset = {}) {
             <div class="pr-mcp-morebody">
               <div class="pv-field" data-for="http"><span class="pv-field-label">${t('mcp.f.headers')}</span><span class="pv-field-ctrl"><div class="pr-kv" data-headers></div></span></div>
               <div data-for="http">${field(t('mcp.f.tokenVar'), html`<input class="pv-input pr-mono" name="bearer_token_env_var" value="${c.bearer_token_env_var || ''}" placeholder="MY_SERVICE_TOKEN" spellcheck="false" autocomplete="off" />`, t('mcp.f.tokenVarHint'))}</div>
+              <div data-for="http">${field(t('mcp.f.clientId'), html`<input class="pv-input pr-mono" name="client_id" value="${c.oauth?.client_id || ''}" placeholder="${t('mcp.f.optional')}" spellcheck="false" autocapitalize="off" autocomplete="off" />`)}</div>
+              <div class="pv-field" data-for="http"><span class="pv-field-label">${t('mcp.f.clientSecret')}</span><span class="pv-field-ctrl">
+                ${secretInput(html`name="client_secret" aria-label="${t('mcp.f.clientSecret')}" placeholder="${t(c.has_client_secret ? 'mcp.f.tokenKept' : 'mcp.f.optional')}"`)}
+                <span class="pr-mcp-hint">${t('mcp.f.clientHint')} <code class="pr-mono pr-selectable" data-callback></code></span>
+              </span></div>
               <div data-for="stdio">${field(t('mcp.f.cwd'), html`<input class="pv-input pr-mono" name="cwd" value="${c.cwd || ''}" placeholder="${t('mcp.f.optional')}" spellcheck="false" autocomplete="off" />`)}</div>
             </div>
           </details>
@@ -379,6 +497,7 @@ function openForm(s, preset = {}) {
           server.url = fill(it.server.url);
           server.http_headers = headers.get();
           if (v('bearer_token_env_var')) server.bearer_token_env_var = v('bearer_token_env_var');
+          if (v('client_id')) server.oauth = { client_id: v('client_id'), ...(port ? { callback_port: port } : {}) };
         } else {
           server.command = fill(it.server.command);
           server.args = it.server.args.map(fill);
@@ -388,7 +507,10 @@ function openForm(s, preset = {}) {
         // null: the saved one stays.
         const token = !http ? null : v('token') || (cleared ? '' : null);
         try {
-          await transport.call('mcp_save', { name, old_name: s?.name || null, server, token });
+          // The secret goes with its client ID.
+          const secret = !http ? null : v('client_id') ? v('client_secret') || null : c.has_client_secret ? '' : null;
+          await transport.call('mcp_save', { name, old_name: s?.name || null, server, token, ...(secret != null ? { client_secret: secret } : {}) });
+          if (s) signErr.delete(s.name);
         } catch (e) {
           const msg = String(e?.message || e);
           return /already exists/.test(msg) ? t('mcp.err.taken', { name }) : msg;
@@ -404,12 +526,16 @@ function openForm(s, preset = {}) {
   const box = form.elements.target;
   const $ = (q) => layer.querySelector(q);
   let cleared = false;
+  let port = c.oauth?.callback_port || 0; // of a client ID that names its own
   let pasted = null; // what was filled in from a pasted text: { name, from }
   const env = pairs($('[data-env]'), { keyPh: 'API_KEY', valuePh: t('mcp.f.value'), add: t('mcp.f.addEnv') });
   const headers = pairs($('[data-headers]'), { sep: ':', keyPh: 'X-Workspace', valuePh: t('mcp.f.value'), add: t('mcp.f.addHeader') });
   env.set(c.env);
   headers.set(c.http_headers);
-  $('[data-more]').open = !!(c.cwd || c.bearer_token_env_var || Object.keys(c.http_headers || {}).length);
+  $('[data-more]').open = !!(c.cwd || c.bearer_token_env_var || c.oauth || preset.focus === 'client_id' || Object.keys(c.http_headers || {}).length);
+
+  const showCallback = () => ($('[data-callback]').textContent = port ? callback.replace(/:\d+\//, `:${port}/`) : callback);
+  showCallback();
 
   const readError = (code) => t(`mcp.read.${{ json: 'json', empty: 'empty', cli: 'cli', toml: 'toml' }[code] || 'blank'}`);
 
@@ -505,7 +631,9 @@ function openForm(s, preset = {}) {
     if (form.elements.name.value === pasted.name) form.elements.name.value = '';
     env.set({});
     headers.set({});
-    for (const n of ['token', 'cwd', 'bearer_token_env_var']) form.elements[n].value = '';
+    port = 0;
+    showCallback();
+    for (const n of ['token', 'cwd', 'bearer_token_env_var', 'client_id', 'client_secret']) form.elements[n].value = '';
     pasted = null;
   };
 
@@ -541,7 +669,7 @@ function openForm(s, preset = {}) {
     if (it) {
       const { server } = it;
       const line = targetOf(server);
-      const had = Object.keys(server.env || {}).length || Object.keys(server.http_headers || {}).length || it.token || server.cwd || server.bearer_token_env_var;
+      const had = Object.keys(server.env || {}).length || Object.keys(server.http_headers || {}).length || it.token || server.cwd || server.bearer_token_env_var || server.oauth;
       if (line !== box.value.trim() || had) {
         const sse = parsed.sse;
         box.value = line;
@@ -555,7 +683,12 @@ function openForm(s, preset = {}) {
         if (it.token) form.elements.token.value = it.token;
         if (server.cwd) form.elements.cwd.value = server.cwd;
         if (server.bearer_token_env_var) form.elements.bearer_token_env_var.value = server.bearer_token_env_var;
-        if (server.cwd || server.bearer_token_env_var || Object.keys(server.http_headers || {}).length) $('[data-more]').open = true;
+        if (server.oauth) {
+          form.elements.client_id.value = server.oauth.client_id;
+          port = server.oauth.callback_port || 0;
+          showCallback();
+        }
+        if (server.cwd || server.bearer_token_env_var || server.oauth || Object.keys(server.http_headers || {}).length) $('[data-more]').open = true;
         parsed = { ...parseServers(line), sse };
       }
     }
@@ -595,7 +728,7 @@ function openForm(s, preset = {}) {
   read();
   requestAnimationFrame(grow);
   focusOnOpen(layer, () => {
-    if (preset.focus === 'token') form.elements.token.focus();
+    if (preset.focus) form.elements[preset.focus].focus();
     else if (holes.length) layer.querySelector('[data-hole]').focus();
     else {
       box.focus();

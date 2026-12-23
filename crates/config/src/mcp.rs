@@ -45,6 +45,18 @@ pub fn valid_server_url(url: &str) -> bool {
     url.starts_with("http://") || url.starts_with("https://")
 }
 
+/// `[mcp_servers.<name>.oauth]`: for servers that don't let apps register
+/// themselves (Codex's names).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct McpOAuthConfig {
+    /// The client id made in the service's own settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    /// The port of the callback address given there, when it isn't Prism's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callback_port: Option<u16>,
+}
+
 /// The keyring name of server `name`'s bearer token. Provider ids have no
 /// `:`, so it can't be one of theirs.
 pub fn token_key(name: &str) -> String {
@@ -93,6 +105,9 @@ pub struct McpServerConfig {
     /// Extra HTTP headers.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub http_headers: BTreeMap<String, String>,
+    /// Signing in in the browser with a client id made by hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<McpOAuthConfig>,
     /// `false`: keep the server configured but do not start it.
     #[serde(default = "yes")]
     pub enabled: bool,
@@ -124,6 +139,16 @@ impl McpServerConfig {
         } else {
             "stdio"
         }
+    }
+
+    pub fn oauth_client_id(&self) -> Option<&str> {
+        self.oauth.as_ref()?.client_id.as_deref()
+    }
+
+    /// The config itself says what goes into `Authorization`: signing in in
+    /// the browser would change nothing.
+    pub fn sends_own_auth(&self) -> bool {
+        self.bearer_token_env_var.is_some() || self.http_headers.keys().any(|k| k.trim().eq_ignore_ascii_case("authorization"))
     }
 
     pub fn startup_timeout(&self) -> Duration {
@@ -160,6 +185,10 @@ impl McpServerConfig {
         self.cwd = trimmed(&self.cwd);
         self.bearer_token_env_var = trimmed(&self.bearer_token_env_var);
         self.bearer_token = trimmed(&self.bearer_token);
+        if let Some(o) = self.oauth.as_mut() {
+            o.client_id = trimmed(&o.client_id);
+        }
+        self.oauth = self.oauth.take().filter(|o| self.url.is_some() && *o != McpOAuthConfig::default());
         self.args = std::mem::take(&mut self.args)
             .into_iter()
             .filter(|a| !a.is_empty())

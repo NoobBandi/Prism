@@ -55,6 +55,13 @@ pub fn server_from_json(v: &Value) -> Option<McpServerConfig> {
         }
         out.url = Some(url);
         out.http_headers = map("headers");
+        // Claude Code writes camelCase, Codex snake_case.
+        let oauth = |a: &str, b: &str| v.get("oauth").and_then(|o| o.get(a).or_else(|| o.get(b))).cloned();
+        let id = oauth("clientId", "client_id").and_then(|x| x.as_str().map(str::to_string));
+        out.oauth = id.map(|id| crate::mcp::McpOAuthConfig {
+            client_id: Some(id),
+            callback_port: oauth("callbackPort", "callback_port").and_then(|p| p.as_u64()).and_then(|p| u16::try_from(p).ok()),
+        });
     } else {
         out.command = Some(text("command")?);
         out.args = v
@@ -159,6 +166,8 @@ mod tests {
         }
         assert!(server_from_json(&json!({ "type": "sse", "url": "https://x.dev/sse" })).is_none());
         assert!(server_from_json(&json!({ "args": [] })).is_none());
+        let s = server_from_json(&json!({ "type": "http", "url": "https://x.dev/mcp", "oauth": { "clientId": "abc", "callbackPort": 8080 } })).unwrap();
+        assert_eq!((s.oauth_client_id(), s.oauth.as_ref().unwrap().callback_port), (Some("abc"), Some(8080)));
     }
 
     #[test]

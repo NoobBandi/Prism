@@ -91,6 +91,22 @@ In the app, **Settings › MCP › Add server** takes whatever you have: a URL, 
 
 A bearer token typed there is kept in the OS keyring, not in this file (`token_saved = true` marks it; with the keyring off it is written as `bearer_token`). `bearer_token_env_var` comes first when that variable is set. Environment variables and other headers are stored in this file as they are.
 
+### Signing in in the browser
+
+When a remote server answers that it wants authorization and offers OAuth, **Settings › MCP** shows **Sign in**. Prism follows the MCP authorization specification: it finds the sign-in service from the server's metadata, registers itself there, and opens your browser; the answer comes back to `http://127.0.0.1:14562/callback` (another free port when that one is taken). PKCE is always used, and metadata or answers that belong to another server or issuer are refused.
+
+The tokens are kept in `$PRISM_HOME/auth/mcp.json`, readable only by you, and are sent only to the URL they were made for. They are renewed on their own. **Sign out** in the server's menu revokes and removes them, and so does deleting the server.
+
+Some services don't let apps register themselves (GitHub and Asana, for example). Create a client ID in the service's settings with the callback URL above, and enter it under **Edit › More options**, or here:
+
+```toml
+[mcp_servers.work.oauth]
+client_id = "…"
+# callback_port = 8080   # only if the client ID was made for another port
+```
+
+Its secret, if there is one, is typed in the app and goes to `auth/mcp.json`. A `bearer_token_env_var` or an `Authorization` header in the config is used instead of a sign-in.
+
 A server has 10 seconds to start, or 90 when `npx`, `uvx`, `docker` and the like start it, since the first start downloads it. `startup_timeout_sec` changes that.
 
 ## SSH hosts

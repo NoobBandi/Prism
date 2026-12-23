@@ -10,6 +10,7 @@
 pub mod client;
 pub mod http;
 pub mod manager;
+pub mod oauth;
 pub mod stdio;
 pub mod tool;
 
@@ -18,6 +19,7 @@ use std::time::Duration;
 pub use client::{classify, server_reply, Incoming, McpClient, McpToolDef, ServerInfo, Transport};
 pub use http::HttpTransport;
 pub use manager::{McpManager, McpState, TokenSource};
+pub use oauth::{McpAuth, OAuthError, SignIn};
 pub use stdio::StdioTransport;
 pub use tool::{fnv1a64, mcp_tool_name, tool_names, McpTool};
 
@@ -44,8 +46,11 @@ pub enum McpError {
     #[error("MCP error {code}: {message}")]
     Rpc { code: i64, message: String },
     /// HTTP 401 from an MCP server.
-    #[error("the server needs authorization: add a token (signing in with OAuth is not supported yet)")]
+    #[error("the server needs authorization: sign in or add a token in Settings › MCP")]
     Unauthorized,
+    /// HTTP 403: the sign-in lacks these scopes.
+    #[error("the server wants more access than the sign-in gave ({0}): the user can sign in again in Settings › MCP")]
+    MoreAccess(String),
 }
 
 impl McpError {

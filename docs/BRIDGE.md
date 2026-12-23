@@ -807,6 +807,7 @@ that asks.
 
 - `PRISM_HOME` — data dir (default `~/.prism`).
 - `PRISM_NO_KEYRING` — keep keys as plaintext `api_key` in `config.toml` (dev / CI).
+- `PRISM_MCP_CALLBACK_PORT`: port the browser returns to after signing in to an MCP server (default 14562; 0: any, for tests).
 - `PRISM_OFFLINE_CATALOG` — never download models.dev data (cache / built-in snapshot only).
 - `PRISM_SSH_CONFIG` — an ssh config file to import from and to pass to every `ssh` (`-F`) instead of `~/.ssh/config` (tests, dev servers).
 - `PRISM_MOCK_SSH=offline` — the mock's hosts all refuse the connection.

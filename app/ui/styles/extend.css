@@ -70,3 +70,5 @@ form.pr-host-form:focus { outline: none; }
 :is(.pr-secret-eye, .pr-kv-x, .pr-kv-add):focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent); outline-offset: -1px; }
 
 .pv-pal .pr-skill-body { min-height: 200px; }
+.pr-mcp-more-access { font-size: 12px; line-height: 1.5; color: var(--secondary-foreground); }
+.pr-mcp-hint [data-callback] { overflow-wrap: anywhere; color: var(--secondary-foreground); }

@@ -22,6 +22,7 @@ pub mod context;
 pub mod engine;
 pub mod group;
 pub mod images;
+mod loopback;
 pub mod mcp;
 pub mod persistent;
 pub mod policy;

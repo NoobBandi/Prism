@@ -234,6 +234,8 @@ struct Inner {
     checkpoint_root: PathBuf,
     /// MCP server connections (started by [`Engine::start_mcp`]).
     mcp: crate::mcp::McpManager,
+    /// Browser sign-ins of MCP servers (`home/auth/mcp.json`).
+    mcp_auth: Arc<crate::mcp::McpAuth>,
     /// Background processes of every conversation.
     background: Arc<crate::tools::Background>,
     /// Keep working: the clock, the run index, the kill file, presence.
@@ -695,6 +697,7 @@ impl Engine {
             let keys = keys.clone();
             Arc::new(move |name| keys.get(&prism_config::mcp::token_key(name)).ok().flatten())
         };
+        let mcp_auth = crate::mcp::McpAuth::open(&home);
         let engine = Self {
             inner: Arc::new(Inner {
                 config: RwLock::new(config),
@@ -713,7 +716,8 @@ impl Engine {
                 tools_override,
                 checkpoints,
                 checkpoint_root,
-                mcp: crate::mcp::McpManager::with_tokens(mcp_tokens),
+                mcp: crate::mcp::McpManager::with_auth(mcp_tokens, mcp_auth.clone()),
+                mcp_auth,
                 background: crate::tools::Background::new(),
                 persistent,
                 ssh: crate::ssh::SshManager::with_openssh(&home, &config_ssh.0, &config_ssh.1),
@@ -926,6 +930,15 @@ impl Engine {
         }
         let same = was.as_ref() == Some(&server) && old == Some(name);
         let has_saved = server.token_saved;
+        // A sign-in belongs to its URL, and a typed token takes its place.
+        let auth = &self.inner.mcp_auth;
+        if let Some(o) = old {
+            if was.as_ref().map(|w| &w.url) != Some(&server.url) || token.is_some_and(|t| !t.trim().is_empty()) {
+                auth.forget(o);
+            } else if o != name {
+                auth.rename(o, name);
+            }
+        }
         next.mcp_servers.insert(name.to_string(), server);
         // Validates, and restarts what changed.
         self.save_config(next).map_err(|e| e.message)?;
@@ -945,6 +958,7 @@ impl Engine {
         let mut next = self.config();
         let was = next.mcp_servers.remove(name);
         self.save_config(next).map_err(|e| e.message)?;
+        self.inner.mcp_auth.forget(name);
         if was.is_some_and(|w| w.token_saved) {
             let _ = self.inner.keys.delete(&prism_config::mcp::token_key(name));
         }
@@ -954,6 +968,59 @@ impl Engine {
     /// Restart one MCP server (also retries a failed one).
     pub fn mcp_restart(&self, name: &str) {
         self.inner.mcp.restart(name);
+    }
+
+    /// Tools of the MCP servers that are ready.
+    pub fn mcp_tools(&self) -> Vec<crate::tools::DynTool> {
+        self.inner.mcp.tools()
+    }
+
+    /// Browser sign-ins of MCP servers.
+    pub fn mcp_auth(&self) -> &Arc<crate::mcp::McpAuth> {
+        &self.inner.mcp_auth
+    }
+
+    /// The secret of the client id in `name`'s config (empty: none).
+    pub fn set_mcp_client_secret(&self, name: &str, secret: &str) -> Result<(), String> {
+        let url = self.config().mcp_servers.get(name).and_then(|s| s.url.clone()).ok_or_else(|| format!("no MCP server named {name}"))?;
+        self.inner.mcp_auth.set_client_secret(name, &url, Some(secret.trim()).filter(|s| !s.is_empty())).map_err(|e| e.to_string())
+    }
+
+    /// Start signing in to MCP server `name`: the browser goes to the
+    /// result's `url`, then [`Engine::mcp_signed_in`] follows its `finish`.
+    pub async fn mcp_sign_in(&self, name: &str) -> Result<crate::mcp::oauth::PendingSignIn, crate::mcp::OAuthError> {
+        let cfg = self.config().mcp_servers.get(name).cloned().ok_or(crate::mcp::OAuthError::NoSignIn)?;
+        if cfg.sends_own_auth() {
+            return Err(crate::mcp::OAuthError::NoSignIn);
+        }
+        self.inner.mcp_auth.start(name, &cfg).await
+    }
+
+    /// `name` was signed in to: a token typed before goes, and it connects.
+    pub fn mcp_signed_in(&self, name: &str) -> Result<(), String> {
+        let mut next = self.config();
+        let Some(s) = next.mcp_servers.get_mut(name) else {
+            // Deleted or renamed while the browser was open.
+            self.inner.mcp_auth.forget(name);
+            return Err(format!("no MCP server named {name}"));
+        };
+        let (saved, plain) = (std::mem::take(&mut s.token_saved), s.bearer_token.take().is_some());
+        if saved || plain {
+            self.save_config(next).map_err(|e| e.message)?;
+            if saved {
+                let _ = self.inner.keys.delete(&prism_config::mcp::token_key(name));
+            }
+        } else {
+            self.inner.mcp.restart(name);
+        }
+        Ok(())
+    }
+
+    /// Sign out of `name`; whether the server confirmed that the tokens are void.
+    pub async fn mcp_sign_out(&self, name: &str) -> bool {
+        let confirmed = self.inner.mcp_auth.sign_out(name).await;
+        self.inner.mcp.restart(name);
+        confirmed
     }
 
     /// Bumps whenever an MCP server's state or tools change.

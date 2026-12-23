@@ -46,7 +46,8 @@ export async function loadChatgpt() {
 export const planProviderId = () => state.chatgpt?.provider_id || Object.entries(state.config?.providers || {}).find(([, p]) => p.auth === 'chatgpt')?.[0] || null;
 export const isPlanProvider = (pid) => !!pid && (state.config?.providers?.[pid]?.auth === 'chatgpt');
 
-function openUrl(url) {
+/** Opens a sign-in page in the system browser. */
+export function openUrl(url) {
   const op = window.__TAURI__?.opener?.openUrl;
   if (op) op(url).catch(() => {});
   else window.open(url, '_blank', 'noopener');

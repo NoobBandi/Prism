@@ -1,7 +1,7 @@
 //! Streamable HTTP transport: every message is a POST to the server URL; the
 //! answer comes back as JSON or as a server-sent event stream.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -12,7 +12,9 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ACCEPT, AUTHORIZATION,
 use serde_json::Value;
 
 use super::client::{classify, id_key, response_result, server_reply, Incoming, Transport};
+use super::oauth::{challenges, McpAuth, OAuthError};
 use super::{McpError, PROTOCOL_VERSION};
+use crate::loopback::param;
 
 const SESSION_HEADER: &str = "mcp-session-id";
 const VERSION_HEADER: &str = "mcp-protocol-version";
@@ -22,6 +24,9 @@ pub struct HttpTransport {
     http: reqwest::Client,
     /// Auth and custom headers sent with every message.
     headers: HeaderMap,
+    /// The browser sign-in of the server with this name, when the config
+    /// brings no token of its own.
+    login: Option<(Arc<McpAuth>, String)>,
     session: Mutex<Option<String>>,
     /// `initialize` has been answered: send the protocol version header.
     initialized: Mutex<bool>,
@@ -70,10 +75,35 @@ impl HttpTransport {
             .connect_timeout(Duration::from_secs(10))
             .build()
             .map_err(|e| failed(format!("could not create the HTTP client: {e}")))?;
-        Ok(Self { url, http, headers, session: Mutex::new(None), initialized: Mutex::new(false) })
+        Ok(Self { url, http, headers, login: None, session: Mutex::new(None), initialized: Mutex::new(false) })
     }
 
-    fn post(&self, msg: &Value) -> reqwest::RequestBuilder {
+    /// Use the sign-in kept for server `name`, if there is one.
+    pub(crate) fn with_login(mut self, auth: Arc<McpAuth>, name: &str) -> Self {
+        if !self.headers.contains_key(AUTHORIZATION) {
+            self.login = Some((auth, name.to_string()));
+        }
+        self
+    }
+
+    /// The sign-in's token, renewed when it is due or was `rejected`.
+    async fn token(&self, rejected: Option<&str>) -> Result<Option<String>, McpError> {
+        let Some((auth, name)) = &self.login else { return Ok(None) };
+        auth.bearer(name, &self.url, rejected).await.map_err(|e| match e {
+            OAuthError::SignInAgain => {
+                auth.lost(name);
+                McpError::Unauthorized
+            }
+            e => failed(format!("could not renew the sign-in: {e}")),
+        })
+    }
+
+    /// The token as it is, for messages nobody waits for.
+    fn token_now(&self) -> Option<String> {
+        self.login.as_ref().and_then(|(auth, name)| auth.current(name, &self.url))
+    }
+
+    fn post(&self, msg: &Value, token: Option<&str>) -> reqwest::RequestBuilder {
         let mut req = self
             .http
             .post(&self.url)
@@ -87,17 +117,39 @@ impl HttpTransport {
         if let Some(s) = self.session.lock().unwrap().clone() {
             req = req.header(SESSION_HEADER, s);
         }
+        if let Some(t) = token {
+            req = req.bearer_auth(t);
+        }
         req
     }
 
     async fn send(&self, msg: &Value) -> Result<reqwest::Response, McpError> {
-        let resp = self.post(msg).send().await.map_err(|e| failed(format!("could not reach {}: {}", self.url, root_cause(&e))))?;
+        let go = |token: Option<String>| async move { self.post(msg, token.as_deref()).send().await.map_err(|e| failed(format!("could not reach {}: {}", self.url, root_cause(&e)))) };
+        let token = self.token(None).await?;
+        let mut resp = go(token.clone()).await?;
+        if resp.status().as_u16() == 401 && token.is_some() {
+            // It ended early, or was taken back: once more with a new one.
+            resp = go(self.token(token.as_deref()).await?).await?;
+            if resp.status().as_u16() == 401 {
+                if let Some((auth, name)) = &self.login {
+                    auth.lost(name);
+                }
+            }
+        }
         let status = resp.status();
         if status.is_success() {
             return Ok(resp);
         }
         if status.as_u16() == 401 {
             return Err(McpError::Unauthorized);
+        }
+        if let Some((auth, name)) = self.login.as_ref().filter(|_| status.as_u16() == 403 && token.is_some()) {
+            let said = challenges(resp.headers());
+            let scope = param(&said, "scope").unwrap_or_default().trim();
+            if param(&said, "error") == Some("insufficient_scope") && !scope.is_empty() {
+                auth.want(name, scope.split_whitespace().map(str::to_string).collect());
+                return Err(McpError::MoreAccess(scope.to_string()));
+            }
         }
         if status.as_u16() == 404 && self.session.lock().unwrap().is_some() {
             return Err(failed("the server ended the session"));
@@ -110,7 +162,7 @@ impl HttpTransport {
     /// Answer a server request that arrived inside an event stream.
     fn answer(&self, req: &Value) {
         if let Some(reply) = server_reply(req) {
-            let r = self.post(&reply);
+            let r = self.post(&reply, self.token_now().as_deref());
             tokio::spawn(async move {
                 if let Err(e) = r.send().await {
                     tracing::debug!(target: "mcp", "could not answer a server request: {e}");
@@ -143,7 +195,7 @@ impl HttpTransport {
 }
 
 /// The innermost error text (reqwest wraps "connection refused" deeply).
-fn root_cause(e: &(dyn std::error::Error + 'static)) -> String {
+pub(super) fn root_cause(e: &(dyn std::error::Error + 'static)) -> String {
     let mut cur = e;
     while let Some(next) = cur.source() {
         cur = next;
@@ -190,13 +242,16 @@ impl Transport for HttpTransport {
 
     async fn shutdown(&self) {
         let Some(session) = self.session.lock().unwrap().take() else { return };
-        let req = self
+        let mut req = self
             .http
             .delete(&self.url)
             .headers(self.headers.clone())
             .header(SESSION_HEADER, session)
             .header(VERSION_HEADER, PROTOCOL_VERSION)
             .timeout(Duration::from_secs(3));
+        if let Some(t) = self.token_now() {
+            req = req.bearer_auth(t);
+        }
         if let Err(e) = req.send().await {
             tracing::debug!(target: "mcp", "DELETE session failed: {e}");
         }

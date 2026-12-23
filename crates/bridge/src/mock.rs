@@ -2759,7 +2759,30 @@ impl Handler for MockBridge {
                 }
                 Ok(Value::Null)
             }
-            "mcp_list" | "mcp_save" | "mcp_delete" | "mcp_set_enabled" | "mcp_set_tool_enabled" | "mcp_restart" | "mcp_found" | "mcp_add_found" => mock_mcp(cmd, &args),
+            "mcp_list" | "mcp_save" | "mcp_delete" | "mcp_set_enabled" | "mcp_set_tool_enabled" | "mcp_restart" | "mcp_found" | "mcp_add_found" | "mcp_sign_out" => mock_mcp(cmd, &args),
+            // The browser takes a moment and says yes, except at declined.dev.
+            "mcp_sign_in_start" => {
+                MCP_SIGN_IN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(json!({ "url": "about:blank#mcp-sign-in" }))
+            }
+            "mcp_sign_in_wait" => {
+                let mine = MCP_SIGN_IN.load(std::sync::atomic::Ordering::SeqCst);
+                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                let name = s("name")?;
+                let list = mock_mcp("mcp_list", &json!({}))?;
+                let bad = list["servers"].as_array().into_iter().flatten().any(|x| x["name"] == name.as_str() && x["config"]["url"].as_str().is_some_and(|u| u.contains("declined.dev")));
+                if MCP_SIGN_IN.load(std::sync::atomic::Ordering::SeqCst) != mine {
+                    Err(json!({ "code": "cancelled", "message": "sign-in was cancelled" }).to_string())
+                } else if bad {
+                    Err(json!({ "code": "declined", "message": "sign-in was declined in the browser" }).to_string())
+                } else {
+                    mock_mcp("mcp_signed_in", &args).map(|_| Value::Null)
+                }
+            }
+            "mcp_sign_in_cancel" => {
+                MCP_SIGN_IN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(Value::Null)
+            }
             "mcp_parse_toml" => {
                 let servers = prism_config::mcp_import::servers_from_toml(&s("text")?)?;
                 Ok(serde_json::to_value(servers).unwrap())
@@ -3237,6 +3260,9 @@ struct MockSkills {
 }
 static MOCK_SKILLS: std::sync::Mutex<MockSkills> = std::sync::Mutex::new(MockSkills { added: Vec::new(), removed: Vec::new() });
 
+/// Counts sign-ins started and cancelled: a wait whose number has passed was cancelled.
+static MCP_SIGN_IN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// In-memory MCP servers for the devserver (Settings › MCP).
 fn mock_mcp(cmd: &str, args: &Value) -> Result<Value, String> {
     use std::sync::{Mutex, OnceLock};
@@ -3261,7 +3287,7 @@ fn mock_mcp(cmd: &str, args: &Value) -> Result<Value, String> {
     let name = args.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
     let find = |list: &mut Vec<Value>, n: &str| list.iter().position(|s| s["name"] == n);
     match cmd {
-        "mcp_list" => return Ok(json!({ "servers": *list })),
+        "mcp_list" => return Ok(json!({ "servers": *list, "callback": "http://127.0.0.1:14562/callback" })),
         "mcp_found" => {
             let mut found = vec![
                 json!({ "app": "Claude Desktop", "name": "filesystem", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"], "url": null }),
@@ -3275,7 +3301,7 @@ fn mock_mcp(cmd: &str, args: &Value) -> Result<Value, String> {
             let cfg = if http { json!({ "url": "https://mcp.sentry.dev/mcp", "enabled": true }) } else { json!({ "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"], "enabled": true }) };
             // A server that wants a sign-in.
             let status = if http {
-                json!({ "state": "failed", "needs_auth": true, "error": "the server needs authorization: add a token (signing in with OAuth is not supported yet)", "tools": [] })
+                json!({ "state": "failed", "needs_auth": true, "sign_in": "ready", "error": "the server needs authorization: sign in or add a token in Settings › MCP", "tools": [] })
             } else {
                 json!({ "state": "ready", "tools": [ { "name": "read_file", "description": "Read a file", "read_only": true, "enabled": true } ] })
             };
@@ -3294,7 +3320,12 @@ fn mock_mcp(cmd: &str, args: &Value) -> Result<Value, String> {
             let had = find(&mut list, &old).is_some_and(|i| list[i]["config"]["has_token"] == true);
             cfg["has_token"] = json!(args.get("token").and_then(Value::as_str).map_or(had, |t| !t.is_empty()));
             let on = cfg["enabled"] != false;
-            let status = if on { json!({ "state": "ready", "tools": [ { "name": "echo", "description": "Echo the input back", "read_only": true, "enabled": true } ] }) } else { json!({ "state": "disabled", "tools": [] }) };
+            cfg["has_client_secret"] = json!(args.get("client_secret").and_then(Value::as_str).map_or(cfg["has_client_secret"] == true, |t| !t.is_empty()));
+            // Addresses of the services Prism suggests want a sign-in, as the real ones do.
+            let url = cfg["url"].as_str().unwrap_or_default().to_string();
+            let wants = ["linear.app", "notion.com", "sentry.dev", "supabase.com", "declined.dev", "githubcopilot.com"].iter().any(|h| url.contains(h)) && cfg["has_token"] != true;
+            let by_hand = url.contains("githubcopilot.com") && !cfg["oauth"]["client_id"].is_string();
+            let status = if on && wants { json!({ "state": "failed", "needs_auth": true, "sign_in": if by_hand { "client" } else { "ready" }, "error": "the server needs authorization: sign in or add a token in Settings › MCP", "tools": [] }) } else if on { json!({ "state": "ready", "tools": [ { "name": "echo", "description": "Echo the input back", "read_only": true, "enabled": true } ] }) } else { json!({ "state": "disabled", "tools": [] }) };
             let entry = json!({ "name": name, "config": cfg, "status": status });
             match find(&mut list, &old) {
                 Some(i) => list[i] = entry,
@@ -3311,9 +3342,24 @@ fn mock_mcp(cmd: &str, args: &Value) -> Result<Value, String> {
                 } else if list[i]["status"]["state"] == "disabled" {
                     list[i]["status"]["state"] = json!(if list[i]["config"]["url"].is_string() { "failed" } else { "ready" });
                     list[i]["status"]["needs_auth"] = json!(list[i]["config"]["url"].is_string());
-                    list[i]["status"]["error"] = json!("the server needs authorization: add a token (signing in with OAuth is not supported yet)");
+                    if list[i]["config"]["url"].is_string() {
+                        list[i]["status"]["sign_in"] = json!("ready");
+                    }
+                    list[i]["status"]["error"] = json!("the server needs authorization: sign in or add a token in Settings › MCP");
                 }
             }
+        }
+        "mcp_signed_in" | "mcp_sign_out" => {
+            if let Some(i) = find(&mut list, &name) {
+                let on = cmd == "mcp_signed_in";
+                list[i]["config"]["has_token"] = json!(false);
+                list[i]["status"] = if on {
+                    json!({ "state": "ready", "signed_in": true, "tools": [ { "name": "list_issues", "description": "List issues", "read_only": true, "enabled": true }, { "name": "create_issue", "description": "Create an issue", "read_only": false, "enabled": true } ] })
+                } else {
+                    json!({ "state": "failed", "needs_auth": true, "sign_in": "ready", "error": "the server needs authorization: sign in or add a token in Settings › MCP", "tools": [] })
+                };
+            }
+            return Ok(json!({ "revoked": true }));
         }
         "mcp_set_tool_enabled" => {
             let tool = args.get("tool").and_then(Value::as_str).unwrap_or_default();

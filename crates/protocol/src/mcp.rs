@@ -33,6 +33,17 @@ pub struct McpServerStatus {
     /// It failed because the server wants a sign-in or a (different) token.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_auth: bool,
+    /// How it can be signed in to in the browser (`needs_auth`): `"ready"`, or
+    /// `"client"` when a client id has to be made in the service's settings
+    /// first. `None`: only with a token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<String>,
+    /// Signed in in the browser.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub signed_in: bool,
+    /// A tool wanted more access than the sign-in gave: sign in again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wants_more: bool,
     /// `serverInfo.name` of the running server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_name: Option<String>,
