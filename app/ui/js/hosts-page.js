@@ -1,9 +1,9 @@
-// Settings › Hosts: the saved SSH hosts with their connection state (a card
-// each: test, connect, edit, remove), adding one by hand or from an ssh
-// config Host, importing ~/.ssh/config, settings for every host (idle close,
-// the activity log, the remote command rules) and the activity log itself.
-// After Termius's host list and Zed's "connect to server" flow, in the
-// calm card style of Settings › MCP.
+// Settings › SSH Hosts: the saved hosts as rows of one card (state, access,
+// connect, and a menu to test, edit or remove), the Hosts of ~/.ssh/config
+// that aren't added yet, settings for every host (idle close, the remote
+// command rules, the activity log) and the log itself. The list is after
+// Codex's SSH connections; the form's one host field, which also takes a
+// pasted ssh command, is after Claude's and Antigravity's dialogs.
 
 import { emit, on } from './state.js';
 import { transport } from './transport.js';
@@ -12,12 +12,18 @@ import { icon } from './icons.js';
 import { t, getLang } from './i18n.js';
 import { confirmDialog } from './dialogs.js';
 import { hostState, loadHosts, statusOf, STATE_TONE, connectHost, disconnectHost } from './hosts.js';
+import { openMenuAt, writeClipboard } from './contextmenu.js';
+import { parseTarget, targetText, isCommand } from './ssh-target.js';
 
 const IS_WIN = /Win/.test(navigator.platform || navigator.userAgent);
 const IDLE_CHOICES = [5, 15, 30, 60, 0];
 
 let rerender = () => {};
-const open = new Set(); // expanded host ids
+const FOUND_SHOWN = 5; // Hosts of the ssh config listed before 「再顯示」
+
+let found = null; // Hosts of ~/.ssh/config (null: not read yet)
+let allFound = false;
+const adding = new Set(); // aliases being added
 const tests = new Map(); // id → { busy, result }
 let audit = null; // entries (null: not loaded)
 let auditHost = '';
@@ -31,8 +37,30 @@ export function initHostsPage(onChange) {
 
 export function loadHostsPage() {
   loadHosts();
+  loadFound();
   if (showAudit) loadAudit();
 }
+
+async function loadFound() {
+  try {
+    found = (await transport.call('ssh_import_candidates', {})) || [];
+  } catch {
+    found = found || [];
+  }
+  rerender();
+  return found;
+}
+
+/** Hosts of the ssh config no saved host stands for, by alias or address. */
+function notAdded() {
+  const list = hostState.list || [];
+  const key = (user, host, port) => `${user || ''}@${host || ''}:${port || 22}`.toLowerCase();
+  const names = new Set(list.flatMap((h) => [h.host?.alias, h.host?.hostname]).filter(Boolean));
+  const addresses = new Set(list.filter((h) => h.host?.hostname).map((h) => key(h.host.user, h.host.hostname, h.host.port)));
+  return (found || []).filter((x) => !names.has(x.alias) && !addresses.has(key(x.user, x.hostname, x.port)));
+}
+
+const foundTarget = (x) => `${targetText({ ...x, alias: null, hostname: x.hostname || x.alias })}${x.proxy_jump ? ` · ${t('hosts.jump', { h: x.proxy_jump })}` : ''}`;
 
 async function loadAudit() {
   try {
@@ -72,7 +100,7 @@ function factsLine(f) {
   return [os, shell, tools.length ? t('hosts.hasTools', { list: tools.join(', ') }) : ''].filter(Boolean).join(' · ');
 }
 
-function testHtml(id, { facts = true } = {}) {
+function testHtml(id, { facts = true, close = false } = {}) {
   const tr = tests.get(id);
   if (!tr) return '';
   if (tr.busy) return html`<div class="pr-host-test is-busy"><span class="pr-spin is-xs"></span><span>${t('hosts.testing')}</span></div>`;
@@ -82,7 +110,7 @@ function testHtml(id, { facts = true } = {}) {
   const via = eff.proxyjump && eff.proxyjump !== 'none' ? ` ${t('hosts.jump', { h: eff.proxyjump })}` : '';
   const effLine = eff.hostname ? `${eff.user ? `${eff.user}@` : ''}${eff.hostname}${eff.port && eff.port !== '22' ? `:${eff.port}` : ''}${via}` : '';
   return html`<div class="pr-host-test is-ok" data-testid="host-test-ok">
-    <div class="pr-host-test-title">${icon('check-circle', 13)}<span>${t('hosts.testOk', { n: r.latency_ms ?? '—' })}</span></div>
+    <div class="pr-host-test-title">${icon('check-circle', 13)}<span>${t('hosts.testOk', { n: r.latency_ms ?? '—' })}</span>${close ? html`<button type="button" class="pr-host-x" data-hostact="test-close" aria-label="${t('common.close')}">${icon('x', 12)}</button>` : ''}</div>
     ${r.facts && facts ? html`<div class="pr-host-test-line">${factsLine(r.facts)}</div>` : ''}
     ${effLine ? html`<div class="pr-host-test-line pr-mono">${t('hosts.effective', { v: effLine })}</div>` : ''}
   </div>`;
@@ -95,46 +123,90 @@ function stateLine(h) {
   return t(`hosts.state.${st.state || 'idle'}`);
 }
 
+/** What is known about a host, in one quiet line: system, folder, use. */
+function aboutLine(h) {
+  return [factsLine(h.facts), h.host?.default_dir, h.used_by ? t('hosts.usedBy', { n: h.used_by }) : ''].filter(Boolean).join(' · ');
+}
+
 function hostCardHtml(h) {
   const st = statusOf(h.id);
-  const tone = STATE_TONE[st.state] || 'off';
-  const isOpen = open.has(h.id);
+  const state = st.state || 'idle';
+  const tone = STATE_TONE[state] || 'off';
   const cfg = h.host || {};
   const tr = tests.get(h.id);
-  const connected = st.state === 'connected';
-  return html`<div class="pr-mcp-card pr-host-card" data-host="${h.id}" data-state="${st.state || 'idle'}" data-open="${isOpen}" data-prod="${!!h.production}" data-testid="host-card">
-    <div class="pr-mcp-row">
-      <button type="button" class="pr-mcp-main" data-hostact="expand" aria-expanded="${isOpen}">
-        <span class="pr-mcp-dot" data-tone="${tone}" aria-hidden="true">${tone === 'busy' ? html`<span class="pr-spin is-xs"></span>` : ''}</span>
-        <span class="pr-mcp-copy">
-          <span class="pr-mcp-name">${h.label}${h.production ? html`<span class="pr-host-prod">${t('hosts.prodBadge')}</span>` : ''}${accessKey(h) === 'production' ? '' : html`<span class="pr-mcp-kind">${t(`hosts.access.${h.access}`)}</span>`}</span>
-          <span class="pr-mcp-cmd pr-mono" title="${h.target}">${h.target}${cfg.proxy_jump ? ` · ${t('hosts.jump', { h: cfg.proxy_jump })}` : ''}</span>
-        </span>
-        <span class="pr-mcp-state" data-testid="host-state">${stateLine(h)}</span>
-        ${icon('chevron-down', 13, 'pr-mcp-chev')}
-      </button>
+  const busy = state === 'connecting' || !!tr?.busy;
+  const access = accessKey(h);
+  const about = aboutLine(h);
+  const target = `${targetText(cfg)}${cfg.proxy_jump ? ` · ${t('hosts.jump', { h: cfg.proxy_jump })}` : ''}`;
+  const note = tr && !tr.busy ? testHtml(h.id, { facts: !h.facts, close: true }) : state === 'failed' ? errHtml(st.error) : '';
+  return html`<div class="pr-host-card" data-host="${h.id}" data-state="${state}" data-prod="${access === 'production'}" data-testid="host-card">
+    <div class="pr-host-row">
+      <span class="pr-host-tile" aria-hidden="true">${icon('server', 16)}</span>
+      <div class="pr-host-copy">
+        <div class="pr-host-name">${h.label}</div>
+        <div class="pr-host-line">
+          <span class="pr-mcp-dot" data-tone="${busy ? 'busy' : tone}" aria-hidden="true">${busy ? html`<span class="pr-spin is-xs"></span>` : ''}</span>
+          <span class="pr-host-state" data-testid="host-state">${busy ? t('hosts.state.connecting') : stateLine(h)}</span>
+          <span class="pr-host-sep" aria-hidden="true">·</span>
+          <span class="pr-host-target pr-mono pr-selectable" title="${target}">${target}</span>
+        </div>
+        ${about ? html`<div class="pr-host-about" title="${about}" data-testid="host-about">${about}</div>` : ''}
+      </div>
+      <div class="pr-host-ctrl">
+        <button type="button" class="pr-host-access" data-hostact="access" data-access-now="${access}" aria-haspopup="menu" aria-expanded="false" aria-label="${t('hosts.f.access')}: ${t(`hosts.access.${access}`)}" title="${t(`hosts.accessDesc.${access}`)}" data-testid="host-access-now"><span>${t(`hosts.access.${access}`)}</span>${icon('chevron-down', 11)}</button>
+        <button type="button" class="pr-host-menu" data-hostact="more" aria-haspopup="menu" aria-expanded="false" aria-label="${t('hosts.more', { name: h.label })}" data-testid="host-more">${icon('more', 16)}</button>
+        ${state === 'connected'
+          ? html`<button type="button" class="pv-btn pr-host-go is-quiet" data-hostact="disconnect" data-testid="host-disconnect" ${busy ? 'disabled' : ''}>${t('hosts.disconnect')}</button>`
+          : html`<button type="button" class="pv-btn pr-host-go" data-hostact="connect" data-testid="host-connect" ${busy ? 'disabled' : ''}>${t(state === 'failed' ? 'hosts.reconnect' : 'hosts.connect')}</button>`}
+      </div>
     </div>
-    ${isOpen
-      ? html`<div class="pr-mcp-detail pr-host-detail">
-          <dl class="pr-host-meta">
-            <div><dt>${t('hosts.f.access')}</dt><dd>${t(`hosts.access.${accessKey(h)}`)}<small>${t(`hosts.accessDesc.${accessKey(h)}`)}</small></dd></div>
-            <div><dt>${t('hosts.f.dir')}</dt><dd class="pr-mono">${cfg.default_dir || t('hosts.loginDir')}</dd></div>
-            ${h.facts ? html`<div><dt>${t('hosts.system')}</dt><dd>${factsLine(h.facts)}</dd></div>` : ''}
-            ${h.used_by ? html`<div><dt></dt><dd class="pr-host-used">${t('hosts.usedBy', { n: h.used_by })}</dd></div>` : ''}
-          </dl>
-          ${tr ? testHtml(h.id, { facts: !h.facts }) : st.state === 'failed' ? errHtml(st.error) : ''}
-          <div class="pr-mcp-actions">
-            <button type="button" class="pv-btn is-sm" data-hostact="test" ${tr?.busy ? 'disabled' : ''} data-testid="host-test">${icon('refresh', 12)}<span>${t('hosts.test')}</span></button>
-            ${connected
-              ? html`<button type="button" class="pv-btn is-sm" data-hostact="disconnect">${icon('x-circle', 12)}<span>${t('hosts.disconnect')}</span></button>`
-              : html`<button type="button" class="pv-btn is-sm" data-hostact="connect" ${st.state === 'connecting' ? 'disabled' : ''}>${icon('plug', 12)}<span>${t('hosts.connect')}</span></button>`}
-            <button type="button" class="pv-btn is-sm" data-hostact="edit">${icon('pencil', 12)}<span>${t('hosts.edit')}</span></button>
-            <span class="pr-grow"></span>
-            <button type="button" class="pv-btn is-sm is-danger" data-hostact="remove">${icon('trash', 12)}<span>${t('hosts.remove')}</span></button>
-          </div>
-        </div>`
-      : ''}
+    ${note ? html`<div class="pr-host-under">${note}</div>` : ''}
   </div>`;
+}
+
+/** Hosts of ~/.ssh/config that can be added with one click. */
+function foundHtml() {
+  const list = notAdded();
+  if (!list.length) return '';
+  const shown = allFound ? list : list.slice(0, FOUND_SHOWN);
+  return html`<section class="pr-host-sec" data-card="hosts-found" data-testid="hosts-found">
+    <div class="pr-host-sechead">
+      <div><h3 class="pr-host-h">${t('hosts.found')}</h3><p class="pr-set-desc">${t('hosts.foundDesc')}</p></div>
+      ${list.length > 1 ? html`<button type="button" class="pv-btn" data-hostact="add-all" ${adding.size ? 'disabled' : ''} data-testid="hosts-add-all">${t('hosts.addAll', { n: list.length })}</button>` : ''}
+    </div>
+    <div class="pr-host-box">
+      ${shown.map(
+        (x) => html`<div class="pr-host-row is-found" data-alias="${x.alias}" data-testid="host-found">
+          <span class="pr-host-tile" aria-hidden="true">${icon('terminal', 16)}</span>
+          <div class="pr-host-copy">
+            <div class="pr-host-name">${x.alias}</div>
+            <div class="pr-host-line"><span class="pr-host-target pr-mono" title="${foundTarget(x)}">${foundTarget(x)}</span></div>
+          </div>
+          <div class="pr-host-ctrl"><button type="button" class="pv-btn pr-host-go" data-hostact="add-found" ${adding.has(x.alias) ? 'disabled' : ''}>${t('hosts.addOne')}</button></div>
+        </div>`,
+      )}
+      ${list.length > shown.length ? html`<button type="button" class="pr-host-showall" data-hostact="show-found">${t('hosts.showMore', { n: list.length - shown.length })}</button>` : ''}
+    </div>
+  </section>`;
+}
+
+/** Add Hosts of the ssh config by alias: later edits to the file still apply. */
+async function addFound(items) {
+  const failed = [];
+  for (const x of items) adding.add(x.alias);
+  rerender();
+  for (const x of items) {
+    try {
+      await transport.call('save_ssh_host', { host: { alias: x.alias, label: x.alias, access: 'ask' } });
+    } catch (e) {
+      failed.push(`${x.alias}: ${e?.message || e}`);
+    }
+  }
+  await loadHosts();
+  adding.clear();
+  rerender();
+  if (failed.length) emit('toast', { level: 'error', text: failed.join('\n') });
+  else if (items.length > 1) emit('toast', { level: 'success', text: t('hosts.imported', { n: items.length }) });
 }
 
 function auditHtml() {
@@ -178,7 +250,7 @@ function row(label, desc, control) {
 
 function allHostsHtml(config) {
   const s = cfgSsh(config);
-  const sw = (field, on) => html`<button type="button" class="ag-v2-switch pr-switch" data-hostact="switch" data-field="${field}" data-on="${!!on}" aria-pressed="${!!on}"></button>`;
+  const sw = (field, on) => html`<button type="button" class="ag-v2-switch pr-switch" data-hostact="switch" data-field="${field}" data-on="${!!on}" aria-pressed="${!!on}" aria-label="${t(`hosts.adv.${field}`)}"></button>`;
   return html`<section class="pr-set-card" data-card="hosts-all">
     <div class="pr-set-card-title">${icon('server', 14)}<span>${t('hosts.adv.title')}</span></div>
     ${row(
@@ -186,12 +258,11 @@ function allHostsHtml(config) {
       t('hosts.adv.idleDesc'),
       html`<select class="pr-select" data-hostfield="idle_close_mins">${IDLE_CHOICES.map((n) => html`<option value="${n}" ${Number(s.idle_close_mins) === n ? 'selected' : ''}>${n ? t('hosts.adv.mins', { n }) : t('hosts.adv.never')}</option>`)}</select>`,
     )}
-    ${row(t('hosts.adv.lists'), t('hosts.adv.listsDesc'), html`<button type="button" class="pv-btn is-sm" data-hostact="rules">${icon('pencil', 12)}<span>${t('hosts.adv.edit')}</span></button>`)}
-    ${row(t('hosts.adv.audit'), t('hosts.adv.auditDesc'), sw('audit', s.audit))}
+    ${row(t('hosts.adv.lists'), t('hosts.adv.listsDesc'), html`<button type="button" class="pv-btn is-sm" data-hostact="rules">${t('hosts.adv.edit')}</button>`)}
     ${row(
-      t('hosts.act.title'),
-      s.audit ? t('hosts.act.desc') : t('hosts.act.off'),
-      html`<button type="button" class="pv-btn is-sm" data-hostact="audit" aria-expanded="${showAudit}" data-testid="host-audit-toggle">${icon(showAudit ? 'chevron-up' : 'history', 12)}<span>${t('hosts.act.show')}</span></button>`,
+      t('hosts.adv.audit'),
+      t('hosts.adv.auditDesc'),
+      html`<button type="button" class="pv-btn is-sm" data-hostact="audit" aria-expanded="${showAudit}" data-testid="host-audit-toggle">${t(showAudit ? 'hosts.act.hide' : 'hosts.act.show')}</button>${sw('audit', s.audit)}`,
     )}
     ${auditHtml()}
   </section>`;
@@ -200,29 +271,29 @@ function allHostsHtml(config) {
 export function hostsPageHtml(config) {
   const list = hostState.list;
   return html`
-    <div class="pr-skill-head">
-      <p class="pr-set-desc pr-skill-intro">${t('hosts.intro')}</p>
-      <div class="pr-skill-tools">
-        <button type="button" class="pr-btn" data-hostact="import" data-testid="hosts-import">${icon('download', 13)}<span>${t('hosts.import')}</span></button>
-        <button type="button" class="pr-btn is-primary" data-hostact="add" data-testid="hosts-add">${icon('plus', 13)}<span>${t('hosts.add')}</span></button>
+    <section class="pr-host-sec">
+      <div class="pr-host-sechead">
+        <div><h3 class="pr-host-h is-page">${t('settings.hosts')}</h3><p class="pr-set-desc">${t('hosts.intro')}</p></div>
+        <button type="button" class="pv-btn is-ink" data-hostact="add" data-testid="hosts-add">${icon('plus', 13)}<span>${t('hosts.add')}</span></button>
       </div>
-    </div>
-    ${IS_WIN ? html`<div class="pr-host-note">${icon('info', 13)}<span>${t('hosts.win')}</span></div>` : ''}
-    ${hostState.error ? html`<div class="pr-skill-err">${hostState.error}</div>` : ''}
-    ${list == null ? html`<div class="pr-skill-empty"><span class="pr-spin is-sm"></span>${t('wb.loading')}</div>` : ''}
-    ${list && !list.length
-      ? html`<section class="pr-set-card pr-skill-none">
-          <div class="pr-skill-none-title">${t('hosts.none')}</div>
-          <p class="pr-set-desc">${t('hosts.noneDesc')}</p>
-        </section>`
-      : ''}
-    ${list && list.length ? html`<section class="pr-set-card pr-host-list" data-card="hosts">${list.map(hostCardHtml)}</section>` : ''}
+      ${IS_WIN ? html`<div class="pr-host-note">${icon('info', 13)}<span>${t('hosts.win')}</span></div>` : ''}
+      ${hostState.error ? html`<div class="pr-skill-err">${hostState.error}</div>` : ''}
+      ${list == null ? html`<div class="pr-skill-empty"><span class="pr-spin is-sm"></span>${t('wb.loading')}</div>` : ''}
+      ${list && !list.length
+        ? html`<div class="pr-host-box is-empty" data-testid="hosts-none">
+            <span class="pr-host-tile" aria-hidden="true">${icon('server', 18)}</span>
+            <div class="pr-host-name">${t('hosts.none')}</div>
+            <p class="pr-set-desc">${t('hosts.noneDesc')}</p>
+          </div>`
+        : ''}
+      ${list && list.length ? html`<div class="pr-host-box pr-host-list" data-card="hosts">${list.map(hostCardHtml)}</div>` : ''}
+    </section>
+    ${list ? foundHtml() : ''}
     ${list ? allHostsHtml(config) : ''}`;
 }
 
 async function runTest(id, payload) {
   tests.set(id, { busy: true });
-  open.add(id);
   rerender();
   let result;
   try {
@@ -234,6 +305,75 @@ async function runTest(id, payload) {
   rerender();
   loadHosts();
   return result;
+}
+
+/** The host's config with another access level (正式環境 is `ask` + a tint). */
+function withAccess(c, access) {
+  const prod = access === 'production';
+  return { ...c, access: prod ? 'ask' : access, tint: prod ? c.tint || 'red' : null };
+}
+
+async function setAccess(h, access) {
+  if (accessKey(h) === access) return;
+  try {
+    await transport.call('save_ssh_host', { id: h.id, old_id: h.id, host: withAccess(h.host || {}, access) });
+  } catch (e) {
+    emit('toast', { level: 'error', text: String(e?.message || e) });
+  }
+  loadHosts();
+}
+
+const ACCESS_ICON = { read_only: 'file', production: 'shield-alert', ask: 'shield', trusted: 'shield-check' };
+
+function accessMenu(btn, h, focus) {
+  openMenuAt(
+    btn,
+    ACCESS.map((a) => ({ id: `access-${a}`, label: t(`hosts.access.${a}`), desc: t(`hosts.accessDesc.${a}`), icon: ACCESS_ICON[a], checked: accessKey(h) === a, run: () => setAccess(h, a) })),
+    { focus },
+  );
+}
+
+/** The same connection as a command for a terminal. */
+function sshCommand(c) {
+  const q = (s) => (/^[\w@%+=:,./~[\]-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
+  const host = c.alias || c.hostname || '';
+  return ['ssh', c.port && c.port !== 22 ? `-p ${c.port}` : '', c.identity_file ? `-i ${q(c.identity_file)}` : '', c.proxy_jump ? `-J ${q(c.proxy_jump)}` : '', q(`${c.user ? `${c.user}@` : ''}${host}`)].filter(Boolean).join(' ');
+}
+
+function moreMenu(btn, h, focus) {
+  openMenuAt(
+    btn,
+    [
+      { id: 'edit', label: t('hosts.editMenu'), icon: 'pencil', run: () => openForm(h) },
+      { id: 'test', label: t('hosts.test'), icon: 'refresh', disabled: !!tests.get(h.id)?.busy, run: () => runTest(h.id, { id: h.id }) },
+      { id: 'log', label: t('hosts.showLog'), icon: 'history', run: () => showLog(h.id) },
+      { id: 'copy', label: t('hosts.copyCmd'), icon: 'copy', run: () => writeClipboard(sshCommand(h.host || {})) },
+      'sep',
+      { id: 'remove', label: t('hosts.removeMenu'), icon: 'trash', danger: true, run: () => removeHost(h) },
+    ],
+    { focus },
+  );
+}
+
+async function removeHost(h) {
+  const ok = await confirmDialog({ title: t('hosts.removeTitle', { name: h.label }), body: t('hosts.removeBody'), confirm: t('hosts.remove'), danger: true });
+  if (!ok) return;
+  tests.delete(h.id);
+  try {
+    await transport.call('delete_ssh_host', { id: h.id });
+  } catch (err) {
+    emit('toast', { level: 'error', text: String(err?.message || err) });
+  }
+  loadHosts();
+}
+
+/** The activity log, of one host. */
+function showLog(id) {
+  auditHost = id;
+  showAudit = true;
+  audit = null;
+  rerender();
+  loadAudit().then(() => document.querySelector('[data-testid="host-audit"]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
 }
 
 async function saveSettings(config, patch) {
@@ -254,44 +394,41 @@ export async function onHostsClick(e, config) {
   const id = b.closest('[data-host]')?.dataset.host;
   const h = hostState.list?.find((x) => x.id === id);
   switch (b.dataset.hostact) {
-    case 'expand':
-      if (open.has(id)) open.delete(id);
-      else open.add(id);
-      rerender();
+    case 'access':
+      if (h) accessMenu(b, h, e.detail === 0);
       break;
-    case 'test':
-      await runTest(id, { id });
+    case 'more':
+      if (h) moreMenu(b, h, e.detail === 0);
       break;
     case 'connect':
       tests.delete(id);
       await connectHost(id);
+      // What the host runs is known now.
+      loadHosts();
       break;
     case 'disconnect':
       tests.delete(id);
       await disconnectHost(id);
       break;
-    case 'edit':
-      if (h) openForm(h);
+    case 'test-close':
+      tests.delete(id);
+      rerender();
       break;
     case 'add':
       openForm(null);
       break;
-    case 'import':
-      openImport();
-      break;
-    case 'remove': {
-      const ok = await confirmDialog({ title: t('hosts.removeTitle', { name: h?.label || id }), body: t('hosts.removeBody'), confirm: t('hosts.remove'), danger: true });
-      if (!ok) break;
-      open.delete(id);
-      tests.delete(id);
-      try {
-        await transport.call('delete_ssh_host', { id });
-      } catch (err) {
-        emit('toast', { level: 'error', text: String(err?.message || err) });
-      }
-      loadHosts();
+    case 'add-found': {
+      const alias = b.closest('[data-alias]')?.dataset.alias;
+      await addFound(notAdded().filter((x) => x.alias === alias));
       break;
     }
+    case 'add-all':
+      await addFound(notAdded());
+      break;
+    case 'show-found':
+      allFound = true;
+      rerender();
+      break;
     case 'switch':
       await saveSettings(config, { [b.dataset.field]: b.dataset.on !== 'true' });
       break;
@@ -373,203 +510,217 @@ const field = (label, ctrl, hint = '') =>
 export const accessKey = (h) => (h?.production && h.access !== 'read_only' ? 'production' : h?.access || 'ask');
 const ACCESS = ['read_only', 'production', 'ask', 'trusted'];
 
-let aliasCache = null;
-
-async function aliases() {
-  if (aliasCache) return aliasCache;
-  try {
-    aliasCache = await transport.call('ssh_import_candidates', {});
-  } catch {
-    aliasCache = [];
-  }
-  setTimeout(() => (aliasCache = null), 30_000);
-  return aliasCache;
-}
-
 function openForm(h) {
   const c = h?.host || {};
-  const prod = !!(c.tint && String(c.tint).trim());
   // New hosts follow the conversation's approval level (信任).
-  const access = !h ? 'trusted' : prod && c.access !== 'read_only' ? 'production' : c.access || 'ask';
-  const state = { source: c.hostname ? 'manual' : 'config', access, testing: false, test: null };
-  const formHtml = (cands) => html`
-    <div class="pv-form-head"><span class="pv-logo is-glyph">${icon('server', 20)}</span><div class="pv-form-titles"><h2 class="pv-serif">${h ? t('hosts.editTitle', { name: h.label }) : t('hosts.addTitle')}</h2></div><button type="button" class="pv-x" data-close aria-label="${t('common.cancel')}">${icon('x', 14)}</button></div>
-    <div class="pv-form-body">
-      ${field(t('hosts.f.label'), html`<input class="pv-input" name="label" value="${c.label || ''}" placeholder="${t('hosts.f.labelPh')}" autocomplete="off" spellcheck="false" />`)}
-      ${field(t('hosts.f.source'), html`<span class="pv-seg" role="group"><button type="button" data-src="config" aria-pressed="${state.source === 'config'}">${t('hosts.f.fromConfig')}</button><button type="button" data-src="manual" aria-pressed="${state.source === 'manual'}">${t('hosts.f.manual')}</button></span>`)}
-      <div class="pr-mcp-k" data-k="config" ${state.source === 'config' ? '' : 'hidden'}>
-        ${field(
-          t('hosts.f.alias'),
-          cands.length
-            ? html`<select class="pr-select pv-input" name="alias">${!c.alias || cands.some((x) => x.alias === c.alias) ? '' : html`<option value="${c.alias}" selected>${c.alias}</option>`}${cands.map((x) => html`<option value="${x.alias}" ${x.alias === c.alias ? 'selected' : ''}>${x.alias} — ${x.user ? `${x.user}@` : ''}${x.hostname || x.alias}${x.port && x.port !== 22 ? `:${x.port}` : ''}</option>`)}</select>`
-            : html`<input class="pv-input pr-mono" name="alias" value="${c.alias || ''}" placeholder="${t('hosts.f.aliasNone')}" autocomplete="off" spellcheck="false" />`,
-          t('hosts.f.aliasHint'),
-        )}
-      </div>
-      <div class="pr-mcp-k" data-k="manual" ${state.source === 'manual' ? '' : 'hidden'}>
-        ${field(t('hosts.f.hostname'), html`<input class="pv-input pr-mono" name="hostname" value="${c.hostname || ''}" placeholder="203.0.113.10" autocomplete="off" spellcheck="false" />`)}
-        <div class="pr-host-pair">
-          ${field(t('hosts.f.user'), html`<input class="pv-input pr-mono" name="user" value="${c.user || ''}" placeholder="deploy" autocomplete="off" spellcheck="false" />`)}
-          ${field(t('hosts.f.port'), html`<input class="pv-input pr-mono" name="port" value="${c.port || ''}" placeholder="22" inputmode="numeric" autocomplete="off" />`)}
+  let access = h ? accessKey(h) : 'trusted';
+  let ignored = []; // parts of a pasted command that aren't kept
+  let active = -1; // the suggestion the arrow keys are on
+
+  const { layer } = modal(
+    html`
+      <div class="pv-form-head"><div class="pv-form-titles"><h2 class="pv-serif">${h ? t('hosts.editTitle', { name: h.label }) : t('hosts.addTitle')}</h2></div><button type="button" class="pv-x" data-close aria-label="${t('common.cancel')}">${icon('x', 14)}</button></div>
+      <div class="pv-form-body">
+        <label class="pv-field"><span class="pv-field-label">${t('hosts.f.hostname')}</span><span class="pv-field-ctrl pr-host-where">
+          <input class="pv-input pr-mono" name="target" value="${targetText(c)}" placeholder="user@host:port" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="pr-host-sug" />
+          <span class="pr-host-sug" id="pr-host-sug" role="listbox" hidden data-testid="host-suggestions"></span>
+          <span class="pr-mcp-hint" data-where data-testid="host-where"></span>
+        </span></label>
+        ${field(t('hosts.f.label'), html`<input class="pv-input" name="label" value="${c.label || ''}" autocomplete="off" spellcheck="false" />`)}
+        <div class="pr-host-own" data-own>
+          ${field(t('hosts.f.key'), html`<input class="pv-input pr-mono" name="identity_file" value="${c.identity_file || ''}" placeholder="${t('hosts.f.keyPh')}" autocomplete="off" autocapitalize="off" spellcheck="false" />`, t('hosts.f.keyHint'))}
+          ${field(t('hosts.f.jump'), html`<input class="pv-input pr-mono" name="proxy_jump" value="${c.proxy_jump || ''}" placeholder="${t('hosts.f.jumpPh')}" autocomplete="off" autocapitalize="off" spellcheck="false" />`)}
         </div>
-        ${field(t('hosts.f.key'), html`<input class="pv-input pr-mono" name="identity_file" value="${c.identity_file || ''}" placeholder="~/.ssh/id_ed25519" autocomplete="off" spellcheck="false" />`, t('hosts.f.keyHint'))}
-        ${field(t('hosts.f.jump'), html`<input class="pv-input pr-mono" name="proxy_jump" value="${c.proxy_jump || ''}" placeholder="${t('hosts.f.optional')}" autocomplete="off" spellcheck="false" />`, t('hosts.f.jumpHint'))}
+        ${field(t('hosts.f.dir'), html`<input class="pv-input pr-mono" name="default_dir" value="${c.default_dir || ''}" placeholder="${t('hosts.f.dirPh')}" autocomplete="off" autocapitalize="off" spellcheck="false" />`, t('hosts.f.dirHint'))}
+        ${field(
+          t('hosts.f.access'),
+          html`<span class="pv-seg" role="group" data-testid="host-access">${ACCESS.map((a) => html`<button type="button" data-access="${a}" aria-pressed="${access === a}">${t(`hosts.access.${a}`)}</button>`)}</span>`,
+          html`<span data-access-desc>${t(`hosts.accessDesc.${access}`)}</span>`,
+        )}
+        <div class="pr-host-formtest" data-test></div>
+        <div class="pr-mcp-formerr" role="alert" hidden></div>
       </div>
-      ${field(
-        t('hosts.f.access'),
-        html`<span class="pv-seg" role="group" data-testid="host-access">${ACCESS.map((a) => html`<button type="button" data-access="${a}" aria-pressed="${state.access === a}">${t(`hosts.access.${a}`)}</button>`)}</span>`,
-        html`<span data-access-desc>${t(`hosts.accessDesc.${state.access}`)}</span>`,
-      )}
-      ${field(t('hosts.f.dir'), html`<input class="pv-input pr-mono" name="default_dir" value="${c.default_dir || ''}" placeholder="/srv/app" autocomplete="off" spellcheck="false" />`, t('hosts.f.dirHint'))}
-      <div class="pr-host-formtest" data-test></div>
-      <div class="pr-mcp-formerr" role="alert" hidden></div>
-    </div>
-    <div class="pv-form-foot"><span class="pv-foot-note">${t('hosts.f.note')}</span><button type="button" class="pv-btn" data-close>${t('common.cancel')}</button><button type="submit" class="pv-btn" data-act="test" data-testid="host-form-test">${t('hosts.test')}</button><button type="submit" class="pv-btn is-ink" data-act="save" data-testid="host-form-save">${t('hosts.f.save')}</button></div>`;
+      <div class="pv-form-foot"><button type="submit" class="pv-btn" data-act="test" data-testid="host-form-test">${t('hosts.test')}</button><span class="pr-grow"></span><button type="button" class="pv-btn" data-close>${t('common.cancel')}</button><button type="submit" class="pv-btn is-ink" data-act="save" data-testid="host-form-save">${t(h ? 'hosts.f.save' : 'hosts.add')}</button></div>`,
+    {
+      testid: 'host-form',
+      onSubmit: async (form, submitter) => {
+        unpaste();
+        const p = parseTarget(input.value);
+        if (!p.host) return t('hosts.f.err.need');
+        if (p.badPort) return t('hosts.f.err.port');
+        const host = collect(p);
+        if (submitter?.dataset.act === 'test') {
+          const box = form.querySelector('[data-test]');
+          setHtml(box, html`<div class="pr-host-test is-busy"><span class="pr-spin is-xs"></span><span>${t('hosts.testing')}</span></div>`);
+          form.querySelector('.pr-mcp-formerr').hidden = true;
+          const key = '__form';
+          let result;
+          try {
+            result = await transport.call('ssh_test', { host });
+          } catch (e) {
+            result = { ok: false, error: { code: 'other', message: String(e?.message || e) } };
+          }
+          tests.set(key, { busy: false, result });
+          setHtml(box, testHtml(key));
+          tests.delete(key);
+          box.scrollIntoView({ block: 'nearest' });
+          return null; // stay open
+        }
+        try {
+          await transport.call('save_ssh_host', { id: h?.id || null, old_id: h?.id || null, host });
+        } catch (e) {
+          let msg = String(e?.message || e);
+          try {
+            const j = JSON.parse(msg);
+            const f = j.field;
+            const label = { hostname: t('hosts.f.hostname'), alias: t('hosts.f.hostname'), user: t('hosts.f.user'), proxy_jump: t('hosts.f.jump'), identity_file: t('hosts.f.key') }[f];
+            msg = label ? `${label}${getLang() === 'en' ? ': ' : '：'}${t('hosts.f.err.token')}` : t(`hosts.f.err.${f}`) !== `hosts.f.err.${f}` ? t(`hosts.f.err.${f}`) : j.message || msg;
+          } catch {}
+          return msg;
+        }
+        if (h) tests.delete(h.id);
+        loadHosts();
+        return '';
+      },
+    },
+  );
+  const form = layer.querySelector('form');
+  const input = form.elements.target;
+  const sug = layer.querySelector('#pr-host-sug');
 
-  const collect = (form) => {
-    const v = (n) => form.elements[n]?.value?.trim() || '';
-    const prodOn = state.access === 'production';
-    // sudo and the login shell's PATH need no setting now; an explicit
-    // `login_shell` in config.toml is kept.
-    const host = { label: v('label') || null, access: prodOn ? 'ask' : state.access, default_dir: v('default_dir'), login_shell: !!c.login_shell, tint: prodOn ? c.tint || 'red' : null };
-    if (state.source === 'config') host.alias = v('alias') || null;
-    else {
-      host.hostname = v('hostname') || null;
-      host.user = v('user') || null;
-      host.port = v('port') ? Number(v('port')) : null;
-      host.identity_file = v('identity_file') || null;
-      host.proxy_jump = v('proxy_jump') || null;
-    }
-    // Keep what this form doesn't edit.
-    for (const k of ['allow', 'deny']) if (c[k]) host[k] = c[k];
-    return host;
+  const configHost = (name) => (found || []).find((x) => x.alias === name) || (name && name === c.alias ? { alias: name } : null);
+
+  const collect = (p) => {
+    const v = (n) => form.elements[n].value.trim();
+    const known = !!configHost(p.host);
+    // sudo, the login shell and a host's own rules have no field here; what
+    // config.toml says of them is kept.
+    return withAccess(
+      {
+        ...c,
+        label: v('label') || null,
+        alias: known ? p.host : null,
+        hostname: known ? null : p.host,
+        user: p.user || null,
+        port: p.port,
+        identity_file: v('identity_file') || null,
+        proxy_jump: v('proxy_jump') || null,
+        default_dir: v('default_dir'),
+      },
+      access,
+    );
   };
 
-  const { layer } = modal(html`<div class="pr-skill-empty"><span class="pr-spin is-sm"></span>${t('wb.loading')}</div>`, {
-    testid: 'host-form',
-    onSubmit: async (form, submitter) => {
-      const host = collect(form);
-      if (!host.alias && !host.hostname) return t('hosts.f.err.need');
-      if (host.port != null && !(host.port >= 1 && host.port <= 65535)) return t('hosts.f.err.port');
-      if (submitter?.dataset.act === 'test') {
-        const box = form.querySelector('[data-test]');
-        setHtml(box, html`<div class="pr-host-test is-busy"><span class="pr-spin is-xs"></span><span>${t('hosts.testing')}</span></div>`);
-        form.querySelector('.pr-mcp-formerr').hidden = true;
-        const key = '__form';
-        tests.delete(key);
-        let result;
-        try {
-          result = await transport.call('ssh_test', { host });
-        } catch (e) {
-          result = { ok: false, error: { code: 'other', message: String(e?.message || e) } };
-        }
-        tests.set(key, { busy: false, result });
-        setHtml(box, testHtml(key));
-        tests.delete(key);
-        return null; // stay open
-      }
-      try {
-        const saved = await transport.call('save_ssh_host', { id: h?.id || null, old_id: h?.id || null, host });
-        if (saved?.id) open.add(saved.id);
-      } catch (e) {
-        let msg = String(e?.message || e);
-        try {
-          const j = JSON.parse(msg);
-          const f = j.field;
-          const label = { hostname: t('hosts.f.hostname'), alias: t('hosts.f.alias'), user: t('hosts.f.user'), proxy_jump: t('hosts.f.jump'), identity_file: t('hosts.f.key') }[f];
-          msg = label ? `${label}${getLang() === 'en' ? ': ' : '：'}${t('hosts.f.err.token')}` : t(`hosts.f.err.${f}`) !== `hosts.f.err.${f}` ? t(`hosts.f.err.${f}`) : j.message || msg;
-        } catch {}
-        return msg;
-      }
-      loadHosts();
-      return '';
-    },
+  /** A pasted `ssh …` becomes `user@host:port`, its key and its jump host. */
+  const unpaste = () => {
+    if (!isCommand(input.value)) return;
+    const p = parseTarget(input.value);
+    if (!p.host || p.badPort) return;
+    input.value = targetText(p);
+    if (p.identity_file) form.elements.identity_file.value = p.identity_file;
+    if (p.proxy_jump) form.elements.proxy_jump.value = p.proxy_jump;
+    ignored = p.ignored;
+    describe();
+  };
+
+  /** Under the field: what the address stands for; and which fields show. */
+  const describe = () => {
+    const p = parseTarget(input.value);
+    const x = !isCommand(input.value) && configHost(p.host);
+    const own = form.elements;
+    // A Host of the ssh config brings its own key and jump host.
+    layer.querySelector('[data-own]').hidden = !!x && !own.identity_file.value && !own.proxy_jump.value;
+    own.label.placeholder = p.host || t('hosts.f.labelPh');
+    setHtml(
+      layer.querySelector('[data-where]'),
+      x
+        ? html`<span class="pr-host-known">${icon('check', 12)}</span>${x.hostname ? t('hosts.f.known', { v: foundTarget({ ...x, user: p.user || x.user, port: p.port || x.port }) }) : t('hosts.f.knownAlias')}`
+        : ignored.length
+          ? t('hosts.f.ignored', { v: ignored.join(getLang() === 'en' ? ', ' : '、') })
+          : t('hosts.f.targetHint'),
+    );
+  };
+
+  const matches = () => {
+    const q = input.value.trim().toLowerCase();
+    if (isCommand(q) || q.includes('@')) return [];
+    const list = h ? found || [] : notAdded();
+    const hits = list.filter((x) => !q || x.alias.toLowerCase().includes(q) || String(x.hostname || '').toLowerCase().includes(q));
+    return hits.length === 1 && hits[0].alias.toLowerCase() === q ? [] : hits.slice(0, 6);
+  };
+  const suggest = (show) => {
+    const hits = show ? matches() : [];
+    if (active >= hits.length) active = -1;
+    sug.hidden = !hits.length;
+    input.setAttribute('aria-expanded', String(!!hits.length));
+    if (active >= 0) input.setAttribute('aria-activedescendant', `pr-host-sug-${active}`);
+    else input.removeAttribute('aria-activedescendant');
+    setHtml(sug, html`${hits.map((x, i) => html`<span class="pr-host-sugrow" role="option" id="pr-host-sug-${i}" data-pick="${x.alias}" aria-selected="${i === active}">${icon('terminal', 14)}<b>${x.alias}</b><small class="pr-mono">${foundTarget(x)}</small></span>`)}`);
+  };
+  const pick = (alias) => {
+    input.value = alias;
+    ignored = [];
+    active = -1;
+    suggest(false);
+    describe();
+  };
+
+  input.addEventListener('input', () => {
+    ignored = [];
+    active = -1;
+    suggest(!!input.value.trim());
+    describe();
+  });
+  input.addEventListener('paste', () => setTimeout(() => (unpaste(), suggest(false))));
+  input.addEventListener('blur', () => {
+    unpaste();
+    suggest(false);
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
+    const n = sug.hidden ? 0 : sug.children.length;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (n) active = (active + (e.key === 'ArrowDown' ? 1 : n - (active < 0 ? 0 : 1))) % n;
+      suggest(true);
+    } else if (e.key === 'Enter' && n && active >= 0) {
+      e.preventDefault();
+      pick(sug.children[active].dataset.pick);
+    } else if (e.key === 'Escape' && n) {
+      e.preventDefault();
+      e.stopPropagation();
+      suggest(false);
+    }
+  });
+  // What was said about the old values goes when they change.
+  form.addEventListener('input', () => {
+    form.querySelector('.pr-mcp-formerr').hidden = true;
+    setHtml(form.querySelector('[data-test]'), '');
+  });
+  // Enter in a field saves (「測試連線」 is the form's first submit button).
+  form.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing || e.defaultPrevented || !e.target.matches('input')) return;
+    e.preventDefault();
+    form.requestSubmit(form.querySelector('[data-act="save"]'));
+  });
+  // Before the field's blur closes the list.
+  sug.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    const o = e.target.closest('[data-pick]');
+    if (o) pick(o.dataset.pick);
   });
   layer.addEventListener('click', (e) => {
-    const src = e.target.closest('[data-src]');
-    if (src) {
-      state.source = src.dataset.src;
-      for (const b of layer.querySelectorAll('[data-src]')) b.setAttribute('aria-pressed', String(b.dataset.src === state.source));
-      for (const box of layer.querySelectorAll('.pr-mcp-k')) box.hidden = box.dataset.k !== state.source;
-      return;
-    }
     const acc = e.target.closest('[data-access]');
-    if (acc) {
-      state.access = acc.dataset.access;
-      for (const b of layer.querySelectorAll('[data-access]')) b.setAttribute('aria-pressed', String(b.dataset.access === state.access));
-      const d = layer.querySelector('[data-access-desc]');
-      if (d) d.textContent = t(`hosts.accessDesc.${state.access}`);
-      return;
-    }
+    if (!acc) return;
+    access = acc.dataset.access;
+    for (const b of layer.querySelectorAll('[data-access]')) b.setAttribute('aria-pressed', String(b.dataset.access === access));
+    layer.querySelector('[data-access-desc]').textContent = t(`hosts.accessDesc.${access}`);
   });
-  aliases().then((cands) => {
-    const form = layer.querySelector('form');
-    if (!form) return;
-    const usable = (cands || []).filter((x) => !x.already || x.alias === c.alias);
-    if (!h && !usable.length && !c.alias) {
-      state.source = 'manual';
-    }
-    setHtml(form, formHtml(usable));
-    requestAnimationFrame(() => form.querySelector('[name="label"]')?.focus());
-  });
-}
-
-function openImport() {
-  const picked = new Set();
-  let cands = null;
-  const listHtml = () =>
-    cands == null
-      ? html`<div class="pr-skill-empty"><span class="pr-spin is-sm"></span>${t('wb.loading')}</div>`
-      : cands.length
-        ? html`<div class="pr-host-import">${cands.map(
-            (x) => html`<button type="button" class="pr-host-cand" role="checkbox" aria-checked="${picked.has(x.alias)}" data-alias="${x.alias}" ${x.already ? 'disabled' : ''} data-testid="host-cand">
-              <span class="pp-host-check">${picked.has(x.alias) || x.already ? icon('check', 11) : ''}</span>
-              <span class="pr-host-cand-text"><b>${x.alias}</b><small class="pr-mono">${x.user ? `${x.user}@` : ''}${x.hostname || x.alias}${x.port && x.port !== 22 ? `:${x.port}` : ''}${x.proxy_jump ? ` · ${t('hosts.jump', { h: x.proxy_jump })}` : ''}</small></span>
-              ${x.already ? html`<span class="pr-host-cand-tag">${t('hosts.already')}</span>` : ''}
-            </button>`,
-          )}</div>`
-        : html`<p class="pr-set-desc">${t('hosts.importNone')}</p>`;
-  const inner = () => html`
-    <div class="pv-form-head"><span class="pv-logo is-glyph">${icon('download', 20)}</span><div class="pv-form-titles"><h2 class="pv-serif">${t('hosts.importTitle')}</h2></div><button type="button" class="pv-x" data-close aria-label="${t('common.cancel')}">${icon('x', 14)}</button></div>
-    <div class="pv-form-body">
-      <p class="pr-set-desc" style="margin:0">${t('hosts.importDesc')}</p>
-      <div data-list>${listHtml()}</div>
-      <div class="pr-mcp-formerr" role="alert" hidden></div>
-    </div>
-    <div class="pv-form-foot"><span></span><button type="button" class="pv-btn" data-close>${t('common.cancel')}</button><button type="submit" class="pv-btn is-ink" data-testid="hosts-import-go" ${picked.size ? '' : 'disabled'}>${t('hosts.importGo', { n: picked.size })}</button></div>`;
-  const { layer } = modal(inner(), {
-    testid: 'host-import',
-    onSubmit: async () => {
-      const failed = [];
-      for (const alias of picked) {
-        try {
-          await transport.call('save_ssh_host', { host: { alias, label: alias, access: 'ask' } });
-        } catch (e) {
-          failed.push(`${alias}: ${e?.message || e}`);
-        }
-      }
-      loadHosts();
-      if (failed.length) return failed.join('\n');
-      emit('toast', { level: 'success', text: t('hosts.imported', { n: picked.size }) });
-      return '';
-    },
-  });
-  const redraw = () => {
-    const form = layer.querySelector('form');
-    if (form) setHtml(form, inner());
-  };
-  layer.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-alias]');
-    if (!b || b.disabled) return;
-    if (picked.has(b.dataset.alias)) picked.delete(b.dataset.alias);
-    else picked.add(b.dataset.alias);
-    redraw();
-  });
-  aliasCache = null;
-  aliases().then((list) => {
-    cands = list || [];
-    for (const x of cands) if (!x.already) picked.add(x.alias);
-    redraw();
+  describe();
+  if (found == null) loadFound().then(describe);
+  requestAnimationFrame(() => {
+    input.focus();
+    if (h) input.setSelectionRange(input.value.length, input.value.length);
   });
 }
 

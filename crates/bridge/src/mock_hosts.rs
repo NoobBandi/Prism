@@ -1,4 +1,4 @@
-//! The mock's fake SSH hosts (`prism-devserver --mock`): Settings › Hosts,
+//! The mock's fake SSH hosts (`prism-devserver --mock`): Settings › SSH Hosts,
 //! the host chips and remote turns can be exercised without a server.
 //!
 //! - `staging` connects; the first time it asks to trust its host key.

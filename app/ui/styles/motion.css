@@ -238,6 +238,15 @@
 .pr-ctx-ico { display: inline-flex; flex: none; color: var(--muted-foreground); }
 .pr-ctx-label { flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pr-ctx-hint { flex: none; font: 11px/1 var(--ag-v2-font-mono); color: var(--placeholder); }
+/* Choices with a second line, a check on the current one; a removal in red. */
+.pr-ctx:has(.pr-ctx-item[data-two="true"]) { width: 320px; max-width: 320px; }
+.pr-ctx-item[data-two="true"] { height: auto; align-items: flex-start; padding: 7px 8px; }
+.pr-ctx-item[data-two="true"] .pr-ctx-ico, .pr-ctx-item[data-two="true"] .pr-ctx-check { margin-top: 1px; }
+.pr-ctx-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.pr-ctx-text .pr-ctx-label { line-height: 1.25; color: var(--foreground); }
+.pr-ctx-desc { font: 400 11.5px/1.45 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.pr-ctx-check { flex: none; display: inline-flex; color: var(--foreground); }
+.pr-ctx-item[data-danger="true"], .pr-ctx-item[data-danger="true"]:hover, .pr-ctx-item[data-danger="true"] .pr-ctx-ico { color: color-mix(in srgb, var(--danger) 82%, var(--foreground)); }
 .pr-ctx-sep { height: 1px; margin: 4px 6px; background: var(--border-etched); }
 .ag-v2-stage[data-theme="light"] .pr-ctx { background: #fff; box-shadow: 0 14px 36px -12px rgba(15, 23, 42, 0.25), 0 0 0 1px rgba(15, 23, 42, 0.08); }
 

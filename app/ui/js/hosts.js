@@ -1,4 +1,4 @@
-// SSH hosts: the saved hosts (Settings › Hosts), their connection state
+// SSH hosts: the saved hosts (Settings › SSH Hosts), their connection state
 // (`ssh_status` events), and which hosts the open conversation — or the
 // next new one — has attached. Login prompts are in ssh-prompt.js.
 //

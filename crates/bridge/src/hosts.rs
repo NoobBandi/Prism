@@ -1,4 +1,4 @@
-//! Settings › Hosts and the host chips: the `ssh_*` bridge commands.
+//! Settings › SSH Hosts and the host chips: the `ssh_*` bridge commands.
 //!
 //! | cmd | args | result |
 //! | --- | --- | --- |

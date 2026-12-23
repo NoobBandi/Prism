@@ -42,8 +42,8 @@ let closeTimer = 0;
 export const SETTINGS_TABS = [
   { id: 'general', icon: 'sliders-tune' },
   { id: 'providers', icon: 'plug' },
-  { id: 'mcp', icon: 'hammer' },
   { id: 'hosts', icon: 'server' },
+  { id: 'mcp', icon: 'hammer' },
   { id: 'skills', icon: 'sparkle' },
   { id: 'appearance', icon: 'palette' },
   { id: 'about', icon: 'info' },
@@ -54,7 +54,7 @@ export function settingsTab() {
 }
 
 /** Sections as the list groups them (a thin rule between groups). */
-const NAV_GROUPS = [['general', 'appearance'], ['providers', 'mcp', 'hosts', 'skills'], ['about']];
+const NAV_GROUPS = [['general', 'appearance'], ['providers', 'hosts', 'mcp', 'skills'], ['about']];
 const DOCS_URL = 'https://github.com/NoobBandi/Prism/tree/main/docs';
 const ISSUES_URL = 'https://github.com/NoobBandi/Prism/issues';
 

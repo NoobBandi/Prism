@@ -1,4 +1,4 @@
-/* SSH hosts: composer chips and their card, Settings › Hosts, the login
+/* SSH hosts: composer chips and their card, Settings › SSH Hosts, the login
    prompt dialog, host badges on approvals / tool rows / changes / jobs, and
    the project page's default hosts. Calm: no glow, tones from the theme. */
 
@@ -100,24 +100,64 @@
 .pr-sp .pr-btn.is-primary { box-shadow: none; }
 .pr-sp-layer[data-closing] .pr-sp { animation: prModalOut 150ms var(--ag-ease-in) forwards; }
 
-/* ── Settings › Hosts ─────────────────────────────────────────────────────── */
-/* One list of hosts, rows split by a hairline (Settings sections are flat). */
-.pr-host-list { gap: 0; }
-.pr-host-list .pr-host-card { border-radius: 0; }
-.pr-host-list .pr-host-card + .pr-host-card { border-top: 1px solid var(--border-etched); }
-.pr-set-layer .pr-host-list .pr-mcp-main { padding: 13px 0 13px 2px; }
-.pr-set-layer .pr-host-list .pr-mcp-row { padding-right: 2px; }
-.pr-set-layer .pr-host-list .pr-mcp-detail { padding: 4px 2px 16px 22px; border-top: 0; }
-.pr-host-card .pr-mcp-name { flex-wrap: wrap; row-gap: 4px; }
-.pr-host-card[data-state="failed"] .pr-mcp-state { color: color-mix(in srgb, var(--warning) 85%, var(--foreground)); }
-.pr-host-card[data-state="connected"] .pr-mcp-state { color: var(--secondary-foreground); }
-.pr-host-detail { gap: 12px; }
-.pr-host-meta { margin: 0; display: grid; grid-template-columns: max-content 1fr; column-gap: 16px; row-gap: 8px; font-size: 12.5px; }
-.pr-host-meta > div { display: contents; }
-.pr-host-meta dt { color: var(--muted-foreground); }
-.pr-host-meta dd { margin: 0; color: var(--foreground); min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
-.pr-host-meta dd small { font-size: 11.5px; line-height: 1.45; color: var(--placeholder); }
-.pr-host-meta .pr-host-used { color: var(--muted-foreground); }
+/* ── Settings › SSH Hosts ─────────────────────────────────────────────────── */
+/* Hosts are rows of one bordered card: tile, name, state and address, then
+   the access level, a menu and connect. Notes unfold under their row. */
+.pr-host-sec { display: flex; flex-direction: column; gap: 14px; }
+.pr-host-sechead { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+.pr-host-sechead > div { min-width: 0; }
+.pr-host-sechead > .pv-btn { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.pr-host-h { margin: 0; font: 600 14px/1.35 var(--ag-v2-font-sans); color: var(--foreground); }
+.pr-host-h.is-page { font-size: 17px; }
+.pr-host-sechead .pr-set-desc { margin-bottom: 0; }
+.pr-host-box { border: 1px solid var(--border-etched); border-radius: 12px; background: color-mix(in srgb, var(--foreground) 2.5%, transparent); overflow: hidden; }
+.pr-host-box > * + * { border-top: 1px solid var(--border-etched); }
+.pr-host-row { display: flex; align-items: center; gap: 13px; min-height: 64px; padding: 11px 14px; box-sizing: border-box; }
+.pr-host-row.is-found { min-height: 56px; padding-block: 8px; }
+.pr-host-tile { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; color: var(--secondary-foreground); background: color-mix(in srgb, var(--foreground) 6%, transparent); }
+.pr-host-row.is-found .pr-host-tile { color: var(--muted-foreground); background: none; }
+.pr-host-copy { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.pr-host-name { font: 500 13.5px/1.3 var(--ag-v2-font-sans); color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-host-line { display: flex; align-items: center; gap: 6px; min-width: 0; font: 400 12px/1.35 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.pr-host-line .pr-mcp-dot { width: 7px; height: 7px; }
+.pr-host-line .pr-mcp-dot[data-tone="busy"] { width: 12px; height: 12px; margin: 0 -1px 0 -2px; }
+.pr-host-state { flex: none; font-variant-numeric: tabular-nums; }
+.pr-host-sep { color: var(--placeholder); }
+.pr-host-target { min-width: 0; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-host-about { font: 400 11.5px/1.35 var(--ag-v2-font-sans); color: var(--placeholder); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-host-card[data-state="connected"] .pr-host-state { color: var(--secondary-foreground); }
+.pr-host-card[data-state="failed"] .pr-host-state { color: color-mix(in srgb, var(--warning) 85%, var(--foreground)); }
+.pr-host-ctrl { flex: none; display: flex; align-items: center; gap: 4px; }
+.pr-host-access, .pr-host-menu {
+  all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 28px; border-radius: 7px; cursor: pointer;
+  font: 400 12.5px/1 var(--ag-v2-font-sans); color: var(--muted-foreground); transition: background 100ms ease, color 100ms ease;
+}
+.pr-host-access { padding: 0 7px 0 9px; }
+.pr-host-menu { width: 28px; margin-right: 6px; }
+.pr-host-access svg { color: var(--placeholder); }
+:is(.pr-host-access, .pr-host-menu):is(:hover, [aria-expanded="true"]) { background: var(--hover-wash); color: var(--foreground); }
+:is(.pr-host-access, .pr-host-menu, .pr-host-showall, .pr-host-x):focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent); outline-offset: -2px; }
+.pr-host-access[data-access-now="production"], .pr-host-access[data-access-now="production"]:hover { color: color-mix(in srgb, var(--danger) 82%, var(--foreground)); }
+/* One width, so a row keeps still while its button changes. */
+.pv-btn.pr-host-go { min-width: 78px; height: 28px; font-size: 12.5px; justify-content: center; }
+.pv-btn.pr-host-go.is-quiet { color: var(--muted-foreground); }
+.pv-btn.pr-host-go.is-quiet:hover { color: var(--foreground); }
+.pr-host-under { padding: 0 14px 13px 61px; }
+.pr-host-showall { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 11px 14px; text-align: center; cursor: pointer; font: 400 12.5px/1.2 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.pr-host-showall:hover { background: var(--hover-wash); color: var(--foreground); }
+.pr-host-box.is-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 30px 28px 32px; text-align: center; }
+.pr-host-box.is-empty > * + * { border-top: 0; }
+.pr-host-box.is-empty .pr-host-tile { width: 40px; height: 40px; border-radius: 11px; margin-bottom: 6px; }
+.pr-host-box.is-empty .pr-set-desc { max-width: 46ch; margin: 0; }
+.pr-set-ctrl:has(> [data-hostact="audit"]) { display: flex; align-items: center; gap: 12px; }
+@media (max-width: 900px) {
+  .pr-host-row { flex-wrap: wrap; }
+  .pr-host-card .pr-host-copy { flex-basis: calc(100% - 47px); }
+  .pr-host-card .pr-host-ctrl { margin-left: 38px; }
+}
+.pr-host-x { all: unset; margin-left: auto; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; cursor: pointer; }
+.pr-host-x:hover { background: var(--hover-wash); }
+.pr-host-test-title .pr-host-x svg { color: var(--muted-foreground); }
 .pr-host-test { display: flex; flex-direction: column; gap: 4px; padding: 9px 12px; border-radius: var(--ag-v2-r-sm); font-size: 12px; color: var(--secondary-foreground); background: color-mix(in srgb, var(--success) 7%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--success) 20%, transparent); }
 .pr-host-test.is-busy { flex-direction: row; align-items: center; gap: 8px; background: color-mix(in srgb, var(--foreground) 4%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched); }
 .pr-host-test-title { display: flex; align-items: center; gap: 6px; font-weight: 500; color: var(--foreground); }
@@ -152,31 +192,43 @@
 .pr-ha-dec b { font-weight: 500; color: color-mix(in srgb, var(--warning) 80%, var(--foreground)); }
 .pr-host-audit-empty { padding: 10px 2px; font-size: 12px; color: var(--muted-foreground); }
 
-/* Add / edit / import forms. */
+/* Add / edit form, and the rules'. */
 .pv-pal.pr-host-form { --pv-flabel: 96px; }
 .pv-pal.pr-host-form.is-wide { width: min(680px, calc(100vw - 48px)); }
-.pr-host-form select.pv-input { height: 32px; padding-right: 28px; }
-.pr-host-pair { display: grid; grid-template-columns: 1fr 150px; gap: 14px; }
-.pr-host-pair .pv-field:last-child { --pv-flabel: 52px; }
+.pr-host-own { display: flex; flex-direction: column; gap: 16px; }
+.pr-host-own[hidden] { display: none; }
 .pr-host-formtest:empty { display: none; }
-.pr-host-import { display: flex; flex-direction: column; gap: 2px; max-height: 340px; overflow: auto; margin: 2px -6px 0; }
-.pr-host-cand, .pp-host {
+.pr-host-where { position: relative; }
+.pr-host-known { display: inline-flex; vertical-align: -2px; margin-right: 5px; color: var(--success); }
+/* Hosts of the ssh config, under the field while typing. */
+.pr-host-sug {
+  position: absolute; z-index: 3; left: 0; right: 0; top: 38px; padding: 4px; border-radius: 10px;
+  background: var(--surface-2); box-shadow: 0 14px 36px -10px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--border);
+}
+.pr-host-sug[hidden] { display: none; }
+.pr-host-sugrow { display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 9px; border-radius: 6px; cursor: pointer; font: 400 13px/1 var(--ag-v2-font-sans); color: var(--foreground); }
+.pr-host-sugrow:hover, .pr-host-sugrow[aria-selected="true"] { background: var(--hover-wash); }
+.pr-host-sugrow svg { flex: none; color: var(--muted-foreground); }
+.pr-host-sugrow b { flex: none; font-weight: 500; }
+.pr-host-sugrow small { min-width: 0; margin-left: auto; font-size: 11.5px; line-height: 1.4; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-v2-stage[data-theme="light"] .pr-host-sug { background: #fff; box-shadow: 0 14px 36px -12px rgba(15, 23, 42, 0.25), 0 0 0 1px rgba(15, 23, 42, 0.08); }
+
+/* A project's default hosts: rows to tick. */
+.pp-host {
   all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 42px; padding: 6px 8px;
   border-radius: 8px; cursor: pointer; color: var(--secondary-foreground);
 }
-.pr-host-cand:hover:not([disabled]), .pp-host:hover { background: var(--hover-wash); color: var(--foreground); }
-.pr-host-cand:focus-visible, .pp-host:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 55%, transparent); outline-offset: -2px; }
-.pr-host-cand[disabled] { cursor: default; opacity: 0.55; }
+.pp-host:hover { background: var(--hover-wash); color: var(--foreground); }
+.pp-host:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 55%, transparent); outline-offset: -2px; }
 .pp-host-check {
   flex: none; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 5px;
   box-shadow: inset 0 0 0 1.5px var(--border-strong); color: var(--background);
   transition: background var(--ag-dur-1) ease, box-shadow var(--ag-dur-1) ease;
 }
-[aria-checked="true"] > .pp-host-check, .pr-host-cand[disabled] > .pp-host-check { background: var(--foreground); box-shadow: none; }
-.pr-host-cand-text, .pp-host-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.pr-host-cand-text b, .pp-host-text b { font: 500 13px/1.3 var(--ag-v2-font-sans); color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pr-host-cand-text small, .pp-host-text small { font-size: 11px; color: var(--placeholder); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pr-host-cand-tag { flex: none; font-size: 11px; color: var(--muted-foreground); }
+[aria-checked="true"] > .pp-host-check { background: var(--foreground); box-shadow: none; }
+.pp-host-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pp-host-text b { font: 500 13px/1.3 var(--ag-v2-font-sans); color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-host-text small { font-size: 11px; color: var(--placeholder); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ── Changes card: remote files ───────────────────────────────────────────── */
 .pr-chg-list li.is-remote { display: flex; align-items: center; gap: 4px; }

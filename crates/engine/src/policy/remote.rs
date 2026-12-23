@@ -563,7 +563,7 @@ pub fn evaluate_remote(tool: &str, kind: &ApprovalKind, policy: ApprovalPolicy, 
 
 fn read_only_reason(host: &str) -> String {
     format!(
-        "{host} is read only: the agent may read files and run read commands (ls, cat, grep, git status, systemctl status …) there, nothing else. Ask the user to change its access in Settings › Hosts if more is needed."
+        "{host} is read only: the agent may read files and run read commands (ls, cat, grep, git status, systemctl status …) there, nothing else. Ask the user to change its access in Settings › SSH Hosts if more is needed."
     )
 }
 

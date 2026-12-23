@@ -115,7 +115,7 @@ tint = "red"             # production: every change asks, each time
 ```
 
 A host does nothing until it is attached to a conversation (the composer's
-**+** menu › Hosts, or a project's default hosts). The agent then gets
+**+** menu › SSH Hosts, or a project's default hosts). The agent then gets
 `ssh_exec`, `ssh_read_file`, `ssh_write_file` and `ssh_apply_patch` for the
 attached hosts only.
 
@@ -123,7 +123,7 @@ attached hosts only.
   refused. `ask`: reads run, every other command and every write asks.
   `trusted`: follows the conversation's approval level; Full auto runs remote
   commands without asking only on trusted hosts, and never on production
-  (tinted) ones. In Settings › Hosts the choice is 唯讀, 正式環境 (`ask` with
+  (tinted) ones. In Settings › SSH Hosts the choice is 唯讀, 正式環境 (`ask` with
   a tint), 每次詢問 or 信任; new hosts start at 信任.
 - **Rules.** `[ssh] read_allow` lists the commands that run without asking
   (`ls`, `cat`, `grep`, `df`, `ps`, `git status`, `systemctl status`,

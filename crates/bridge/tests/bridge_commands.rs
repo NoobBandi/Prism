@@ -383,7 +383,7 @@ async fn real_bridge_errors_and_events() {
     assert!(changes.contains(&"deleted"));
 }
 
-/// Settings › Hosts on the real bridge: save (with validation and a fresh
+/// Settings › SSH Hosts on the real bridge: save (with validation and a fresh
 /// id), list, a whole-config save from an older UI keeps the hosts, delete.
 /// No connection is made.
 #[tokio::test]

@@ -125,7 +125,7 @@ struct Inner {
     threads: Mutex<HashMap<String, MockThread>>,
     /// Space the fake checkpoint stores use: (bytes, stores, orphan bytes, orphan stores).
     checkpoints: Mutex<(u64, u64, u64, u64)>,
-    /// Fake SSH hosts (Settings › Hosts, chips, remote turns).
+    /// Fake SSH hosts (Settings › SSH Hosts, chips, remote turns).
     hosts: crate::mock_hosts::MockHosts,
     sink: EventSink,
     /// Keep working: Pause all (the engine's STOP file).

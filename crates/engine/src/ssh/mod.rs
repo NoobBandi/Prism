@@ -199,7 +199,7 @@ impl SshManager {
         if let Some(h) = self.host(id) {
             return Ok(ResolvedHost::from_config(id, &h));
         }
-        self.transient.lock().unwrap().get(id).cloned().ok_or_else(|| SshErrorInfo::new(SshErrorCode::Other, format!("There is no host '{id}' in Settings › Hosts.")))
+        self.transient.lock().unwrap().get(id).cloned().ok_or_else(|| SshErrorInfo::new(SshErrorCode::Other, format!("There is no host '{id}' in Settings › SSH Hosts.")))
     }
 
     pub fn facts(&self, id: &str) -> Option<SshFacts> {
@@ -540,7 +540,7 @@ impl SshManager {
         });
     }
 
-    // ── Settings › Hosts ────────────────────────────────────────────────────
+    // ── Settings › SSH Hosts ────────────────────────────────────────────────────
 
     /// Test a saved host (it stays connected) or an unsaved one (closed after).
     pub async fn test(&self, id: Option<&str>, unsaved: Option<&SshHost>) -> TestResult {

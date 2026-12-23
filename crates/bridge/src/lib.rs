@@ -242,7 +242,7 @@ pub fn merge_config_from_ui(current: &Config, args: &Value) -> Result<Config, St
     let mut next: Config =
         serde_json::from_value(raw).map_err(|e| format!("invalid config: {e}"))?;
     // SSH hosts and `[ssh]` change only through their own commands
-    // (Settings › Hosts): a config the UI loaded earlier can't drop a host.
+    // (Settings › SSH Hosts): a config the UI loaded earlier can't drop a host.
     next.ssh = current.ssh.clone();
     next.ssh_hosts = current.ssh_hosts.clone();
     for (id, p) in next.providers.iter_mut() {

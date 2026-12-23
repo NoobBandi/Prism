@@ -701,7 +701,7 @@ function branchChipHtml(cwd) {
 
 // SSH hosts attached to the conversation (or the next new one): one chip
 // each, with its connection state; its card connects, detaches or opens
-// Settings › Hosts.
+// Settings › SSH Hosts.
 const MAX_HOST_CHIPS = 3;
 
 function hostCardHtml(id, draft) {

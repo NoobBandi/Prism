@@ -189,7 +189,7 @@ impl Shared {
             )));
         }
         let Some(h) = self.mgr.host(&id) else {
-            return Err(ToolError::Failed(format!("the host '{id}' was removed in Settings › Hosts.")));
+            return Err(ToolError::Failed(format!("the host '{id}' was removed in Settings › SSH Hosts.")));
         };
         let rh = ResolvedHost::from_config(&id, &h);
         Ok((id, h, rh))
@@ -1033,7 +1033,7 @@ pub struct RestorePreview {
 
 fn backup_and_host(mgr: &SshManager, conversation: &str, backup: &str) -> Result<(crate::ssh::BackupMeta, Option<Vec<u8>>, SshHost), String> {
     let (meta, content) = mgr.backups.load(conversation, backup).ok_or("That backup is no longer there.")?;
-    let host = mgr.host(&meta.host).ok_or_else(|| format!("The host '{}' is no longer in Settings › Hosts.", meta.host))?;
+    let host = mgr.host(&meta.host).ok_or_else(|| format!("The host '{}' is no longer in Settings › SSH Hosts.", meta.host))?;
     Ok((meta, content, host))
 }
 

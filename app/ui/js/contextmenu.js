@@ -203,7 +203,8 @@ export function closeContextMenu() {
 /**
  * A menu under a button (`items` as for the right-click menu), right-aligned
  * to it. `focus`: the first item takes focus (opened from the keyboard). A
- * second click on the button closes it.
+ * second click on the button closes it. An item may have a second line
+ * (`desc`), a check (`checked`) and a warning colour (`danger`).
  */
 export function openMenuAt(btn, items, { focus = false } = {}) {
   if (closed.anchor === btn && performance.now() - closed.at < 600) return;
@@ -230,9 +231,10 @@ function open(x, y, items) {
     html`${items.map((it) =>
       it === 'sep'
         ? html`<div class="pr-ctx-sep" role="separator"></div>`
-        : html`<button type="button" class="pr-ctx-item" role="menuitem" data-glide-row data-ctx="${it.id}" ${it.disabled ? 'disabled' : ''}>
+        : html`<button type="button" class="pr-ctx-item" role="menuitem" data-glide-row data-ctx="${it.id}" data-danger="${!!it.danger}" data-two="${!!it.desc}" ${it.checked == null ? '' : html`aria-current="${it.checked}"`} ${it.disabled ? 'disabled' : ''}>
             <span class="pr-ctx-ico">${icon(it.icon, 14)}</span>
-            <span class="pr-ctx-label">${it.label}</span>
+            ${it.desc ? html`<span class="pr-ctx-text"><span class="pr-ctx-label">${it.label}</span><span class="pr-ctx-desc">${it.desc}</span></span>` : html`<span class="pr-ctx-label">${it.label}</span>`}
+            ${it.checked ? html`<span class="pr-ctx-check">${icon('check', 14)}</span>` : ''}
             ${it.hint ? html`<span class="pr-ctx-hint">${it.hint}</span>` : ''}
           </button>`,
     )}`,

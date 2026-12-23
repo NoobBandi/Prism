@@ -1213,7 +1213,7 @@ impl Thread {
                     &self.session,
                     &policy::RemoteRules { global: &self.config.shell, ssh: &self.config.ssh, host_id: host, host: h },
                 ),
-                None => Decision::Reject(format!("the host '{host}' was removed in Settings › Hosts")),
+                None => Decision::Reject(format!("the host '{host}' was removed in Settings › SSH Hosts")),
             },
             None => policy::evaluate(&call.name, kind, level, &self.session, &self.config.shell),
         };

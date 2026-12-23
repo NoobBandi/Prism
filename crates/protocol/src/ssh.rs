@@ -1,5 +1,5 @@
 //! SSH hosts: connection state, login prompts and errors the front-end shows
-//! (Settings › Hosts, the host chips under the composer, prompt dialogs).
+//! (Settings › SSH Hosts, the host chips under the composer, prompt dialogs).
 //!
 //! These events belong to a connection, not a conversation: the bridge sends
 //! them with `thread_id: null`.
