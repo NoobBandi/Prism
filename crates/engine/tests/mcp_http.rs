@@ -1,6 +1,6 @@
 //! MCP over streamable HTTP against a tiny raw HTTP/1.1 server.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -216,4 +216,111 @@ async fn manager_starts_an_http_server() {
     assert_eq!((st.state.as_str(), st.transport.as_str()), ("ready", "http"), "{st:?}");
     let names: Vec<String> = m.tools().iter().map(|t| t.name().to_string()).collect();
     assert_eq!(names, vec!["mcp__web__search", "mcp__web__post"]);
+}
+
+#[derive(Default)]
+struct Keys {
+    map: Mutex<HashMap<String, String>>,
+    off: bool,
+}
+impl prism_config::KeyStore for Keys {
+    fn enabled(&self) -> bool {
+        !self.off
+    }
+    fn get(&self, id: &str) -> prism_config::Result<Option<String>> {
+        Ok(self.map.lock().unwrap().get(id).cloned())
+    }
+    fn set(&self, id: &str, key: &str) -> prism_config::Result<()> {
+        self.map.lock().unwrap().insert(id.into(), key.into());
+        Ok(())
+    }
+    fn delete(&self, id: &str) -> prism_config::Result<()> {
+        self.map.lock().unwrap().remove(id);
+        Ok(())
+    }
+}
+
+async fn state_of(e: &prism_engine::Engine, name: &str) -> prism_protocol::McpServerStatus {
+    let end = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let st = e.mcp_status().into_iter().find(|s| s.name == name).expect("configured");
+        if st.state != "starting" {
+            return st;
+        }
+        assert!(tokio::time::Instant::now() < end);
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+}
+
+/// A server that wants the token `right`.
+fn guarded(r: &Req) -> String {
+    match r.headers.get("authorization").map(String::as_str) {
+        Some("Bearer right") => good(r),
+        _ => status("401 Unauthorized"),
+    }
+}
+
+/// A token typed in Settings lives in the keyring: the server gets it, the
+/// config file never does, and it moves and goes with its server.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn typed_token_is_kept_in_the_keyring() {
+    let (url, _) = server(guarded).await;
+    let home = tempfile::tempdir().unwrap();
+    let keys = Arc::new(Keys::default());
+    let e = prism_engine::Engine::with_home_and_keys(Default::default(), home.path().to_path_buf(), keys.clone());
+    let file = || std::fs::read_to_string(home.path().join("config.toml")).unwrap();
+    let key = |n: &str| keys.map.lock().unwrap().get(&format!("mcp:{n}")).cloned();
+
+    // None yet: the status says what is missing.
+    e.save_mcp_server("web", None, cfg(&url), None).unwrap();
+    let st = state_of(&e, "web").await;
+    assert_eq!((st.state.as_str(), st.needs_auth), ("failed", true), "{st:?}");
+
+    // A wrong one, then the right one pasted with "Bearer": reconnects each time.
+    e.save_mcp_server("web", Some("web"), cfg(&url), Some("wrong")).unwrap();
+    assert!(state_of(&e, "web").await.needs_auth);
+    e.save_mcp_server("web", Some("web"), cfg(&url), Some(" Bearer right ")).unwrap();
+    let st = state_of(&e, "web").await;
+    assert_eq!((st.state.as_str(), st.needs_auth), ("ready", false), "{st:?}");
+    assert!(file().contains("token_saved = true") && !file().contains("right"), "{}", file());
+
+    // Editing something else keeps it; so does a new name.
+    let mut other = cfg(&url);
+    other.http_headers.insert("X-Team".into(), "core".into());
+    e.save_mcp_server("web", Some("web"), other.clone(), None).unwrap();
+    assert_eq!(state_of(&e, "web").await.state, "ready");
+    e.save_mcp_server("site", Some("web"), other.clone(), None).unwrap();
+    assert_eq!(state_of(&e, "site").await.state, "ready");
+    assert_eq!((key("web"), key("site").is_some()), (None, true));
+
+    // What can't be saved stores nothing.
+    e.save_mcp_server("bad", None, McpServerConfig::default(), Some("t")).unwrap_err();
+    e.save_mcp_server("bad", None, cfg("ftp://x"), Some("t")).unwrap_err();
+    e.save_mcp_server("site", None, cfg(&url), Some("t")).unwrap_err();
+    assert_eq!((key("bad"), key("site").as_deref()), (None, Some("Bearer right")));
+
+    // Taking the token out, and removing the server, clear the keyring.
+    e.save_mcp_server("site", Some("site"), other.clone(), Some("")).unwrap();
+    assert!(state_of(&e, "site").await.needs_auth && key("site").is_none());
+    e.save_mcp_server("site", Some("site"), other, Some("right")).unwrap();
+    e.delete_mcp_server("site").unwrap();
+    assert!(e.mcp_status().is_empty() && key("site").is_none());
+    e.mcp_shutdown().await;
+}
+
+/// With the keyring off the token goes to the config file, like a provider's key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn typed_token_without_a_keyring() {
+    let (url, _) = server(guarded).await;
+    let home = tempfile::tempdir().unwrap();
+    let keys = Arc::new(Keys { off: true, ..Default::default() });
+    let e = prism_engine::Engine::with_home_and_keys(Default::default(), home.path().to_path_buf(), keys.clone());
+    e.save_mcp_server("web", None, cfg(&url), Some("right")).unwrap();
+    assert_eq!(state_of(&e, "web").await.state, "ready");
+    e.save_mcp_server("site", Some("web"), cfg(&url), None).unwrap();
+    assert_eq!(state_of(&e, "site").await.state, "ready");
+    assert!(keys.map.lock().unwrap().is_empty());
+    let c = prism_config::Config::load_from(&home.path().join("config.toml")).unwrap();
+    assert_eq!(c.mcp_servers["site"].bearer_token.as_deref(), Some("right"));
+    e.mcp_shutdown().await;
 }

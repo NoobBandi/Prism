@@ -21,6 +21,7 @@ pub mod edit;
 pub mod endpoint;
 pub mod groups;
 pub mod mcp;
+pub mod mcp_import;
 pub mod presets;
 pub mod projects;
 pub mod servers;

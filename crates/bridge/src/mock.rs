@@ -2645,7 +2645,7 @@ impl Handler for MockBridge {
                 let sk = |name: &str, desc: &str, path: &str, scope: &str| {
                     json!({ "name": name, "description": desc, "path": path, "scope": scope, "enabled": on(name) })
                 };
-                Ok(json!({
+                let mut out = json!({
                     "skills": [
                         sk("release-notes", "Write release notes from the git log since the last tag, in the project's format.", "~/demo/.agents/skills/release-notes/SKILL.md", "project"),
                         sk("pdf", "Read, fill and merge PDF files with the bundled scripts.", "~/.prism/skills/pdf/SKILL.md", "user"),
@@ -2654,7 +2654,14 @@ impl Handler for MockBridge {
                     "problems": [ { "path": "~/.prism/skills/draft/SKILL.md", "message": "description is missing (it tells the model when to use the skill)" } ],
                     "roots": [["project", "~/demo/.agents/skills"], ["project", "~/demo/.prism/skills"], ["user", "~/.prism/skills"], ["user", "~/.agents/skills"]],
                     "user_dir": "~/.prism/skills",
-                }))
+                });
+                let own = MOCK_SKILLS.lock().unwrap();
+                let list = out["skills"].as_array_mut().unwrap();
+                for (name, desc) in &own.added {
+                    list.push(sk(name, desc, &format!("~/.prism/skills/{name}/SKILL.md"), "user"));
+                }
+                list.retain(|s| !own.removed.iter().any(|r| s["path"] == r.as_str()));
+                Ok(out)
             }
             "background_list" => {
                 let conv = args.get("thread_id").and_then(Value::as_str).filter(|s| !s.is_empty());
@@ -2748,8 +2755,42 @@ impl Handler for MockBridge {
                 }
                 Ok(Value::Null)
             }
-            "mcp_list" | "mcp_save" | "mcp_delete" | "mcp_set_enabled" | "mcp_set_tool_enabled" | "mcp_restart" => mock_mcp(cmd, &args),
-            "create_skill" => Ok(json!({ "path": format!("~/.prism/skills/{}/SKILL.md", s("name")?) })),
+            "mcp_list" | "mcp_save" | "mcp_delete" | "mcp_set_enabled" | "mcp_set_tool_enabled" | "mcp_restart" | "mcp_found" | "mcp_add_found" => mock_mcp(cmd, &args),
+            "mcp_parse_toml" => {
+                let servers = prism_config::mcp_import::servers_from_toml(&s("text")?)?;
+                Ok(serde_json::to_value(servers).unwrap())
+            }
+            "create_skill" => {
+                let name = s("name")?;
+                let mut own = MOCK_SKILLS.lock().unwrap();
+                if ["release-notes", "pdf", "brand-voice"].contains(&name.as_str()) || own.added.iter().any(|(n, _)| *n == name) {
+                    return Err(format!("a skill folder named {name} already exists"));
+                }
+                own.added.push((name.clone(), args.get("description").and_then(Value::as_str).unwrap_or_default().into()));
+                Ok(json!({ "path": format!("~/.prism/skills/{name}/SKILL.md") }))
+            }
+            "found_skills" => {
+                let own = MOCK_SKILLS.lock().unwrap();
+                let mut list = vec![
+                    json!({ "app": "Claude", "name": "weekly-report", "description": "Write the weekly status report from recent work. Use when asked for updates or a progress summary.", "path": "~/.claude/skills/weekly-report" }),
+                    json!({ "app": "Codex", "name": "lint-fix", "description": "Run the linters and fix what they report.", "path": "~/.codex/skills/lint-fix" }),
+                ];
+                list.retain(|f| !own.added.iter().any(|(n, _)| f["name"] == n.as_str()));
+                Ok(json!({ "skills": list }))
+            }
+            "import_skill" => {
+                let path = s("path")?;
+                let name = path.rsplit('/').next().unwrap_or_default().split('.').next().unwrap_or_default().to_string();
+                MOCK_SKILLS.lock().unwrap().added.push((name.clone(), "Imported skill".into()));
+                Ok(json!({ "names": [name] }))
+            }
+            "delete_skill" => {
+                let path = s("path")?;
+                let mut own = MOCK_SKILLS.lock().unwrap();
+                own.added.retain(|(n, _)| path != format!("~/.prism/skills/{n}/SKILL.md"));
+                own.removed.push(path);
+                Ok(Value::Null)
+            }
             "set_api_key" => {
                 let id = s("provider_id")?;
                 let key = s("api_key")?;
@@ -3173,6 +3214,13 @@ impl Handler for MockBridge {
     }
 }
 
+/// Skills added and removed in the devserver (Settings › Skills).
+struct MockSkills {
+    added: Vec<(String, String)>,
+    removed: Vec<String>,
+}
+static MOCK_SKILLS: std::sync::Mutex<MockSkills> = std::sync::Mutex::new(MockSkills { added: Vec::new(), removed: Vec::new() });
+
 /// In-memory MCP servers for the devserver (Settings › MCP).
 fn mock_mcp(cmd: &str, args: &Value) -> Result<Value, String> {
     use std::sync::{Mutex, OnceLock};
@@ -3180,7 +3228,7 @@ fn mock_mcp(cmd: &str, args: &Value) -> Result<Value, String> {
     let servers = SERVERS.get_or_init(|| {
         let tool = |n: &str, d: &str, ro: bool| json!({ "name": n, "description": d, "read_only": ro, "enabled": true });
         Mutex::new(vec![
-            json!({ "name": "github", "config": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], "env": { "GITHUB_TOKEN": "…" }, "enabled": true },
+            json!({ "name": "github", "config": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], "env": { "GITHUB_TOKEN": "mock-value" }, "enabled": true },
                 "status": { "state": "ready", "server_name": "github-mcp-server", "server_version": "0.6.2", "tools": [
                     tool("search_repositories", "Search for GitHub repositories", true),
                     tool("get_file_contents", "Get the contents of a file or directory from a GitHub repository", true),
@@ -3188,8 +3236,8 @@ fn mock_mcp(cmd: &str, args: &Value) -> Result<Value, String> {
                     tool("create_pull_request", "Create a new pull request in a GitHub repository", false),
                 ] } }),
             json!({ "name": "postgres", "config": { "command": "uvx", "args": ["mcp-server-postgres", "postgresql://localhost/shop"], "enabled": true },
-                "status": { "state": "failed", "error": "spawn uvx: No such file or directory (os error 2)\nInstall uv (https://docs.astral.sh/uv/) or change the command.", "tools": [] } }),
-            json!({ "name": "linear", "config": { "url": "https://mcp.linear.app/mcp", "bearer_token_env_var": "LINEAR_TOKEN", "enabled": false },
+                "status": { "state": "failed", "error": "command not found: uvx (searched PATH: /usr/bin:/bin)", "tools": [] } }),
+            json!({ "name": "linear", "config": { "url": "https://mcp.linear.app/mcp", "has_token": true, "enabled": false },
                 "status": { "state": "disabled", "tools": [] } }),
         ])
     });
@@ -3198,15 +3246,37 @@ fn mock_mcp(cmd: &str, args: &Value) -> Result<Value, String> {
     let find = |list: &mut Vec<Value>, n: &str| list.iter().position(|s| s["name"] == n);
     match cmd {
         "mcp_list" => return Ok(json!({ "servers": *list })),
+        "mcp_found" => {
+            let mut found = vec![
+                json!({ "app": "Claude Desktop", "name": "filesystem", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"], "url": null }),
+                json!({ "app": "Cursor", "name": "sentry", "command": null, "args": [], "url": "https://mcp.sentry.dev/mcp" }),
+            ];
+            found.retain(|f| !list.iter().any(|s| s["name"] == f["name"]));
+            return Ok(json!({ "servers": found }));
+        }
+        "mcp_add_found" => {
+            let http = name == "sentry";
+            let cfg = if http { json!({ "url": "https://mcp.sentry.dev/mcp", "enabled": true }) } else { json!({ "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"], "enabled": true }) };
+            // A server that wants a sign-in.
+            let status = if http {
+                json!({ "state": "failed", "needs_auth": true, "error": "the server needs authorization: add a token (signing in with OAuth is not supported yet)", "tools": [] })
+            } else {
+                json!({ "state": "ready", "tools": [ { "name": "read_file", "description": "Read a file", "read_only": true, "enabled": true } ] })
+            };
+            list.push(json!({ "name": name, "config": cfg, "status": status }));
+            return Ok(json!({ "name": name }));
+        }
         "mcp_save" => {
             if name.is_empty() || name.len() > 32 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
                 return Err(format!("invalid server name: {name}"));
             }
-            let old = args.get("old_name").and_then(Value::as_str).unwrap_or(&name).to_string();
+            let old = args.get("old_name").and_then(Value::as_str).unwrap_or_default().to_string();
             if old != name && find(&mut list, &name).is_some() {
                 return Err(format!("a server named {name} already exists"));
             }
-            let cfg = args.get("server").cloned().unwrap_or_default();
+            let mut cfg = args.get("server").cloned().unwrap_or_default();
+            let had = find(&mut list, &old).is_some_and(|i| list[i]["config"]["has_token"] == true);
+            cfg["has_token"] = json!(args.get("token").and_then(Value::as_str).map_or(had, |t| !t.is_empty()));
             let on = cfg["enabled"] != false;
             let status = if on { json!({ "state": "ready", "tools": [ { "name": "echo", "description": "Echo the input back", "read_only": true, "enabled": true } ] }) } else { json!({ "state": "disabled", "tools": [] }) };
             let entry = json!({ "name": name, "config": cfg, "status": status });
@@ -3224,7 +3294,8 @@ fn mock_mcp(cmd: &str, args: &Value) -> Result<Value, String> {
                     list[i]["status"]["state"] = json!("disabled");
                 } else if list[i]["status"]["state"] == "disabled" {
                     list[i]["status"]["state"] = json!(if list[i]["config"]["url"].is_string() { "failed" } else { "ready" });
-                    list[i]["status"]["error"] = json!("HTTP 401 Unauthorized: LINEAR_TOKEN is not set");
+                    list[i]["status"]["needs_auth"] = json!(list[i]["config"]["url"].is_string());
+                    list[i]["status"]["error"] = json!("the server needs authorization: add a token (signing in with OAuth is not supported yet)");
                 }
             }
         }

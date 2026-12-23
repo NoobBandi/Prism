@@ -31,6 +31,9 @@ function createTauriTransport() {
     pickFolder() {
       return tauri.core.invoke('pick_folder');
     },
+    pickFile(ext, label) {
+      return tauri.core.invoke('pick_file', { ext, label });
+    },
     saveText(name, text, { ext = '', label = '' } = {}) {
       return tauri.core.invoke('save_text_file', { name, text, ext, label });
     },
@@ -90,6 +93,7 @@ function createWsTransport() {
       });
     },
     pickFolder: null,
+    pickFile: null,
     saveText: null,
   };
 }
@@ -104,6 +108,8 @@ export const transport = {
   call: (cmd, args) => impl.call(cmd, args),
   /** Native folder dialog (Tauri only). Returns null when unavailable. */
   pickFolder: impl.pickFolder ? () => impl.pickFolder() : null,
+  /** Native open dialog for files of the types `ext` (Tauri only). */
+  pickFile: impl.pickFile ? (ext, label) => impl.pickFile(ext, label) : null,
   /** Native save dialog that writes `text` (Tauri only): the saved path, or null when cancelled.
    *  Null without the app (save.js downloads the file instead). */
   saveText: impl.saveText ? (name, text, opts) => impl.saveText(name, text, opts) : null,

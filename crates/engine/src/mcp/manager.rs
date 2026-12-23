@@ -20,8 +20,19 @@ pub enum McpState {
     Disabled,
     Starting,
     Ready,
-    Failed(String),
+    Failed(McpFailure),
 }
+
+/// Why a server did not start.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct McpFailure {
+    pub message: String,
+    /// It answered 401: it wants a (different) token.
+    pub needs_auth: bool,
+}
+
+/// Looks up the bearer token kept for a server (by its name) in the OS keyring.
+pub type TokenSource = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 impl McpState {
     fn as_str(&self) -> &'static str {
@@ -48,6 +59,7 @@ struct Inner {
     servers: Mutex<BTreeMap<String, Entry>>,
     attempts: AtomicU64,
     changed: watch::Sender<u64>,
+    tokens: Option<TokenSource>,
 }
 
 /// Cheap to clone; all clones share the connections.
@@ -64,11 +76,21 @@ impl Default for McpManager {
 
 impl McpManager {
     pub fn new() -> Self {
+        Self::build(None)
+    }
+
+    /// `tokens` is asked for servers with `token_saved`.
+    pub fn with_tokens(tokens: TokenSource) -> Self {
+        Self::build(Some(tokens))
+    }
+
+    fn build(tokens: Option<TokenSource>) -> Self {
         Self {
             inner: Arc::new(Inner {
                 servers: Mutex::new(BTreeMap::new()),
                 attempts: AtomicU64::new(0),
                 changed: watch::channel(0).0,
+                tokens,
             }),
         }
     }
@@ -148,13 +170,21 @@ impl McpManager {
         for (name, cfg, attempt) in start {
             let me = self.clone();
             rt.spawn(async move {
-                let outcome = connect(&cfg).await;
+                let token = match me.inner.tokens.clone().filter(|_| cfg.is_http() && cfg.token_saved) {
+                    // The keyring may wait for the person to unlock it.
+                    Some(get) => {
+                        let n = name.clone();
+                        tokio::task::spawn_blocking(move || get(&n)).await.ok().flatten()
+                    }
+                    None => None,
+                };
+                let outcome = connect(&cfg, token).await;
                 me.finish(&name, attempt, outcome).await;
             });
         }
     }
 
-    async fn finish(&self, name: &str, attempt: u64, outcome: Result<(Arc<McpClient>, Vec<McpToolDef>), String>) {
+    async fn finish(&self, name: &str, attempt: u64, outcome: Result<(Arc<McpClient>, Vec<McpToolDef>), McpFailure>) {
         let stale = {
             let mut map = self.inner.servers.lock().unwrap();
             match map.get_mut(name).filter(|e| e.attempt == attempt) {
@@ -169,7 +199,7 @@ impl McpManager {
                             e.state = McpState::Ready;
                         }
                         Err(err) => {
-                            tracing::warn!(target: "mcp", "{name}: {err}");
+                            tracing::warn!(target: "mcp", "{name}: {}", err.message);
                             e.state = McpState::Failed(err);
                         }
                     }
@@ -253,9 +283,10 @@ impl McpManager {
                 transport: e.config.transport().to_string(),
                 state: e.state.as_str().to_string(),
                 error: match &e.state {
-                    McpState::Failed(err) => Some(err.clone()),
+                    McpState::Failed(err) => Some(err.message.clone()),
                     _ => None,
                 },
+                needs_auth: matches!(&e.state, McpState::Failed(f) if f.needs_auth),
                 server_name: e.info.as_ref().map(|i| i.name.clone()).filter(|n| !n.is_empty()),
                 server_version: e.info.as_ref().and_then(|i| i.version.clone()),
                 tools: e
@@ -281,13 +312,14 @@ fn same_connection(a: &McpServerConfig, b: &McpServerConfig) -> bool {
 
 /// Start the transport, handshake and list the tools, within the startup
 /// timeout. Errors carry the server's last stderr lines.
-async fn connect(cfg: &McpServerConfig) -> Result<(Arc<McpClient>, Vec<McpToolDef>), String> {
+async fn connect(cfg: &McpServerConfig, token: Option<String>) -> Result<(Arc<McpClient>, Vec<McpToolDef>), McpFailure> {
+    let plain = |e: McpError| McpFailure { message: e.to_string(), needs_auth: matches!(e, McpError::Unauthorized) };
     let transport: Arc<dyn Transport> = if cfg.is_http() {
-        Arc::new(HttpTransport::new(cfg).map_err(|e| e.to_string())?)
+        Arc::new(HttpTransport::with_token(cfg, token).map_err(plain)?)
     } else {
-        StdioTransport::spawn(cfg).await.map_err(|e| e.to_string())?
+        StdioTransport::spawn(cfg).await.map_err(plain)?
     };
-    let fail = |e: McpError, t: &Arc<dyn Transport>| e.full_message(&t.stderr_tail());
+    let fail = |e: McpError, t: &Arc<dyn Transport>| McpFailure { needs_auth: matches!(e, McpError::Unauthorized), message: e.full_message(&t.stderr_tail()) };
     let client = match McpClient::connect(transport.clone(), cfg).await {
         Ok(c) => Arc::new(c),
         Err(e) => {

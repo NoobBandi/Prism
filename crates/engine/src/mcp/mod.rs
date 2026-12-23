@@ -17,7 +17,7 @@ use std::time::Duration;
 
 pub use client::{classify, server_reply, Incoming, McpClient, McpToolDef, ServerInfo, Transport};
 pub use http::HttpTransport;
-pub use manager::{McpManager, McpState};
+pub use manager::{McpManager, McpState, TokenSource};
 pub use stdio::StdioTransport;
 pub use tool::{fnv1a64, mcp_tool_name, tool_names, McpTool};
 
@@ -44,7 +44,7 @@ pub enum McpError {
     #[error("MCP error {code}: {message}")]
     Rpc { code: i64, message: String },
     /// HTTP 401 from an MCP server.
-    #[error("the server needs authorization (OAuth is not supported yet; set bearer_token_env_var)")]
+    #[error("the server needs authorization: add a token (signing in with OAuth is not supported yet)")]
     Unauthorized,
 }
 

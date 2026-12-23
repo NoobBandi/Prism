@@ -87,7 +87,11 @@ url = "https://mcp.example.com/mcp"
 bearer_token_env_var = "CORP_MCP_TOKEN"
 ```
 
-In the app, **Settings › MCP** can also import an `mcpServers` block pasted from Claude Desktop, Cursor or VS Code.
+In the app, **Settings › MCP › Add server** takes whatever you have: a URL, the command that starts the server, a `claude mcp add …` or `codex mcp add …` line, an `mcpServers` JSON block, or a section like the ones above. It also offers the servers already set up in Claude, Cursor and Codex on this computer.
+
+A bearer token typed there is kept in the OS keyring, not in this file (`token_saved = true` marks it; with the keyring off it is written as `bearer_token`). `bearer_token_env_var` comes first when that variable is set. Environment variables and other headers are stored in this file as they are.
+
+A server has 10 seconds to start, or 90 when `npx`, `uvx`, `docker` and the like start it, since the first start downloads it. `startup_timeout_sec` changes that.
 
 ## SSH hosts
 

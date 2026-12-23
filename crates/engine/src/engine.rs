@@ -691,6 +691,10 @@ impl Engine {
             config.providers.keys().map(|k| (k.clone(), 1)).collect();
         let persistent = crate::persistent::Hub::new(Some(&home), config.persistent.clone());
         let config_ssh = (config.ssh.clone(), config.ssh_hosts.clone());
+        let mcp_tokens: crate::mcp::TokenSource = {
+            let keys = keys.clone();
+            Arc::new(move |name| keys.get(&prism_config::mcp::token_key(name)).ok().flatten())
+        };
         let engine = Self {
             inner: Arc::new(Inner {
                 config: RwLock::new(config),
@@ -709,7 +713,7 @@ impl Engine {
                 tools_override,
                 checkpoints,
                 checkpoint_root,
-                mcp: crate::mcp::McpManager::new(),
+                mcp: crate::mcp::McpManager::with_tokens(mcp_tokens),
                 background: crate::tools::Background::new(),
                 persistent,
                 ssh: crate::ssh::SshManager::with_openssh(&home, &config_ssh.0, &config_ssh.1),
@@ -878,6 +882,75 @@ impl Engine {
         self.inner.mcp.status()
     }
 
+    /// Add or change an MCP server (`old`: the name it had). `token`: a bearer
+    /// token typed in Settings, kept in the OS keyring (in the config file when
+    /// the keyring is off); `None` keeps the one there is, an empty one removes it.
+    pub fn save_mcp_server(&self, name: &str, old: Option<&str>, mut server: prism_config::McpServerConfig, token: Option<&str>) -> Result<(), String> {
+        use prism_config::mcp::token_key;
+        let name = name.trim();
+        let old = old.map(str::trim).filter(|o| !o.is_empty());
+        let mut next = self.config();
+        if !prism_config::mcp::valid_server_name(name) {
+            return Err(format!("invalid server name: {name}"));
+        }
+        if old != Some(name) && next.mcp_servers.contains_key(name) {
+            return Err(format!("a server named {name} already exists"));
+        }
+        let was = old.and_then(|o| next.mcp_servers.remove(o));
+        // Nothing is stored for a definition that can't be saved.
+        let mut check = next.clone();
+        check.mcp_servers.insert(name.to_string(), server.clone());
+        check.repair_references();
+        check.validate().map_err(|e| e.info().message)?;
+        // The UI is told only that there is a token, never what it is.
+        let (had_saved, had_plain) = was.as_ref().map(|w| (w.token_saved, w.bearer_token.clone())).unwrap_or_default();
+        let keys = &self.inner.keys;
+        let kept = || old.filter(|_| had_saved).and_then(|o| keys.get(&token_key(o)).ok().flatten());
+        let value = match token.map(str::trim) {
+            _ if !server.is_http() => None,
+            Some("") => None,
+            Some(t) => Some(t.to_string()),
+            None if had_saved && old == Some(name) => None, // stays where it is
+            None => kept().or_else(|| had_plain.clone()),
+        };
+        let stays = token.is_none() && server.is_http() && had_saved && old == Some(name);
+        server.token_saved = stays;
+        server.bearer_token = None;
+        if let Some(v) = value {
+            if keys.enabled() {
+                keys.set(&token_key(name), &v).map_err(|e| e.to_string())?;
+                server.token_saved = true;
+            } else {
+                server.bearer_token = Some(v);
+            }
+        }
+        let same = was.as_ref() == Some(&server) && old == Some(name);
+        let has_saved = server.token_saved;
+        next.mcp_servers.insert(name.to_string(), server);
+        // Validates, and restarts what changed.
+        self.save_config(next).map_err(|e| e.message)?;
+        // The token it had under its old name, or one it no longer has.
+        if let Some(o) = old.filter(|o| had_saved && (*o != name || !has_saved)) {
+            let _ = keys.delete(&token_key(o));
+        }
+        // Only the token is new: the config reads the same, so nothing restarted.
+        if same && token.is_some() {
+            self.inner.mcp.restart(name);
+        }
+        Ok(())
+    }
+
+    /// Remove an MCP server and its saved token.
+    pub fn delete_mcp_server(&self, name: &str) -> Result<(), String> {
+        let mut next = self.config();
+        let was = next.mcp_servers.remove(name);
+        self.save_config(next).map_err(|e| e.message)?;
+        if was.is_some_and(|w| w.token_saved) {
+            let _ = self.inner.keys.delete(&prism_config::mcp::token_key(name));
+        }
+        Ok(())
+    }
+
     /// Restart one MCP server (also retries a failed one).
     pub fn mcp_restart(&self, name: &str) {
         self.inner.mcp.restart(name);
@@ -909,9 +982,9 @@ impl Engine {
         self.set_config(next).map(|_| ())
     }
 
-    /// A new personal skill `$PRISM_HOME/skills/<name>/SKILL.md` from a
-    /// template. Returns its path.
-    pub fn create_skill(&self, name: &str, description: &str) -> anyhow::Result<PathBuf> {
+    /// A new personal skill `$PRISM_HOME/skills/<name>/SKILL.md`; without
+    /// instructions, a template to fill in. Returns its path.
+    pub fn create_skill(&self, name: &str, description: &str, instructions: &str) -> anyhow::Result<PathBuf> {
         let name = name.trim();
         let description = description.split_whitespace().collect::<Vec<_>>().join(" ");
         let check = format!("---\nname: {name}\ndescription: {}\n---\n", if description.is_empty() { "x" } else { &description });
@@ -927,10 +1000,11 @@ impl Engine {
         let desc = if description.is_empty() { "Describe what this skill does and when to use it.".to_string() } else { description };
         let quoted = format!("\"{}\"", desc.replace('\\', "\\\\").replace('"', "\\\""));
         let file = dir.join("SKILL.md");
-        std::fs::write(
-            &file,
-            format!("---\nname: {name}\ndescription: {quoted}\n---\n\n# {name}\n\nWrite the instructions for this task here: the steps to follow, the commands to run and what to check.\n"),
-        )?;
+        let body = match instructions.trim() {
+            "" => format!("# {name}\n\nWrite the instructions for this task here: the steps to follow, the commands to run and what to check."),
+            text => text.to_string(),
+        };
+        std::fs::write(&file, format!("---\nname: {name}\ndescription: {quoted}\n---\n\n{body}\n"))?;
         Ok(file)
     }
 

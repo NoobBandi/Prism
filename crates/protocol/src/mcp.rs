@@ -30,6 +30,9 @@ pub struct McpServerStatus {
     /// Why starting failed (`state == "failed"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// It failed because the server wants a sign-in or a (different) token.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_auth: bool,
     /// `serverInfo.name` of the running server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_name: Option<String>,

@@ -327,7 +327,7 @@ function markHits(scroll = false) {
   const q = query.trim().toLowerCase();
   if (!q) return;
   let first = null;
-  for (const el of root.querySelectorAll('.pr-set-row, .pr-set-card-title, .pr-skill-row, .pr-agent-type-row, .pr-theme-card, .pr-policy-card, .pv-row')) {
+  for (const el of root.querySelectorAll('.pr-set-row, .pr-set-card-title, .pr-host-row, .pr-agent-type-row, .pr-theme-card, .pr-policy-card, .pv-row')) {
     if (el.textContent.toLowerCase().includes(q)) {
       el.classList.add('is-hit');
       first ||= el;

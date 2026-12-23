@@ -13,6 +13,7 @@ import { t, getLang } from './i18n.js';
 import { confirmDialog } from './dialogs.js';
 import { hostState, loadHosts, statusOf, STATE_TONE, connectHost, disconnectHost } from './hosts.js';
 import { openMenuAt, writeClipboard } from './contextmenu.js';
+import { formModal as modal, field, saveOnEnter, focusOnOpen } from './form-modal.js';
 import { parseTarget, targetText, isCommand } from './ssh-target.js';
 
 const IS_WIN = /Win/.test(navigator.platform || navigator.userAgent);
@@ -471,41 +472,6 @@ export function onHostsChange(e, config) {
 
 // ── Modals ──────────────────────────────────────────────────────────────────
 
-function modal(inner, { onSubmit, testid, wide = false }) {
-  const layer = document.createElement('div');
-  layer.className = 'pr-modal-layer pv-layer';
-  layer.dataset.testid = testid;
-  setHtml(layer, html`<div class="pr-modal-scrim" data-close></div><form class="pv-pal pr-mcp-form pr-host-form ${wide ? 'is-wide' : ''}" data-step="form" role="dialog" aria-modal="true" novalidate>${inner}</form>`);
-  document.getElementById('stage').appendChild(layer);
-  const close = () => {
-    layer.dataset.closing = '1';
-    setTimeout(() => layer.remove(), 150);
-  };
-  layer.addEventListener('click', (e) => {
-    if (e.target.closest('[data-close]')) close();
-  });
-  layer.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !e.isComposing) {
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-    }
-  });
-  layer.querySelector('form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const err = await onSubmit(layer.querySelector('form'), e.submitter);
-    const box = layer.querySelector('.pr-mcp-formerr');
-    if (err) {
-      box.textContent = err;
-      box.hidden = false;
-    } else if (err !== null) close();
-  });
-  return { layer, close };
-}
-
-const field = (label, ctrl, hint = '') =>
-  html`<label class="pv-field"><span class="pv-field-label">${label}</span><span class="pv-field-ctrl">${ctrl}${hint ? html`<span class="pr-mcp-hint">${hint}</span>` : ''}</span></label>`;
-
 /** The 權限 choice a host shows: 正式環境 is an `ask` host with a tint. */
 export const accessKey = (h) => (h?.production && h.access !== 'read_only' ? 'production' : h?.access || 'ask');
 const ACCESS = ['read_only', 'production', 'ask', 'trusted'];
@@ -698,11 +664,7 @@ function openForm(h) {
     setHtml(form.querySelector('[data-test]'), '');
   });
   // Enter in a field saves (「測試連線」 is the form's first submit button).
-  form.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' || e.isComposing || e.defaultPrevented || !e.target.matches('input')) return;
-    e.preventDefault();
-    form.requestSubmit(form.querySelector('[data-act="save"]'));
-  });
+  saveOnEnter(form, form.querySelector('[data-act="save"]'));
   // Before the field's blur closes the list.
   sug.addEventListener('mousedown', (e) => {
     e.preventDefault();
@@ -718,7 +680,7 @@ function openForm(h) {
   });
   describe();
   if (found == null) loadFound().then(describe);
-  requestAnimationFrame(() => {
+  focusOnOpen(layer, () => {
     input.focus();
     if (h) input.setSelectionRange(input.value.length, input.value.length);
   });

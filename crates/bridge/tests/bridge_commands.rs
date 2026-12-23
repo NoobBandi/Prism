@@ -543,3 +543,22 @@ async fn mock_regenerate_search_and_pins() {
     m.call("delete_thread", json!({ "thread_id": id })).await.unwrap();
     assert_eq!(m.call("list_pins", json!({})).await.unwrap(), json!([]));
 }
+
+/// Settings loaded before a server was added must not remove it when they are
+/// saved; and the page never gets a token.
+#[test]
+fn saving_settings_keeps_mcp_servers_and_hides_tokens() {
+    setup();
+    let mut cur = two_providers();
+    let stale = config_for_ui(&cur);
+    let server = prism_config::McpServerConfig { url: Some("https://x/mcp".into()), bearer_token: Some("t0k-plain".into()), enabled: true, ..Default::default() };
+    cur.mcp_servers.insert("web".into(), server);
+    cur.skills.disabled.push("pdf".into());
+    let next = merge_config_from_ui(&cur, &json!({"config": stale})).unwrap();
+    assert_eq!((&next.mcp_servers, &next.skills), (&cur.mcp_servers, &cur.skills));
+
+    let v = config_for_ui(&cur);
+    assert!(!v.to_string().contains("t0k-plain"));
+    assert_eq!(v["mcp_servers"]["web"]["has_token"], true);
+    assert_eq!(merge_config_from_ui(&cur, &json!({"config": v})).unwrap(), cur);
+}

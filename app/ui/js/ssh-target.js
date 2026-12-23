@@ -2,35 +2,10 @@
 // ~/.ssh/config, an ssh:// address or a whole pasted `ssh …` command.
 // Pure functions (no DOM), used by the host form in hosts-page.js.
 
+import { words } from './shellwords.js';
+
 /** ssh's options that take a value (`man ssh`). */
 const WITH_VALUE = 'BbcDEeFIiJLlmOoPpQRSWw';
-
-/** Words of a command line; quotes and backslashes as a shell reads them. */
-function words(s) {
-  const out = [];
-  let cur = null;
-  let q = '';
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    if (q) {
-      if (c === q) q = '';
-      else if (c === '\\' && q === '"' && /["\\$`]/.test(s[i + 1] || '')) cur += s[++i];
-      else cur += c;
-    } else if (c === '"' || c === "'") {
-      q = c;
-      cur ??= '';
-    } else if (c === '\\' && /[\r\n]/.test(s[i + 1] || '')) {
-      i++; // a line continued on the next one
-    } else if (c === '\\' && i + 1 < s.length) {
-      cur = (cur ?? '') + s[++i];
-    } else if (/\s/.test(c)) {
-      if (cur != null) out.push(cur);
-      cur = null;
-    } else cur = (cur ?? '') + c;
-  }
-  if (cur != null) out.push(cur);
-  return out;
-}
 
 const blank = () => ({ host: '', user: '', port: null, identity_file: '', proxy_jump: '', ignored: [], badPort: false });
 

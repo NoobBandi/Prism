@@ -95,6 +95,18 @@ async fn pick_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
     Ok(picked.and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()))
 }
 
+/// A file to read, of the types in `ext` (`label` names them in the dialog).
+#[tauri::command]
+async fn pick_file(app: tauri::AppHandle, ext: Vec<String>, label: String) -> Result<Option<String>, String> {
+    let ext: Vec<&str> = ext.iter().map(String::as_str).collect();
+    let mut dialog = app.dialog().file().set_title("Prism");
+    if !ext.is_empty() {
+        dialog = dialog.add_filter(label, &ext);
+    }
+    let picked = dialog.blocking_pick_file();
+    Ok(picked.and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()))
+}
+
 /// Saves text the person exports (a conversation as Markdown, a table as CSV)
 /// where they choose in the save dialog. `ext` / `label` name the file type
 /// ("md" / "Markdown"). Returns the path written, or None when cancelled.
@@ -300,6 +312,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             prism_call,
             pick_folder,
+            pick_file,
             save_text_file,
             browser::browser_open,
             browser::browser_bounds,

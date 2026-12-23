@@ -25,6 +25,8 @@ use serde::{Deserialize, Serialize};
 
 /// Default time a server may take for `initialize` and `tools/list`.
 pub const DEFAULT_STARTUP_TIMEOUT_SEC: u64 = 10;
+/// The same for a server a package runner starts: the first start downloads it.
+pub const RUNNER_STARTUP_TIMEOUT_SEC: u64 = 90;
 /// Default time one `tools/call` may take.
 pub const DEFAULT_TOOL_TIMEOUT_SEC: u64 = 60;
 
@@ -41,6 +43,12 @@ pub fn valid_server_name(name: &str) -> bool {
 /// A URL the streamable HTTP transport can talk to.
 pub fn valid_server_url(url: &str) -> bool {
     url.starts_with("http://") || url.starts_with("https://")
+}
+
+/// The keyring name of server `name`'s bearer token. Provider ids have no
+/// `:`, so it can't be one of theirs.
+pub fn token_key(name: &str) -> String {
+    format!("mcp:{name}")
 }
 
 fn yes() -> bool {
@@ -74,13 +82,22 @@ pub struct McpServerConfig {
     /// Name of the environment variable holding the bearer token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bearer_token_env_var: Option<String>,
+    /// The bearer token typed in Settings is in the OS keyring, under
+    /// [`token_key`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub token_saved: bool,
+    /// Plaintext bearer token (discouraged): where a typed token goes when
+    /// the OS keyring is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bearer_token: Option<String>,
     /// Extra HTTP headers.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub http_headers: BTreeMap<String, String>,
     /// `false`: keep the server configured but do not start it.
     #[serde(default = "yes")]
     pub enabled: bool,
-    /// Timeout for `initialize` / `tools/list` (default 10 s).
+    /// Timeout for `initialize` / `tools/list` (default 10 s; 90 s when `npx`,
+    /// `uvx`, `docker` and the like start the server).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub startup_timeout_sec: Option<u64>,
     /// Timeout for one `tools/call` (default 60 s).
@@ -110,7 +127,16 @@ impl McpServerConfig {
     }
 
     pub fn startup_timeout(&self) -> Duration {
-        Duration::from_secs(self.startup_timeout_sec.unwrap_or(DEFAULT_STARTUP_TIMEOUT_SEC))
+        let default = if self.uses_runner() { RUNNER_STARTUP_TIMEOUT_SEC } else { DEFAULT_STARTUP_TIMEOUT_SEC };
+        Duration::from_secs(self.startup_timeout_sec.unwrap_or(default))
+    }
+
+    /// The command downloads the server the first time it runs.
+    fn uses_runner(&self) -> bool {
+        let Some(cmd) = self.command.as_deref() else { return false };
+        let name = cmd.rsplit(['/', '\\']).next().unwrap_or(cmd).to_ascii_lowercase();
+        let name = name.trim_end_matches(".cmd").trim_end_matches(".exe");
+        matches!(name, "npx" | "bunx" | "pnpm" | "yarn" | "uvx" | "uv" | "pipx" | "docker" | "podman" | "deno")
     }
 
     pub fn tool_timeout(&self) -> Duration {
@@ -133,6 +159,7 @@ impl McpServerConfig {
         self.url = trimmed(&self.url);
         self.cwd = trimmed(&self.cwd);
         self.bearer_token_env_var = trimmed(&self.bearer_token_env_var);
+        self.bearer_token = trimmed(&self.bearer_token);
         self.args = std::mem::take(&mut self.args)
             .into_iter()
             .filter(|a| !a.is_empty())
@@ -180,7 +207,7 @@ enabled = false
         assert_eq!(fs.cwd.as_deref(), Some("/tmp"));
         assert!(fs.enabled, "enabled defaults to true");
         assert_eq!(fs.tool_timeout_sec, Some(30));
-        assert_eq!(fs.startup_timeout(), Duration::from_secs(10));
+        assert_eq!(fs.startup_timeout(), Duration::from_secs(90), "npx may have to download it first");
         assert_eq!(fs.tool_timeout(), Duration::from_secs(30));
         assert_eq!(fs.transport(), "stdio");
         assert!(fs.tool_enabled("read_file"));

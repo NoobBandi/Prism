@@ -33,6 +33,13 @@ fn failed(msg: impl Into<String>) -> McpError {
 
 impl HttpTransport {
     pub fn new(cfg: &McpServerConfig) -> Result<Self, McpError> {
+        Self::with_token(cfg, None)
+    }
+
+    /// `token`: the bearer token kept outside the config (the OS keyring). A
+    /// `bearer_token_env_var` that is set comes first, a plaintext
+    /// `bearer_token` last.
+    pub fn with_token(cfg: &McpServerConfig, token: Option<String>) -> Result<Self, McpError> {
         let url = cfg.url.clone().ok_or_else(|| failed("no URL configured"))?;
         if !prism_config::mcp::valid_server_url(&url) {
             return Err(failed(format!("the URL must start with http:// or https://: {url}")));
@@ -43,9 +50,19 @@ impl HttpTransport {
             let value = HeaderValue::from_str(v.trim()).map_err(|_| failed(format!("invalid value for header {k}")))?;
             headers.insert(name, value);
         }
-        if let Some(var) = cfg.bearer_token_env_var.as_deref().filter(|v| !v.is_empty()) {
-            let token = std::env::var(var).ok().filter(|t| !t.trim().is_empty()).ok_or_else(|| failed(format!("environment variable {var} is not set")))?;
-            let mut value = HeaderValue::from_str(&format!("Bearer {}", token.trim())).map_err(|_| failed(format!("{var} holds characters a header cannot carry")))?;
+        let typed = token.or_else(|| cfg.bearer_token.clone()).filter(|t| !t.trim().is_empty());
+        let bearer = match cfg.bearer_token_env_var.as_deref().filter(|v| !v.is_empty()) {
+            Some(var) => match std::env::var(var).ok().filter(|t| !t.trim().is_empty()).or(typed) {
+                Some(t) => Some((t, var)),
+                None => return Err(failed(format!("environment variable {var} is not set"))),
+            },
+            None => typed.map(|t| (t, "the token")),
+        };
+        if let Some((token, source)) = bearer {
+            // Pasted with or without the word "Bearer".
+            let token = token.trim();
+            let token = token.get(..7).filter(|p| p.eq_ignore_ascii_case("bearer ")).map_or(token, |_| token[7..].trim());
+            let mut value = HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| failed(format!("{source} holds characters a header cannot carry")))?;
             value.set_sensitive(true);
             headers.insert(AUTHORIZATION, value);
         }

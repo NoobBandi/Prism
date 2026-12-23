@@ -24,6 +24,7 @@ pub mod mock;
 pub mod mock_hosts;
 pub mod preview;
 pub mod scratch;
+pub mod skill_files;
 
 #[cfg(feature = "engine")]
 use std::collections::HashMap;
@@ -137,6 +138,11 @@ pub fn config_for_ui_with(config: &Config, keys: &dyn prism_config::KeyStore) ->
             }
         }
     }
+    if let Some(servers) = v.get_mut("mcp_servers").and_then(Value::as_object_mut) {
+        for s in servers.values_mut() {
+            hide_token(s);
+        }
+    }
     if let Some(obj) = v.as_object_mut() {
         obj.insert("has_key".into(), Value::Object(has_key));
         obj.insert("key_source".into(), Value::Object(key_source));
@@ -147,6 +153,20 @@ pub fn config_for_ui_with(config: &Config, keys: &dyn prism_config::KeyStore) ->
         }
     }
     v
+}
+
+fn mcp_found() -> Vec<prism_config::mcp_import::FoundServer> {
+    let Some(home) = dirs::home_dir() else { return Vec::new() };
+    prism_config::mcp_import::other_apps(&home, dirs::config_dir().as_deref())
+}
+
+/// An MCP server's config as the UI gets it: `has_token` in place of the token.
+pub(crate) fn hide_token(server: &mut Value) {
+    if let Some(o) = server.as_object_mut() {
+        let plain = o.remove("bearer_token").is_some();
+        let saved = o.remove("token_saved").is_some_and(|v| v == true);
+        o.insert("has_token".into(), Value::Bool(plain || saved));
+    }
 }
 
 /// Parse a config sent by the UI, keeping existing plaintext keys when blank.
@@ -243,6 +263,9 @@ pub fn merge_config_from_ui(current: &Config, args: &Value) -> Result<Config, St
         serde_json::from_value(raw).map_err(|e| format!("invalid config: {e}"))?;
     // SSH hosts and `[ssh]` change only through their own commands
     // (Settings › SSH Hosts): a config the UI loaded earlier can't drop a host.
+    // The same goes for MCP servers and which skills are off.
+    next.mcp_servers = current.mcp_servers.clone();
+    next.skills = current.skills.clone();
     next.ssh = current.ssh.clone();
     next.ssh_hosts = current.ssh_hosts.clone();
     for (id, p) in next.providers.iter_mut() {
@@ -999,45 +1022,67 @@ impl Handler for Bridge {
                     .mcp_servers
                     .iter()
                     .map(|(name, cfg)| {
+                        let mut cfg = serde_json::to_value(cfg).unwrap_or_default();
+                        hide_token(&mut cfg);
                         json!({ "name": name, "config": cfg, "status": status.iter().find(|s| &s.name == name) })
                     })
                     .collect();
                 Ok(json!({ "servers": servers }))
             }
-            "mcp_save" | "mcp_delete" | "mcp_set_enabled" | "mcp_set_tool_enabled" => {
+            "mcp_save" => {
+                let server: prism_config::McpServerConfig =
+                    serde_json::from_value(args.get("server").cloned().unwrap_or_default()).map_err(err)?;
+                let old = args.get("old_name").and_then(Value::as_str);
+                let token = args.get("token").and_then(Value::as_str);
+                self.engine.save_mcp_server(str_arg(&args, "name")?, old, server, token)?;
+                Ok(Value::Null)
+            }
+            "mcp_delete" => {
+                self.engine.delete_mcp_server(str_arg(&args, "name")?.trim())?;
+                Ok(Value::Null)
+            }
+            // Servers other apps on this computer have. Their secrets stay here.
+            "mcp_found" => {
+                let mine = self.engine.config().mcp_servers;
+                let list: Vec<Value> = mcp_found()
+                    .into_iter()
+                    .filter(|f| !mine.values().any(|s| prism_config::mcp_import::same_target(s, &f.server)))
+                    .map(|f| {
+                        json!({ "app": f.app, "name": f.name, "command": f.server.command, "args": f.server.args, "url": f.server.url })
+                    })
+                    .collect();
+                Ok(json!({ "servers": list }))
+            }
+            "mcp_add_found" => {
+                let (app, name) = (str_arg(&args, "app")?, str_arg(&args, "name")?);
+                let f = mcp_found()
+                    .into_iter()
+                    .find(|f| f.app == app && f.name == name)
+                    .ok_or_else(|| format!("{app} no longer has a server named {name}"))?;
+                let mine = self.engine.config().mcp_servers;
+                let free = (1..).map(|i| if i == 1 { f.name.clone() } else { format!("{}-{i}", &f.name[..f.name.len().min(28)]) }).find(|n| !mine.contains_key(n)).expect("unbounded");
+                self.engine.save_mcp_server(&free, None, f.server, None)?;
+                Ok(json!({ "name": free }))
+            }
+            "mcp_parse_toml" => {
+                let servers = prism_config::mcp_import::servers_from_toml(str_arg(&args, "text")?)?;
+                Ok(serde_json::to_value(servers).map_err(err)?)
+            }
+            "mcp_set_enabled" | "mcp_set_tool_enabled" => {
                 let name = str_arg(&args, "name")?.trim().to_string();
                 let mut next = self.engine.config();
-                match cmd {
-                    "mcp_save" => {
-                        let server: prism_config::McpServerConfig =
-                            serde_json::from_value(args.get("server").cloned().unwrap_or_default()).map_err(err)?;
-                        let old = args.get("old_name").and_then(Value::as_str).filter(|o| !o.is_empty());
-                        if old != Some(name.as_str()) && next.mcp_servers.contains_key(&name) {
-                            return Err(format!("a server named {name} already exists"));
-                        }
-                        if let Some(old) = old {
-                            next.mcp_servers.remove(old);
-                        }
-                        next.mcp_servers.insert(name, server);
-                    }
-                    "mcp_delete" => {
-                        next.mcp_servers.remove(&name);
-                    }
-                    _ => {
-                        let on = args.get("enabled").and_then(Value::as_bool).unwrap_or(true);
-                        let s = next.mcp_servers.get_mut(&name).ok_or_else(|| format!("no MCP server named {name}"))?;
-                        if cmd == "mcp_set_enabled" {
-                            s.enabled = on;
-                        } else {
-                            let tool = str_arg(&args, "tool")?.to_string();
-                            s.disabled_tools.retain(|t| t != &tool);
-                            if !on {
-                                s.disabled_tools.push(tool);
-                            } else if let Some(allow) = s.enabled_tools.as_mut() {
-                                if !allow.contains(&tool) {
-                                    allow.push(tool);
-                                }
-                            }
+                let on = args.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+                let s = next.mcp_servers.get_mut(&name).ok_or_else(|| format!("no MCP server named {name}"))?;
+                if cmd == "mcp_set_enabled" {
+                    s.enabled = on;
+                } else {
+                    let tool = str_arg(&args, "tool")?.to_string();
+                    s.disabled_tools.retain(|t| t != &tool);
+                    if !on {
+                        s.disabled_tools.push(tool);
+                    } else if let Some(allow) = s.enabled_tools.as_mut() {
+                        if !allow.contains(&tool) {
+                            allow.push(tool);
                         }
                     }
                 }
@@ -1058,8 +1103,25 @@ impl Handler for Bridge {
             "create_skill" => {
                 let name = str_arg(&args, "name")?;
                 let description = args.get("description").and_then(Value::as_str).unwrap_or("");
-                let path = self.engine.create_skill(name, description).map_err(|e| format!("{e:#}"))?;
+                let instructions = args.get("instructions").and_then(Value::as_str).unwrap_or("");
+                let path = self.engine.create_skill(name, description, instructions).map_err(|e| format!("{e:#}"))?;
                 Ok(json!({ "path": path }))
+            }
+            "import_skill" => {
+                let src = std::path::PathBuf::from(str_arg(&args, "path")?);
+                let dest = self.engine.home().join("skills");
+                let names = tokio::task::spawn_blocking(move || skill_files::import(&src, &dest)).await.map_err(err)??;
+                Ok(json!({ "names": names }))
+            }
+            "found_skills" => Ok(json!({ "skills": dirs::home_dir().map(|h| skill_files::found(&h)).unwrap_or_default() })),
+            "delete_skill" => {
+                let cwd = args.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty()).map(std::path::PathBuf::from);
+                let set = self.engine.skills(&cwd.or_else(dirs::home_dir).unwrap_or_default());
+                let known: Vec<_> = set.skills.iter().map(|s| s.path.clone()).chain(set.problems.iter().map(|p| p.path.clone())).collect();
+                let file = std::path::PathBuf::from(str_arg(&args, "path")?);
+                skill_files::removable(&file, &known)?;
+                tokio::task::spawn_blocking(move || skill_files::remove(file.parent().unwrap_or(&file))).await.map_err(err)??;
+                Ok(Value::Null)
             }
             "set_api_key" => {
                 let id = str_arg(&args, "provider_id")?;

@@ -81,6 +81,8 @@ const EXTRA = {
   stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2.2" fill="currentColor" stroke="none"/>',
   'panel-right': '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M14.8 4v16"/>',
   'external': '<path d="M14 4.5h5.5V10"/><path d="m19.5 4.5-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
+  eye: '<path d="M2.8 12s3.4-6.2 9.2-6.2 9.2 6.2 9.2 6.2-3.4 6.2-9.2 6.2S2.8 12 2.8 12z"/><circle cx="12" cy="12" r="2.6"/>',
+  'eye-off': '<path d="M9.9 6.1a9 9 0 0 1 2.1-.3c5.8 0 9.2 6.2 9.2 6.2a16 16 0 0 1-2.5 3.2M6.2 7.6A15.600 15.600 0 0 0 2.8 12s3.400 6.200 9.200 6.200a9 9 0 0 0 4.400-1.100M10.200 10.200a2.600 2.600 0 0 0 3.600 3.600M4 4l16 16"/>',
   x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
   maximize: '<path d="M14.5 4.5h5v5"/><path d="m19.5 4.5-6 6"/><path d="M9.5 19.5h-5v-5"/><path d="m4.5 19.5 6-6"/>',
   minimize: '<path d="M19.5 9.5h-5v-5"/><path d="m14.5 9.5 6-6"/><path d="M4.5 14.5h5v5"/><path d="m9.5 14.5-6 6"/>',
