@@ -1,24 +1,26 @@
 // The Prism logo on a new conversation, moving like cut paper on a table:
-//   coming in  the prism springs up from its foot with the two sheets small
-//              inside it, then they jump out one after the other and swing into
-//              place, taking on their own colour as they leave;
+//   coming in  the prism springs up from its foot, colour rises in it until it is
+//              full, and then the two colours are squeezed out one after the
+//              other and become the two sheets;
 //   at ease    everything breathes a little; every few seconds the sheets do one
 //              small number (a turn around the prism, a hop, opening up);
 //   pointer    near it, the sheets lean towards the pointer on springs; pointing
 //              at the mark opens it, a click sends the sheets round.
 //
-// Quick movement is drawn at the screen's rate. The breathing is so slow (some
-// 3 px a second) that 12 pictures a second look the same and cost far less. While another
-// window is in front or the page is out of sight it holds still; in battery saver
-// and with motion off it is simply the logo (js/power.js).
+// It is painted on a small canvas: moving the same shapes as SVG took a fifth of
+// a processor core. While another window is in front or the page is out of sight
+// it holds still; in battery saver and with motion off it is simply the logo
+// (js/power.js).
 
 import { raw, prefersReducedMotion } from './util.js';
-import { bareMark } from './brand.js';
+import { SHAPES, PAPER } from './brand.js';
 import { state, on } from './state.js';
 import { isFocused, powerSaver } from './power.js';
 
-const ARRIVE = 2.6; // seconds until everything has come in and settled
-const PAUSE = 6; // seconds of breathing between two numbers
+const OUT = { coral: 1.2, blue: 1.52 }; // seconds: when each colour leaves the prism
+const ARRIVE = 3.2; // until everything has settled
+const PAUSE = 6; // of breathing between two numbers
+const FIRST = 0.15; // the first number follows on from the coming in
 const REACH = 260; // px from the mark within which the pointer is noticed
 
 // Middle of each shape, in the logo's own units; the prism turns on its foot.
@@ -87,22 +89,20 @@ const ORDER = ['turn', 'hop', 'open'];
 let time = 0; // seconds since it began to come in; holds while paused
 let number = null; // { name, at } the number being played
 let next = 0; // its place in ORDER
-let since = 0; // when the last one ended
+let since = 0; // when the last one ended (or, coming in, stands for it)
 let shown = null; // the mark that is on screen
 let last = 0;
-let frame = 0; // the waiting requestAnimationFrame …
-let timer = 0; // … or the slower timer
+let frame = 0; // the waiting requestAnimationFrame
 const lean = { x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0 }; // towards the pointer, −1 … 1
 
 const resting = () => powerSaver() || state.prefs.motion === 'off' || prefersReducedMotion();
-const lively = () => time < ARRIVE || !!number || Math.abs(lean.tx) + Math.abs(lean.ty) + Math.abs(lean.x) + Math.abs(lean.y) + Math.abs(lean.vx) + Math.abs(lean.vy) > 0.02;
 
 export function homeMarkHtml() {
   // Drawn again in place (another language): it carries on, it does not come in again.
-  if (!document.querySelector('.pr-home-mark')) { time = 0; since = 0; next = 0; number = null; }
+  if (!document.querySelector('.pr-home-mark')) { time = 0; since = ARRIVE + FIRST - PAUSE; next = 0; number = null; }
   queueMicrotask(watch);
   setTimeout(watch);
-  return raw(`<span class="pr-home-mark" data-testid="home-mark">${bareMark('pr-hm')}</span>`);
+  return raw(`<span class="pr-home-mark" data-testid="home-mark" role="img" aria-label="Prism"><canvas></canvas></span>`);
 }
 
 let watched = null;
@@ -126,21 +126,17 @@ function watch() {
 /** Start, carry on or stop, whichever fits now. */
 function sync() {
   cancelAnimationFrame(frame);
-  clearTimeout(timer);
-  frame = timer = 0;
+  frame = 0;
   if (!shown?.isConnected) return;
-  if (resting()) { number = null; time = Math.max(time, ARRIVE); since = time; pose(shown); return; }
+  if (resting()) { number = null; time = Math.max(time, ARRIVE); since = time; ink = ''; pose(shown); return; }
   // Something begun is finished even when another window comes to the front.
   if (!isFocused() && time >= ARRIVE && !number) return;
   last = performance.now();
-  wait();
-}
-function wait() {
-  if (lively()) frame = requestAnimationFrame(tick);
-  else timer = setTimeout(tick, 1000 / 12);
+  frame = requestAnimationFrame(tick);
 }
 
 function tick() {
+  frame = 0;
   if (!shown?.isConnected) return;
   const now = performance.now();
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
@@ -148,7 +144,7 @@ function tick() {
   time += dt;
   if (number && time - number.at > NUMBERS[number.name].secs) { number = null; since = time; }
   if (!isFocused() && time >= ARRIVE && !number) return;
-  if (!number && time - Math.max(since, ARRIVE) > PAUSE) play(ORDER[next++ % ORDER.length]);
+  if (!number && time > ARRIVE && time - since > PAUSE) number = { name: ORDER[next++ % ORDER.length], at: time };
   // The pointer's pull, in small steps so a slow frame cannot make it fly off.
   for (let left = dt; left > 0; left -= 1 / 120) {
     const h = Math.min(left, 1 / 120);
@@ -156,13 +152,13 @@ function tick() {
     lean.vy += (90 * (lean.ty - lean.y) - 10 * lean.vy) * h; lean.y += lean.vy * h;
   }
   pose(shown);
-  wait();
+  frame = requestAnimationFrame(tick);
 }
 
 function play(name) {
   if (number || time < ARRIVE || resting() || !shown) return;
   number = { name, at: time };
-  sync();
+  if (!frame) sync();
 }
 
 /* ── Pose ────────────────────────────────────────────────── */
@@ -179,54 +175,175 @@ function pose(m) {
     k.blue.x += 38 * lean.x; k.blue.y += 32 * lean.y; k.blue.turn -= 5 * lean.x;
     k.stone.turn += 6 * lean.x; k.stone.squash += 0.03 * lean.y;
   }
-  put(m, 'lg-stone', k.stone, FOOT);
-  put(m, 'lg-coral', k.coral, CORAL);
-  put(m, 'lg-blue', k.blue, BLUE);
+  const at = { stone: matrix(k.stone, FOOT), coral: matrix(k.coral, CORAL), blue: matrix(k.blue, BLUE) };
+  m.pose = { time, number: number?.name ?? null, at }; // for the checks
+  paint(m, at, resting() ? ARRIVE : time);
 }
 
 function arrive(t, k) {
   k.stone.size = spring(t, 12, 0.58);
   k.stone.squash = 0.5 * (spring(t - 0.05, 12, 0.5) - spring(t, 12, 0.58));
   k.stone.turn = -18 * (1 - spring(t, 9, 0.42));
-  inside(k.coral, t - 0.3, t - 1, [-226, -20], 130, -100);
-  inside(k.blue, t - 0.42, t - 1.42, [-172, -78], 96, 100);
-  // Each jump pushes the prism the other way.
-  for (const u of [t - 1, t - 1.42]) {
-    k.stone.turn -= 7 * knock(u, 11);
-    k.stone.squash += 0.07 * Math.sin(Math.PI * clamp((u + 0.2) / 0.24)) - 0.08 * knock(u, 15);
+  for (const [out, way] of [[OUT.coral, -1], [OUT.blue, -0.7]]) {
+    const u = t - out;
+    // It draws breath, squeezes, and rocks back from the push.
+    k.stone.squash += 0.09 * Math.sin(Math.PI * clamp((u + 0.26) / 0.34)) - 0.07 * knock(u - 0.06, 13);
+    k.stone.turn += way * 8 * knock(u, 9);
   }
 }
 
-/** A sheet that pops up small inside the prism (`born`, seconds since), waits,
-    crouches and jumps out (`out`) to its place, `high` over the straight line. */
-function inside(s, born, out, [x, y], high, turn) {
-  const small = 0.4;
-  const go = spring(out, 9, 0.56);
-  const air = clamp(out / 0.4);
-  const crouch = Math.sin(Math.PI * clamp((out + 0.22) / 0.26));
-  const bob = 9 * ease(born / 0.3) * (1 - ease((out + 0.25) / 0.2)) * Math.sin(9 * born);
-  s.x = x * (1 - go) - 20 * crouch;
-  s.y = y * (1 - go) - high * 4 * air * (1 - air) + 12 * crouch + bob;
-  s.turn = turn * (1 - spring(out, 8, 0.5));
-  s.size = small * spring(born, 14, 0.5) + (1 - small) * spring(out, 10, 0.55);
-  s.squash = 0.2 * crouch - 0.16 * Math.sin(Math.PI * air) + 0.14 * knock(out - 0.38, 15);
-}
-
+/** Slow and small. Each sheet begins while it is still swinging into place, so
+    there is no moment in between at which everything stands. */
 function breathe(t, k) {
-  const grow = ease((t - 1.9) / 1.6);
-  const wave = (size, secs) => size * grow * Math.sin((2 * Math.PI * (t - 1.9)) / secs);
-  k.coral.x += wave(24, 6.8); k.coral.y += wave(-20, 5.2); k.coral.turn += wave(5, 7.6);
-  k.blue.x += wave(-26, 8.2); k.blue.y += wave(17, 6); k.blue.turn += wave(-5, 9);
-  k.stone.turn += wave(1.8, 9.2); k.stone.squash += wave(0.012, 4.6);
+  const wave = (from, size, secs) => size * ease((t - from) / 1.4) * Math.sin((2 * Math.PI * (t - from)) / secs);
+  const c = OUT.coral + 0.2;
+  const b = OUT.blue + 0.2;
+  k.coral.x += wave(c, 30, 6.2); k.coral.y += wave(c, -24, 4.8); k.coral.turn += wave(c, 6, 7);
+  k.blue.x += wave(b, -30, 7.4); k.blue.y += wave(b, 21, 5.4); k.blue.turn += wave(b, -6, 8.2);
+  k.stone.turn += wave(b, 2.2, 8.4); k.stone.squash += wave(b, 0.014, 4.2);
 }
 
-/** One shape, everywhere it is drawn (js/brand.js). */
-function put(m, name, s, [cx, cy]) {
-  const n = (v) => +v.toFixed(3);
-  const sx = Math.max(0, s.size * (1 + s.squash));
-  const sy = Math.max(0, s.size * (1 - s.squash));
-  const at = `${s.orbit ? `rotate(${n(s.orbit)} ${HEART[0]} ${HEART[1]}) ` : ''}translate(${n(cx + s.x)} ${n(cy + s.y)}) rotate(${n(s.turn)}) scale(${n(sx)} ${n(sy)}) translate(${-cx} ${-cy})`;
-  for (const el of m.getElementsByClassName(name)) el.setAttribute('transform', at);
+function matrix(s, [cx, cy]) {
+  const m = new DOMMatrix();
+  if (s.orbit) m.translateSelf(...HEART).rotateSelf(s.orbit).translateSelf(-HEART[0], -HEART[1]);
+  return m.translateSelf(cx + s.x, cy + s.y).rotateSelf(s.turn)
+    .scaleSelf(Math.max(1e-3, s.size * (1 + s.squash)), Math.max(1e-3, s.size * (1 - s.squash))).translateSelf(-cx, -cy);
+}
+
+/* ── Shapes ──────────────────────────────────────────────── */
+
+const N = 120; // points along an outline while it changes shape
+let art = null; // outlines, made on first use
+
+/** The line between the two colours in the full prism, a little aslant. */
+const seam = (x) => 520 + (x - 420) * 0.16 + 12 * Math.sin((x - 210) / 62);
+const LAP = 26; // the colours lie over each other by this much
+
+function outlines() {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  const round = (d) => {
+    el.setAttribute('d', d);
+    const len = el.getTotalLength();
+    return Array.from({ length: 480 }, (_, i) => { const q = el.getPointAtLength((len * i) / 480); return [q.x, q.y]; });
+  };
+  const stone = round(SHAPES.stone);
+  // The part of the prism above (or below) the seam, as an outline of its own.
+  const part = (above) => {
+    const edge = (x) => seam(x) + (above ? LAP / 2 : -LAP / 2);
+    const inside = ([x, y]) => (above ? y < edge(x) : y > edge(x));
+    const first = stone.findIndex((q, i) => inside(q) && !inside(stone.at(i - 1)));
+    const arc = [];
+    for (let i = first; inside(stone[i % 480]); i++) arc.push(stone[i % 480]);
+    const [from, to] = [arc.at(-1)[0], arc[0][0]];
+    for (let i = 1; i < 40; i++) { const x = from + ((to - from) * i) / 40; arc.push([x, edge(x)]); }
+    return arc;
+  };
+  const pair = (start, end, [cx, cy]) => {
+    const a = even(start);
+    const b = even(end);
+    const mid = a.reduce((s, q) => [s[0] + q[0] / N, s[1] + q[1] / N], [0, 0]);
+    const far = Math.hypot(cx - mid[0], cy - mid[1]);
+    const along = b.map(([x, y]) => ((x - cx) * (cx - mid[0]) + (y - cy) * (cy - mid[1])) / far);
+    const [lo, hi] = [Math.min(...along), Math.max(...along)];
+    // The side that faces outwards goes first and pulls the rest after it.
+    return { a, b, late: along.map((v) => 0.2 * (1 - (v - lo) / (hi - lo))) };
+  };
+  return {
+    stone: new Path2D(SHAPES.stone), coral: new Path2D(SHAPES.coral), blue: new Path2D(SHAPES.blue),
+    out: { coral: pair(part(true), round(SHAPES.coral), CORAL), blue: pair(part(false), round(SHAPES.blue), BLUE) },
+  };
+}
+
+/** N points at even distances, clockwise, from the topmost direction on. */
+function even(q) {
+  let area = 0;
+  q.forEach(([x, y], i) => { const [u, v] = q[(i + 1) % q.length]; area += x * v - u * y; });
+  const p = area < 0 ? [...q].reverse() : q;
+  const cx = p.reduce((s, v) => s + v[0], 0) / p.length;
+  let top = 0;
+  p.forEach(([x, y], i) => { if (y < p[top][1] - 0.01 || (Math.abs(y - p[top][1]) < 0.01 && Math.abs(x - cx) < Math.abs(p[top][0] - cx))) top = i; });
+  const r = [...p.slice(top), ...p.slice(0, top), p[top]];
+  const at = [0];
+  for (let i = 1; i < r.length; i++) at.push(at[i - 1] + Math.hypot(r[i][0] - r[i - 1][0], r[i][1] - r[i - 1][1]));
+  let j = 0;
+  return Array.from({ length: N }, (_, i) => {
+    const d = (at.at(-1) * i) / N;
+    while (at[j + 1] < d) j++;
+    const f = (d - at[j]) / (at[j + 1] - at[j] || 1);
+    return [r[j][0] + (r[j + 1][0] - r[j][0]) * f, r[j][1] + (r[j + 1][1] - r[j][1]) * f];
+  });
+}
+
+/** Colour rising in the prism: everything between two wavy lines, in its own space. */
+function rising(t, top, bottom) {
+  const p = new Path2D();
+  const swell = 16 * (1 - ease((t - 0.85) / 0.3));
+  const line = (y, x, way) => seam(x) - 520 + y + swell * Math.sin(x / 48 + way * 9 * t);
+  for (let x = 120; x <= 720; x += 20) p.lineTo(x, line(top, x, 1));
+  for (let x = 720; x >= 120; x -= 20) p.lineTo(x, bottom === null ? 900 : line(bottom, x, -1));
+  p.closePath();
+  return p;
+}
+
+/** A colour on its way from its part of the prism to its sheet. */
+function leaving(name, t, at) {
+  const { a, b, late } = art.out[name];
+  const p = new Path2D();
+  const [s, e] = [at.stone, at[name]];
+  const to = (m, [x, y]) => [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f];
+  for (let i = 0; i < N; i++) {
+    const g = spring(t - OUT[name] - late[i], 9, 0.6);
+    const [x0, y0] = to(s, a[i]);
+    const [x1, y1] = to(e, b[i]);
+    p.lineTo(x0 + (x1 - x0) * g, y0 + (y1 - y0) * g);
+  }
+  p.closePath();
+  return p;
+}
+
+/* ── Paint ───────────────────────────────────────────────── */
+
+// What the canvas shows, in the logo's units: room around the mark for the numbers.
+const VIEW = { x: -20, y: 30, w: 1060, h: 940 };
+const SCALE = 72 / 614; // the mark is 72 px wide (styles/home-mark.css)
+let ink = ''; // the text colour, for the prism
+let inkAge = 0;
+
+function paint(m, at, t) {
+  art ??= outlines();
+  const c = m.firstElementChild;
+  const f = SCALE * devicePixelRatio;
+  const [w, h] = [Math.round(VIEW.w * f), Math.round(VIEW.h * f)];
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  if (!ink || ++inkAge > 12) { ink = getComputedStyle(m).color; inkAge = 0; }
+  const g = c.getContext('2d');
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, w, h);
+  g.setTransform(f, 0, 0, f, -VIEW.x * f, -VIEW.y * f);
+
+  const moved = (p, mx) => { const q = new Path2D(); q.addPath(p, mx); return q; };
+  const fill = (p, colour) => { g.fillStyle = colour; g.fill(p); };
+  const stone = moved(art.stone, at.stone);
+  const inPrism = {}; // still inside: only seen through the prism
+  const sheet = {};
+  for (const name of ['coral', 'blue']) {
+    if (t >= ARRIVE) sheet[name] = moved(art[name], at[name]);
+    else if (t >= OUT[name]) sheet[name] = leaving(name, t, at);
+    else {
+      inPrism[name] = true;
+      const up = (from, secs, goal) => 720 - (720 - goal) * ease((t - from) / secs);
+      const low = up(0.42, 0.55, 520 - LAP / 2);
+      sheet[name] = moved(name === 'blue' ? rising(t, low, null) : rising(t, up(0.24, 0.66, 150), t < 0.42 ? null : low + LAP), at.stone);
+    }
+  }
+  const { coral, blue } = sheet;
+  fill(stone, ink);
+  if (!inPrism.coral) fill(coral, PAPER.coral);
+  if (!inPrism.blue) fill(blue, PAPER.blue);
+  g.save(); g.clip(stone); fill(coral, PAPER.coralOnStone); fill(blue, PAPER.blueOnStone); g.restore();
+  g.save(); g.clip(coral);
+  if (!inPrism.coral && !inPrism.blue) fill(blue, PAPER.both);
+  g.clip(blue); fill(stone, PAPER.all); g.restore();
 }
 
 /* ── Events ──────────────────────────────────────────────── */
@@ -236,12 +353,11 @@ addEventListener('blur', () => { lean.tx = lean.ty = 0; sync(); });
 document.addEventListener('visibilitychange', sync);
 on('power', sync);
 on('motion', sync);
+on('theme', () => setTimeout(() => { ink = ''; if (shown && !frame) pose(shown); }, 400));
 
 function pull(x, y) {
   if (lean.tx === x && lean.ty === y) return;
-  const idle = !lively();
   lean.tx = x; lean.ty = y;
-  if (idle) sync();
 }
 document.addEventListener('pointermove', (e) => {
   if (!shown || time < ARRIVE || resting()) return;

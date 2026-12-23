@@ -1,3 +1,4 @@
-/* The Prism logo on a new conversation: moved by js/home-mark.js, shapes in js/brand.js. */
-.pr-home-mark { display: block; width: 72px; margin: 0 auto; line-height: 0; color: var(--foreground); }
-.pr-home-mark svg { display: block; width: 100%; height: auto; overflow: visible; will-change: transform; } /* its own layer: a redraw stays this small */
+/* The Prism logo on a new conversation, painted by js/home-mark.js. The canvas is
+   larger than the mark (VIEW there) so the sheets have room to move. */
+.pr-home-mark { position: relative; display: block; width: 72px; height: 73px; margin: 0 auto; color: var(--foreground); }
+.pr-home-mark canvas { position: absolute; left: -25.8px; top: -19.5px; width: 124.3px; height: 110.2px; pointer-events: none; }
