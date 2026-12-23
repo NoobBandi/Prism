@@ -1,7 +1,7 @@
 // The Prism logo on a new conversation, moving like cut paper on a table:
-//   coming in  the prism springs up from its foot, colour rises in it until it is
-//              full, and then the two colours are squeezed out one after the
-//              other and become the two sheets;
+//   coming in  the prism springs up from its foot, the logo's six colours rise in
+//              it layer by layer until it is full, and then the upper and the lower
+//              half jump out one after the other and land as the two sheets;
 //   at ease    everything breathes a little; every few seconds the sheets do one
 //              small number (a turn around the prism, a hop, opening up);
 //   pointer    near it, the sheets lean towards the pointer on springs; pointing
@@ -19,9 +19,12 @@ import { isFocused, powerSaver } from './power.js';
 
 // Coming in, in seconds. The prism stands alone for a moment, fills without
 // hurry, is seen full, and only then lets go of one colour after the other.
-const RISE = { coral: [0.75, 1.2], blue: [1.15, 1.05] }; // when each colour starts to rise, and how long it takes
-const OUT = { coral: 2.65, blue: 3.2 }; // when each colour leaves the prism
-const ARRIVE = 5.4; // until everything has settled
+const RISE = { from: 0.5, step: 0.08, secs: 0.65 }; // the first layer; how far apart they start; how long each takes
+const OUT = { coral: 1.98, blue: 2.4 }; // when each half jumps out of the prism
+const AIR = 0.46; // how long it flies, and then the little bounce after it
+const BOUNCE = 0.22;
+const LEAP = { coral: { up: 175, out: 30 }, blue: { up: 105, out: 105 } }; // how high, and how far to the side on the way
+const ARRIVE = 3.9; // until everything has settled
 const PAUSE = 6; // of breathing between two numbers
 const FIRST = 0.8; // the first number follows on from the coming in, already drifting
 const AWAY = 120000; // ms without a hand on the mouse or keys: nobody is watching, it holds still
@@ -193,11 +196,12 @@ function arrive(t, k) {
   k.stone.size = spring(t, 12, 0.58);
   k.stone.squash = 0.5 * (spring(t - 0.05, 12, 0.5) - spring(t, 12, 0.58));
   k.stone.turn = -18 * (1 - spring(t, 9, 0.42));
-  for (const [out, way] of [[OUT.coral, -1], [OUT.blue, -0.7]]) {
-    const u = t - out;
-    // It draws breath, squeezes, and rocks back from the push.
-    k.stone.squash += 0.09 * Math.sin(Math.PI * clamp((u + 0.42) / 0.56)) - 0.06 * knock(u - 0.12, 10);
-    k.stone.turn += way * 7 * knock(u - 0.05, 7);
+  for (const [name, way] of [['coral', -1], ['blue', -0.7]]) {
+    const u = t - OUT[name];
+    // It crouches, throws the colour out and rocks back; the sheet lands, bounces and wobbles.
+    k.stone.squash += 0.13 * Math.sin(Math.PI * clamp((u + 0.32) / 0.36)) - 0.09 * knock(u - 0.02, 13);
+    k.stone.turn += way * 7 * knock(u, 9);
+    k[name].squash += 0.2 * knock(u - AIR, 14) + 0.1 * knock(u - AIR - BOUNCE, 15);
   }
 }
 
@@ -205,8 +209,8 @@ function arrive(t, k) {
     there is no moment in between at which everything stands. */
 function breathe(t, k) {
   const wave = (from, size, secs) => size * ease((t - from) / 1.4) * Math.sin((2 * Math.PI * (t - from)) / secs);
-  const c = OUT.coral + 0.4;
-  const b = OUT.blue + 0.4;
+  const c = OUT.coral + AIR;
+  const b = OUT.blue + AIR;
   k.coral.x += wave(c, 30, 6.2); k.coral.y += wave(c, -24, 4.8); k.coral.turn += wave(c, 6, 7);
   k.blue.x += wave(b, -30, 7.4); k.blue.y += wave(b, 21, 5.4); k.blue.turn += wave(b, -6, 8.2);
   k.stone.turn += wave(b, 2.2, 8.4); k.stone.squash += wave(b, 0.014, 4.2);
@@ -224,9 +228,12 @@ function matrix(s, [cx, cy]) {
 const N = 120; // points along an outline while it changes shape
 let art = null; // outlines, made on first use
 
-/** The line between the two colours in the full prism, a little aslant. */
-const seam = (x) => 520 + (x - 420) * 0.16 + 12 * Math.sin((x - 210) / 62);
-const LAP = 26; // the colours lie over each other by this much
+// The layers in the full prism: the top of each, and its colour. The first two
+// become the coral sheet, the others the blue one.
+const SPLIT = 470;
+const LAYERS = [[120, 'coral'], [335, 'coralOnStone'], [SPLIT, 'blueOnStone'], [535, 'all'], [585, 'blue'], [636, 'both']];
+/** Their edges are a little aslant and never quite straight. */
+const aslant = (x) => (x - 420) * 0.16 + 12 * Math.sin((x - 210) / 62);
 
 function outlines() {
   const el = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -236,9 +243,9 @@ function outlines() {
     return Array.from({ length: 480 }, (_, i) => { const q = el.getPointAtLength((len * i) / 480); return [q.x, q.y]; });
   };
   const stone = round(SHAPES.stone);
-  // The part of the prism above (or below) the seam, as an outline of its own.
+  // The half of the prism above (or below) the split, as an outline of its own.
   const part = (above) => {
-    const edge = (x) => seam(x) + (above ? LAP / 2 : -LAP / 2);
+    const edge = (x) => SPLIT + aslant(x);
     const inside = ([x, y]) => (above ? y < edge(x) : y > edge(x));
     const first = stone.findIndex((q, i) => inside(q) && !inside(stone.at(i - 1)));
     const arc = [];
@@ -247,19 +254,14 @@ function outlines() {
     for (let i = 1; i < 40; i++) { const x = from + ((to - from) * i) / 40; arc.push([x, edge(x)]); }
     return arc;
   };
-  const pair = (start, end, [cx, cy]) => {
+  const pair = (start, end) => {
     const a = even(start);
-    const b = even(end);
-    const mid = a.reduce((s, q) => [s[0] + q[0] / N, s[1] + q[1] / N], [0, 0]);
-    const far = Math.hypot(cx - mid[0], cy - mid[1]);
-    const along = b.map(([x, y]) => ((x - cx) * (cx - mid[0]) + (y - cy) * (cy - mid[1])) / far);
-    const [lo, hi] = [Math.min(...along), Math.max(...along)];
-    // The side that faces outwards goes first and pulls the rest after it.
-    return { a, b, late: along.map((v) => 0.28 * (1 - (v - lo) / (hi - lo))) };
+    return { a, b: even(end), mid: a.reduce((s, q) => [s[0] + q[0] / N, s[1] + q[1] / N], [0, 0]) };
   };
   return {
     stone: new Path2D(SHAPES.stone), coral: new Path2D(SHAPES.coral), blue: new Path2D(SHAPES.blue),
-    out: { coral: pair(part(true), round(SHAPES.coral), CORAL), blue: pair(part(false), round(SHAPES.blue), BLUE) },
+    lower: new Path2D(`M${part(false).map((q) => q.join(' ')).join('L')}Z`),
+    out: { coral: pair(part(true), round(SHAPES.coral)), blue: pair(part(false), round(SHAPES.blue)) },
   };
 }
 
@@ -283,14 +285,16 @@ function even(q) {
   });
 }
 
-/** Colour rising in the prism: everything between two wavy lines, in its own space. */
-function rising(t, top, bottom) {
+/** Layer `i` rising in the prism: everything below its wavy top, in the prism's own space. */
+function rising(t, i) {
+  const from = RISE.from + i * RISE.step;
+  const full = RISE.from + (LAYERS.length - 1) * RISE.step + RISE.secs;
+  const y = 740 - (740 - LAYERS[i][0]) * ease((t - from) / RISE.secs);
+  const swell = 15 * (1 - ease((t - full + 0.3) / 0.5));
   const p = new Path2D();
-  const full = RISE.blue[0] + RISE.blue[1];
-  const swell = 16 * (1 - ease((t - full + 0.35) / 0.6));
-  const line = (y, x, way) => seam(x) - 520 + y + swell * Math.sin(x / 48 + way * 6 * t);
-  for (let x = 120; x <= 720; x += 20) p.lineTo(x, line(top, x, 1));
-  for (let x = 720; x >= 120; x -= 20) p.lineTo(x, bottom === null ? 900 : line(bottom, x, -1));
+  for (let x = 120; x <= 720; x += 20) p.lineTo(x, y + aslant(x) + swell * Math.sin(x / 48 + (i % 2 ? -7 : 7) * t + i));
+  p.lineTo(720, 900);
+  p.lineTo(120, 900);
   p.closePath();
   return p;
 }
@@ -310,25 +314,40 @@ function soften(q) {
   return p;
 }
 
-/** A colour on its way from its part of the prism to its sheet. */
-function leaving(name, t, at) {
-  const { a, b, late } = art.out[name];
-  const u = t - OUT[name];
-  const [s, e] = [at.stone, at[name]];
+/** Half of the colours on its way out: it jumps, turns round in the air and lands. */
+function leaping(name, t, at) {
+  const { a, b, mid } = art.out[name];
+  const { up, out } = LEAP[name];
   const to = (m, [x, y]) => [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f];
-  const line = a.map((q, i) => {
-    const g = spring(u - late[i], 5.2, 0.64);
-    const [x0, y0] = to(s, q);
-    const [x1, y1] = to(e, b[i]);
-    return [x0 + (x1 - x0) * g, y0 + (y1 - y0) * g];
+  const u = t - OUT[name];
+  const p = clamp(u / AIR);
+  const q = clamp((u - AIR) / BOUNCE);
+  const from = to(at.stone, mid);
+  const goal = to(at[name], name === 'coral' ? CORAL : BLUE);
+  const arc = 4 * p * (1 - p);
+  const x = from[0] + (goal[0] - from[0]) * p + out * arc;
+  const y = from[1] + (goal[1] - from[1]) * p - up * arc - 0.15 * up * 4 * q * (1 - q);
+  // Longer the way it flies.
+  const dir = Math.atan2(goal[1] - from[1] - 4 * up * (1 - 2 * p), goal[0] - from[0] + 4 * out * (1 - 2 * p));
+  const long = 0.15 * ease(p / 0.25) * ease((1 - p) / 0.25);
+  const [cos, sin] = [Math.cos(dir), Math.sin(dir)];
+  const g = ease(u / 0.34);
+  const line = a.map((v, i) => {
+    const s = to(at.stone, v);
+    const e = to(at[name], b[i]);
+    const dx = (s[0] - from[0]) * (1 - g) + (e[0] - goal[0]) * g;
+    const dy = (s[1] - from[1]) * (1 - g) + (e[1] - goal[1]) * g;
+    const along = (dx * cos + dy * sin) * (1 + long);
+    const across = (dy * cos - dx * sin) * (1 - long);
+    return [x + along * cos - across * sin, y + along * sin + across * cos];
   });
   // Its corners go soft before they come out of the prism.
   const soft = soften(line);
-  const f = ease(u / 0.22) * (1 - ease((u - 0.9) / 0.9));
-  const p = new Path2D();
-  line.forEach(([x, y], i) => p.lineTo(x + (soft[i][0] - x) * f, y + (soft[i][1] - y) * f));
-  p.closePath();
-  return p;
+  const f = ease((u + 0.02) / 0.07) * (1 - ease((u - 0.2) / 0.26));
+  const path = new Path2D();
+  line.forEach(([px, py], i) => path.lineTo(px + (soft[i][0] - px) * f, py + (soft[i][1] - py) * f));
+  path.closePath();
+  return { path, by: [x - from[0], y - from[1]] };
 }
 
 /* ── Paint ───────────────────────────────────────────────── */
@@ -354,26 +373,43 @@ function paint(m, at, t) {
   const moved = (p, mx) => { const q = new Path2D(); q.addPath(p, mx); return q; };
   const fill = (p, colour) => { g.fillStyle = colour; g.fill(p); };
   const stone = moved(art.stone, at.stone);
-  const inPrism = {}; // still inside: only seen through the prism
+  const inside = {}; // not yet out: only seen through the prism
+  const by = {}; // how far a half has jumped
   const sheet = {};
   for (const name of ['coral', 'blue']) {
     if (t >= ARRIVE) sheet[name] = moved(art[name], at[name]);
-    else if (t >= OUT[name]) sheet[name] = leaving(name, t, at);
-    else {
-      inPrism[name] = true;
-      const up = ([from, secs], goal) => 720 - (720 - goal) * ease((t - from) / secs);
-      const low = up(RISE.blue, 520 - LAP / 2);
-      sheet[name] = moved(name === 'blue' ? rising(t, low, null) : rising(t, up(RISE.coral, 150), t < RISE.blue[0] ? null : low + LAP), at.stone);
-    }
+    else if (t >= OUT[name]) ({ path: sheet[name], by: by[name] } = leaping(name, t, at));
+    else inside[name] = true;
   }
   const { coral, blue } = sheet;
   fill(stone, ink);
-  if (!inPrism.coral) fill(coral, PAPER.coral);
-  if (!inPrism.blue) fill(blue, PAPER.blue);
-  g.save(); g.clip(stone); fill(coral, PAPER.coralOnStone); fill(blue, PAPER.blueOnStone); g.restore();
-  g.save(); g.clip(coral);
-  if (!inPrism.coral && !inPrism.blue) fill(blue, PAPER.both);
-  g.clip(blue); fill(stone, PAPER.all); g.restore();
+  if (coral) fill(coral, PAPER.coral);
+  if (blue) fill(blue, PAPER.blue);
+  g.save(); g.clip(stone);
+  // The layers, as far as they are still in there …
+  if (inside.coral || inside.blue) {
+    g.save();
+    if (!inside.coral) g.clip(moved(art.lower, at.stone));
+    LAYERS.forEach(([, colour], i) => { if (t > RISE.from + i * RISE.step) fill(moved(rising(t, i), at.stone), PAPER[colour]); });
+    g.restore();
+  }
+  // … and the sheets. For a moment one still shows the layers it is made of.
+  for (const [name, colour, own] of [['coral', 'coralOnStone', [0, 1]], ['blue', 'blueOnStone', [2, 3, 4, 5]]]) {
+    if (!sheet[name]) continue;
+    fill(sheet[name], PAPER[colour]);
+    const left = t < ARRIVE ? 1 - ease((t - OUT[name]) / 0.26) : 0;
+    if (!left) continue;
+    g.save(); g.clip(sheet[name]); g.globalAlpha = left;
+    const m = new DOMMatrix().translateSelf(...by[name]).multiplySelf(at.stone);
+    for (const i of own) fill(moved(rising(t, i), m), PAPER[LAYERS[i][1]]);
+    g.restore();
+  }
+  g.restore();
+  if (coral) {
+    g.save(); g.clip(coral);
+    if (blue) { fill(blue, PAPER.both); g.clip(blue); } else g.clip(moved(art.lower, at.stone));
+    fill(stone, PAPER.all); g.restore();
+  }
 }
 
 /* ── Events ──────────────────────────────────────────────── */
