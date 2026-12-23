@@ -46,35 +46,43 @@
 .pr-gh-why svg { flex: none; margin-top: 3px; color: var(--warning); }
 
 /* ── Conversation: a question for the person ─────────────────────────────── */
+/* The approval box's family (approval.css): its edge and fill, one plain
+   question, the details in an inset, the answers as a numbered list. */
 .pr-asks { display: flex; flex-direction: column; gap: 10px; margin: 10px 0 6px; }
-.pr-ask { display: flex; flex-direction: column; gap: 10px; padding: 14px 14px 12px 16px; border-radius: 14px;
-  background: color-mix(in srgb, var(--foreground) 3%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched), 0 10px 28px -22px rgba(0, 0, 0, .6);
+.pr-ask { display: flex; flex-direction: column; gap: 10px; padding: 12px 10px 10px; border-radius: var(--pc-radius, 16px);
+  background: var(--pc-fill); box-shadow: inset 0 0 0 1px var(--pc-edge), var(--pc-lift);
   animation: prAskIn 260ms var(--pr-ease-out, ease) both; }
 @keyframes prAskIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-.pr-ask-head { white-space: nowrap; display: flex; align-items: center; gap: 7px; font: 500 12px/1 var(--ag-v2-font-sans); color: var(--muted-foreground); }
-.pr-ask-head svg { color: var(--warning); }
-.pr-ask-cat { margin-left: auto; padding: 3px 7px; border-radius: 6px; font: 500 11px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); box-shadow: inset 0 0 0 1px var(--border-etched); }
-.pr-ask-q { margin: 0; font: 15px/1.55 var(--ag-v2-font-sans); color: var(--foreground); overflow-wrap: anywhere; }
-.pr-ask-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pr-ask-head { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 0 6px; font: 500 12px/1.45 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.pr-ask-head > .pr-ask-title { min-width: 0; font-size: 14px; color: var(--foreground); overflow-wrap: anywhere; }
+.pr-ask-head svg { flex: none; }
+.pr-ask-cat { flex: none; margin-left: auto; font: 11.5px/1.3 var(--ag-v2-font-sans); color: var(--placeholder); white-space: nowrap; }
+.pr-ask-q { margin: -4px 0 0; padding: 0 6px 0 30px; font: 500 14px/1.5 var(--ag-v2-font-sans); color: var(--foreground); overflow-wrap: anywhere; }
+.pr-ask-form { display: flex; flex-direction: column; gap: 1px; }
+.pr-ask .pr-ap-opt:focus-visible { background: color-mix(in srgb, var(--foreground) 8%, transparent); }
+.pr-ask .pr-ap-opt:focus-visible .pr-ap-n { color: var(--secondary-foreground); box-shadow: inset 0 0 0 1px var(--border); }
+/* Your own words: the last answer, with its field. */
+.pr-ask-own { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 4px 2px 0 8px; }
+.pr-ask-own .pr-ask-input { flex: 1 1 0; }
+.pr-ask-own .pr-ask-send { flex: none; height: 34px; padding: 0 14px; }
 .pr-ask-input { flex: 1 1 220px; min-width: 0; box-sizing: border-box; height: 34px; padding: 0 12px; border: 0; border-radius: 10px; outline: none;
   font: 13.5px/1 var(--ag-v2-font-sans); color: var(--foreground); background: color-mix(in srgb, var(--foreground) 4%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched); }
 .pr-ask-input:focus { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 28%, var(--border)); }
 .pr-ask-input::placeholder { color: var(--placeholder); }
-.pr-ask-actions { display: flex; gap: 6px; min-width: 0; }
+.pr-ask-actions { display: flex; gap: 6px; min-width: 0; margin-left: auto; }
 .pr-ask-actions button { white-space: nowrap; }
 .pr-ask-actions .pp-ghost { height: 34px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .pr-ask-actions .pp-ink.is-sm { height: 34px; padding: 0 14px; }
 
 /* A structured question: each decision with its header chip, its question
-   and its options as rows (radio, or checkboxes when several may be picked).
+   and its options as rows (numbered, or checkboxes when several may be picked).
    The default starts picked and carries a quiet 建議 tag. */
-.pr-ask.is-items { gap: 12px; }
 .pr-ask-n { font-weight: 400; color: var(--placeholder); }
-.pr-ask-n::before { content: "·"; margin-right: 7px; }
+.pr-ask-n::before { content: "·"; margin-right: 9px; }
 .pr-ask-card { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .pr-ask-items { display: flex; flex-direction: column; min-width: 0; }
 /* Several decisions: one at a time under a row of tabs (their headers). */
-.pr-ask-tabs { display: flex; gap: 4px; min-width: 0; margin: -2px -4px 0; padding: 2px 4px; overflow-x: auto; scrollbar-width: none; }
+.pr-ask-tabs { display: flex; gap: 4px; min-width: 0; margin: -2px 0 0; padding: 2px 4px; overflow-x: auto; scrollbar-width: none; }
 .pr-ask-tabs::-webkit-scrollbar { display: none; }
 .pr-ask-tab { all: unset; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 8px; cursor: pointer;
   font: 500 12px/1 var(--ag-v2-font-sans); color: var(--muted-foreground); transition: background-color 140ms ease, color 140ms ease; }
@@ -96,50 +104,40 @@
 .pr-ask-next[hidden] { display: none; }
 .pr-ask-item { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px 0; border-top: 1px solid var(--border-etched); }
 .pr-ask-item:first-child { padding-top: 0; border-top: 0; }
-.pr-ask-iq { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; min-width: 0; font: 13.5px/1.5 var(--ag-v2-font-sans); color: var(--foreground); }
+.pr-ask-iq { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; min-width: 0; padding: 0 8px; font: 13.5px/1.5 var(--ag-v2-font-sans); color: var(--foreground); }
 .pr-ask-iqt { min-width: 0; overflow-wrap: anywhere; }
 .pr-ask-chip { flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 6px; font: 500 11.5px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); background: color-mix(in srgb, var(--foreground) 6%, transparent); white-space: nowrap; }
 .pr-ask-many { font-size: 11.5px; color: var(--muted-foreground); }
-.pr-ask-opts { display: flex; flex-direction: column; gap: 2px; margin: 0 -8px; }
-.pr-ask-opt { position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: start; gap: 10px; padding: 6px 8px; border-radius: 9px; cursor: pointer;
-  transition: background var(--ag-dur-1, 120ms) ease, box-shadow var(--ag-dur-1, 120ms) ease; }
-.pr-ask-opt:hover { background: var(--hover-wash); }
-.pr-ask-opt:has(> input:checked) { background: color-mix(in srgb, var(--foreground) 4.5%, transparent); }
-.pr-ask-opt:has(> input:focus-visible) { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--primary) 55%, transparent); }
+.pr-ask-opts { display: flex; flex-direction: column; gap: 1px; counter-reset: opt; }
+.pr-ask-opt { position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: start; gap: 10px; box-sizing: border-box; min-height: 34px; padding: 7px 10px 7px 8px; border-radius: 10px; cursor: pointer; counter-increment: opt;
+  transition: background-color 120ms ease; }
+.pr-ask-opt:hover { background: color-mix(in srgb, var(--foreground) 3.5%, transparent); }
+.pr-ask-opt:has(> input:checked) { background: color-mix(in srgb, var(--foreground) 6%, transparent); }
+.pr-ask-opt:has(> input:focus-visible) { background: color-mix(in srgb, var(--foreground) 9%, transparent); }
 .pr-ask-opt > input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
-.pr-ask-tick { position: relative; width: 16px; height: 16px; margin-top: 1.5px; box-sizing: border-box; border: 1.5px solid var(--border-strong); border-radius: 50%; background: transparent;
-  transition: border-color var(--ag-dur-1, 120ms) ease, background var(--ag-dur-1, 120ms) ease; }
-.pr-ask-opt:hover > .pr-ask-tick { border-color: color-mix(in srgb, var(--primary) 60%, var(--border-strong)); }
-.pr-ask-opt > input:checked + .pr-ask-tick { border-color: var(--primary); }
-.pr-ask-opt > input[type="radio"]:checked + .pr-ask-tick::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--primary); }
-.pr-ask-opt > input[type="checkbox"] + .pr-ask-tick { border-radius: 4px; }
-.pr-ask-opt > input[type="checkbox"]:checked + .pr-ask-tick { background: var(--primary); }
-.pr-ask-opt > input[type="checkbox"]:checked + .pr-ask-tick::after { content: ""; position: absolute; left: 4.5px; top: 1.5px; width: 4px; height: 8px; border: solid var(--primary-foreground, #fff); border-width: 0 1.75px 1.75px 0; transform: rotate(45deg); }
+/* Its number, filled once picked; a check instead where several may be picked. */
+.pr-ask-tick { position: relative; display: grid; place-items: center; width: 18px; height: 18px; margin-top: 1px; box-sizing: border-box; border-radius: 5px; box-shadow: inset 0 0 0 1px var(--border-etched);
+  font: 500 11px/1 var(--ag-v2-font-mono); font-variant-numeric: tabular-nums; color: var(--placeholder); transition: background-color 120ms ease, color 120ms ease; }
+.pr-ask-tick::before { content: counter(opt); }
+.pr-ask-opt > input[type="checkbox"] + .pr-ask-tick { box-shadow: inset 0 0 0 1px var(--border-strong); }
+.pr-ask-opt > input[type="checkbox"] + .pr-ask-tick::before { content: none; }
+.pr-ask-opt > input:checked + .pr-ask-tick { background: var(--foreground); color: var(--background); box-shadow: none; }
+.pr-ask-opt > input[type="checkbox"]:checked + .pr-ask-tick::after { content: ""; width: 4px; height: 8px; margin-top: -2px; border: solid var(--background); border-width: 0 1.75px 1.75px 0; transform: rotate(45deg); }
 /* The label, its tag and its description on one line when they fit. */
 .pr-ask-ol { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 10px; min-width: 0; }
 .pr-ask-lb { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; font: 13.5px/1.45 var(--ag-v2-font-sans); color: var(--foreground); overflow-wrap: anywhere; }
 .pr-ask-lbt { min-width: 0; }
-.pr-ask-rec { flex: none; padding: 2px 6px; border-radius: 5px; font: 500 10.5px/1.2 var(--ag-v2-font-sans); font-style: normal; color: color-mix(in srgb, var(--success) 80%, var(--foreground)); background: var(--success-soft, color-mix(in srgb, var(--success) 12%, transparent)); }
+.pr-ask-rec { flex: none; font: 12px/1.4 var(--ag-v2-font-sans); font-style: normal; color: var(--muted-foreground); }
 .pr-ask-od { font-size: 12px; line-height: 1.4; color: var(--muted-foreground); overflow-wrap: anywhere; }
-/* Chips: short options side by side. */
-.pr-ask-opts.is-chips { flex-direction: row; flex-wrap: wrap; gap: 6px; margin: 2px 0 0; }
-.pr-ask-opts.is-chips .pr-ask-opt { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px 5px 8px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--border-etched); }
-.pr-ask-opts.is-chips .pr-ask-opt:has(> input:checked) { background: color-mix(in srgb, var(--primary) 9%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 40%, var(--border-etched)); }
-.pr-ask-opts.is-chips .pr-ask-opt:has(> input:focus-visible) { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--primary) 60%, transparent); }
-.pr-ask-opts.is-chips .pr-ask-tick { width: 14px; height: 14px; margin-top: 0; }
-.pr-ask-opts.is-chips input[type="radio"]:checked + .pr-ask-tick::after { inset: 2.5px; }
-.pr-ask-opts.is-chips input[type="checkbox"]:checked + .pr-ask-tick::after { left: 3.75px; top: 1px; width: 3.5px; height: 7px; }
-.pr-ask-opts.is-chips .pr-ask-lb { font-size: 13px; line-height: 1.3; flex-wrap: nowrap; }
-.pr-ask-opts.is-chips .pr-ask-otext { flex: 1 0 100%; width: 100%; margin: 2px 0 0; }
 .pr-ask-opt.is-other .pr-ask-lb { color: var(--secondary-foreground); }
-.pr-ask-otext { box-sizing: border-box; width: calc(100% - 34px); height: 32px; margin: 2px 0 4px 34px; padding: 0 11px; border: 0; border-radius: 9px; outline: none;
+.pr-ask-otext { box-sizing: border-box; width: calc(100% - 46px); height: 32px; margin: 2px 10px 4px 36px; padding: 0 11px; border: 0; border-radius: 9px; outline: none;
   font: 13.5px/1 var(--ag-v2-font-sans); color: var(--foreground); background: color-mix(in srgb, var(--foreground) 4%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched); }
 .pr-ask-otext:focus { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 28%, var(--border)); }
 .pr-ask-otext::placeholder { color: var(--placeholder); }
 .pr-ask-otext[data-invalid] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 70%, var(--border)); }
 .pr-ask-otext[data-invalid]::placeholder { color: color-mix(in srgb, var(--warning) 80%, var(--muted-foreground)); }
 .pr-ask-otext[hidden] { display: none; }
-.pr-ask-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border-etched); }
+.pr-ask-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 0 2px 0 8px; }
 .pr-ask-foot .pr-ask-note { flex: 1 1 220px; }
 .pr-ask-foot .pr-ask-actions .pp-ghost.is-sm, .pr-ask-foot .pr-ask-actions .pp-ink.is-sm { height: 34px; padding: 0 14px; }
 .pr-ask-foot .gp-kw-req-foot { flex: 1 0 100%; order: 9; }
@@ -408,7 +406,7 @@
 .gp-typing-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gp-typing[data-wait="true"] .gp-typing-text { color: var(--warning); }
 .gp-typing time { flex: none; font-size: 11px; color: var(--placeholder); font-variant-numeric: tabular-nums; }
-.gp-asks { display: flex; flex-direction: column; gap: 10px; padding-left: 40px; }
+.gp-asks { display: flex; flex-direction: column; gap: 10px; }
 
 /* @ in the room: members you call get a soft background, in the box and in
    your sent message; the menu rises above the box. */

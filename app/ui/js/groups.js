@@ -294,7 +294,7 @@ export function handoffRunning(view) {
 export function questionsHtml(view, scope = 'chat') {
   return html`${view.questions.map((q) => {
     const who = nameOf(view, q.from);
-    const head = html`<div class="pr-ask-head">${icon('message', 13)}<span>${t('grp.asks', { who })}</span>${isStructured(q) ? html`<span class="pr-ask-n">${t('ask.count', { n: q.items.length })}</span>` : ''}<span class="pr-ask-cat">${t(`grp.cat.${q.category}`)}</span></div>`;
+    const head = html`<div class="pr-ask-head">${icon('message', 15)}<span>${t('grp.asks', { who })}</span>${isStructured(q) ? html`<span class="pr-ask-n">${t('ask.count', { n: q.items.length })}</span>` : ''}<span class="pr-ask-cat">${t(`grp.cat.${q.category}`)}</span></div>`;
     // Decisions to pick from: one row per option, the default picked.
     if (isStructured(q)) {
       return html`<section class="pr-ask is-items" data-request="${q.request_id}" data-key="q-${q.request_id}" data-testid="group-question">
@@ -307,9 +307,9 @@ export function questionsHtml(view, scope = 'chat') {
       ${head}
       <p class="pr-ask-q">${q.question}</p>
       <form class="pr-ask-form" data-ask-form="${q.request_id}">
-        <input class="pr-ask-input" name="answer" type="text" autocomplete="off" spellcheck="false" placeholder="${t('grp.answerPh')}" />
-        <div class="pr-ask-actions">
-          <button type="button" class="pp-ghost" data-ask-default="${q.request_id}" title="${q.default}">${t('grp.useDefault', { d: clip(q.default, 28) })}</button>
+        ${q.default ? html`<button type="button" class="pr-ap-opt" data-ask-default="${q.request_id}"><span class="pr-ap-n" aria-hidden="true">1</span><span class="pr-ap-lb">${q.default}<span class="pr-ap-od">${t('ask.def')}</span></span></button>` : ''}
+        <div class="pr-ask-own">${q.default ? html`<span class="pr-ap-n" aria-hidden="true">2</span>` : ''}
+          <input class="pr-ask-input" name="answer" type="text" autocomplete="off" spellcheck="false" placeholder="${t('grp.answerPh')}" />
           <button type="submit" class="pp-ink is-sm pr-ask-send">${t('grp.answer')}</button>
         </div>
       </form>
@@ -349,6 +349,15 @@ export function bindQuestions(stream, kwSend = null) {
   stream.addEventListener('click', (e) => {
     const d = e.target.closest('[data-ask-default]');
     if (d) answer(d.dataset.askDefault, null);
+  });
+  // The numbers on a card's answers pick them, as in the approval box (Enter
+  // picks only the answer that has the focus).
+  stream.addEventListener('keydown', (e) => {
+    const card = /^[1-9]$/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey && !e.target.matches('input, textarea') && e.target.closest('.pr-ask');
+    const btn = card && card.querySelectorAll('.pr-ap-opt')[+e.key - 1];
+    if (!btn) return;
+    e.preventDefault();
+    btn.click();
   });
   const itemsOf = (card) => {
     const v = getView(card.dataset.thread) || activeView();

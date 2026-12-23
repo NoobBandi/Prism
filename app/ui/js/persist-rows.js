@@ -209,15 +209,15 @@ export function pendingHtml(view, nameOf) {
     const foot = html`<span class="gp-kw-req-foot">${t('kw.req.queued')}${exp ? html` · ${t('kw.req.expires', { t: when(exp) })}` : ''}</span>`;
     if (p.kind === 'approval') {
       return html`<section class="pr-ask gp-kw-req" data-req="${p.id}" data-key="req-${p.id}" data-testid="kw-request">
-        <div class="pr-ask-head">${icon('shield-alert', 13)}<span>${t('kw.req.approval', { name: nameOf(p.from) })}</span></div>
+        <div class="pr-ask-head">${icon('shield-alert', 15)}<span class="pr-ask-title">${t(/command$/.test(p.approval?.kind || '') ? 'kw.req.command' : 'kw.req.approval', { name: nameOf(p.from) })}</span></div>
         <pre class="gp-kw-req-cmd pr-mono pr-selectable">${p.summary}</pre>
-        <div class="gp-kw-req-row">${foot}
-          <button type="button" class="pp-ghost is-sm" data-gp="kw-deny" data-req="${p.id}" data-thread="${view.id}" data-testid="kw-deny">${t('kw.req.deny')}</button>
-          <button type="button" class="pp-ink is-sm" data-gp="kw-approve" data-req="${p.id}" data-thread="${view.id}" data-testid="kw-approve">${t('kw.req.approve')}</button>
+        <div class="pr-ap-opts" role="group" aria-label="${t('approval.choices')}">
+          ${[['approve', 'approval.allow'], ['deny', 'approval.deny']].map(([d, label], i) => html`<button type="button" class="pr-ap-opt" data-gp="kw-${d}" data-req="${p.id}" data-thread="${view.id}" data-testid="kw-${d}"><span class="pr-ap-n" aria-hidden="true">${i + 1}</span><span class="pr-ap-lb">${t(label)}</span></button>`)}
         </div>
+        ${foot}
       </section>`;
     }
-    const head = html`<div class="pr-ask-head">${icon('message', 13)}<span>${t('kw.req.question', { name: nameOf(p.from) })}</span>${isStructured(p) ? html`<span class="pr-ask-n">${t('ask.count', { n: p.items.length })}</span>` : ''}${p.category ? html`<span class="pr-ask-cat">${t(`grp.cat.${p.category}`)}</span>` : ''}</div>`;
+    const head = html`<div class="pr-ask-head">${icon('message', 15)}<span>${t('kw.req.question', { name: nameOf(p.from) })}</span>${isStructured(p) ? html`<span class="pr-ask-n">${t('ask.count', { n: p.items.length })}</span>` : ''}${p.category ? html`<span class="pr-ask-cat">${t(`grp.cat.${p.category}`)}</span>` : ''}</div>`;
     // Decisions to pick from, as in the live card; the queued line sits by the buttons.
     if (isStructured(p)) {
       const lead = p.items.map((it) => it.header).join(' · ') === p.summary ? '' : p.summary;
@@ -231,11 +231,12 @@ export function pendingHtml(view, nameOf) {
       ${head}
       <p class="pr-ask-q">${p.summary}</p>
       <form class="pr-ask-form" data-kw-answer="${p.id}" data-thread="${view.id}">
-        <input class="pr-ask-input" name="answer" type="text" autocomplete="off" spellcheck="false" placeholder="${t('kw.req.answerPh')}" />
-        <div class="gp-kw-req-row">${foot}
-          ${p.default ? html`<button type="button" class="pp-ghost is-sm" data-gp="kw-default" data-req="${p.id}" data-thread="${view.id}" data-default="${p.default}" title="${p.default}">${t('kw.req.useDefault', { d: clip(p.default, 28) })}</button>` : ''}
-          <button type="submit" class="pp-ink is-sm">${t('kw.req.answer')}</button>
+        ${p.default ? html`<button type="button" class="pr-ap-opt" data-gp="kw-default" data-req="${p.id}" data-thread="${view.id}" data-default="${p.default}"><span class="pr-ap-n" aria-hidden="true">1</span><span class="pr-ap-lb">${p.default}<span class="pr-ap-od">${t('ask.def')}</span></span></button>` : ''}
+        <div class="pr-ask-own">${p.default ? html`<span class="pr-ap-n" aria-hidden="true">2</span>` : ''}
+          <input class="pr-ask-input" name="answer" type="text" autocomplete="off" spellcheck="false" placeholder="${t('kw.req.answerPh')}" />
+          <button type="submit" class="pp-ink is-sm pr-ask-send">${t('kw.req.answer')}</button>
         </div>
+        ${foot}
       </form>
     </section>`;
   })}`;

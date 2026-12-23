@@ -181,7 +181,6 @@ export const zhTW = {
   'grp.cat.taste': '偏好',
   'grp.cat.other': '其他',
   'grp.answerPh': '輸入你的回答…',
-  'grp.useDefault': '用預設：{d}',
   'grp.answer': '回答',
   // Structured questions (ask with items)
   'ask.count': '{n} 個問題',
@@ -438,7 +437,6 @@ export const en = {
   'grp.cat.taste': 'Preference',
   'grp.cat.other': 'Other',
   'grp.answerPh': 'Type your answer…',
-  'grp.useDefault': 'Use default: {d}',
   'grp.answer': 'Answer',
   // Structured questions (ask with items)
   'ask.count': '{n} questions',

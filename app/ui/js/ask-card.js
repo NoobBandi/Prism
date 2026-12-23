@@ -55,11 +55,9 @@ function itemHtml(key, scope, it, i, st, shown = true) {
   const stop = multi ? Math.max(0, rows.findIndex((r) => r.on)) : -1;
   const tab = (j) => (multi ? html` tabindex="${j === stop ? 0 : -1}"` : '');
   const qid = `${name}-q`;
-  // Short options without descriptions sit side by side as chips; the rest are rows.
-  const chips = rows.every((o) => !o.description && [...o.label].length <= 18);
   return html`<div class="pr-ask-item" role="${multi ? 'group' : 'radiogroup'}" aria-labelledby="${qid}" data-ask-item="${i}" data-multi="${multi}" data-key="i${i}"${shown ? '' : html` hidden`}>
     <div class="pr-ask-iq" id="${qid}"><span class="pr-ask-chip">${it.header}</span><span class="pr-ask-iqt">${it.question}</span>${multi ? html`<span class="pr-ask-many">${t('ask.many')}</span>` : ''}</div>
-    <div class="pr-ask-opts${chips ? ' is-chips' : ''}">
+    <div class="pr-ask-opts">
       ${rows.map(
         (o, j) => html`<label class="pr-ask-opt" data-key="o${j}" data-testid="ask-opt">
           <input type="${type}" name="${name}" value="${o.label}" data-ask-opt="${j}"${o.on ? html` checked` : ''}${tab(j)} />
@@ -340,6 +338,16 @@ export function bindAskCards(root, itemsOf, send) {
   root.addEventListener('keydown', (e) => {
     const card = e.target.closest('[data-ask-card]');
     if (!card || composing(e)) return;
+    // The number beside an option picks it, as in the approval box.
+    if (/^[1-9]$/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey && e.target.matches('[data-ask-opt]')) {
+      const opt = optsOf(e.target.closest('[data-ask-item]'))[+e.key - 1];
+      if (opt) {
+        e.preventDefault();
+        opt.focus({ preventScroll: true });
+        opt.click();
+      }
+      return;
+    }
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
       submit(card);
