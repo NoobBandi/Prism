@@ -37,6 +37,9 @@ pub struct ThreadSummary {
 pub struct ThreadRecord {
     pub id: String,
     pub title: String,
+    /// Who named it. None: the title is the first message's first line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_by: Option<TitleBy>,
     pub cwd: String,
     pub provider: String,
     pub model: String,
@@ -104,6 +107,14 @@ pub struct ThreadRecord {
     /// model's own, see [`crate::ExtraPrompt`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_prompt: Option<crate::ExtraPrompt>,
+}
+
+/// Who gave a conversation its title. A person's is never replaced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TitleBy {
+    Model,
+    User,
 }
 
 /// The answers of one prompt: the one in `messages` and the others kept.

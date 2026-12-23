@@ -264,7 +264,7 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
 ```
 
 Sections at their defaults (`web`, `skills`, `agents`, `repo_map`) are left
-out of `get_config`; the UI treats a missing `repo_map.auto` as `true`.
+out of `get_config`; the UI treats a missing `repo_map.auto` or `auto_title` as `true`.
 
 Plaintext `api_key` is never sent to the UI. `save_config` accepts the v0.2
 shape and the v0.1 shape (`default_provider`/`default_model`, `models`); when
@@ -478,6 +478,7 @@ show as `supports_tools` + `verified: true` in `ModelInfo`.
 | `delete_thread` | `{ thread_id }` | `null` (also unpins it) |
 | `search_threads` | `{ query, limit? }` | `SearchHit[]`: what was said in the saved conversations (the person's messages without attachment blocks, and the answers' text; not thinking or tool output), the query matched as a phrase, case-insensitively. Newest conversations first, at most 3 hits each and `limit` in all (default 40, at most 100). The engine reads each thread file once and keeps its words until the file changes (size or modification time), off the async workers. `SearchHit`: `{thread_id, title, updated_at, group?, group_id?, message_index (in the record's messages), nth (how many earlier messages of the thread match too), role: "user"\|"assistant", snippet (one line, `…` where cut), mark_start, mark_len (the match in snippet, in characters)}` |
 | `list_pins` | – | `string[]`: pinned thread ids, most recently pinned first (`$PRISM_HOME/pins.json`, apart from the thread files) |
+| `rename_thread` | `{ thread_id, title }` | `null`; `title_changed` follows. One line, at most 120 characters. A name given this way is never replaced by an automatic one |
 | `set_pinned` | `{ thread_id, pinned }` | `string[]`: the list afterwards. Pinning again moves it to the top |
 | `translate` | `{ text, target_language }` | `string` (translator provider, else the default model) |
 | `default_cwd` | – | `string` (last used folder or home) |

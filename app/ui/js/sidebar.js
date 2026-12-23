@@ -20,6 +20,7 @@ import { updateState, installUpdate, hideUpdateCard } from './updater.js';
 import { writeClipboard } from './contextmenu.js';
 import { runStatusOf } from './persist.js';
 import { transport } from './transport.js';
+import { formModal, formHead, field, focusOnOpen } from './form-modal.js';
 
 const PREVIEW = 5;
 let root;
@@ -55,7 +56,38 @@ function threadAction(act, id) {
   else if (act === 'export-md') emit('export-conversation', { id });
   else if (act === 'export-json') emit('export-conversation-json', { id });
   else if (act === 'pin' || act === 'unpin') setPinned(id, act === 'pin');
+  else if (act === 'rename') renameDialog(id);
   else if (act === 'select') startSelect(id);
+}
+
+/** Name a conversation; Prism doesn't change that name again. */
+function renameDialog(id) {
+  const th = state.threads.find((x) => x.id === id);
+  if (!th) return;
+  const { layer } = formModal(
+    html`${formHead(t('title.rename'))}
+      <div class="pv-form-body">${field(t('title.name'), html`<input class="pv-input" name="title" maxlength="120" value="${th.title || ''}" autocomplete="off" spellcheck="false" />`)}<div class="pr-mcp-formerr" role="alert" hidden></div></div>
+      <div class="pv-form-foot"><span class="pv-grow"></span><button type="button" class="pv-btn" data-close>${t('common.cancel')}</button><button type="submit" class="pv-btn is-ink">${t('title.save')}</button></div>`,
+    {
+      testid: 'rename-form',
+      onSubmit: async (form) => {
+        const title = form.elements.title.value.trim();
+        if (!title) return t('title.needed');
+        if (title === th.title) return '';
+        try {
+          await transport.call('rename_thread', { thread_id: id, title });
+          return '';
+        } catch (e) {
+          return t('title.failed', { e: e?.message || e });
+        }
+      },
+    },
+  );
+  const input = layer.querySelector('input');
+  focusOnOpen(layer, () => {
+    input.focus();
+    input.select();
+  });
 }
 
 /** Pin a conversation to the top (「釘選」) or take it off; kept by the bridge. */

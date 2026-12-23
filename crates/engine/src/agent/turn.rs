@@ -384,8 +384,9 @@ impl Thread {
         self.approvals.clear();
         self.answers.clear();
         self.drain_tool_events();
-        self.emit(Event::TurnComplete { turn_id, reason });
+        // Saved first: who hears of the end can read the whole turn.
         self.save();
+        self.emit(Event::TurnComplete { turn_id, reason });
     }
 
     /// Make the automatic repo map now: a main conversation's first turn,

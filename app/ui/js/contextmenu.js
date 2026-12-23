@@ -55,6 +55,7 @@ function buildItems(target) {
     const pinned = (state.pins || []).includes(id);
     items.push({ id: 'thopen', label: t('sidebar.open'), icon: 'message', run: go('open') });
     items.push({ id: pinned ? 'thunpin' : 'thpin', label: t(pinned ? 'pin.unpin' : 'pin.pin'), icon: 'pin', run: go(pinned ? 'unpin' : 'pin') });
+    items.push({ id: 'threname', label: t('title.rename'), icon: 'pencil', run: go('rename') });
     items.push('sep');
     items.push({ id: 'thcopyid', label: t('sidebar.copyId'), icon: 'copy', run: go('copy-id') });
     items.push({ id: 'thcopypath', label: t('sidebar.copyPath'), icon: 'file', run: go('copy-path') });

@@ -582,6 +582,10 @@ pub struct Config {
     pub sandbox: SandboxConfig,
     #[serde(default, skip_serializing_if = "RepoMapConfig::is_default")]
     pub repo_map: RepoMapConfig,
+    /// Name conversations after their first answer (one small request to
+    /// the conversation's model). Off: the first message's first line stays.
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub auto_title: bool,
     /// MCP servers, keyed by name (`[mcp_servers.<name>]`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mcp_servers: BTreeMap<String, McpServerConfig>,
@@ -874,6 +878,10 @@ pub struct WebConfig {
     pub native_search: bool,
 }
 
+fn is_yes(b: &bool) -> bool {
+    *b
+}
+
 fn yes() -> bool {
     true
 }
@@ -933,6 +941,7 @@ impl Default for Config {
             checkpoints: CheckpointsConfig::default(),
             sandbox: SandboxConfig::default(),
             repo_map: RepoMapConfig::default(),
+            auto_title: true,
             mcp_servers: BTreeMap::new(),
             ssh: SshConfig::default(),
             ssh_hosts: BTreeMap::new(),

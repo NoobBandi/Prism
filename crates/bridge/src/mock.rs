@@ -2244,6 +2244,10 @@ impl MockBridge {
             .get_mut(tid)
             .ok_or_else(|| "unknown thread".to_string())?;
         match op {
+            Op::SetTitle { title, by, .. } => {
+                t.record.title = title;
+                t.record.title_by = Some(by);
+            }
             Op::UserMessage { text, images } => {
                 let n = images.len();
                 let mut parts = vec![Part::Text { text: text.clone() }];
@@ -3060,6 +3064,7 @@ impl Handler for MockBridge {
                 let rec = ThreadRecord {
                     id: id.clone(),
                     title: "新對話".into(),
+                    title_by: None,
                     cwd: get("cwd").unwrap_or_else(crate::default_cwd),
                     provider: get("provider")
                         .or(cfg.default.as_ref().map(|d| d.provider.clone()))
@@ -3148,6 +3153,17 @@ impl Handler for MockBridge {
                     .with_thread(&id, |t| t.record.clone())
                     .ok_or("unknown thread")?;
                 Ok(serde_json::to_value(rec).unwrap())
+            }
+            "rename_thread" => {
+                let id = s("thread_id")?;
+                let title = crate::title_arg(&args)?;
+                self.with_thread(&id, |t| {
+                    t.record.title = title.clone();
+                    t.record.title_by = Some(prism_protocol::TitleBy::User);
+                })
+                .ok_or("unknown thread")?;
+                self.emit(&id, Event::TitleChanged { title });
+                Ok(Value::Null)
             }
             "list_pins" => Ok(json!(*self.inner.pins.lock().unwrap())),
             "set_pinned" => {

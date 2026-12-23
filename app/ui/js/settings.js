@@ -499,6 +499,14 @@ async function onClick(e, reloadConfig) {
       saveConfig(next, reloadConfig, { quiet: true });
       break;
     }
+    case 'toggle-auto-title': {
+      const next = structuredClone(cfg());
+      next.auto_title = next.auto_title === false;
+      state.config = next;
+      render();
+      saveConfig(next, reloadConfig, { quiet: true });
+      break;
+    }
     case 'toggle-repo-map': {
       const next = structuredClone(cfg());
       next.repo_map = { ...(next.repo_map || {}), auto: !repoMapOn(next) };
@@ -849,6 +857,10 @@ function generalHtml() {
     </section>
     ${checkpointsCardHtml(c)}
     ${sandboxCardHtml(c)}
+    <section class="pr-set-card" data-card="titles">
+      <div class="pr-set-card-title">${icon('message', 14)}<span>${t('title.card')}</span></div>
+      ${row(t('title.auto'), t('title.autoDesc'), switchBtn('toggle-auto-title', c.auto_title !== false))}
+    </section>
     <section class="pr-set-card" data-card="notify">
       <div class="pr-set-card-title">${icon('bell', 14)}<span>${t('notify.title')}</span></div>
       ${row(t('notify.setting'), t('notify.settingDesc'), switchBtn('toggle-notify', notifyOn()))}

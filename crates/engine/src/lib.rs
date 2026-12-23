@@ -32,6 +32,7 @@ pub mod repomap;
 pub mod skills;
 pub mod ssh;
 pub mod store;
+pub mod titles;
 pub mod tools;
 
 pub use engine::{

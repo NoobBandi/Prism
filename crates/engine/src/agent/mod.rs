@@ -149,6 +149,7 @@ pub fn new_record(
     ThreadRecord {
         id,
         title: String::new(),
+        title_by: None,
         cwd: cwd.display().to_string(),
         provider,
         model,
@@ -448,6 +449,12 @@ impl Thread {
 
     /// Persist the record (only once it has messages).
     fn save(&mut self) {
+        self.rec.updated_at = now_rfc3339();
+        self.store();
+    }
+
+    /// [`Self::save`], leaving the time of its last activity.
+    fn store(&mut self) {
         self.sync_group();
         self.sync_chat_run();
         // Nothing said yet: no file. One that was written is brought up to
@@ -455,7 +462,6 @@ impl Thread {
         if self.rec.messages.is_empty() && !self.store.as_ref().is_some_and(|s| s.exists(&self.rec.id)) {
             return;
         }
-        self.rec.updated_at = now_rfc3339();
         if let Some(store) = &self.store {
             if let Err(e) = store.save(&self.rec) {
                 self.warn(format!("failed to save thread: {e:#}"));
@@ -696,7 +702,25 @@ impl Thread {
         }
     }
 
-    /// SetModel / SetEffort / SetMode / SetApprovalPolicy / SetExtraPrompt / SetHosts / ReloadGroup.
+    /// Name the conversation (not a sign of life: `updated_at` stays).
+    fn set_title(&mut self, title: String, by: prism_protocol::TitleBy, usage: Option<Usage>) {
+        if let Some(u) = usage {
+            self.rec.total_usage.add(&u);
+            if let Some(c) = context::cost_usd(&u, self.model_info.as_ref()) {
+                self.cost = Some(self.cost.unwrap_or(0.0) + c);
+            }
+            self.emit_token_usage();
+        }
+        let title = title.trim().to_string();
+        if !title.is_empty() && (by == prism_protocol::TitleBy::User || self.rec.title_by.is_none()) {
+            self.rec.title = title.clone();
+            self.rec.title_by = Some(by);
+            self.emit(Event::TitleChanged { title });
+        }
+        self.store();
+    }
+
+    /// SetTitle / SetModel / SetEffort / SetMode / SetApprovalPolicy / SetExtraPrompt / SetHosts / ReloadGroup.
     async fn apply_setting(&mut self, op: Op) {
         match op {
             Op::SetModel { provider, model } => {
@@ -721,6 +745,10 @@ impl Thread {
                     .services
                     .model_info(&self.rec.provider, &self.rec.model)
                     .await;
+            }
+            Op::SetTitle { title, by, usage } => {
+                self.set_title(title, by, usage);
+                return;
             }
             Op::SetEffort { effort } => self.rec.effort = effort,
             Op::SetMode { mode } => self.rec.mode = mode,

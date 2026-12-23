@@ -1176,6 +1176,37 @@ impl Engine {
         }
     }
 
+    /// Name a conversation that isn't running (a running one takes
+    /// `Op::SetTitle`). Its last activity stays as it was.
+    pub fn rename_thread(&self, thread_id: &str, title: &str) -> anyhow::Result<()> {
+        let mut rec = self.inner.store.load(thread_id)?;
+        rec.title = title.to_string();
+        rec.title_by = Some(prism_protocol::TitleBy::User);
+        self.inner.store.save(&rec)
+    }
+
+    /// Ask a conversation's own model for its title. None: it has one
+    /// already, belongs to a group, or has no topic yet. With what it took.
+    pub async fn suggest_title(&self, thread_id: &str) -> anyhow::Result<Option<(Option<String>, prism_protocol::Usage)>> {
+        let rec = self.inner.store.load(thread_id)?;
+        if rec.title_by.is_some() || rec.group.is_some() {
+            return Ok(None);
+        }
+        let Some(excerpt) = crate::titles::excerpt(&rec) else { return Ok(None) };
+        let provider = self.services().provider(&rec.provider)?;
+        let req = crate::titles::request(&rec.model, &excerpt);
+        let input = crate::context::estimate_request_tokens(req.system.as_deref(), &[], &req.messages);
+        let (text, usage) = agent::collect_text(provider, req).await.map_err(|e| anyhow!("title: {e}"))?;
+        let mut usage = usage.unwrap_or_default();
+        if usage.input_tokens == 0 {
+            usage.input_tokens = input;
+        }
+        if usage.output_tokens == 0 {
+            usage.output_tokens = crate::context::estimate_text_tokens(&text);
+        }
+        Ok(Some((crate::titles::clean(&text), usage)))
+    }
+
     pub fn delete_thread(&self, thread_id: &str) -> anyhow::Result<()> {
         self.inner.background.forget_conversation(thread_id);
         self.inner.ssh.forget_conversation(thread_id);

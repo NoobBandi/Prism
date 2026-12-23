@@ -637,18 +637,56 @@ pub fn default_cwd() -> String {
 #[cfg(feature = "engine")]
 type Threads = Arc<Mutex<HashMap<String, mpsc::UnboundedSender<Submission>>>>;
 
+/// How many finished turns a conversation without a topic (greetings) is asked about.
+#[cfg(feature = "engine")]
+const TITLE_TRIES: u32 = 3;
+
+/// Have the conversation's model name it, beside whatever comes next in it.
+/// Nothing happens when that fails: the first message's line stays its title.
+#[cfg(feature = "engine")]
+async fn name_thread(engine: Engine, ops: mpsc::UnboundedSender<Submission>, thread_id: String) {
+    if !engine.config().auto_title {
+        return;
+    }
+    let asked = tokio::time::timeout(std::time::Duration::from_secs(90), engine.suggest_title(&thread_id)).await;
+    match asked {
+        Ok(Ok(Some((title, usage)))) => {
+            let op = Op::SetTitle { title: title.unwrap_or_default(), by: prism_protocol::TitleBy::Model, usage: Some(usage) };
+            let _ = ops.send(Submission { id: uuid::Uuid::new_v4().to_string(), op });
+        }
+        Ok(Ok(None)) => {}
+        Ok(Err(e)) => tracing::debug!("no title for {thread_id}: {e:#}"),
+        Err(_) => tracing::debug!("no title for {thread_id}: no answer in time"),
+    }
+}
+
+/// The title in `rename_thread`'s args: one line, at most 120 characters.
+pub fn title_arg(args: &Value) -> Result<String, String> {
+    let title = str_arg(args, "title")?.split_whitespace().collect::<Vec<_>>().join(" ");
+    if title.is_empty() {
+        return Err("the title is empty".into());
+    }
+    Ok(title.chars().take(120).collect())
+}
+
 /// Register a running thread and spawn its event forwarder.
 #[cfg(feature = "engine")]
-fn attach_to(threads: &Threads, sink: &EventSink, handle: ThreadHandle) -> String {
+fn attach_to(engine: &Engine, threads: &Threads, sink: &EventSink, handle: ThreadHandle) -> String {
     let ThreadHandle { id, ops, mut events } = handle;
     threads.lock().unwrap().insert(id.clone(), ops.clone());
     let sink = sink.clone();
     let threads = threads.clone();
     let tid = id.clone();
+    let engine = engine.clone();
     tokio::spawn(async move {
+        let mut title_tries = 0;
         while let Some(ev) = events.recv().await {
             let done = matches!(ev, Event::ShutdownComplete);
             sink(event_payload(&tid, &ev));
+            if matches!(ev, Event::TurnComplete { reason: prism_protocol::TurnEndReason::Completed, .. }) && title_tries < TITLE_TRIES {
+                title_tries += 1;
+                tokio::spawn(name_thread(engine.clone(), ops.clone(), tid.clone()));
+            }
             if done {
                 break;
             }
@@ -670,7 +708,7 @@ async fn running(engine: &Engine, threads: &Threads, sink: &EventSink, thread_id
         return Ok(s);
     }
     let handle = engine.resume_thread(thread_id).await.map_err(err)?;
-    attach_to(threads, sink, handle);
+    attach_to(engine, threads, sink, handle);
     threads.lock().unwrap().get(thread_id).filter(|s| !s.is_closed()).cloned().ok_or_else(|| "thread stopped".to_string())
 }
 
@@ -939,7 +977,7 @@ impl Bridge {
 
     /// Register a running thread and spawn its event forwarder.
     fn attach(&self, handle: ThreadHandle) -> String {
-        attach_to(&self.threads, &self.sink, handle)
+        attach_to(&self.engine, &self.threads, &self.sink, handle)
     }
 
     async fn ensure_running(
@@ -1311,6 +1349,18 @@ impl Handler for Bridge {
                 .await
                 .map_err(err)?;
                 Ok(json!({ "removed": removed, "usage": usage }))
+            }
+            "rename_thread" => {
+                let id = str_arg(&args, "thread_id")?;
+                let title = title_arg(&args)?;
+                let live = self.threads.lock().unwrap().get(id).filter(|s| !s.is_closed()).cloned();
+                let op = Op::SetTitle { title: title.clone(), by: prism_protocol::TitleBy::User, usage: None };
+                let sent = live.is_some_and(|tx| tx.send(Submission { id: uuid::Uuid::new_v4().to_string(), op }).is_ok());
+                if !sent {
+                    self.engine.rename_thread(id, &title).map_err(err)?;
+                    (self.sink)(event_payload(id, &Event::TitleChanged { title }));
+                }
+                Ok(Value::Null)
             }
             "delete_thread" => {
                 let id = str_arg(&args, "thread_id")?;

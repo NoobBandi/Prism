@@ -342,7 +342,7 @@ pub enum Event {
         turn_id: String,
         reason: TurnEndReason,
     },
-    /// Thread title (auto-generated from first message).
+    /// The conversation's title: from its first message, then the model's or the person's.
     TitleChanged {
         title: String,
     },

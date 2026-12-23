@@ -293,6 +293,20 @@ auto = true          # map in the first message of new conversations (also in Se
 auto_tokens = 1024   # its size (256–4096)
 ```
 
+## Conversation titles
+
+A conversation starts out with its first message's first line as its title.
+After its first answer Prism asks the conversation's own model for a short
+one: one small extra request (the first prompts and the start of the answer),
+counted in the conversation's usage. A conversation that has no topic yet, such
+as a greeting, is asked about again after its next answers, at most three
+times. A name you gave a conversation yourself is never replaced. The CLI
+doesn't do this.
+
+```toml
+auto_title = true    # at the top of config.toml (also in Settings)
+```
+
 ## Keep working
 
 A group or a chat can keep working toward a standing order for hours or days

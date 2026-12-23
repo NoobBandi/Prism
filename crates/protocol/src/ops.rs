@@ -156,6 +156,14 @@ pub enum Op {
     /// replacing the attached set. The `ssh_*` tools change from the next
     /// model request on.
     SetHosts { hosts: Vec<String> },
+    /// Name the conversation. From the model (`by: "model"`) it only counts
+    /// while nobody named it; `usage` is what asking for it took.
+    SetTitle {
+        title: String,
+        by: crate::TitleBy,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usage: Option<crate::Usage>,
+    },
     /// Force a context compaction now.
     Compact,
     /// Replace an earlier user prompt and rerun from there; everything after it

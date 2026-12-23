@@ -80,7 +80,7 @@ A panel beside the conversation:
 
 - **Window layout**: one titlebar band with the macOS window controls, then a sidebar that collapses away entirely: new chat (⌘N) and the other places (images, projects, groups) at the top, the conversations, and Settings at the foot. Search (⌘K) opens from the title bar.
 - **Search (⌘K)** finds conversations by title, folder and model, and what was said in them (your messages and the answers): a snippet with the match and the date; choosing one opens the conversation at that message.
-- **Conversations**: pin them to the top of the sidebar, delete several at once in select mode (a running one has to be stopped first), and export one as Markdown or as its JSON record.
+- **Conversations**: named by their model after the first answer (can be switched off), or by you (right-click → Rename); pin them to the top of the sidebar, delete several at once in select mode (a running one has to be stopped first), and export one as Markdown or as its JSON record.
 - **Settings** open as a dialog over the app (⌘,), like Claude's: sections on the left with a search box that finds a setting by name and outlines it, the section on the right. Esc or a click outside closes it.
 - **Settings → Providers**: cloud and self-hosted providers side by side with status and model count. Enable models, see and override their context and capabilities, and preview a model sync before applying it. Add providers from a ⌘K palette.
 - **Inspector panel**: plan history grouped by run, checkpoints and run details.
