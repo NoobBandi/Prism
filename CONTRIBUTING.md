@@ -103,7 +103,7 @@ These keep the interface calm and even. Follow them in new screens too.
 - **Three sizes:** 16 px in one-line rows, 18 px in rows with a title and a second line, 28 px on empty pages (24 px in a small panel).
 - **Line icons up.** In a two-line row the icon sits on the title line, and every row of a list gives it the same width.
 - **Muted at rest.** Use colour only to show a state, with words beside it that say the same.
-- **No neon, glow or gradients** on icons, buttons and cards. Keep motion short, and still when the reduced-motion setting is on.
+- **No neon, glow or gradients** on icons, buttons and cards. Keep motion short, and still when the reduced-motion setting is on. The logo on a new conversation is the one thing that keeps moving; it holds still in the background, in battery saver and with motion off.
 - **Add screenshots** of new or changed screens, in dark and light, to the pull request.
 
 ### Commit messages
