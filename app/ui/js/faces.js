@@ -69,13 +69,28 @@ export function facesHtml(members, opts = {}) {
   return html`<span class="gf-stack" style="--gf:${opts.size || 24}px">${list.slice(0, max).map((m) => faceHtml(m, { size: opts.size || 24, mark: true, state: opts.working?.has(m.id) ? 'working' : '' }))}${more > 0 ? html`<span class="gf gf-more"><span class="gf-i">+${more}</span></span>` : ''}</span>`;
 }
 
+// Rows are drawn many times a second while a group works: a short address for
+// each picture instead of its thousands of letters every time.
+const pictures = new Map();
+function pictureUrl(data) {
+  let url = pictures.get(data);
+  if (!url) {
+    const [head, body] = data.split(',');
+    const bytes = Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
+    url = URL.createObjectURL(new Blob([bytes], { type: head.slice(5, head.indexOf(';')) }));
+    pictures.set(data, url);
+  }
+  return url;
+}
+
 /**
- * A group's own avatar, one fixed size like a messenger's:
- * the lead with up to two members laid behind it. Who is at
+ * A group's own avatar, one fixed size like a messenger's: its picture
+ * (opts.icon), else the lead with up to two members laid behind it. Who is at
  * work is said beside it, not drawn on faces this small.
  */
 export function clusterHtml(members, opts = {}) {
   const size = opts.size || 40;
+  if (opts.icon) return html`<img class="gf-pic" src="${pictureUrl(opts.icon)}" alt="" draggable="false" style="--gfc:${size}px" />`;
   const list = [...(members || [])];
   if (opts.lead) list.sort((a, b) => (b.id === opts.lead) - (a.id === opts.lead));
   if (list.length <= 1) return html`<span class="gf-cluster" data-n="1" style="--gfc:${size}px">${faceHtml(list[0], { size })}</span>`;

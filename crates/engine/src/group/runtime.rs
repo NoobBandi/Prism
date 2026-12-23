@@ -398,6 +398,7 @@ mod tests {
             id: "g".into(),
             name: "G".into(),
             description: String::new(),
+            icon: String::new(),
             members: vec![
                 m("lead", MemberKind::Chat, MemberPermission::Writer),
                 m("coder", MemberKind::Chat, MemberPermission::Writer),

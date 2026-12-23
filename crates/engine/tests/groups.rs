@@ -80,6 +80,7 @@ fn studio(budgets: GroupBudgets) -> Group {
         id: "g1".into(),
         name: "Studio".into(),
         description: String::new(),
+        icon: String::new(),
         members: vec![
             member("lead", "lead", MemberKind::Chat, MemberPermission::Writer),
             member("coder", "coder", MemberKind::Chat, MemberPermission::Writer),

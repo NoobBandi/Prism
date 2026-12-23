@@ -121,6 +121,10 @@ pub struct Group {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// The group's own picture, small, as a `data:` URL; empty: its members'
+    /// faces. Only in groups.json: a conversation's copy goes without it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
     pub members: Vec<GroupMember>,
     /// Id of the member that receives the person's messages.
     pub lead: String,
@@ -566,7 +570,8 @@ pub struct GroupThread {
 }
 
 impl GroupThread {
-    pub fn new(group: Group) -> Self {
+    pub fn new(mut group: Group) -> Self {
+        group.icon.clear();
         Self { group, sessions: BTreeMap::new(), assignments: vec![], run: GroupRun::default(), plan_revision: 0, earlier: vec![], said_at: vec![], persistent: None, past_runs: vec![] }
     }
 }

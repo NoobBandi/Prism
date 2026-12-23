@@ -305,7 +305,7 @@ impl MockBridge {
         let mut cwd = self.with_thread(tid, |t| t.record.cwd.clone())?;
         // Like the engine: each message reads the group's definition again
         // (members may have been added or edited since the conversation began).
-        if let Some(def) = prism_config::groups::load_groups().into_iter().find(|g| g.id == gt.group.id) {
+        if let Some(def) = prism_config::groups::find_group_in(&prism_config::prism_home(), &gt.group.id) {
             gt.group = def;
         }
         let fresh = gt.group.clone();

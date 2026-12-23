@@ -10,6 +10,9 @@ use crate::prism_home;
 /// Member avatar colours the UI knows.
 const COLORS: [&str; 8] = ["blue", "teal", "green", "amber", "orange", "rose", "violet", "slate"];
 
+/// Longest picture of a group, as its `data:` URL (the app sends 192 px).
+const MAX_ICON: usize = 200 * 1024;
+
 /// Most members in one group.
 pub const MAX_MEMBERS: usize = 12;
 
@@ -39,9 +42,12 @@ pub fn save_groups(groups: &[Group]) -> std::io::Result<()> {
     save_groups_to(&groups_path(), groups)
 }
 
-/// A group by id from `$PRISM_HOME/groups.json` under `home`.
+/// A group by id from `$PRISM_HOME/groups.json` under `home`, as a conversation
+/// uses it: without its picture.
 pub fn find_group_in(home: &Path, id: &str) -> Option<Group> {
-    load_groups_from(&home.join("groups.json")).into_iter().find(|g| g.id == id)
+    let mut g = load_groups_from(&home.join("groups.json")).into_iter().find(|g| g.id == id)?;
+    g.icon.clear();
+    Some(g)
 }
 
 /// `Designer 2` → `designer-2`; never empty.
@@ -105,10 +111,23 @@ pub fn normalize(g: &mut Group) {
     }
 }
 
+/// A PNG or JPEG as a base64 `data:` URL (their first bytes tell), nothing else in it.
+fn is_icon(s: &str) -> bool {
+    let data = match (s.strip_prefix("data:image/png;base64,"), s.strip_prefix("data:image/jpeg;base64,")) {
+        (Some(d), _) if d.starts_with("iVBORw0KGgo") => d,
+        (_, Some(d)) if d.starts_with("/9j/") => d,
+        _ => return false,
+    };
+    s.len() <= MAX_ICON && data.trim_end_matches('=').bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
+}
+
 /// Whether the group can be saved (after [`normalize`]).
 pub fn validate(g: &Group) -> Result<(), String> {
     if g.name.is_empty() {
         return Err("the group needs a name".into());
+    }
+    if !g.icon.is_empty() && !is_icon(&g.icon) {
+        return Err("the group's picture must be a small PNG or JPEG".into());
     }
     if g.members.is_empty() {
         return Err("add at least one member".into());
@@ -158,6 +177,7 @@ mod tests {
             id: "g1".into(),
             name: " Team ".into(),
             description: String::new(),
+            icon: String::new(),
             members,
             lead: String::new(),
             approval_policy: Default::default(),
@@ -201,5 +221,28 @@ mod tests {
         assert_eq!(load_groups_from(&path), vec![g.clone()]);
         assert_eq!(find_group_in(dir.path(), "g1"), Some(g));
         assert_eq!(slug("  "), "member");
+    }
+
+    #[test]
+    fn a_picture_is_small_and_real_and_stays_out_of_conversations() {
+        let mut g = group(vec![member("Lead", MemberKind::Chat)]);
+        normalize(&mut g);
+        for ok in ["", "data:image/png;base64,iVBORw0KGgoAAAA=", "data:image/jpeg;base64,/9j/4AAQ"] {
+            g.icon = ok.into();
+            assert!(validate(&g).is_ok(), "{ok}");
+        }
+        for bad in ["https://example.com/a.png", "data:image/svg+xml;base64,PHN2Zz4=", "data:image/png;base64,/9j/4AAQ", "data:image/png;base64,iVBORw0KGgo\") url(x"] {
+            g.icon = bad.into();
+            assert!(validate(&g).is_err(), "{bad}");
+        }
+        g.icon = format!("data:image/jpeg;base64,/9j/{}", "A".repeat(MAX_ICON));
+        assert!(validate(&g).is_err());
+
+        g.icon = "data:image/jpeg;base64,/9j/4AAQ".into();
+        let dir = tempfile::tempdir().unwrap();
+        save_groups_to(&dir.path().join("groups.json"), std::slice::from_ref(&g)).unwrap();
+        assert_eq!(load_groups_from(&dir.path().join("groups.json"))[0].icon, g.icon);
+        assert_eq!(find_group_in(dir.path(), &g.id).unwrap().icon, "");
+        assert_eq!(prism_protocol::GroupThread::new(g).group.icon, "");
     }
 }

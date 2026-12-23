@@ -798,6 +798,7 @@ mod tests {
             id: "g".into(),
             name: "Studio".into(),
             description: String::new(),
+            icon: String::new(),
             members: vec![m("lead", "Lead", MemberKind::Chat), m("designer", "Designer", MemberKind::Image), m("ui-dev", "UI Dev", MemberKind::Chat)],
             lead: "lead".into(),
             approval_policy: Default::default(),

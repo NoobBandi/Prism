@@ -85,6 +85,7 @@ fn team(policy: ApprovalPolicy, lead_provider: &str) -> Group {
         id: "g1".into(),
         name: "Night shift".into(),
         description: String::new(),
+        icon: String::new(),
         members: vec![member("lead", lead_provider), member("coder", "coder")],
         lead: "lead".into(),
         approval_policy: policy,

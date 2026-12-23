@@ -13,6 +13,7 @@ import { transport } from './transport.js';
 import { html, morph, morphElement, toNode, $, basename, fmtDate, prefersReducedMotion, still } from './util.js';
 import { icon } from './icons.js';
 import { t, onLang, getLang } from './i18n.js';
+import { chooseGroupIcon } from './group-icon.js';
 import { faceHtml, facesHtml, clusterHtml, COLORS, memberColor, initial } from './faces.js';
 import { confirmDialog } from './dialogs.js';
 import { enabledOf, providerLabel } from './providers/core.js';
@@ -579,7 +580,7 @@ function rowHtml(g, on) {
   else if (last) preview = html`<span class="gp-row-from">${t('grp.you')}：</span>${last.title}`;
   else preview = g.description || t('grp.nMembers', { n: g.members.length });
   return html`<button type="button" class="gp-row" data-gp="open" data-id="${g.id}" data-on="${on}" aria-current="${on ? 'true' : 'false'}" data-key="gr-${g.id}" data-testid="group-card">
-    ${clusterHtml(g.members, { size: 40, lead: g.lead })}
+    ${clusterHtml(g.members, { size: 40, lead: g.lead, icon: g.icon })}
     <span class="gp-row-text">
       <span class="gp-row-top"><b>${g.name}</b><time>${last ? when(last.updated_at || last.created_at) : ''}</time></span>
       <span class="gp-row-sub">${preview}</span>
@@ -650,6 +651,7 @@ function roomHtml(g, view, tl, stick) {
   return html`<div class="gp-room" data-panel="${panel}" data-key="room-${g.id}">
     <div class="gp-room-main" data-keep-style>
       <header class="gp-rhead">
+        ${g.icon ? clusterHtml(g.members, { size: 30, icon: g.icon }) : ''}
         <button type="button" class="gp-rname" data-gp="panel" aria-expanded="${panel}" title="${t('grp.info')}">
           <b>${g.name}</b>
           <small data-live="${!!who}">${who ? t('grp.isWorking', { name: who.name }) : g.description || t('grp.nMembers', { n: g.members.length })}</small>
@@ -1163,7 +1165,12 @@ function panelHtml(g, work) {
   return html`<aside class="gp-panel ag-v2-scroll" data-peek="${peek}" data-exit data-testid="group-panel" aria-label="${t('grp.info')}">
     <button type="button" class="gp-icon-btn gp-p-x" data-pp="peek-close" aria-label="${t('common.close')}" title="${t('common.close')}">${icon('x', 14)}</button>
     <div class="gp-p-top">
-      ${facesHtml(g.members, { max: 5, size: 40, lead: g.lead, working: work.ids })}
+      <div class="gp-p-rwrap gp-p-iconwrap" data-key="pr-icon">
+        <button type="button" class="gp-p-icon" data-pp="${g.icon ? 'pop' : 'icon-pick'}" data-which="icon" ${g.icon ? html`aria-haspopup="menu"` : ''} aria-expanded="${pop === 'icon'}" data-saved="${saved === 'icon'}" title="${t('grp.icon.change')}" aria-label="${t('grp.icon.change')}" data-testid="group-icon">
+          ${clusterHtml(g.members, { size: 64, lead: g.lead, icon: g.icon })}<span class="gp-p-iconpen" aria-hidden="true">${icon(saved === 'icon' ? 'check' : 'image', 13)}</span>
+        </button>
+        ${pop === 'icon' ? popHtml('icon', t('grp.icon.change'), html`${choiceHtml('icon', 'pick', false, 'image', t('grp.icon.other'))}${choiceHtml('icon', 'faces', false, 'agents', t('grp.icon.faces'))}`) : ''}
+      </div>
       ${editing === 'name'
         ? html`<input class="gp-p-edit is-name" data-pp-edit="name" type="text" value="${g.name}" maxlength="60" aria-label="${t('grp.f.groupName')}" spellcheck="false" autocomplete="off" data-testid="group-name-edit" />`
         : html`<button type="button" class="gp-p-name" data-pp="edit" data-which="name" data-saved="${saved === 'name'}" title="${t('grp.p.rename')}" data-testid="group-name-btn"><h2>${g.name}</h2><span class="gp-p-pen" aria-hidden="true">${icon('pencil', 12)}${icon('check', 12)}</span></button>`}
@@ -1357,11 +1364,19 @@ async function patch(id, key, change, what = '', value = '') {
   if (state.view === 'groups' && !form) render();
 }
 
+function pickIcon(id) {
+  chooseGroupIcon(
+    (data) => patch(id, 'icon', (n) => (n.icon = data), t('grp.icon.label'), t('grp.icon.own')),
+    () => emit('toast', { level: 'error', text: t('grp.icon.bad') }),
+  );
+}
+
 function pick(which, v) {
   const g = byId(page.id);
   closePop();
   if (!g) return;
-  if (which === 'reply' && v !== (g.reply || 'auto')) patch(g.id, which, (n) => (n.reply = v), t('grp.reply.label'), t(`grp.reply.${v}`));
+  if (which === 'icon') v === 'pick' ? pickIcon(g.id) : patch(g.id, 'icon', (n) => (n.icon = ''), t('grp.icon.label'), t('grp.icon.faces'));
+  else if (which === 'reply' && v !== (g.reply || 'auto')) patch(g.id, which, (n) => (n.reply = v), t('grp.reply.label'), t(`grp.reply.${v}`));
   else if (which === 'approval' && v !== g.approval_policy) patch(g.id, which, (n) => (n.approval_policy = v), t('grp.approvals'), t(`policy.${v}`));
   else if (which === 'cost' && +v !== +g.budgets.max_cost_usd) patch(g.id, which, (n) => (n.budgets.max_cost_usd = +v), t('grp.costRow'), money(v));
   else if (which === 'keep' || which.startsWith('keep-')) {
@@ -1462,6 +1477,9 @@ function onPanelClick(e) {
       break;
     case 'pick':
       pick(a.dataset.which, a.dataset.v);
+      break;
+    case 'icon-pick':
+      pickIcon(page.id);
       break;
     case 'cost-set':
       setCost();

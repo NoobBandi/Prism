@@ -233,6 +233,16 @@ export const zhTW = {
   'grp.room.compacted': '上面的對話已幫組長整理成摘要，內容都還留在這裡',
 
   // panel (g-profile)
+  'grp.icon.label': '群組圖示',
+  'grp.icon.change': '換群組圖示',
+  'grp.icon.title': '群組圖示',
+  'grp.icon.place': '拖曳移動，滾輪縮放',
+  'grp.icon.zoom': '縮放',
+  'grp.icon.use': '使用這張',
+  'grp.icon.other': '換一張圖片…',
+  'grp.icon.faces': '用成員頭像',
+  'grp.icon.own': '自己的圖片',
+  'grp.icon.bad': '讀不了這個檔案，請換一張圖片。',
   'grp.p.rename': '改群組名稱',
   'grp.p.editDesc': '改說明',
   'grp.p.addDesc': '加上說明',
@@ -489,6 +499,16 @@ export const en = {
   'grp.room.compacted': 'The lead now keeps a summary of the conversation above; all of it stays here',
 
   // panel (g-profile)
+  'grp.icon.label': 'Group icon',
+  'grp.icon.change': 'Change group icon',
+  'grp.icon.title': 'Group icon',
+  'grp.icon.place': 'Drag to move, scroll to zoom',
+  'grp.icon.zoom': 'Zoom',
+  'grp.icon.use': 'Use this picture',
+  'grp.icon.other': 'Choose another picture…',
+  'grp.icon.faces': 'Use member faces',
+  'grp.icon.own': 'your picture',
+  'grp.icon.bad': 'That file can’t be read. Try another picture.',
   'grp.p.rename': 'Rename group',
   'grp.p.editDesc': 'Edit description',
   'grp.p.addDesc': 'Add a description',

@@ -450,7 +450,6 @@
 @keyframes gpPanelOut { to { opacity: 0; transform: translateX(10px); } }
 .gp-p-x { display: none; position: absolute; top: 10px; right: 10px; }
 .gp-p-top { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
-.gp-p-top .gf-stack { margin-bottom: 8px; }
 .gp-p-count { margin-top: 2px; font-size: 12px; color: var(--placeholder); }
 .gp-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
@@ -608,7 +607,7 @@
 .pr-gt-member > .gf { grid-area: dot; grid-row: 1 / span 2; align-self: center; }
 .pr-gt-member { --gf-ring: var(--surface-1, var(--background)); }
 
-/* A group's avatar: the lead with two members behind it. Places
+/* A group's avatar: its picture, or the lead with two members behind it. Places
    are in 40ths of its size; where a face lies over another, a gap is cut out of
    the one below, so it is right on any background. */
 .gf-cluster { flex: none; position: relative; display: block; width: var(--gfc); height: var(--gfc); --u: calc(var(--gfc) / 40); }
@@ -618,6 +617,28 @@
 .gf-cluster[data-n="3"] > .gf:nth-child(2) { --y: 18; --cut1: radial-gradient(circle at calc(20 * var(--u)) calc(-6 * var(--u)), transparent calc(14 * var(--u)), #000 calc(14 * var(--u) + .5px)); mask: var(--cut1); -webkit-mask: var(--cut1); }
 .gf-cluster[data-n="3"] > .gf:nth-child(3) { --x: 18; --y: 18; --cut1: radial-gradient(circle at calc(2 * var(--u)) calc(-6 * var(--u)), transparent calc(14 * var(--u)), #000 calc(14 * var(--u) + .5px));
   --cut2: radial-gradient(circle at calc(-7 * var(--u)) calc(11 * var(--u)), transparent calc(13 * var(--u)), #000 calc(13 * var(--u) + .5px)); mask: var(--cut1), var(--cut2); mask-composite: intersect; }
+.gf-pic { flex: none; display: block; width: var(--gfc); height: var(--gfc); border-radius: 28%; object-fit: cover; user-select: none; }
+
+/* In the info panel it is a button: a click picks a picture, or opens the choices. */
+.gp-p-iconwrap { width: 100%; display: flex; justify-content: center; margin-bottom: 8px; }
+.gp-p-iconwrap .gp-pop { text-align: left; }
+.gp-p-icon { all: unset; box-sizing: border-box; position: relative; cursor: pointer; border-radius: 22px; padding: 4px; }
+.gp-p-icon:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); }
+.gp-p-iconpen { position: absolute; right: -2px; bottom: -2px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: var(--secondary-foreground);
+  background: var(--surface-2); box-shadow: 0 0 0 1px var(--border), 0 0 0 3px var(--background); opacity: 0; transition: opacity 140ms var(--pr-ease-out, ease); }
+.gp-p-icon:hover .gp-p-iconpen, .gp-p-icon:focus-visible .gp-p-iconpen, .gp-p-icon[aria-expanded="true"] .gp-p-iconpen, .gp-p-icon[data-saved="true"] .gp-p-iconpen { opacity: 1; }
+.gp-rhead > .gf-pic { margin-right: 4px; }
+
+/* Placing a picture in its frame. */
+.gp-crop { display: flex; align-items: center; justify-content: center; gap: 28px; padding: 6px 0 14px; }
+.gp-crop-stage { position: relative; flex: none; width: 240px; height: 240px; border-radius: 28%; overflow: hidden; cursor: grab; touch-action: none; background: color-mix(in srgb, var(--foreground) 5%, transparent); box-shadow: 0 0 0 1px var(--border); }
+.gp-crop-stage:active { cursor: grabbing; }
+.gp-crop-stage:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 45%, transparent); outline-offset: 3px; }
+.gp-crop-stage canvas, .gp-crop-sizes canvas { display: block; width: 100%; height: 100%; }
+.gp-crop-sizes { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.gp-crop-sizes span { display: block; border-radius: 28%; overflow: hidden; }
+.gp-crop-zoom { display: flex; align-items: center; gap: 10px; width: 240px; margin: 0 auto; color: var(--placeholder); }
+.gp-crop-zoom .ig-range { flex: 1; }
 
 /* ── room (g-room): the groups place has no inspector or workbench ───────────
    Their title-bar buttons fold away and the panels slide shut while the
