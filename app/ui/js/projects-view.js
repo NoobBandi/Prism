@@ -7,7 +7,7 @@
 
 import { state, emit, on } from './state.js';
 import { transport } from './transport.js';
-import { html, morph, $, basename, lsGet, lsSet } from './util.js';
+import { html, setHtml, morph, $, basename, lsGet, lsSet } from './util.js';
 import { icon } from './icons.js';
 import { sendKeyHtml } from './composer-parts.js';
 import { t, onLang, getLang } from './i18n.js';
@@ -15,6 +15,7 @@ import { loadProjects, chatsOf, recentFolders, removeProject, projectFor } from 
 import { hostState, loadHosts, toneOf } from './hosts.js';
 import { openMenuAt, writeClipboard } from './contextmenu.js';
 import { formModal, formHead, field, focusOnOpen, saveOnEnter } from './form-modal.js';
+import { promptDialog } from './dialogs.js';
 import { featureOn } from './features.js';
 import { runStatusOf } from './persist.js';
 
@@ -321,6 +322,11 @@ const projectMenu = (p) => [
   { id: 'remove', icon: 'trash', label: t('proj.remove'), danger: true, run: () => removeProject(p) },
 ];
 
+/** The system's folder dialog; a browser has none, so there it asks for the path. */
+const chooseFolder = (cur) => (transport.pickFolder
+  ? transport.pickFolder().catch(() => null)
+  : promptDialog({ title: t('pp.folder'), body: t('folder.browserHint'), value: cur, placeholder: t('folder.placeholder'), confirm: t('folder.apply') }));
+
 /**
  * A project's name, what it is, its folder and (once it exists) its
  * instructions. null: a new one, in `cwd` if that is known.
@@ -332,7 +338,7 @@ function editDialog(p, { focus = '', cwd = '' } = {}) {
       <div class="pv-form-body ag-v2-scroll">
         ${field(t('proj.name'), html`<input class="pv-input" name="name" value="${p?.name || basename(cwd)}" maxlength="60" placeholder="${t(p ? 'pp.nameAuto' : 'pp.namePh')}" autocomplete="off" spellcheck="false" />`)}
         ${field(html`${t('pp.about')}<em class="pp-opt">${t('proj.optional')}</em>`, html`<textarea class="pv-input pv-textarea pp-about-box" name="description" rows="2" maxlength="200" placeholder="${t('pp.aboutPh')}">${p?.description || ''}</textarea>`)}
-        ${field(t('pp.folder'), html`<span class="pp-pathrow"><input class="pv-input pr-mono" name="cwd" value="${p?.cwd || cwd}" placeholder="${t('folder.placeholder')}" autocomplete="off" autocapitalize="off" spellcheck="false" />${transport.pickFolder ? html`<button type="button" class="pv-btn" data-pick>${t('proj.choose')}</button>` : ''}</span>
+        ${field(t('pp.folder'), html`<input type="hidden" name="cwd" /><button type="button" class="pv-input pp-folder" data-pick></button>
           ${recent.length ? html`<span class="pp-recents" role="group" aria-label="${t('pp.recentTitle')}">${recent.map((r) => html`<button type="button" class="pp-recent-chip" data-recent="${r.path}" title="${r.path}">${icon('history', 12)}<span>${basename(r.path) || r.path}</span></button>`)}</span>` : ''}`, p ? '' : t('pp.folderHint'))}
         ${p ? field(html`${t('proj.instructions')}<em class="pp-opt">${t('proj.optional')}</em>`, html`<textarea class="pv-input pv-textarea pp-instr-box" name="instructions" rows="6" placeholder="${t('proj.instructionsPh')}">${p.instructions || ''}</textarea>`, t('proj.instructionsHint')) : ''}
         <div class="pr-mcp-formerr" role="alert" hidden></div>
@@ -345,7 +351,7 @@ function editDialog(p, { focus = '', cwd = '' } = {}) {
         const name = form.name.value.trim() || basename(cwd);
         const description = form.description.value.trim();
         if (!cwd) {
-          form.cwd.focus();
+          pick.focus();
           return t('pp.needFolder');
         }
         const clash = (state.projects || []).find((x) => x.id !== p?.id && projectFor(cwd)?.id === x.id);
@@ -369,18 +375,28 @@ function editDialog(p, { focus = '', cwd = '' } = {}) {
     form.description.focus();
   });
   saveOnEnter(form, form.querySelector('[type=submit]'));
+  // The folder is chosen, never typed: the field is one button that shows it.
+  const pick = layer.querySelector('[data-pick]');
   const folder = (path) => {
     form.cwd.value = path;
+    pick.title = path;
+    setHtml(pick, path
+      ? html`${icon('folder', 14)}<span class="pp-folder-name">${basename(path) || path}</span><span class="pp-path">${place(path)}</span><span class="pp-folder-act">${t('pp.change')}</span>`
+      : html`${icon('folder-plus', 14)}<span class="pp-folder-ph">${t('pp.pick')}</span>`);
     for (const b of layer.querySelectorAll('[data-recent]')) b.setAttribute('aria-pressed', String(b.dataset.recent === path));
   };
   layer.querySelector('.pp-recents')?.addEventListener('click', (e) => {
     const b = e.target.closest('[data-recent]');
-    if (b) folder(b.dataset.recent);
+    if (b) chosen(b.dataset.recent);
   });
-  layer.querySelector('[data-pick]')?.addEventListener('click', async () => {
-    const path = await transport.pickFolder().catch(() => null);
-    if (path) folder(path);
-  });
+  const chosen = (path) => {
+    if (!path) return;
+    folder(path);
+    layer.querySelector('.pr-mcp-formerr').hidden = true;
+    form.querySelector('[type=submit]').focus();
+  };
+  folder(p?.cwd || cwd);
+  pick.addEventListener('click', async () => chosen(await chooseFolder(form.cwd.value)));
   focusOnOpen(layer, () => {
     const el = form.elements[focus || 'name'];
     el.focus();

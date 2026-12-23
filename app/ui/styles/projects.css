@@ -158,9 +158,13 @@
 .prism-app .pp-start-input:focus-visible, .prism-app .pp-search input:focus-visible { outline: none; }
 
 /* The project dialog */
-.pp-pathrow { display: flex; gap: 8px; }
-.pp-pathrow .pv-input { flex: 1; min-width: 0; }
-.pp-pathrow .pv-btn { flex: none; }
+.pv-pal .pv-input.pp-folder { display: flex; align-items: center; gap: 9px; width: 100%; box-sizing: border-box; text-align: left; cursor: pointer; }
+.pp-folder svg { flex: none; color: var(--muted-foreground); }
+.pp-folder-name { flex: 0 1 auto; min-width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-folder .pp-path { flex: 1 1 0; }
+.pp-folder-ph { color: var(--placeholder); }
+.pp-folder-act { flex: none; font-size: 12px; color: var(--muted-foreground); }
+.pp-folder:hover :is(.pp-folder-ph, .pp-folder-act) { color: var(--foreground); }
 .pp-opt { display: block; margin-top: 2px; font-size: 12px; font-style: normal; font-weight: 400; color: var(--placeholder); }
 .pv-pal textarea.pv-input.pp-about-box { min-height: 60px; padding: 9px 12px; line-height: 1.6; resize: none; }
 .pp-recents { display: flex; flex-wrap: wrap; gap: 6px; }
