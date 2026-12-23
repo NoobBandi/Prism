@@ -1,0 +1,22 @@
+/* The Prism mark on a new conversation (js/home-mark.js). */
+.pr-home-mark { display: block; width: 62px; margin: 0 auto; line-height: 0; color: var(--foreground); }
+.pr-home-mark svg { display: block; width: 100%; height: auto; overflow: visible; }
+.hm-line {
+  fill: none; stroke: currentColor; stroke-width: 34; stroke-linejoin: round; stroke-linecap: round;
+  stroke-dasharray: 1; animation: hmDraw 900ms cubic-bezier(.65, 0, .25, 1) both;
+}
+/* Along the slope of the bands: 640 across, 90 up. */
+.hm-band { animation: hmEnter 1000ms cubic-bezier(.2, .7, .2, 1) calc(520ms + var(--i) * 110ms) both; }
+/* Played: showing the page again, or the end of `is-again`, must not start it over. */
+.pr-home-mark.is-done :is(.hm-line, .hm-band) { animation: none; }
+.pr-home-mark.is-again .hm-band { animation: hmPass 1300ms cubic-bezier(.6, 0, .3, 1) calc(var(--i) * 90ms) both; }
+
+@keyframes hmDraw { from { stroke-dashoffset: 1; opacity: 0; } 12% { opacity: 1; } to { stroke-dashoffset: 0; } }
+@keyframes hmEnter { from { transform: translate(-640px, 90px); } }
+@keyframes hmPass {
+  45% { transform: translate(640px, -90px); }
+  45.01% { transform: translate(-640px, 90px); }
+}
+
+.ag-v2-stage[data-motion="off"] :is(.hm-line, .hm-band) { animation: none !important; }
+@media (prefers-reduced-motion: reduce) { .hm-line, .hm-band { animation: none !important; } }

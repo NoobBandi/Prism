@@ -1,4 +1,4 @@
-// First-run card on the home screen: shown instead of 「WORKSPACE READY」 while
+// First-run card on the home screen: shown instead of the Prism mark while
 // no provider is configured. Four popular cloud presets, a self-hosted row
 // (Ollama · LM Studio · 更多) and 「更多…」. Every choice opens the add form on
 // top of the home screen; nothing navigates to Settings.
@@ -10,6 +10,7 @@ import { on } from '../state.js';
 import { html, morph, $ } from '../util.js';
 import { t, onLang } from '../i18n.js';
 import { hasProviders, loadPresets, presetsNow, presetById, logoHtml } from './core.js';
+import { homeMarkHtml } from '../home-mark.js';
 import { openAddPalette, openPresetForm } from './palette.js';
 
 const CLOUD = ['deepseek', 'openai', 'anthropic', 'gemini'];
@@ -17,7 +18,7 @@ const SELF = ['ollama', 'lmstudio'];
 
 function cardHtml() {
   const name = (id, fallback) => presetById(id)?.name || fallback;
-  const logo = (id) => logoHtml(presetById(id) || { logo: id === 'anthropic' ? 'claude' : id }, 18);
+  const logo = (id) => logoHtml(presetById(id) || { logo: id === 'anthropic' ? 'claude' : id }, 22);
   return html`<div class="pv-onb" data-testid="first-run">
     <div class="pv-onb-title pv-serif">${t('onb.title')}</div>
     <div class="pv-onb-sub">${t('onb.sub')}</div>
@@ -34,7 +35,7 @@ function cardHtml() {
 }
 
 function slotInner() {
-  if (hasProviders()) return html`<div class="pr-home-badge"><span class="pr-home-dots"><i></i><i></i><i></i><i></i></span>WORKSPACE READY</div>`;
+  if (hasProviders()) return homeMarkHtml();
   return cardHtml();
 }
 
