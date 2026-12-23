@@ -14,6 +14,7 @@ import { html, morph, morphElement, toNode, $, basename, fmtDate, prefersReduced
 import { icon } from './icons.js';
 import { t, onLang, getLang } from './i18n.js';
 import { chooseGroupIcon } from './group-icon.js';
+import { drawGroupIcon } from './group-icon-ai.js';
 import { faceHtml, facesHtml, clusterHtml, COLORS, memberColor, initial } from './faces.js';
 import { confirmDialog } from './dialogs.js';
 import { enabledOf, providerLabel } from './providers/core.js';
@@ -1166,10 +1167,10 @@ function panelHtml(g, work) {
     <button type="button" class="gp-icon-btn gp-p-x" data-pp="peek-close" aria-label="${t('common.close')}" title="${t('common.close')}">${icon('x', 14)}</button>
     <div class="gp-p-top">
       <div class="gp-p-rwrap gp-p-iconwrap" data-key="pr-icon">
-        <button type="button" class="gp-p-icon" data-pp="${g.icon ? 'pop' : 'icon-pick'}" data-which="icon" ${g.icon ? html`aria-haspopup="menu"` : ''} aria-expanded="${pop === 'icon'}" data-saved="${saved === 'icon'}" title="${t('grp.icon.change')}" aria-label="${t('grp.icon.change')}" data-testid="group-icon">
+        <button type="button" class="gp-p-icon" data-pp="pop" data-which="icon" aria-haspopup="menu" aria-expanded="${pop === 'icon'}" data-saved="${saved === 'icon'}" title="${t('grp.icon.change')}" aria-label="${t('grp.icon.change')}" data-testid="group-icon">
           ${clusterHtml(g.members, { size: 64, lead: g.lead, icon: g.icon })}<span class="gp-p-iconpen" aria-hidden="true">${icon(saved === 'icon' ? 'check' : 'image', 13)}</span>
         </button>
-        ${pop === 'icon' ? popHtml('icon', t('grp.icon.change'), html`${choiceHtml('icon', 'pick', false, 'image', t('grp.icon.other'))}${choiceHtml('icon', 'faces', false, 'agents', t('grp.icon.faces'))}`) : ''}
+        ${pop === 'icon' ? popHtml('icon', t('grp.icon.change'), html`${choiceHtml('icon', 'pick', false, 'image', t('grp.icon.other'))}${choiceHtml('icon', 'ai', false, 'sparkle', t('grp.icon.aiItem'))}${g.icon ? choiceHtml('icon', 'faces', false, 'agents', t('grp.icon.faces')) : ''}`) : ''}
       </div>
       ${editing === 'name'
         ? html`<input class="gp-p-edit is-name" data-pp-edit="name" type="text" value="${g.name}" maxlength="60" aria-label="${t('grp.f.groupName')}" spellcheck="false" autocomplete="off" data-testid="group-name-edit" />`
@@ -1364,18 +1365,17 @@ async function patch(id, key, change, what = '', value = '') {
   if (state.view === 'groups' && !form) render();
 }
 
-function pickIcon(id) {
-  chooseGroupIcon(
-    (data) => patch(id, 'icon', (n) => (n.icon = data), t('grp.icon.label'), t('grp.icon.own')),
-    () => emit('toast', { level: 'error', text: t('grp.icon.bad') }),
-  );
+function pickIcon(id, by) {
+  const save = (data) => patch(id, 'icon', (n) => (n.icon = data), t('grp.icon.label'), t('grp.icon.own'));
+  if (by === 'ai') drawGroupIcon(byId(id), save);
+  else chooseGroupIcon(save, () => emit('toast', { level: 'error', text: t('grp.icon.bad') }));
 }
 
 function pick(which, v) {
   const g = byId(page.id);
   closePop();
   if (!g) return;
-  if (which === 'icon') v === 'pick' ? pickIcon(g.id) : patch(g.id, 'icon', (n) => (n.icon = ''), t('grp.icon.label'), t('grp.icon.faces'));
+  if (which === 'icon') v !== 'faces' ? pickIcon(g.id, v) : patch(g.id, 'icon', (n) => (n.icon = ''), t('grp.icon.label'), t('grp.icon.faces'));
   else if (which === 'reply' && v !== (g.reply || 'auto')) patch(g.id, which, (n) => (n.reply = v), t('grp.reply.label'), t(`grp.reply.${v}`));
   else if (which === 'approval' && v !== g.approval_policy) patch(g.id, which, (n) => (n.approval_policy = v), t('grp.approvals'), t(`policy.${v}`));
   else if (which === 'cost' && +v !== +g.budgets.max_cost_usd) patch(g.id, which, (n) => (n.budgets.max_cost_usd = +v), t('grp.costRow'), money(v));
@@ -1477,9 +1477,6 @@ function onPanelClick(e) {
       break;
     case 'pick':
       pick(a.dataset.which, a.dataset.v);
-      break;
-    case 'icon-pick':
-      pickIcon(page.id);
       break;
     case 'cost-set':
       setCost();

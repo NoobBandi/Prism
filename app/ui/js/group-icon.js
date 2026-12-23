@@ -24,24 +24,31 @@ function pickFile() {
   });
 }
 
+/** The picture at an address, on a canvas: dragging draws it many times, and a huge photo is slow. */
+async function onCanvas(url) {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  if (!img.naturalWidth || !img.naturalHeight) throw new Error('no size');
+  const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(img.naturalWidth * k));
+  c.height = Math.max(1, Math.round(img.naturalHeight * k));
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return c;
+}
+
 async function load(file) {
   const url = URL.createObjectURL(file);
   try {
-    const img = new Image();
-    img.src = url;
-    await img.decode();
-    if (!img.naturalWidth || !img.naturalHeight) throw new Error('no size');
-    // Once onto a canvas: dragging draws it many times, and a huge photo is slow.
-    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
-    const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(img.naturalWidth * k));
-    c.height = Math.max(1, Math.round(img.naturalHeight * k));
-    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-    return c;
+    return await onCanvas(url);
   } finally {
     URL.revokeObjectURL(url);
   }
 }
+
+/** The middle of the picture at an address, as a group keeps it. */
+export const iconOf = async (url) => encode(await onCanvas(url), { zoom: 1, x: 0.5, y: 0.5 });
 
 /** The part in the frame, `size` px a side. `at`: zoom and the middle (0 … 1 of the picture). */
 function draw(canvas, size, pic, at) {
