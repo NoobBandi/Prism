@@ -31,7 +31,8 @@ let sort = lsGet('projSort', 'recent'); // 'recent' | 'name'
 let allChats = false;
 
 const byId = (id) => (state.projects || []).find((p) => p.id === id) || null;
-const tilde = (p) => String(p || '').replace(/^\/(Users|home)\/[^/]+/, '~');
+/** Where a folder is, in short: its name and the one it is in. */
+const place = (p) => String(p || '').replace(/^\/(Users|home)\/[^/]+/, '~').split(/[\\/]+/).filter(Boolean).slice(-2).join('/') || String(p || '');
 const fail = (e) => emit('toast', { level: 'error', text: t('err.generic', { e: e?.message || e }) });
 const count = (n) => (n ? t(n === 1 ? 'pp.chat1' : 'pp.chats', { n }) : t('proj.empty'));
 
@@ -135,7 +136,7 @@ function listHtml() {
       return { p, chats, at: (chats[0] && at(chats[0])) || p.created_at || '' };
     })
     .sort((a, b) => !!b.p.pinned - !!a.p.pinned || (sort === 'name' ? a.p.name.localeCompare(b.p.name, getLang()) : b.at.localeCompare(a.at)));
-  const recent = q ? [] : recentFolders(5);
+  const recent = q ? [] : recentFolders(6);
   return html`
     <header class="pp-head">
       <h1 class="pp-title">${t('proj.section')}</h1>
@@ -154,16 +155,15 @@ function listHtml() {
           <p>${t('pp.emptyBody')}</p>
         </div>`
       : rows.length
-        ? html`<div class="pp-list" data-testid="project-list">${rows.map(rowHtml)}</div>`
+        ? html`<div class="pp-grid" data-testid="project-list">${rows.map(cardHtml)}</div>`
         : html`<div class="pp-none">${t('pp.noMatch', { q: query.trim() })}<button type="button" class="pp-link" data-pp="clear">${t('sidebar.clear')}</button></div>`}
     ${recent.length
       ? html`<section class="pp-recent" data-testid="project-recent">
           <h2 class="pp-h2">${t('pp.recentTitle')}</h2>
-          <div class="pp-list is-quiet">${recent.map((r) => html`<div class="pp-row" data-key="rf-${r.path}">
-            <span class="pp-row-ico">${icon('history', 15)}</span>
-            <span class="pp-row-text"><b>${basename(r.path) || r.path}</b><small title="${r.path}">${tilde(r.path)}</small></span>
-            <span class="pp-row-meta"><span>${count(r.n)}</span><span class="pp-row-at">${ago(r.at)}</span></span>
-            <button type="button" class="pp-ghost" data-pp="use" data-path="${r.path}">${t('pp.addThis')}</button>
+          <div class="pp-grid is-quiet">${recent.map((r) => html`<div class="pp-card" data-key="rf-${r.path}">
+            <span class="pp-card-top"><span class="pp-card-ico">${icon('history', 15)}</span><b class="pp-card-name"><span>${basename(r.path) || r.path}</span></b></span>
+            <span class="pp-path" title="${r.path}">${place(r.path)}</span>
+            <span class="pp-card-foot"><span class="pp-card-meta">${count(r.n)} · ${ago(r.at)}</span><button type="button" class="pp-ghost" data-pp="use" data-path="${r.path}">${t('pp.addThis')}</button></span>
           </div>`)}</div>
         </section>`
       : ''}`;
@@ -184,20 +184,28 @@ const branchHtml = (cwd) => {
   return b ? html`<span class="pp-branch" title="${b}">${icon('git-branch', 11)}<span>${b}</span></span>` : '';
 };
 
-function rowHtml({ p, chats, at: last }) {
-  return html`<article class="pp-row" data-key="pr-${p.id}" data-pid="${p.id}">
-    <button type="button" class="pp-row-hit" data-pp="open" data-pid="${p.id}" aria-label="${p.name}"></button>
-    <span class="pp-row-ico">${icon('folder', 16)}</span>
-    <span class="pp-row-text">
-      <b><span>${p.name}</span>${p.pinned ? html`<span class="pp-pin" title="${t('pp.pinned')}">${icon('pin', 11)}</span>` : ''}</b>
-      <small><span class="pp-path" title="${p.cwd}">${tilde(p.cwd)}</span>${branchHtml(p.cwd)}</small>
+/** What waits for you first, then what is at work, then the newest. */
+const RANK = { waiting: 0, running: 1, '': 2 };
+const byWork = (a, b) => RANK[workOf(a)] - RANK[workOf(b)];
+
+function cardHtml({ p, chats, at: last }) {
+  const top = [...chats].sort(byWork).slice(0, 2);
+  const state = statusHtml(chats);
+  return html`<article class="pp-card" data-key="pr-${p.id}" data-pid="${p.id}">
+    <button type="button" class="pp-card-hit" data-pp="open" data-pid="${p.id}" aria-label="${p.name}" title="${p.cwd}"></button>
+    <span class="pp-card-top">
+      <span class="pp-card-ico">${icon('folder', 16)}</span>
+      <b class="pp-card-name"><span title="${p.name}">${p.name}</span>${p.pinned ? html`<span class="pp-pin" title="${t('pp.pinned')}">${icon('pin', 11)}</span>` : ''}</b>
+      <span class="pp-card-acts">
+        <button type="button" class="pr-icon-btn" data-pp="chat" data-pid="${p.id}" aria-label="${t('proj.newChat')}" title="${t('proj.newChat')}">${icon('sparkles-pen', 14)}</button>
+        <button type="button" class="pr-icon-btn" data-pp="menu" data-pid="${p.id}" aria-haspopup="menu" aria-expanded="false" aria-label="${t('proj.more')}" title="${t('proj.more')}">${icon('more', 15)}</button>
+      </span>
     </span>
-    ${statusHtml(chats)}
-    <span class="pp-row-meta"><span>${count(chats.length)}</span><span class="pp-row-at">${last ? ago(last) : ''}</span></span>
-    <span class="pp-row-acts">
-      <button type="button" class="pr-icon-btn" data-pp="chat" data-pid="${p.id}" aria-label="${t('proj.newChat')}" title="${t('proj.newChat')}">${icon('sparkles-pen', 14)}</button>
-      <button type="button" class="pr-icon-btn" data-pp="menu" data-pid="${p.id}" aria-haspopup="menu" aria-expanded="false" aria-label="${t('proj.more')}" title="${t('proj.more')}">${icon('more', 15)}</button>
-    </span>
+    <span class="pp-path" title="${p.cwd}">${place(p.cwd)}</span>
+    <span class="pp-card-chats">${top.length
+      ? top.map((th) => html`<span data-key="pc-${th.id}" data-work="${workOf(th)}">${icon(th.group_id ? 'agents' : 'message', 12)}<span>${th.title || t('sidebar.untitled')}</span></span>`)
+      : html`<span class="is-none">${t('proj.empty')}</span>`}</span>
+    <span class="pp-card-foot">${state || branchHtml(p.cwd) || html`<span></span>`}<span class="pp-card-meta">${chats.length ? `${count(chats.length)} · ` : ''}${last ? ago(last) : ''}</span></span>
   </article>`;
 }
 
@@ -215,9 +223,7 @@ function chatHtml(th) {
 
 function detailHtml(p) {
   const chats = chatsIn(p);
-  // What waits for you first, then what is at work.
-  const rank = { waiting: 0, running: 1 };
-  const active = chats.filter(workOf).sort((a, b) => rank[workOf(a)] - rank[workOf(b)]);
+  const active = chats.filter(workOf).sort(byWork);
   const rest = chats.filter((th) => !workOf(th));
   const shown = allChats ? rest : rest.slice(0, PREVIEW);
   const instr = (p.instructions || '').trim();
@@ -226,7 +232,7 @@ function detailHtml(p) {
     <header class="pp-dhead">
       <div class="pp-dhead-text">
         <h1 class="pp-title">${p.name}</h1>
-        <span class="pp-dhead-path"><span class="pp-path" title="${p.cwd}">${tilde(p.cwd)}</span>${branchHtml(p.cwd)}</span>
+        <span class="pp-dhead-path"><span class="pp-path" title="${p.cwd}">${place(p.cwd)}</span>${branchHtml(p.cwd)}</span>
       </div>
       <button type="button" class="pr-icon-btn pp-dhead-btn" data-pp="pin" data-pid="${p.id}" aria-pressed="${!!p.pinned}" aria-label="${t(p.pinned ? 'pp.unpin' : 'pp.pin')}" title="${t(p.pinned ? 'pp.unpin' : 'pp.pin')}">${icon('pin', 15)}</button>
       <button type="button" class="pr-icon-btn pp-dhead-btn" data-pp="menu" data-pid="${p.id}" aria-haspopup="menu" aria-expanded="false" aria-label="${t('proj.more')}" title="${t('proj.more')}">${icon('more', 16)}</button>
@@ -317,7 +323,7 @@ const addMenu = () => [
   { id: 'choose', icon: 'folder-plus', label: t('pp.pick'), run: chooseFolder },
   { id: 'path', icon: 'pencil', label: t('pp.typePath'), run: () => editDialog(null) },
   ...(recentFolders(4).length ? ['sep'] : []),
-  ...recentFolders(4).map((r, i) => ({ id: `recent-${i}`, icon: 'history', label: basename(r.path) || r.path, desc: tilde(r.path), run: () => addFolder(r.path) })),
+  ...recentFolders(4).map((r, i) => ({ id: `recent-${i}`, icon: 'history', label: basename(r.path) || r.path, desc: place(r.path), run: () => addFolder(r.path) })),
 ];
 
 /** The "new project" menu under `btn` (also the sidebar's +). */
@@ -454,7 +460,7 @@ async function onClick(e) {
 
 /** A right click on a project's row: its own menu. */
 function onContext(e) {
-  const row = e.target.closest('.pp-row[data-pid]');
+  const row = e.target.closest('.pp-card[data-pid]');
   const p = row && byId(row.dataset.pid);
   if (!p) return;
   e.preventDefault();
