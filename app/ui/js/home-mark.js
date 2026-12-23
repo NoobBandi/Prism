@@ -1,6 +1,7 @@
 // The Prism logo on a new conversation, moving like cut paper on a table:
-//   coming in  the prism springs up from its foot, then the two sheets fly in on
-//              a curve, one a moment after the other, and swing into place;
+//   coming in  the prism springs up from its foot with the two sheets small
+//              inside it, then they jump out one after the other and swing into
+//              place, taking on their own colour as they leave;
 //   at ease    everything breathes a little; every few seconds the sheets do one
 //              small number (a turn around the prism, a hop, opening up);
 //   pointer    near it, the sheets lean towards the pointer on springs; pointing
@@ -16,7 +17,7 @@ import { bareMark } from './brand.js';
 import { state, on } from './state.js';
 import { isFocused, powerSaver } from './power.js';
 
-const ARRIVE = 1.9; // seconds until everything has come in and settled
+const ARRIVE = 2.6; // seconds until everything has come in and settled
 const PAUSE = 6; // seconds of breathing between two numbers
 const REACH = 260; // px from the mark within which the pointer is noticed
 
@@ -186,22 +187,34 @@ function pose(m) {
 function arrive(t, k) {
   k.stone.size = spring(t, 12, 0.58);
   k.stone.squash = 0.5 * (spring(t - 0.05, 12, 0.5) - spring(t, 12, 0.58));
-  k.stone.turn = -18 * (1 - spring(t, 9, 0.42)) + 5 * knock(t - 0.62) - 4 * knock(t - 0.78);
-  // Across and down on different springs: that makes the path a curve.
-  const fly = (s, from, x, y, turn) => {
-    const u = t - from;
-    s.x = x * (1 - spring(u, 7.5, 0.62));
-    s.y = y * (1 - spring(u, 10.5, 0.7));
-    s.turn = turn * (1 - spring(u, 7, 0.5));
-    s.size = 0.35 * ease(u / 0.12) + 0.65 * spring(u, 9, 0.7);
-  };
-  fly(k.coral, 0.26, 430, -210, 130);
-  fly(k.blue, 0.4, 330, 300, -110);
+  k.stone.turn = -18 * (1 - spring(t, 9, 0.42));
+  inside(k.coral, t - 0.3, t - 1, [-226, -20], 130, -100);
+  inside(k.blue, t - 0.42, t - 1.42, [-172, -78], 96, 100);
+  // Each jump pushes the prism the other way.
+  for (const u of [t - 1, t - 1.42]) {
+    k.stone.turn -= 7 * knock(u, 11);
+    k.stone.squash += 0.07 * Math.sin(Math.PI * clamp((u + 0.2) / 0.24)) - 0.08 * knock(u, 15);
+  }
+}
+
+/** A sheet that pops up small inside the prism (`born`, seconds since), waits,
+    crouches and jumps out (`out`) to its place, `high` over the straight line. */
+function inside(s, born, out, [x, y], high, turn) {
+  const small = 0.4;
+  const go = spring(out, 9, 0.56);
+  const air = clamp(out / 0.4);
+  const crouch = Math.sin(Math.PI * clamp((out + 0.22) / 0.26));
+  const bob = 9 * ease(born / 0.3) * (1 - ease((out + 0.25) / 0.2)) * Math.sin(9 * born);
+  s.x = x * (1 - go) - 20 * crouch;
+  s.y = y * (1 - go) - high * 4 * air * (1 - air) + 12 * crouch + bob;
+  s.turn = turn * (1 - spring(out, 8, 0.5));
+  s.size = small * spring(born, 14, 0.5) + (1 - small) * spring(out, 10, 0.55);
+  s.squash = 0.2 * crouch - 0.16 * Math.sin(Math.PI * air) + 0.14 * knock(out - 0.38, 15);
 }
 
 function breathe(t, k) {
-  const grow = ease((t - 1) / 1.6);
-  const wave = (size, secs) => size * grow * Math.sin((2 * Math.PI * (t - 1)) / secs);
+  const grow = ease((t - 1.9) / 1.6);
+  const wave = (size, secs) => size * grow * Math.sin((2 * Math.PI * (t - 1.9)) / secs);
   k.coral.x += wave(24, 6.8); k.coral.y += wave(-20, 5.2); k.coral.turn += wave(5, 7.6);
   k.blue.x += wave(-26, 8.2); k.blue.y += wave(17, 6); k.blue.turn += wave(-5, 9);
   k.stone.turn += wave(1.8, 9.2); k.stone.squash += wave(0.012, 4.6);
