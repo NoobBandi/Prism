@@ -70,15 +70,16 @@ export function facesHtml(members, opts = {}) {
 }
 
 /**
- * A group's own avatar, one fixed size like a messenger's: the lead alone
- * when it has no members yet, else up to four faces in a square.
+ * A group's own avatar, one fixed size like a messenger's:
+ * the lead with up to two members laid behind it. Who is at
+ * work is said beside it, not drawn on faces this small.
  */
 export function clusterHtml(members, opts = {}) {
   const size = opts.size || 40;
   const list = [...(members || [])];
   if (opts.lead) list.sort((a, b) => (b.id === opts.lead) - (a.id === opts.lead));
-  if (list.length <= 1) return html`<span class="gf-cluster" data-n="1" style="--gfc:${size}px">${faceHtml(list[0], { size, state: opts.working?.has(list[0]?.id) ? 'working' : '' })}</span>`;
-  const small = Math.round(size * 0.5) - 1;
-  const n = Math.min(list.length, 4);
-  return html`<span class="gf-cluster" data-n="${n}" style="--gfc:${size}px">${list.slice(0, n).map((m) => faceHtml(m, { size: small, state: opts.working?.has(m.id) ? 'working' : '' }))}</span>`;
+  if (list.length <= 1) return html`<span class="gf-cluster" data-n="1" style="--gfc:${size}px">${faceHtml(list[0], { size })}</span>`;
+  const n = Math.min(list.length, 3);
+  const of = n === 2 ? [25, 25] : [24, 22, 22]; // of 40, like the places in groups.css
+  return html`<span class="gf-cluster" data-n="${n}" style="--gfc:${size}px">${list.slice(0, n).map((m, i) => faceHtml(m, { size: (size * of[i]) / 40 }))}</span>`;
 }

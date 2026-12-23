@@ -579,7 +579,7 @@ function rowHtml(g, on) {
   else if (last) preview = html`<span class="gp-row-from">${t('grp.you')}：</span>${last.title}`;
   else preview = g.description || t('grp.nMembers', { n: g.members.length });
   return html`<button type="button" class="gp-row" data-gp="open" data-id="${g.id}" data-on="${on}" aria-current="${on ? 'true' : 'false'}" data-key="gr-${g.id}" data-testid="group-card">
-    ${clusterHtml(g.members, { size: 40, lead: g.lead, working: work.ids })}
+    ${clusterHtml(g.members, { size: 40, lead: g.lead })}
     <span class="gp-row-text">
       <span class="gp-row-top"><b>${g.name}</b><time>${last ? when(last.updated_at || last.created_at) : ''}</time></span>
       <span class="gp-row-sub">${preview}</span>

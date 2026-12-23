@@ -608,14 +608,16 @@
 .pr-gt-member > .gf { grid-area: dot; grid-row: 1 / span 2; align-self: center; }
 .pr-gt-member { --gf-ring: var(--surface-1, var(--background)); }
 
-/* A group's avatar: up to four faces in a square, or the lead alone. */
-.gf-cluster { flex: none; display: grid; grid-template-columns: repeat(2, 1fr); align-content: center; justify-items: center; gap: 2px; width: var(--gfc); height: var(--gfc); }
-.gf-cluster[data-n="1"] { display: inline-grid; grid-template-columns: 1fr; }
-.gf-cluster[data-n="2"] > .gf:first-child { align-self: start; }
-.gf-cluster[data-n="2"] { grid-template-rows: 1fr 1fr; }
-.gf-cluster[data-n="2"] > .gf:last-child { grid-column: 2; grid-row: 2; }
-.gf-cluster[data-n="3"] > .gf:last-child { grid-column: 1 / span 2; }
-.gf-cluster .gf { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gfh) 22%, transparent); }
+/* A group's avatar: the lead with two members behind it. Places
+   are in 40ths of its size; where a face lies over another, a gap is cut out of
+   the one below, so it is right on any background. */
+.gf-cluster { flex: none; position: relative; display: block; width: var(--gfc); height: var(--gfc); --u: calc(var(--gfc) / 40); }
+.gf-cluster > .gf { position: absolute; left: calc(var(--x, 0) * var(--u)); top: calc(var(--y, 0) * var(--u)); }
+.gf-cluster[data-n="2"] > .gf:nth-child(2) { --x: 15; --y: 15; --cut1: radial-gradient(circle at calc(-2.5 * var(--u)) calc(-2.5 * var(--u)), transparent calc(14.5 * var(--u)), #000 calc(14.5 * var(--u) + .5px)); mask: var(--cut1); -webkit-mask: var(--cut1); }
+.gf-cluster[data-n="3"] > .gf:nth-child(1) { --x: 8; }
+.gf-cluster[data-n="3"] > .gf:nth-child(2) { --y: 18; --cut1: radial-gradient(circle at calc(20 * var(--u)) calc(-6 * var(--u)), transparent calc(14 * var(--u)), #000 calc(14 * var(--u) + .5px)); mask: var(--cut1); -webkit-mask: var(--cut1); }
+.gf-cluster[data-n="3"] > .gf:nth-child(3) { --x: 18; --y: 18; --cut1: radial-gradient(circle at calc(2 * var(--u)) calc(-6 * var(--u)), transparent calc(14 * var(--u)), #000 calc(14 * var(--u) + .5px));
+  --cut2: radial-gradient(circle at calc(-7 * var(--u)) calc(11 * var(--u)), transparent calc(13 * var(--u)), #000 calc(13 * var(--u) + .5px)); mask: var(--cut1), var(--cut2); mask-composite: intersect; }
 
 /* ── room (g-room): the groups place has no inspector or workbench ───────────
    Their title-bar buttons fold away and the panels slide shut while the
