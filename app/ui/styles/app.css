@@ -130,8 +130,6 @@ body[data-theme="light"] { background: #f4f7fb; }
 @keyframes prSpin { to { transform: rotate(360deg); } }
 
 /* ── Sidebar tweaks ───────────────────────────────────────────────────────── */
-.pr-ws-mark { display: inline-flex; margin-right: 2px; }
-.pr-ws-mark svg { border-radius: 5px; box-shadow: 0 0 0 1px var(--border-etched); }
 .pr-row-del svg { opacity: 0.8; }
 /* Copy-session-id sits left of the trash; the title makes room for both. */
 .ag-v2-row-more.pr-row-copy { right: 29px; }
@@ -156,17 +154,6 @@ body[data-theme="light"] { background: #f4f7fb; }
   letter-spacing: var(--ag-v2-display-tracking); font-size: 34px; line-height: 1.2; color: var(--foreground);
 }
 .pr-home-sub { margin: 0; max-width: 460px; font-size: 13.5px; line-height: 1.6; color: var(--muted-foreground); }
-.pr-home-folder {
-  display: inline-flex; align-items: center; gap: 8px; max-width: min(560px, 100%); height: 32px; padding: 0 6px 0 12px; margin-top: 6px;
-  border-radius: 999px; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface-1) 78%, transparent);
-  color: var(--secondary-foreground); font-size: 12px; cursor: pointer; box-shadow: var(--elevation-1);
-  transition: border-color var(--ag-dur-1) ease, transform var(--ag-dur-1) var(--ag-ease-spring);
-}
-.pr-home-folder:hover { border-color: var(--border-strong); }
-.pr-home-folder:active { transform: scale(0.98); }
-.pr-home-folder-label { color: var(--muted-foreground); white-space: nowrap; }
-.pr-home-folder-path { color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.pr-home-folder-cta { margin-left: 4px; height: 22px; padding: 0 10px; border-radius: 999px; display: inline-flex; align-items: center; background: var(--surface-3); color: var(--foreground); font-size: 11.5px; white-space: nowrap; }
 .pr-home-suggest { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: min(560px, 100%); margin-top: 18px; }
 .pr-suggest {
   display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: var(--ag-v2-r-md);
@@ -496,7 +483,7 @@ body[data-theme="light"] { background: #f4f7fb; }
 .pr-insp-tabs em { font: normal 500 10px/15px var(--ag-v2-font-mono); padding: 0 5px; border-radius: 99px; background: var(--surface-3); color: var(--secondary-foreground); }
 .pr-insp-body { flex: 1 1 auto; min-height: 0; padding: 14px; display: flex; flex-direction: column; gap: 14px; }
 .pr-insp-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 36px 12px; text-align: center; color: var(--muted-foreground); font-size: 12.5px; line-height: 1.6; }
-.pr-insp-empty svg { color: var(--placeholder); }
+.pr-insp-empty svg { width: 24px; height: 24px; stroke-width: 1.5; color: var(--placeholder); }
 .pr-insp-sec { display: flex; flex-direction: column; }
 .pr-insp-sec-head { display: flex; justify-content: space-between; align-items: baseline; font: 500 10.5px/1.6 var(--ag-v2-font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--placeholder); margin-bottom: 6px; }
 .pr-insp-sec-head .pr-mono { text-transform: none; letter-spacing: 0; color: var(--secondary-foreground); }
@@ -632,14 +619,14 @@ body[data-theme="light"] { background: #f4f7fb; }
 .pr-set-ctrl .pr-select { max-width: 280px; }
 .pr-set-hint { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted-foreground); }
 .pr-policy-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.pr-policy-card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px; border-radius: var(--ag-v2-r-md); border: 1px solid var(--border-etched); background: var(--surface-1); color: var(--secondary-foreground); text-align: left; cursor: pointer; transition: border-color var(--ag-dur-1) ease, box-shadow var(--ag-dur-2) ease, transform var(--ag-dur-1) var(--ag-ease-spring); }
+.pr-policy-card { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px; border-radius: var(--ag-v2-r-md); border: 1px solid var(--border-etched); background: var(--surface-1); color: var(--secondary-foreground); text-align: left; cursor: pointer; transition: border-color var(--ag-dur-1) ease, box-shadow var(--ag-dur-2) ease, transform var(--ag-dur-1) var(--ag-ease-spring); }
 .pr-policy-card:hover { border-color: var(--border-strong); }
 .pr-policy-card:active { transform: scale(0.98); }
 .pr-policy-card[data-selected="true"] { border-color: var(--primary-border); box-shadow: 0 0 0 3px var(--primary-soft); }
-.pr-policy-ico { width: 28px; height: 28px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; }
-.pr-policy-ico[data-policy="always_ask"] { color: var(--success); background: var(--success-soft); }
-.pr-policy-ico[data-policy="dangerous_only"] { color: var(--warning); background: var(--warning-soft); }
-.pr-policy-ico[data-policy="full_auto"] { color: var(--danger); background: var(--danger-soft); }
+.pr-policy-ico { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; }
+.pr-policy-ico[data-policy="always_ask"] { color: var(--success); }
+.pr-policy-ico[data-policy="dangerous_only"] { color: var(--warning); }
+.pr-policy-ico[data-policy="full_auto"] { color: var(--danger); }
 .pr-policy-title { font-size: 13px; font-weight: 600; color: var(--foreground); }
 .pr-policy-desc { font-size: 11.5px; line-height: 1.5; color: var(--muted-foreground); }
 .pr-prov-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
@@ -647,10 +634,6 @@ body[data-theme="light"] { background: #f4f7fb; }
 .pr-prov-card { padding: 14px 16px; border-radius: var(--ag-v2-r-lg); background: color-mix(in srgb, var(--surface-1) 80%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched), inset 0 1px 0 var(--specular-color); display: flex; flex-direction: column; gap: 9px; }
 .pr-prov-card.is-editing { box-shadow: inset 0 0 0 1px var(--primary-border), 0 0 0 3px var(--primary-soft); }
 .pr-prov-head { display: flex; align-items: center; gap: 11px; }
-.pr-prov-avatar { width: 32px; height: 32px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px; color: #fff; background: linear-gradient(135deg, var(--ag-prism-cobalt), var(--ag-prism-iris)); flex-shrink: 0; }
-.pr-prov-avatar[data-kind="anthropic"] { background: linear-gradient(135deg, #e07d5b, #c15f3c); }
-.pr-prov-avatar[data-kind="gemini"] { background: linear-gradient(135deg, #4c8df6, #34a853); }
-.pr-prov-avatar[data-kind="openai_responses"] { background: linear-gradient(135deg, #4fb39a, #2a7d6b); }
 .pr-prov-copy { flex: 1; min-width: 0; }
 .pr-prov-name { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; color: var(--foreground); }
 .pr-prov-sub { display: flex; gap: 6px; font-size: 11.5px; color: var(--muted-foreground); margin-top: 1px; }
@@ -719,15 +702,6 @@ body[data-theme="light"] { background: #f4f7fb; }
   margin-left: 7px; padding: 2px 5px; border-radius: 4px; font: 500 10px/1 var(--ag-v2-font-sans);
   color: var(--warning); background: var(--warning-soft);
 }
-
-/* ── Confirmation modal (danger actions) ─────────────────────────────────── */
-.pr-an-ico { width: 36px; height: 36px; flex: none; display: inline-flex; align-items: center; justify-content: center;
-  border-radius: 10px; color: var(--danger); background: var(--danger-soft);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 28%, transparent); }
-.pr-an-text { flex: 1 1 auto; min-width: 0; }
-.pr-an-text strong { display: block; font: 600 15px/1.3 var(--ag-v2-font-sans); color: var(--foreground); margin-bottom: 3px; }
-.pr-an-text span { display: block; font: 400 12.5px/1.6 var(--ag-v2-font-sans); color: var(--secondary-foreground); white-space: pre-wrap; }
-.pr-an-btns { display: inline-flex; align-items: center; gap: 8px; flex: none; }
 
 /* ── Window layout (after the Codex desktop app) ─────────────────────────────
    One titlebar band across the whole window (the macOS traffic lights live in
@@ -929,7 +903,8 @@ html[data-shell="tauri"] .pr-tb-lead { padding-left: 84px; }
   background: repeating-conic-gradient(color-mix(in srgb, var(--foreground) 5%, transparent) 0% 25%, transparent 0% 50%) 0 0 / 16px 16px; }
 .pr-wb-image img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; }
 .pr-wb-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 32px; text-align: center; }
-.pr-wb-empty-ico { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; color: var(--muted-foreground); background: var(--surface-1); box-shadow: inset 0 0 0 1px var(--border-etched); }
+.pr-wb-empty-ico { display: grid; place-items: center; margin-bottom: 4px; color: var(--placeholder); }
+.pr-wb-empty-ico svg { stroke-width: 1.5; }
 .pr-wb-empty-title { font: 500 14px/1.4 var(--ag-v2-font-sans); color: var(--foreground); }
 .pr-wb-empty-desc { max-width: 300px; font: 12.5px/1.5 var(--ag-v2-font-sans); color: var(--muted-foreground); }
 .pr-wb-empty-btn { margin-top: 6px; display: inline-flex; align-items: center; gap: 6px; }
@@ -1197,13 +1172,14 @@ img.pr-sh { object-fit: contain; }
 
 /* ── Sidebar: update card (v0.2.8) ─────────────────────────────────────── */
 .pr-upd {
-  position: relative; flex: none; display: flex; align-items: center; gap: 9px; margin: 2px 0 0; padding: 8px 6px 8px 10px; overflow: hidden;
+  position: relative; flex: none; display: flex; align-items: center; gap: 5px; margin: 2px 0 0; padding: 8px 6px 8px 5px; overflow: hidden;
   border-radius: 10px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border);
   animation: prUpdIn 260ms var(--pr-ease-out) both;
 }
 @keyframes prUpdIn { from { opacity: 0; transform: translateY(6px); } }
-.pr-upd-ico { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent); }
-.pr-upd[data-status="error"] .pr-upd-ico { color: var(--warning); background: color-mix(in srgb, var(--warning) 12%, transparent); }
+/* On the title line, in the column of the sidebar's own icons (its text too). */
+.pr-upd-ico { flex: none; align-self: flex-start; display: grid; place-items: center; width: 20px; height: 15px; color: var(--muted-foreground); }
+.pr-upd[data-status="error"] .pr-upd-ico { color: var(--warning); }
 .pr-upd-main { all: unset; box-sizing: border-box; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; cursor: pointer; }
 .pr-upd-main[disabled] { cursor: default; }
 .pr-upd-title { font: 500 12.5px/1.2 var(--ag-v2-font-sans); color: var(--foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

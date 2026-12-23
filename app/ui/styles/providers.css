@@ -73,7 +73,7 @@
 
 .pv-icon-btn {
   display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px;
-  border: 1px solid var(--border-etched); border-radius: var(--ag-v2-r-xs); background: transparent;
+  border: 0; border-radius: var(--ag-v2-r-xs); background: transparent;
   color: var(--muted-foreground); cursor: pointer; transition: color var(--ag-dur-1) ease, background var(--ag-dur-1) ease;
 }
 .pv-icon-btn:hover { color: var(--foreground); background: var(--hover-wash); }
@@ -506,7 +506,7 @@ a.pv-btn { text-decoration: none; }
 }
 .pv-onb-tile:hover { background: var(--surface-2); }
 .pv-onb-tile:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 55%, transparent); outline-offset: 2px; }
-.pv-onb-tile .pv-logo { width: 30px; height: 30px; flex: none; }
+.pv-onb-tile .pv-logo { width: 22px; height: 22px; flex: none; }
 .pv-onb-tile > span { font: 500 14px/1.25 var(--ag-v2-font-sans); color: var(--foreground); min-width: 0; }
 .pv-onb-label { font: 500 var(--ag-fs-caption)/1 var(--ag-v2-font-sans); color: var(--placeholder); }
 .pv-onb-self { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 2px; }
@@ -619,7 +619,7 @@ a.pv-btn { text-decoration: none; }
 .cg-welcome-card h2 { margin: 6px 0 0; font: 600 17px/1.35 var(--ag-v2-font-sans); color: var(--foreground); }
 .cg-welcome-card p { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--secondary-foreground); }
 .cg-welcome-card .pr-btn { margin-top: 10px; min-width: 120px; justify-content: center; }
-.cg-welcome-logo { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 14px; background: var(--surface-2); color: var(--foreground); }
+.cg-welcome-logo { display: grid; place-items: center; width: 36px; height: 36px; color: var(--foreground); }
 
 /* ── Search dialog (search.js), on the palette shell ─────────────────────── */
 .pr-search { width: min(620px, calc(100vw - 32px)); }

@@ -168,7 +168,7 @@ export function updateMenu(ta, g) {
 function draw() {
   const { el, items, idx, g } = menu;
   setHtml(el, html`<div class="gp-atmenu-head">${t('grp.mention')}</div>${items.map((m, i) => html`<button type="button" class="gp-atmenu-item" role="option" aria-selected="${i === idx}" data-at="${m.id}" data-all="${!!m.all}" tabindex="-1">
-    ${m.all ? html`<span class="gp-atmenu-all" aria-hidden="true">${icon('agents', 13)}</span>` : faceHtml(m, { size: 22, lead: m.id === g.lead })}
+    ${m.all ? html`<span class="gp-atmenu-all" aria-hidden="true">${icon('agents', 16)}</span>` : faceHtml(m, { size: 22, lead: m.id === g.lead })}
     <span class="gp-atmenu-text"><b>${m.name}${m.id === g.lead ? html`<em>${t('grp.lead')}</em>` : ''}</b><small>${m.title || (m.kind === 'image' ? t('grp.kind.image') : m.permission ? t(`grp.perm.${m.permission}`) : '')}</small></span>
     ${m.all ? '' : html`<span class="gp-atmenu-model pr-mono">${modelLabel(m.provider, m.model)}</span>`}
     ${i === idx ? raw('<kbd>↵</kbd>') : ''}

@@ -175,7 +175,7 @@ function serverHtml(s) {
   const quiet = going || signErr.has(s.name) || (canSignIn && !s.config.has_token);
   return html`<div class="pr-host-card pr-mcp-card" data-name="${s.name}" data-state="${st}" data-signing="${!!going}" data-open="${isOpen}">
     <div class="pr-host-row">
-      <span class="pr-host-tile" aria-hidden="true">${icon(s.config.url ? 'globe' : 'terminal', 16)}</span>
+      <span class="pr-host-tile" aria-hidden="true">${icon(s.config.url ? 'globe' : 'terminal', 18)}</span>
       <div class="pr-host-copy">
         <div class="pr-host-name">${s.name}</div>
         <div class="pr-host-line">
@@ -208,7 +208,7 @@ function serverHtml(s) {
 }
 
 const offerHtml = ({ key, act, name, iconName, line, mono, button }) => html`<div class="pr-host-row is-found" data-offer="${key}">
-  <span class="pr-host-tile" aria-hidden="true">${icon(iconName, 16)}</span>
+  <span class="pr-host-tile" aria-hidden="true">${icon(iconName, 18)}</span>
   <div class="pr-host-copy">
     <div class="pr-host-name">${name}</div>
     <div class="pr-host-line"><span class="pr-host-target ${mono ? 'pr-mono' : 'is-text'}" title="${line}">${line}</span></div>
@@ -252,7 +252,7 @@ export function mcpPageHtml() {
       ${list == null ? html`<div class="pr-skill-empty"><span class="pr-spin is-sm"></span>${t('wb.loading')}</div>` : ''}
       ${list && !list.length
         ? html`<div class="pr-host-box is-empty" data-testid="mcp-none">
-            <span class="pr-host-tile" aria-hidden="true">${icon('plug', 18)}</span>
+            <span class="pr-host-tile" aria-hidden="true">${icon('plug', 28)}</span>
             <div class="pr-host-name">${t('mcp.none')}</div>
             <p class="pr-set-desc">${t('mcp.noneDesc')}</p>
           </div>`

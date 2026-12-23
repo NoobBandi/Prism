@@ -44,12 +44,13 @@ const LEAD_MARK = raw('<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1
 
 /**
  * One member's face. opts: size (px, default 28), lead (mark the lead),
- * state ('working' rings it), title (tooltip; default the name).
+ * state ('working' rings it), title (tooltip; default the name), mark (the
+ * picture mark of an image member also on a small face: no words beside it say so).
  */
 export function faceHtml(m, opts = {}) {
   const size = opts.size || 28;
   // Small faces (in rows of text) stay plain; the marks would only be noise.
-  const badge = size < 24 ? '' : opts.lead ? 'lead' : m?.kind === 'image' ? 'image' : '';
+  const badge = size < 24 ? '' : opts.lead ? 'lead' : m?.kind === 'image' && (size >= 40 || opts.mark) ? 'image' : '';
   return html`<span class="gf" data-c="${memberColor(m)}" data-state="${opts.state || ''}" style="--gf:${size}px" title="${opts.title ?? m?.name ?? ''}" aria-hidden="true">
     <span class="gf-i">${initial(m?.name)}</span>${badge ? html`<span class="gf-b" data-b="${badge}">${badge === 'lead' ? LEAD_MARK : IMAGE_MARK}</span>` : ''}
   </span>`;
@@ -65,7 +66,7 @@ export function facesHtml(members, opts = {}) {
   if (opts.lead) list.sort((a, b) => (b.id === opts.lead) - (a.id === opts.lead));
   if (opts.working?.size) list.sort((a, b) => opts.working.has(b.id) - opts.working.has(a.id));
   const more = list.length - max;
-  return html`<span class="gf-stack" style="--gf:${opts.size || 24}px">${list.slice(0, max).map((m) => faceHtml(m, { size: opts.size || 24, state: opts.working?.has(m.id) ? 'working' : '' }))}${more > 0 ? html`<span class="gf gf-more"><span class="gf-i">+${more}</span></span>` : ''}</span>`;
+  return html`<span class="gf-stack" style="--gf:${opts.size || 24}px">${list.slice(0, max).map((m) => faceHtml(m, { size: opts.size || 24, mark: true, state: opts.working?.has(m.id) ? 'working' : '' }))}${more > 0 ? html`<span class="gf gf-more"><span class="gf-i">+${more}</span></span>` : ''}</span>`;
 }
 
 /**

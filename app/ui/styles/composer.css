@@ -37,9 +37,9 @@
 .pr-attach-row > [data-reveal] { animation: none; }
 .pr-paste-chip { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; max-width: 100%; padding: 3px; border-radius: 12px;
   background: color-mix(in srgb, var(--foreground) 4.5%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched); animation: prPopUp 180ms var(--pr-ease-out) both; }
-.pr-paste-main { all: unset; display: flex; align-items: center; gap: 9px; min-width: 0; padding: 3px 8px 3px 3px; border-radius: 9px; cursor: pointer; }
+.pr-paste-main { all: unset; display: flex; align-items: center; gap: 8px; min-width: 0; box-sizing: border-box; min-height: 36px; padding: 3px 8px 3px 6px; border-radius: 9px; cursor: pointer; }
 .pr-paste-main:hover { background: var(--hover-wash); }
-.pr-paste-ico { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: color-mix(in srgb, var(--foreground) 7%, transparent); color: var(--secondary-foreground); }
+.pr-paste-ico { flex: none; display: grid; place-items: center; width: 20px; height: 20px; color: var(--muted-foreground); }
 .pr-paste-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .pr-paste-copy b { font: 600 12px/1 var(--ag-v2-font-sans); color: var(--foreground); }
 .pr-paste-copy small { max-width: 320px; font: 11px/1.2 var(--ag-v2-font-sans); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -176,22 +176,19 @@
 .pr-user-code { margin: 0; padding: 8px 10px; max-height: 320px; overflow: auto; font: 12.5px/1.55 var(--ag-v2-font-mono); color: var(--foreground); white-space: pre; text-align: left; }
 
 /* ── Attachments (attachments.js): file cards and image thumbnails ──────────
-   Same anatomy as the paste chips: a quiet tile, a two-line label. Used in the
+   Same anatomy as the paste chips: a plain glyph, a two-line label (its second
+   line names the type; only a file that failed is red). Used in the
    composer (removable) and, read-only, in a sent bubble (.pr-att-row). */
-.pr-file-chip { position: relative; display: inline-flex; align-items: center; gap: 9px; min-width: 0; max-width: 260px; height: 42px;
-  padding: 0 8px 0 6px; border-radius: 11px; box-sizing: border-box;
+.pr-file-chip { position: relative; display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 260px; height: 42px;
+  padding: 0 8px 0 9px; border-radius: 11px; box-sizing: border-box;
   background: color-mix(in srgb, var(--foreground) 4.5%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched);
   animation: prPopUp 180ms var(--pr-ease-out) both; }
-.pr-file-ico { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px;
-  background: color-mix(in srgb, var(--foreground) 7%, transparent); color: var(--secondary-foreground); }
-.pr-file-chip[data-tone="pdf"] .pr-file-ico { color: var(--danger); background: var(--danger-soft); }
-.pr-file-chip[data-tone="docx"] .pr-file-ico { color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent); }
-.pr-file-chip[data-tone="code"] .pr-file-ico { color: var(--success); background: color-mix(in srgb, var(--success) 12%, transparent); }
+.pr-file-ico { flex: none; display: grid; place-items: center; width: 20px; height: 20px; color: var(--muted-foreground); }
 .pr-file-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .pr-file-copy b { font: 600 12px/1.1 var(--ag-v2-font-sans); color: var(--foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pr-file-copy small { font: 11px/1.2 var(--ag-v2-font-sans); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pr-file-chip[data-state="error"] { max-width: 340px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 35%, transparent); background: color-mix(in srgb, var(--danger) 6%, transparent); }
-.pr-file-chip[data-state="error"] .pr-file-ico { color: var(--danger); background: var(--danger-soft); }
+.pr-file-chip[data-state="error"] .pr-file-ico { color: var(--danger); }
 .pr-file-chip[data-state="error"] small { color: var(--danger); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .pr-file-chip[data-state="loading"] small { color: var(--placeholder); }
 .pr-file-x { all: unset; flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-left: 2px; border-radius: 6px; cursor: pointer; color: var(--placeholder); }
@@ -203,7 +200,8 @@
   animation: prPopUp 180ms var(--pr-ease-out) both; }
 .pr-img-chip img { display: block; width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; }
 .pr-img-wait { display: grid; place-items: center; width: 100%; height: 100%; color: var(--muted-foreground); }
-.pr-img-wait.is-error { color: var(--danger); background: var(--danger-soft); }
+.pr-img-wait.is-error { color: var(--danger); }
+.pr-img-chip[data-state="error"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 35%, transparent); background: color-mix(in srgb, var(--danger) 6%, transparent); }
 .pr-img-chip[data-warn="true"] { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--warning) 70%, transparent); }
 .pr-img-chip[data-warn="true"] img { opacity: .55; }
 .pr-img-warn { position: absolute; left: 3px; bottom: 3px; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 5px;
@@ -227,22 +225,13 @@
 .pr-attach-note { display: flex; align-items: center; gap: 10px; margin: 8px 8px 0; padding: 9px 10px; border-radius: 11px;
   background: var(--warning-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 30%, transparent); }
 .pr-attach-note[hidden] { display: none; }
-.pr-vn-ico { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--warning);
-  background: color-mix(in srgb, var(--warning) 14%, transparent); }
+.pr-vn-ico { flex: none; align-self: flex-start; display: grid; place-items: center; width: 20px; height: 16px; color: var(--warning); }
 .pr-vn-text { display: flex; flex-direction: column; gap: 3px; flex: 1 1 auto; min-width: 0; }
 .pr-vn-text b { font: 600 12.5px/1.3 var(--ag-v2-font-sans); color: var(--foreground); }
 .pr-vn-text small { font: 12px/1.4 var(--ag-v2-font-sans); color: var(--secondary-foreground); }
 .pr-vn-btns { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex: none; }
 .pr-vn-btns button { height: 26px; padding: 0 10px; font-size: 12px; }
 @media (max-width: 1100px) { .pr-attach-note { flex-wrap: wrap; } .pr-vn-btns { width: 100%; } }
-
-/* Paperclip */
-.pr-attach-btn { all: unset; box-sizing: border-box; flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px;
-  cursor: pointer; color: var(--muted-foreground); transition: background 120ms ease, color 120ms ease; }
-.pr-attach-btn:hover { background: var(--hover-wash); color: var(--foreground); }
-.pr-attach-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent); }
-.pr-attach-btn svg { transition: transform 200ms var(--pr-ease-out); }
-.pr-attach-btn:hover svg { transform: rotate(-12deg); }
 
 /* Lightbox for a thumbnail */
 .pr-lightbox { position: fixed; inset: 0; z-index: 300; display: grid; place-items: center; padding: 48px; cursor: zoom-out;

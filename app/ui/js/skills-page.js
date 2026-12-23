@@ -47,7 +47,7 @@ export async function loadSkills() {
 
 function rowHtml(s) {
   return html`<div class="pr-host-row pr-skill-row" data-name="${s.name}" data-path="${s.path}" data-enabled="${s.enabled}">
-    <span class="pr-host-tile" aria-hidden="true">${icon('sparkle', 16)}</span>
+    <span class="pr-host-tile" aria-hidden="true">${icon('sparkle', 18)}</span>
     <div class="pr-host-copy">
       <div class="pr-host-name">${s.name}</div>
       <div class="pr-skill-desc" title="${s.description}">${s.description}</div>
@@ -74,7 +74,7 @@ function foundHtml() {
   return html`<section class="pr-host-sec" data-testid="skills-found">
     <div class="pr-host-sechead"><div><h3 class="pr-host-h">${t('sk.found')}</h3><p class="pr-set-desc">${t('sk.foundDesc')}</p></div></div>
     <div class="pr-host-box">${list.map((f) => html`<div class="pr-host-row is-found" data-found="${f.path}">
-      <span class="pr-host-tile" aria-hidden="true">${icon('sparkle', 16)}</span>
+      <span class="pr-host-tile" aria-hidden="true">${icon('sparkle', 18)}</span>
       <div class="pr-host-copy">
         <div class="pr-host-name">${f.name}<span class="pr-mcp-from">${f.app}</span></div>
         <div class="pr-skill-desc" title="${f.description}">${f.description}</div>
@@ -98,7 +98,7 @@ export function skillsPageHtml() {
       ${loading && !data ? html`<div class="pr-skill-empty"><span class="pr-spin is-sm"></span>${t('wb.loading')}</div>` : ''}
       ${data && !skills.length
         ? html`<div class="pr-host-box is-empty" data-testid="skills-none">
-            <span class="pr-host-tile" aria-hidden="true">${icon('sparkle', 18)}</span>
+            <span class="pr-host-tile" aria-hidden="true">${icon('sparkle', 28)}</span>
             <div class="pr-host-name">${t('sk.none')}</div>
             <p class="pr-set-desc">${t('sk.noneDesc')}</p>
           </div>`

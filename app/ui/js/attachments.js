@@ -345,7 +345,7 @@ export function fileChipHtml(f, { removable = false } = {}) {
   const type = f.type || f.cat;
   const state = f.status || 'ready';
   const tone = state === 'error' ? 'error' : type === 'pdf' ? 'pdf' : type === 'docx' ? 'docx' : CODE_EXT.has(extOf(f.name)) ? 'code' : 'text';
-  const glyph = state === 'loading' ? raw('<span class="pr-spin is-sm" aria-hidden="true"></span>') : state === 'error' ? alertIcon() : tone === 'code' ? codeIcon() : docIcon();
+  const glyph = state === 'loading' ? raw('<span class="pr-spin is-sm" aria-hidden="true"></span>') : state === 'error' ? alertIcon(18) : tone === 'code' ? codeIcon(18) : docIcon(18);
   const sub =
     state === 'loading'
       ? t(type === 'pdf' || type === 'docx' ? 'att.extracting' : 'att.reading')
@@ -370,7 +370,7 @@ export function imageChipHtml(f, { removable = false, warn = false, src = null }
     ${state === 'loading'
       ? html`<span class="pr-img-wait"><span class="pr-spin is-sm" aria-hidden="true"></span></span>`
       : state === 'error'
-        ? html`<span class="pr-img-wait is-error">${alertIcon()}</span>`
+        ? html`<span class="pr-img-wait is-error">${alertIcon(18)}</span>`
         : html`<img src="${url}" alt="${f.name}" draggable="false" data-att="view" />`}
     ${warn && state === 'ready' ? html`<span class="pr-img-warn" aria-hidden="true">${imageIcon(11)}</span>` : ''}
     ${removable ? html`<button type="button" class="pr-file-x is-img" data-att="remove" data-id="${f.id}" aria-label="${t('att.remove')}" title="${t('att.remove')}">${xIcon(11)}</button>` : ''}

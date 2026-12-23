@@ -848,7 +848,7 @@ function generalHtml() {
       <div class="pr-policy-grid">
         ${POLICIES.map(
           (p) => html`<button type="button" class="pr-policy-card" data-action="policy" data-value="${p}" data-selected="${(c.approval_policy || 'always_ask') === p}">
-            <span class="pr-policy-ico" data-policy="${p}">${icon(p === 'always_ask' ? 'shield-check' : p === 'dangerous_only' ? 'shield-alert' : 'bolt', 16)}</span>
+            <span class="pr-policy-ico" data-policy="${p}">${icon(p === 'always_ask' ? 'shield-check' : p === 'dangerous_only' ? 'shield-alert' : 'bolt', 18)}</span>
             <span class="pr-policy-title">${t(`policy.${p}`)}</span>
             <span class="pr-policy-desc">${t(`policy.${p}Desc`)}</span>
           </button>`,

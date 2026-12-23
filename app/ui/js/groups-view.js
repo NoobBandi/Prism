@@ -1576,7 +1576,7 @@ function createFolderHtml() {
     <span class="pp-label">${t('grp.folderRow')}</span>
     <div class="gp-p-rwrap gp-cfolder" data-key="pr-create-folder">
       <button type="button" class="gp-cfolder-btn" data-pp="pop" data-which="create-folder" aria-haspopup="menu" aria-expanded="${pop === 'create-folder'}" title="${none ? '' : path}" data-testid="group-create-folder">
-        <span class="gp-cfolder-ico">${icon(none ? 'message' : 'folder', 15)}</span>
+        <span class="gp-cfolder-ico">${icon(none ? 'message' : 'folder', 16)}</span>
         <span class="gp-cfolder-text"><b>${none ? t('grp.scratch') : folderLabel(path)}</b><small>${none ? t('grp.scratchSub') : `${shortPath(path)}/${basename(path)}`}</small></span>
         ${icon('chevron-down', 13)}
       </button>
@@ -1592,7 +1592,7 @@ function createHtml() {
   const first = !(state.groups || []).length;
   const opt = (v) => html`<label class="gp-from" data-on="${form.from === v}">
     <input type="radio" name="from" value="${v}" ${form.from === v ? 'checked' : ''} />
-    <span class="gp-from-ico">${icon(v === 'team' ? 'agents' : 'pencil', 14)}</span>
+    <span class="gp-from-ico">${icon(v === 'team' ? 'agents' : 'pencil', 16)}</span>
     <span class="gp-from-text"><b>${t(`grp.from.${v}`)}</b><small>${t(`grp.from.${v}Desc`)}</small></span>
   </label>`;
   return html`
@@ -1776,7 +1776,7 @@ function memberDialog(g, i, opts = {}) {
       <form class="pr-modal gp-mdlg" role="dialog" aria-modal="true" aria-labelledby="gp-mdlg-title" novalidate data-stage="${isNew ? 'new' : 'form'}" data-testid="group-member-dialog">
         <header class="gp-mdlg-head">
           <h2 id="gp-mdlg-title">${title}</h2>
-          <button type="button" class="pp-ghost is-icon gp-mdlg-x" data-close aria-label="${t('common.close')}">${icon('x', 14)}</button>
+          <button type="button" class="gp-icon-btn gp-mdlg-x" data-close aria-label="${t('common.close')}">${icon('x', 14)}</button>
         </header>
         <div class="gp-mdlg-body">${body()}</div>
         <footer class="gp-mdlg-foot">

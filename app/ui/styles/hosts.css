@@ -101,7 +101,7 @@
 .pr-sp-layer[data-closing] .pr-sp { animation: prModalOut 150ms var(--ag-ease-in) forwards; }
 
 /* ── Settings › SSH Hosts ─────────────────────────────────────────────────── */
-/* Hosts are rows of one bordered card: tile, name, state and address, then
+/* Hosts are rows of one bordered card: glyph, name, state and address, then
    the access level, a menu and connect. Notes unfold under their row. */
 .pr-host-sec { display: flex; flex-direction: column; gap: 14px; }
 .pr-host-sechead { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
@@ -112,10 +112,10 @@
 .pr-host-sechead .pr-set-desc { margin-bottom: 0; }
 .pr-host-box { border: 1px solid var(--border-etched); border-radius: 12px; background: color-mix(in srgb, var(--foreground) 2.5%, transparent); overflow: hidden; }
 .pr-host-box > * + * { border-top: 1px solid var(--border-etched); }
-.pr-host-row { display: flex; align-items: center; gap: 13px; min-height: 64px; padding: 11px 14px; box-sizing: border-box; }
-.pr-host-row.is-found { min-height: 56px; padding-block: 8px; }
-.pr-host-tile { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; color: var(--secondary-foreground); background: color-mix(in srgb, var(--foreground) 6%, transparent); }
-.pr-host-row.is-found .pr-host-tile { color: var(--muted-foreground); background: none; }
+.pr-host-row { display: flex; align-items: center; gap: 12px; padding: 13px 14px; box-sizing: border-box; }
+.pr-host-row.is-found { padding-block: 9px; }
+/* The glyph stands on the name's line; the copy, and what unfolds under the row, start at 46px. */
+.pr-host-tile { flex: none; align-self: flex-start; display: grid; place-items: center; width: 20px; height: 18px; color: var(--muted-foreground); }
 .pr-host-copy { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .pr-host-name { font: 500 13.5px/1.3 var(--ag-v2-font-sans); color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pr-host-line { display: flex; align-items: center; gap: 6px; min-width: 0; font: 400 12px/1.35 var(--ag-v2-font-sans); color: var(--muted-foreground); }
@@ -142,18 +142,19 @@
 .pv-btn.pr-host-go { min-width: 78px; height: 28px; font-size: 12.5px; justify-content: center; }
 .pv-btn.pr-host-go.is-quiet { color: var(--muted-foreground); }
 .pv-btn.pr-host-go.is-quiet:hover { color: var(--foreground); }
-.pr-host-under { padding: 0 14px 13px 61px; }
+.pr-host-under { padding: 0 14px 13px 46px; }
 .pr-host-showall { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 11px 14px; text-align: center; cursor: pointer; font: 400 12.5px/1.2 var(--ag-v2-font-sans); color: var(--muted-foreground); }
 .pr-host-showall:hover { background: var(--hover-wash); color: var(--foreground); }
 .pr-host-box.is-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 30px 28px 32px; text-align: center; }
 .pr-host-box.is-empty > * + * { border-top: 0; }
-.pr-host-box.is-empty .pr-host-tile { width: 40px; height: 40px; border-radius: 11px; margin-bottom: 6px; }
+.pr-host-box.is-empty .pr-host-tile { align-self: center; width: 28px; height: 28px; margin-bottom: 6px; color: var(--placeholder); }
+.pr-host-box.is-empty .pr-host-tile svg { stroke-width: 1.4; }
 .pr-host-box.is-empty .pr-set-desc { max-width: 46ch; margin: 0; }
 .pr-set-ctrl:has(> [data-hostact="audit"]) { display: flex; align-items: center; gap: 12px; }
 @media (max-width: 900px) {
   .pr-host-row { flex-wrap: wrap; }
-  .pr-host-card .pr-host-copy { flex-basis: calc(100% - 47px); }
-  .pr-host-card .pr-host-ctrl { margin-left: 38px; }
+  .pr-host-card .pr-host-copy { flex-basis: calc(100% - 32px); }
+  .pr-host-card .pr-host-ctrl { margin-left: 23px; }
 }
 .pr-host-x { all: unset; margin-left: auto; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; cursor: pointer; }
 .pr-host-x:hover { background: var(--hover-wash); }

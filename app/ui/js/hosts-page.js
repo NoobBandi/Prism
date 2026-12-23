@@ -142,7 +142,7 @@ function hostCardHtml(h) {
   const note = tr && !tr.busy ? testHtml(h.id, { facts: !h.facts, close: true }) : state === 'failed' ? errHtml(st.error) : '';
   return html`<div class="pr-host-card" data-host="${h.id}" data-state="${state}" data-prod="${access === 'production'}" data-testid="host-card">
     <div class="pr-host-row">
-      <span class="pr-host-tile" aria-hidden="true">${icon('server', 16)}</span>
+      <span class="pr-host-tile" aria-hidden="true">${icon('server', 18)}</span>
       <div class="pr-host-copy">
         <div class="pr-host-name">${h.label}</div>
         <div class="pr-host-line">
@@ -178,7 +178,7 @@ function foundHtml() {
     <div class="pr-host-box">
       ${shown.map(
         (x) => html`<div class="pr-host-row is-found" data-alias="${x.alias}" data-testid="host-found">
-          <span class="pr-host-tile" aria-hidden="true">${icon('terminal', 16)}</span>
+          <span class="pr-host-tile" aria-hidden="true">${icon('terminal', 18)}</span>
           <div class="pr-host-copy">
             <div class="pr-host-name">${x.alias}</div>
             <div class="pr-host-line"><span class="pr-host-target pr-mono" title="${foundTarget(x)}">${foundTarget(x)}</span></div>
@@ -282,7 +282,7 @@ export function hostsPageHtml(config) {
       ${list == null ? html`<div class="pr-skill-empty"><span class="pr-spin is-sm"></span>${t('wb.loading')}</div>` : ''}
       ${list && !list.length
         ? html`<div class="pr-host-box is-empty" data-testid="hosts-none">
-            <span class="pr-host-tile" aria-hidden="true">${icon('server', 18)}</span>
+            <span class="pr-host-tile" aria-hidden="true">${icon('server', 28)}</span>
             <div class="pr-host-name">${t('hosts.none')}</div>
             <p class="pr-set-desc">${t('hosts.noneDesc')}</p>
           </div>`

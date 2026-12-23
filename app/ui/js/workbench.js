@@ -191,7 +191,7 @@ function headHtml() {
 
 function emptyHtml() {
   return html`<div class="pr-wb-empty">
-    <div class="pr-wb-empty-ico">${icon('file-code', 22)}</div>
+    <div class="pr-wb-empty-ico">${icon('file-code', 24)}</div>
     <div class="pr-wb-empty-title">${t('wb.emptyTitle')}</div>
     <div class="pr-wb-empty-desc">${t('wb.emptyDesc')}</div>
     <button type="button" class="pr-btn-ghost pr-wb-empty-btn" data-wbact="quick-open">${icon('search', 13)}<span>${t('wb.quickOpen')}</span><kbd>⌘P</kbd></button>

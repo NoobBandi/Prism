@@ -11,7 +11,7 @@
 .pr-mcp-count:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent); }
 .pr-mcp-chev { color: var(--placeholder); transition: transform 160ms ease; }
 .pr-mcp-count[aria-expanded="true"] .pr-mcp-chev { transform: rotate(180deg); }
-.pr-mcp-detail { padding: 2px 14px 12px 61px; }
+.pr-mcp-detail { padding: 2px 14px 12px 46px; }
 .pr-mcp-link { all: unset; cursor: pointer; color: var(--foreground); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
 .pr-mcp-link:hover { text-decoration-color: currentColor; }
 .pr-mcp-link:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent); outline-offset: 2px; border-radius: 3px; }

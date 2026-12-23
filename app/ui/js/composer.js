@@ -968,7 +968,7 @@ function renderVisionNote() {
   els.note.hidden = false;
   morph(
     els.note,
-    html`<span class="pr-vn-ico">${imageIcon(15)}</span>
+    html`<span class="pr-vn-ico">${imageIcon(16)}</span>
       <span class="pr-vn-text"><b>${t(unknown ? 'att.visionUnknown' : 'att.visionNo', { model: name })}</b><small>${t(onlyImages ? 'att.visionOnly' : 'att.visionAsk', { n })}</small></span>
       <span class="pr-vn-btns">
         <button type="button" class="pr-btn-ghost" data-vision="cancel">${t('common.cancel')}</button>

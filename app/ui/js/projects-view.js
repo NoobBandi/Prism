@@ -150,7 +150,7 @@ function listHtml() {
       : ''}
     ${!projects.length
       ? html`<div class="pp-empty" data-testid="projects-empty">
-          <span class="pp-empty-ico">${icon('folder', 22)}</span>
+          <span class="pp-empty-ico">${icon('folder', 28)}</span>
           <b>${t('pp.emptyTitle')}</b>
           <p>${t('pp.emptyBody')}</p>
         </div>`
@@ -161,7 +161,7 @@ function listHtml() {
       ? html`<section class="pp-recent" data-testid="project-recent">
           <h2 class="pp-h2">${t('pp.recentTitle')}</h2>
           <div class="pp-grid is-quiet">${recent.map((r) => html`<div class="pp-card" data-key="rf-${r.path}">
-            <span class="pp-card-top"><span class="pp-card-ico">${icon('history', 15)}</span><b class="pp-card-name"><span>${basename(r.path) || r.path}</span></b></span>
+            <span class="pp-card-top"><span class="pp-card-ico">${icon('history', 16)}</span><b class="pp-card-name"><span>${basename(r.path) || r.path}</span></b></span>
             <span class="pp-path" title="${r.path}">${place(r.path)}</span>
             <span class="pp-card-foot"><span class="pp-card-meta">${count(r.n)} · ${ago(r.at)}</span><button type="button" class="pp-ghost" data-pp="use" data-path="${r.path}">${t('pp.addThis')}</button></span>
           </div>`)}</div>

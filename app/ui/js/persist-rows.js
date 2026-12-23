@@ -433,7 +433,7 @@ export function keepRowHtml(view, run, pop, opts = {}) {
       : '';
   const toggle = t(paused ? 'kw.act.resume' : 'kw.act.pause');
   return html`<div class="gp-kw-row" data-state="${st.state}" data-key="kw-row" data-reveal data-testid="kw-row">
-    <span class="gp-kw-row-ico" aria-hidden="true"><span class="gp-kw-row-glyph" data-key="ico-${st.state}" data-reveal="fade">${icon(KW_ICON[st.state], 15)}</span></span>
+    <span class="gp-kw-row-ico" aria-hidden="true"><span class="gp-kw-row-glyph" data-key="ico-${st.state}" data-reveal="fade">${icon(KW_ICON[st.state], 16)}</span></span>
     <div class="gp-kw-row-main">
       <div class="gp-kw-row-order" title="${run.order}">${run.order.split('\n')[0]}</div>
       <div class="gp-kw-row-sub">

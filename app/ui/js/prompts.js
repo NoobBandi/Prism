@@ -40,7 +40,7 @@ export function promptsCardHtml(c) {
       ? html`<div class="pr-prompts">${list.map((p) => html`<div class="pr-prompt" data-key="prompt-${p.id}" data-id="${p.id}">
           <div class="pr-prompt-head">
             <input class="pr-input-field pr-prompt-name" data-prompt-f="name" data-id="${p.id}" value="${p.name}" placeholder="${t('prompts.namePh')}" aria-label="${t('prompts.name')}" spellcheck="false" />
-            <button type="button" class="pr-btn-ghost pr-prompt-del" data-action="prompt-delete" data-id="${p.id}" title="${t('prompts.delete')}" aria-label="${t('prompts.delete')}">${icon('trash', 13)}</button>
+            <button type="button" class="pr-icon-btn pr-prompt-del" data-action="prompt-delete" data-id="${p.id}" title="${t('prompts.delete')}" aria-label="${t('prompts.delete')}">${icon('trash', 13)}</button>
           </div>
           <textarea class="pr-input-field pr-prompt-text" data-prompt-f="text" data-id="${p.id}" rows="2" placeholder="${t('prompts.textPh')}" spellcheck="false">${p.text || ''}</textarea>
         </div>`)}</div>`

@@ -433,7 +433,7 @@ function updateCardHtml() {
     : u.status === 'error' ? t('upd.failed')
     : t('upd.action');
   return html`<div class="pr-upd" data-testid="update-card" data-status="${u.status}" role="status">
-    <span class="pr-upd-ico" aria-hidden="true">${u.status === 'error' ? icon('info', 14) : busy ? html`<span class="pr-spin is-xs"></span>` : icon('download', 14)}</span>
+    <span class="pr-upd-ico" aria-hidden="true">${u.status === 'error' ? icon('info', 16) : busy ? html`<span class="pr-spin is-xs"></span>` : icon('download', 16)}</span>
     <button type="button" class="pr-upd-main" data-action="update-install" ${busy ? 'disabled' : ''} title="${u.status === 'error' ? u.error : t('upd.hint', { v })}">
       <span class="pr-upd-title">${t('upd.available', { v })}</span>
       <span class="pr-upd-line">${u.status === 'error' ? t('upd.retry') : line}</span>
@@ -475,7 +475,7 @@ function imageRowHtml(s) {
   const thumb = s.cover ? cachedThumb(s.cover) : null;
   return html`<button type="button" data-testid="conversation-row-sidebar" class="pr-img-row" data-glide-row data-action="open-image" data-id="${s.id}" data-key="img-${s.id}" data-active="${active}" title="${s.title}">
     ${active ? html`<span class="ag-v2-glide-bg" aria-hidden="true"></span>` : ''}
-    <span class="pr-img-thumb" data-pending="${!!s.pending}">${thumb ? html`<img alt="" src="${thumb}" />` : s.cover ? html`<img alt="" data-thumb="${s.cover}" />` : icon('image', 11)}</span>
+    <span class="pr-img-thumb" data-pending="${!!s.pending}">${thumb ? html`<img alt="" src="${thumb}" />` : s.cover ? html`<img alt="" data-thumb="${s.cover}" />` : icon('image', 16)}</span>
     <span class="ag-v2-row-title">${s.title || t('ig.new')}</span>
     ${s.isNew ? '' : html`<span class="ag-v2-row-more pr-row-del" data-action="delete-image" data-id="${s.id}" title="${t('ig.delete')}" role="button">${icon('trash', 13)}</span>`}
   </button>`;

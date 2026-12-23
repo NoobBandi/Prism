@@ -290,7 +290,7 @@ function sayHtml(it, first, g) {
   const m = it.say || {};
   const to = it.to ? t(it.ask ? 'grp.room.asks' : 'grp.room.answers', { name: it.to.name }) : '';
   return html`<div class="gp-msg is-member" data-key="${it.key}" data-first="${first}" data-quiet="${it.quiet}" data-testid="group-say" data-who="${m.id || ''}" data-to="${it.to?.id || ''}" data-post="${!!it.bell}" data-finish="${!!it.finish}">
-    ${first ? faceHtml(m, { size: 30, lead: m.id === g.lead }) : html`<span class="gp-msg-gap" aria-hidden="true"></span>`}
+    ${first ? faceHtml(m, { size: 30, lead: m.id === g.lead, mark: !m.title }) : html`<span class="gp-msg-gap" aria-hidden="true"></span>`}
     <div class="gp-msg-body">
       ${first ? html`<div class="gp-msg-who"><b>${m.name || ''}</b>${m.title ? html`<span>${m.title}</span>` : ''}${to ? html`<span class="gp-msg-to" data-ask="${!!it.ask}">${to}</span>` : ''}</div>` : ''}
       <div class="gp-bubble-wrap">

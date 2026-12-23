@@ -117,7 +117,7 @@ export function maybeWelcome() {
   layer.className = 'pr-modal-layer cg-welcome';
   setHtml(layer, html`<div class="pr-modal-scrim"></div>
     <div class="pr-modal cg-welcome-card" role="dialog" aria-modal="true" aria-labelledby="cg-welcome-title">
-      <span class="cg-welcome-logo">${logoHtml({ logo: 'openai' }, 30)}</span>
+      <span class="cg-welcome-logo">${logoHtml({ logo: 'openai' }, 36)}</span>
       <h2 id="cg-welcome-title">${t('cg.welcomeTitle')}</h2>
       <p>${t('cg.welcomeBody')}</p>
       <a class="pv-link" href="${USAGE_URL}">${t('cg.manageUsage')}${icon('external', 11)}</a>

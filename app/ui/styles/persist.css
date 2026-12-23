@@ -97,14 +97,14 @@
    Neutral throughout: only "needs you" takes a colour. The box places it
    (its margins reach the box's edges; see the end of this file). */
 /* (No min-height: the lines' own heights make it 59 px, and its reveal animates the height from 0.) */
-.gp-kw-row { box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 10px 8px 10px 12px; border-bottom: 1px solid var(--border-etched); }
+.gp-kw-row { box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 10px 8px 10px 14px; border-bottom: 1px solid var(--border-etched); }
 .gp-kw-row[data-leaving] { pointer-events: none; }
-.gp-kw-row-ico { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; color: var(--muted-foreground); background: color-mix(in srgb, var(--foreground) 5.5%, transparent);
-  transition: color var(--pr-t-in, 220ms) ease, background-color var(--pr-t-in, 220ms) ease; }
+/* A plain glyph on the order's line, over the text of the box below. */
+.gp-kw-row-ico { flex: none; align-self: flex-start; display: grid; place-items: center; width: 20px; height: 18px; color: var(--muted-foreground);
+  transition: color var(--pr-t-in, 220ms) ease; }
 .gp-kw-row-glyph { display: grid; place-items: center; }
 .gp-kw-row[data-state="working"] .gp-kw-row-ico { color: var(--foreground); }
-.gp-kw-row[data-state="needs_you"] .gp-kw-row-ico { color: var(--warning); background: var(--warning-soft); }
-.gp-kw-row[data-state="paused"] .gp-kw-row-ico { color: var(--placeholder); background: color-mix(in srgb, var(--foreground) 4%, transparent); }
+.gp-kw-row[data-state="needs_you"] .gp-kw-row-ico { color: var(--warning); }
 .gp-kw-row[data-state="done"] .gp-kw-row-ico { color: var(--success); }
 .gp-kw-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; container: kwrow / inline-size; }
 .gp-kw-row-order { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 13.5px/18px var(--ag-v2-font-sans); color: var(--foreground); }
@@ -158,12 +158,12 @@
 .gp-kw-pill[data-state="done"] svg { color: var(--success); }
 
 /* The status menu (the pill's, the row's): the panel's menu look. */
-.gp-kw-menu { position: absolute; z-index: 40; top: calc(100% + 6px); left: 6px; width: 210px; }
-.gp-kw-menu[data-at="row"] { top: auto; bottom: calc(100% + 6px); left: auto; right: 0; }
+.pr-fm.gp-kw-menu { position: absolute; z-index: 40; top: calc(100% + 6px); left: 6px; right: auto; width: 210px; }
+.pr-fm.gp-kw-menu[data-at="row"] { top: auto; bottom: calc(100% + 6px); left: auto; right: 0; }
 /* No spectral hairline on it (motion.css gives every menu one), as on the chip's popover. */
 .gp-kw-menu::before { display: none; }
 /* 「驗證方式」 at its top: the checks, read-only, with their last results. */
-.gp-kw-menu[data-wide="true"] { width: 320px; max-width: calc(100vw - 32px); }
+.pr-fm.gp-kw-menu[data-wide="true"] { width: 320px; max-width: calc(100vw - 32px); }
 .gp-kw-vlist { display: flex; flex-direction: column; gap: 1px; padding: 4px 4px 2px; }
 .gp-kw-vhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 2px 6px 5px; font-size: 11.5px; color: var(--placeholder); }
 .gp-kw-vrev { font-size: 11px; color: var(--placeholder); cursor: default; }
@@ -204,7 +204,7 @@
 .gp-kw-rest span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Where the run started, paused, resumed, ended. */
-.gp-kw-mark { align-self: center; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 11.5px; color: var(--muted-foreground); background: color-mix(in srgb, var(--foreground) 4%, transparent); }
+.gp-kw-mark { align-self: center; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; font-size: 11.5px; color: var(--muted-foreground); }
 .gp-kw-mark svg { flex: none; color: var(--placeholder); }
 .gp-kw-mark[data-code="done"] svg { color: var(--success); }
 .gp-kw-mark[data-code="paused"] { color: var(--placeholder); }
@@ -299,8 +299,7 @@
 
 /* A post or the finish: the agent's message to you, with what it is. */
 .pr-kw-post { display: flex; flex-direction: column; gap: 6px; }
-.pr-kw-post-kind { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 6px; font: 500 11px/1 var(--ag-v2-font-sans); color: var(--muted-foreground);
-  box-shadow: inset 0 0 0 1px var(--border-etched); }
+.pr-kw-post-kind { display: inline-flex; align-items: center; gap: 4px; height: 20px; font: 500 11px/1 var(--ag-v2-font-sans); color: var(--muted-foreground); }
 .pr-kw-post-kind svg { flex: none; color: var(--placeholder); }
 .pr-kw-post[data-finish="true"] .pr-kw-post-kind svg { color: var(--success); }
 .pr-kw-post-time { font-size: 11px; color: var(--placeholder); font-variant-numeric: tabular-nums; }
@@ -319,7 +318,7 @@
    edge to edge; the icon lines up with the text below it, the buttons with
    the box's send key. */
 #input-box .pr-kw-slot:empty { display: none; }
-.pr-composer .gp-kw-row { margin: -6px -8px 2px; padding: 10px 8px 10px 12px; }
+.pr-composer .gp-kw-row { margin: -6px -8px 2px; padding: 10px 8px 10px 14px; }
 /* With a run in the box its row says where it stands and what it has used:
    the status line under the text keeps only the context ring (no second money
    figure, no speed beside the row's own "working"). */

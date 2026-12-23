@@ -60,7 +60,7 @@ export function featuresPageHtml() {
   return html`<section class="pr-set-card" data-card="features">
     <p class="ft-lead">${t('ft.lead')}</p>
     ${FEATURES.map((f) => html`<div class="pr-set-row ft-row" data-feature="${f.id}">
-      <span class="ft-ico">${icon(f.icon, 16)}</span>
+      <span class="ft-ico">${icon(f.icon, 18)}</span>
       <div class="pr-set-copy"><div class="pr-set-label">${t(`ft.${f.id}`)}</div><div class="pr-set-desc">${t(`ft.${f.id}Desc`)}</div></div>
       <div class="pr-set-ctrl"><button type="button" class="ag-v2-switch pr-switch" role="switch" data-action="toggle-feature" data-value="${f.id}" data-on="${featureOn(f.id)}" aria-checked="${featureOn(f.id)}" aria-label="${t(`ft.${f.id}`)}"></button></div>
     </div>`)}

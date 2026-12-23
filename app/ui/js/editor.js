@@ -291,7 +291,7 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
         const head = a.text.trim().split('\n')[0].slice(0, 80);
         return html`<div class="pr-paste-chip" data-id="${a.id}">
           <button type="button" class="pr-paste-main" data-ed="peek" data-id="${a.id}" title="${t('ed.peek')}">
-            <span class="pr-paste-ico">${icon('file', 14)}</span>
+            <span class="pr-paste-ico">${icon('file', 18)}</span>
             <span class="pr-paste-copy"><b>${t('ed.pasted')}</b><small>${t('ed.pastedMeta', { l: lines, c: a.text.length >= 1000 ? `${(a.text.length / 1000).toFixed(1)}k` : a.text.length })} · ${head}</small></span>
           </button>
           <button type="button" class="pr-paste-x" data-ed="inline" data-id="${a.id}" title="${t('ed.inline')}">${icon('edit', 12)}</button>

@@ -71,8 +71,8 @@
 .pr-prompt-head { display: flex; align-items: center; gap: 6px; }
 .pr-prompt-name { flex: 1 1 auto; min-width: 0; height: 28px; font-weight: 500; }
 .pr-prompt-text { width: 100%; min-height: 54px; resize: vertical; font: var(--ag-fs-small)/1.55 var(--ag-v2-font-sans); padding: 7px 9px; box-sizing: border-box; }
-.pr-prompt-del { flex: none; color: var(--placeholder); }
-.pr-prompt-del:hover { color: var(--danger, #f87171); }
+.pr-icon-btn.pr-prompt-del { flex: none; width: 28px; height: 28px; color: var(--placeholder); }
+.pr-icon-btn.pr-prompt-del:hover { color: var(--danger, #f87171); }
 .pr-prompts-empty { margin: 0 0 10px; font-size: var(--ag-fs-small); color: var(--placeholder); line-height: 1.5; }
 .pr-prompt-add { align-self: flex-start; }
 

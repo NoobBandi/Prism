@@ -185,5 +185,6 @@ html[data-shell="tauri"] .pr-set-drag { display: block; }
 
 /* Features: an icon, what it is, its switch. */
 .ft-lead { margin: 0 0 8px; font-size: 13px; line-height: 1.6; color: var(--muted-foreground); }
+.pr-set-layer .ft-row { gap: 12px; }
 .ft-row .pr-set-copy { flex: 1; min-width: 0; }
-.ft-ico { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; color: var(--secondary-foreground); background: color-mix(in srgb, var(--foreground) 6%, transparent); }
+.ft-ico { flex: none; align-self: flex-start; display: grid; place-items: center; width: 20px; height: 20px; color: var(--muted-foreground); }
