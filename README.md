@@ -108,7 +108,7 @@ Bug reports, ideas and pull requests are welcome. Please read [CONTRIBUTING.md](
 
 Prism's interface began as a fork of **[Obsidian Prism](https://github.com/RMvdesi/obsidian-prism) (黑曜棱镜) by [RMvdesi](https://github.com/RMvdesi)** (GPL-3.0-only), and was then rebuilt as a standalone Tauri app with its own Rust engine. Prism is an independent project: it is **not** an official Obsidian Prism release and is **not endorsed by RMvdesi** or the Obsidian Prism project.
 
-What was copied, what was adapted, and the bundled libraries (marked, DOMPurify, three.js, SunCalc, LobeHub Icons, CodeMirror, PDF.js, KaTeX…) are listed file by file in [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Attribution is also shown in the app under **Settings → About**.
+What was copied, what was adapted, and the bundled libraries (marked, DOMPurify, LobeHub Icons, CodeMirror, PDF.js, KaTeX…) are listed file by file in [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Attribution is also shown in the app under **Settings → About**.
 
 ## License
 

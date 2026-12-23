@@ -5,12 +5,12 @@
 //
 //   data-focus="true|false"   false while the page is hidden or the window is
 //                             not focused: ambient loops (aura, ripple field,
-//                             roaming pets, garden 3D) stand still; live
+//                             roaming pets) stand still; live
 //                             status (spinners, shimmer on a running tool)
 //                             keeps going so a glance still tells the truth.
 //   data-power="saver|normal" Battery saver (Settings → Appearance): ambient
-//                             effects off for good; pets sit, the garden
-//                             renders at a few fps, the home ripple is still.
+//                             effects off for good: the pets are put away, the
+//                             home ripple is still.
 //
 // JS loops check isFocused() / powerSaver() themselves (and listen to
 // window blur / focus + visibilitychange); CSS uses the attributes.

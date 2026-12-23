@@ -13,7 +13,8 @@ const norm = (p) => String(p || '').replace(/[\\/]+$/, '') || String(p || '');
 
 export async function loadProjects() {
   try {
-    state.projects = (await transport.call('list_projects')) || [];
+    // Pinned ones first (a stable sort: otherwise in the order they were added).
+    state.projects = ((await transport.call('list_projects')) || []).sort((x, y) => !!y.pinned - !!x.pinned);
   } catch {
     state.projects = [];
   }

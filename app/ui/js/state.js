@@ -1,7 +1,7 @@
 // Application state + a tiny pub/sub bus. Thread views are built from engine
 // events (live) or from persisted ThreadRecords (resume).
 
-import { lsGet } from './util.js';
+import { lsGet, lsSet } from './util.js';
 import { estTokens } from './reply-stats.js';
 import { t } from './i18n.js';
 
@@ -19,6 +19,13 @@ export function emit(type, data) {
   for (const fn of set) {
     try { fn(data); } catch (e) { console.error(`[prism] '${type}' handler failed`, e); }
   }
+}
+
+// "Only in the Garden" (until 0.2): the Garden is gone, and that choice meant
+// no companions anywhere else.
+if (lsGet('petPresence', 'roam') === 'garden') {
+  lsSet('petPresence', 'roam');
+  lsSet('mascot', false);
 }
 
 export const state = {
@@ -44,7 +51,7 @@ export const state = {
   activeId: null,
   /** thread_id -> ThreadView */
   views: new Map(),
-  view: 'home', // 'home' | 'chat' | 'images' | 'garden' | 'projects' | 'groups'
+  view: 'home', // 'home' | 'chat' | 'images' | 'projects' | 'groups'
   /** Groups from `list_groups` (groups.json). */
   groups: [],
   /** Keep working across groups (`persistent_summary`): counts, runs, stopped. */
@@ -65,6 +72,8 @@ export const state = {
     motion: lsGet('motion', 'ultra'),
     mascot: lsGet('mascot', true),
     petPresence: lsGet('petPresence', 'roam'),
+    /** Settings › Features: what is switched off, by id (features.js). */
+    features: lsGet('features', {}),
     ripple: lsGet('ripple', true),
     powerSaver: lsGet('powerSaver', false),
     serif: lsGet('serif', true),

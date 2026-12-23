@@ -1,4 +1,4 @@
-// Left sidebar: new chat and the other places (images, projects, garden),
+// Left sidebar: new chat and the other places (images, projects, groups),
 // Projects (named folders, each expandable to its conversations), other
 // conversations by date, and Settings at the foot. Collapsed, only their icons
 // stay, in a narrow rail. The working folder of a new chat is chosen at the
@@ -12,6 +12,8 @@ import { html, morph, $, lsGet, lsSet } from './util.js';
 import { icon } from './icons.js';
 import { t, onLang } from './i18n.js';
 import { confirmDialog } from './dialogs.js';
+import { featureOn } from './features.js';
+import { openAddMenu } from './projects-view.js';
 import { projectFor, chatsOf, removeProject } from './projects.js';
 import { imageThumb, cachedThumb } from './images.js';
 import { updateState, installUpdate, hideUpdateCard } from './updater.js';
@@ -118,9 +120,6 @@ export function initSidebar(el, acts) {
       case 'new-image':
         actions.newImage();
         break;
-      case 'new-garden':
-        actions.newGarden();
-        break;
       case 'groups-page':
         emit('open-groups', { mode: 'list' });
         break;
@@ -212,6 +211,9 @@ export function initSidebar(el, acts) {
       case 'collapse':
         toggleCollapsed();
         break;
+      case 'proj-add':
+        openAddMenu(a, { focus: e.detail === 0 });
+        break;
       case 'proj-page':
         menuFor = null;
         emit('open-projects', project ? { mode: 'detail', pid } : { mode: 'list' });
@@ -295,6 +297,7 @@ export function initSidebar(el, acts) {
   on('cwd', render);
   on('view', render);
   on('settings-open', render);
+  on('features', render);
   on('sidebar-toggle', toggleCollapsed);
   on('update', render);
   onLang(render);
@@ -319,11 +322,13 @@ function toggleCollapsed() {
 // Layout (after Codex and Claude): the places sit under "New chat" in one
 // column with the conversations; Settings is at the foot and opens a dialog.
 const NAV = [
-  { id: 'images', action: 'new-image', icon: 'image', label: 'ig.nav', testid: 'new-image-button' },
+  { id: 'images', feature: true, action: 'new-image', icon: 'image', label: 'ig.nav', testid: 'new-image-button' },
   { id: 'projects', action: 'proj-page', icon: 'folder', label: 'proj.nav', testid: 'projects-button' },
-  { id: 'groups', action: 'groups-page', icon: 'agents', label: 'grp.nav', testid: 'groups-button' },
-  { id: 'garden', action: 'new-garden', icon: 'sprout', label: 'garden.nav', testid: 'garden-button' },
+  { id: 'groups', feature: true, action: 'groups-page', icon: 'agents', label: 'grp.nav', testid: 'groups-button' },
 ];
+
+/** The places shown: a feature that is switched off has none. */
+const places = () => NAV.filter((n) => !n.feature || featureOn(n.id));
 
 /** A group's conversation runs and its room is not the place open. */
 function groupsLive() {
@@ -338,7 +343,7 @@ function navHtml() {
         <span class="ag-v2-new-chat-lead">${icon('sparkles-pen', 14)}<span>${t('sidebar.new')}</span></span>
         <span class="ag-v2-kbd-hint">⌘N</span>
       </button>
-      ${NAV.map((n) => html`<button type="button" class="ag-v2-new-chat-btn pr-sb-item" data-testid="${n.testid}" data-action="${n.action}" data-active="${v === n.id}" aria-current="${v === n.id ? 'page' : 'false'}" ${n.id === 'groups' ? html`data-live="${groupsLive()}"` : ''}>
+      ${places().map((n) => html`<button type="button" class="ag-v2-new-chat-btn pr-sb-item" data-testid="${n.testid}" data-action="${n.action}" data-active="${v === n.id}" aria-current="${v === n.id ? 'page' : 'false'}" ${n.id === 'groups' ? html`data-live="${groupsLive()}"` : ''}>
         <span class="ag-v2-new-chat-lead">${icon(n.icon, 14)}<span>${t(n.label)}</span></span>
       </button>`)}
     </nav>`;
@@ -352,7 +357,7 @@ function miniHtml() {
   const btn = (action, ico, label, active, testid, extra = '') => html`<button type="button" class="pr-sb-rail-btn" data-action="${action}" data-testid="${testid}" data-active="${active}" aria-current="${active ? 'page' : 'false'}" aria-label="${label}" data-tip="${label}" data-tip-side="right" ${extra}>${icon(ico, 16)}</button>`;
   return html`
     ${btn('new', 'sparkles-pen', `${t('sidebar.new')} ⌘N`, v === 'home', 'mini-new')}
-    ${NAV.map((n) => btn(n.action, n.icon, t(n.label), v === n.id, `mini-${n.id}`, n.id === 'groups' ? html`data-live="${groupsLive()}"` : ''))}
+    ${places().map((n) => btn(n.action, n.icon, t(n.label), v === n.id, `mini-${n.id}`, n.id === 'groups' ? html`data-live="${groupsLive()}"` : ''))}
     <span class="pr-sb-rail-gap"></span>
     <button type="button" class="pr-sb-rail-btn" data-action="settings" data-testid="mini-settings" data-active="${!!state.settingsOpen}" data-update="${dot}" aria-label="${t('sidebar.settings')}" data-tip="${dot ? t('upd.available', { v: u.info.version }) : `${t('sidebar.settings')} ⌘,`}" data-tip-side="right">${icon('settings-gear', 16)}</button>`;
 }
@@ -538,7 +543,7 @@ function sessionsHtml() {
   const loose = state.threads
     .filter((th) => !isGroupThread(th) && !projectFor(th.cwd) && !pinnedIds.has(th.id) && matches(th, q))
     .sort((a, b) => String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at)));
-  const imgs = imageRows(q).sort((a, b) => String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at)));
+  const imgs = (featureOn('images') ? imageRows(q) : []).sort((a, b) => String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at)));
   const projHtml = projects.map((p) => projectHtml(p, q)).filter(Boolean);
   const groups = { today: [], week: [], older: [] };
   for (const th of loose) groups[group(th.updated_at || th.created_at)].push(th);
@@ -564,7 +569,8 @@ function sessionsHtml() {
       : ''}
     ${projHtml.length
       ? html`<section class="pr-sb-sec" data-key="sec-projects">
-          <div class="pr-sb-sec-head"><span class="pr-sb-sec-title">${t('proj.section')}</span></div>
+          <div class="pr-sb-sec-head"><span class="pr-sb-sec-title">${t('proj.section')}</span>
+            <button type="button" class="pr-icon-btn pr-sb-sec-act" data-action="proj-add" data-testid="sidebar-project-add" aria-haspopup="menu" aria-expanded="false" title="${t('pp.new')}" aria-label="${t('pp.new')}">${icon('plus', 13)}</button></div>
           ${projHtml}
         </section>`
       : ''}
@@ -580,7 +586,7 @@ function sessionsHtml() {
             : dateGroups(groups, true)}
         </section>`
       : ''}
-    ${imgs.length || !q
+    ${featureOn('images') && (imgs.length || !q)
       ? html`<section class="pr-sb-sec">
           <div class="pr-sb-sec-head"><span class="pr-sb-sec-title">${t('ig.section')}</span>
             ${(state.imageSessions || []).length ? html`<button type="button" class="ig-sb-works" data-action="image-works" data-testid="image-works-button" data-active="${state.view === 'images' && state.imagesPage === 'works'}">${t('ig.works')}</button>` : ''}</div>

@@ -190,7 +190,6 @@ export const zhTW = {
   'bg.onHost': '在 {host}',
   'pp.hosts': '預設 SSH 主機',
   'pp.hostsHint': '這個專案的新對話會自動接上勾選的主機。',
-  'pp.hostsNone': '還沒有 SSH 主機。',
   'pp.manageHosts': '管理主機',
 };
 
@@ -384,6 +383,5 @@ export const en = {
   'bg.onHost': 'on {host}',
   'pp.hosts': 'Default SSH hosts',
   'pp.hostsHint': 'New conversations in this project attach the hosts you tick.',
-  'pp.hostsNone': 'No SSH hosts yet.',
   'pp.manageHosts': 'Manage hosts',
 };

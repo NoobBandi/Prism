@@ -90,7 +90,7 @@
 @keyframes prRise { from { opacity: 0; transform: translateY(8px); } }
 .pr-stream-swap { animation: prSwap 260ms var(--pr-ease-out) both; }
 @keyframes prSwap { from { opacity: 0; transform: translateY(6px); } }
-/* Moving between places (chat, Images, Projects, Garden): the new one settles in. */
+/* Moving between places (chat, Images, Projects): the new one settles in. */
 .pr-view-in { animation: prViewIn 220ms var(--pr-ease-out) both; }
 @keyframes prViewIn { from { opacity: 0; transform: translateY(4px); } }
 /* AI action row appears after the answer settles */

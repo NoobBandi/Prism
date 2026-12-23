@@ -182,3 +182,8 @@ html[data-shell="tauri"] .pr-set-drag { display: block; }
 .pr-set-card-title + .pr-set-reveal .pr-set-row { border-top: 0; }
 @media (prefers-reduced-motion: reduce) { .pr-set-reveal { transition: none; } }
 #stage[data-motion="off"] .pr-set-reveal { transition: none; }
+
+/* Features: an icon, what it is, its switch. */
+.ft-lead { margin: 0 0 8px; font-size: 13px; line-height: 1.6; color: var(--muted-foreground); }
+.ft-row .pr-set-copy { flex: 1; min-width: 0; }
+.ft-ico { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; color: var(--secondary-foreground); background: color-mix(in srgb, var(--foreground) 6%, transparent); }

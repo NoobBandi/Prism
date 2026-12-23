@@ -1,9 +1,9 @@
-// Projects page (Claude Desktop style): one place to browse every project,
-// open one (its chats, instructions and folder side by side, with a box to
-// start a new chat in it), and create or edit a project inline — no modal.
+// Projects place. A project is a folder with a name: every conversation in it
+// together, with instructions they share.
 //
-// Pages: list → detail(pid) → edit(pid); list → create. With no projects yet
-// the list page *is* the create form.
+// Pages: the list, and a project's own page. Adding one is choosing a folder
+// (the button at the top right); its name and instructions can be changed
+// later, in a dialog. An empty list says what projects are and stays a list.
 
 import { state, emit, on } from './state.js';
 import { transport } from './transport.js';
@@ -11,19 +11,29 @@ import { html, morph, $, basename, lsGet, lsSet } from './util.js';
 import { icon } from './icons.js';
 import { sendKeyHtml } from './composer-parts.js';
 import { t, onLang, getLang } from './i18n.js';
-import { loadProjects, chatsOf, shortPath, recentFolders, removeProject, projectFor } from './projects.js';
+import { loadProjects, chatsOf, recentFolders, removeProject, projectFor } from './projects.js';
 import { hostState, loadHosts, toneOf } from './hosts.js';
+import { openMenuAt, writeClipboard } from './contextmenu.js';
+import { formModal, formHead, field, focusOnOpen, saveOnEnter } from './form-modal.js';
+import { featureOn } from './features.js';
+import { runStatusOf } from './persist.js';
+
+/** The search box shows from this many projects on. */
+const SEARCH_FROM = 6;
+/** Conversations on a project's page before "Show all". */
+const PREVIEW = 10;
 
 let root;
 let acts;
 let page = { mode: 'list', pid: null };
 let query = '';
 let sort = lsGet('projSort', 'recent'); // 'recent' | 'name'
-let menuFor = null;
-let form = null; // { id, cwd, name, instructions, created_at, nameTouched, typing, error, busy }
+let allChats = false;
 
-const norm = (p) => String(p || '').replace(/[\\/]+$/, '');
 const byId = (id) => (state.projects || []).find((p) => p.id === id) || null;
+const tilde = (p) => String(p || '').replace(/^\/(Users|home)\/[^/]+/, '~');
+const fail = (e) => emit('toast', { level: 'error', text: t('err.generic', { e: e?.message || e }) });
+const count = (n) => (n ? t(n === 1 ? 'pp.chat1' : 'pp.chats', { n }) : t('proj.empty'));
 
 function ago(iso) {
   const ms = Date.parse(iso || '');
@@ -42,155 +52,184 @@ function ago(iso) {
   return new Date(ms).toLocaleDateString(getLang(), { month: 'short', day: 'numeric' });
 }
 
-/** Last activity of a project: newest chat, else when it was created. */
-function lastActive(p) {
-  let best = p.created_at || '';
-  for (const th of chatsOf(p)) {
-    const at = th.updated_at || th.created_at || '';
-    if (at > best) best = at;
+const at = (th) => String(th.updated_at || th.created_at || '');
+
+/** A project's conversations, newest first (a group's only while Groups is on). */
+const chatsIn = (p) => chatsOf(p).filter((th) => !th.group_id || featureOn('groups')).sort((a, b) => at(b).localeCompare(at(a)));
+
+/** 'waiting' (for the person) | 'running' | '' */
+function workOf(th) {
+  const v = state.views.get(th.id);
+  const kw = runStatusOf(th.id, th.persistent);
+  if (v?.approvals?.length || v?.questions?.length || kw === 'needs_you') return 'waiting';
+  return v?.running || kw === 'working' ? 'running' : '';
+}
+
+// The branch a project's folder is on: asked once a minute at most.
+const heads = new Map(); // cwd → { head, at }
+function branchOf(cwd) {
+  const hit = heads.get(cwd);
+  if (!hit || Date.now() - hit.at > 60_000) {
+    heads.set(cwd, { head: hit?.head || null, at: Date.now() });
+    transport.call('git_head', { cwd }).then((head) => {
+      const old = heads.get(cwd)?.head;
+      heads.set(cwd, { head: head || null, at: Date.now() });
+      if (JSON.stringify(old || null) !== JSON.stringify(head || null) && state.view === 'projects') render();
+    }).catch(() => {});
   }
-  return best;
+  const h = heads.get(cwd)?.head;
+  return h ? h.branch || h.commit || '' : '';
 }
 
 export function initProjectsView(el, actions) {
   root = el;
   acts = actions;
   root.addEventListener('click', onClick);
+  root.addEventListener('contextmenu', onContext);
   root.addEventListener('input', onInput);
   root.addEventListener('keydown', onKey);
   root.addEventListener('submit', (e) => {
     e.preventDefault();
-    if (e.target.matches('[data-pp-start]')) startFromBox($('.pp-start-input', e.target));
-    else submitForm();
+    startFromBox();
   });
-  document.addEventListener('pointerdown', (e) => {
-    if (menuFor && !e.target.closest('.pp-menu, [data-pp="menu"]')) {
-      menuFor = null;
-      render();
-    }
-  });
-  const rerender = () => state.view === 'projects' && !form && render();
-  on('projects', rerender);
-  on('threads', rerender);
-  on('running', rerender);
-  on('hosts', rerender);
-  onLang(() => state.view === 'projects' && render());
+  const rerender = () => state.view === 'projects' && render();
+  for (const ev of ['projects', 'threads', 'running', 'hosts', 'features', 'persist-summary']) on(ev, rerender);
+  on('attention', rerender);
+  onLang(rerender);
 }
 
-/** Shows a page: {mode:'list'} | {mode:'create', cwd?} | {mode:'detail'|'edit', pid}. */
+/** Shows a page: {mode:'list'} | {mode:'detail', pid}. {mode:'create', cwd}
+ *  adds that folder; {mode:'edit', pid} opens the project with its dialog. */
 export function showProjects(next = { mode: 'list' }) {
-  menuFor = null;
-  page = { mode: next.mode || 'list', pid: next.pid || null };
-  form = null;
-  if (page.mode === 'create') form = blankForm(next.cwd || '');
-  if (page.mode === 'edit') {
-    const p = byId(page.pid);
-    if (!p) page = { mode: 'list', pid: null };
-    else form = { ...p, nameTouched: true, typing: false, error: '', busy: false };
-  }
-  if ((page.mode === 'detail' || page.mode === 'edit') && !byId(page.pid)) page = { mode: 'list', pid: null };
+  const p = next.pid ? byId(next.pid) : null;
+  page = p ? { mode: 'detail', pid: p.id } : { mode: 'list', pid: null };
+  query = '';
+  allChats = false;
   render();
-  if (page.mode === 'detail') $('.pp-start-input', root)?.focus();
-  else if (form) (form.cwd ? $('[name="name"]', root) : $('.pp-pick', root))?.focus();
+  if (next.mode === 'create' && next.cwd) addFolder(next.cwd);
+  else if (next.mode === 'edit' && p) editDialog(p);
+  else if (p) $('.pp-start-input', root)?.focus();
 }
 
 export function projectsTitle() {
-  if ((page.mode === 'detail' || page.mode === 'edit') && byId(page.pid)) return byId(page.pid).name;
-  if (page.mode === 'create' || !(state.projects || []).length) return t('pp.createTitle');
-  return t('proj.section');
+  return (page.mode === 'detail' && byId(page.pid)?.name) || t('proj.section');
 }
 
-function blankForm(cwd) {
-  return { id: '', cwd, name: cwd ? basename(cwd) : '', instructions: '', created_at: '', nameTouched: false, typing: false, error: '', busy: false };
-}
-
-// ── rendering ────────────────────────────────────────────────────────────────
+// ── The list ─────────────────────────────────────────────────────────────────
 
 function render() {
   if (!root) return;
-  const projects = state.projects || [];
-  let body;
-  if (page.mode === 'detail') body = detailHtml(byId(page.pid));
-  else if (page.mode === 'edit' || page.mode === 'create') body = formHtml();
-  else if (!projects.length) {
-    form = form || blankForm('');
-    body = formHtml({ first: true });
-  } else body = listHtml(projects);
-  morph(root, html`<div class="pp-scroll ag-v2-scroll"><div class="pp-page" data-mode="${page.mode}">${body}</div></div>`);
+  const p = page.mode === 'detail' ? byId(page.pid) : null;
+  if (!p) page = { mode: 'list', pid: null };
+  morph(root, html`<div class="pp-scroll ag-v2-scroll"><div class="pp-page" data-mode="${page.mode}" data-key="${page.mode}-${page.pid || ''}">${p ? detailHtml(p) : listHtml()}</div></div>`);
   emit('projects-title');
 }
 
-function listHtml(projects) {
+function listHtml() {
+  const projects = state.projects || [];
   const q = query.trim().toLowerCase();
   const rows = projects
-    .filter((p) => !q || `${p.name} ${p.cwd} ${p.instructions || ''}`.toLowerCase().includes(q))
-    .map((p) => ({ p, at: lastActive(p), chats: chatsOf(p) }))
-    .sort((a, b) => (sort === 'name' ? a.p.name.localeCompare(b.p.name, getLang()) : b.at.localeCompare(a.at)));
+    .filter((p) => !q || `${p.name} ${p.cwd}`.toLowerCase().includes(q))
+    .map((p) => {
+      const chats = chatsIn(p);
+      return { p, chats, at: (chats[0] && at(chats[0])) || p.created_at || '' };
+    })
+    .sort((a, b) => !!b.p.pinned - !!a.p.pinned || (sort === 'name' ? a.p.name.localeCompare(b.p.name, getLang()) : b.at.localeCompare(a.at)));
+  const recent = q ? [] : recentFolders(5);
   return html`
     <header class="pp-head">
       <h1 class="pp-title">${t('proj.section')}</h1>
-      <button type="button" class="pp-ink" data-pp="new">${icon('plus', 14)}<span>${t('pp.new')}</span></button>
-    </header>
-    <div class="pp-tools">
-      <label class="pp-search">
-        ${icon('search', 14)}
-        <input type="text" data-pp-q value="${query}" placeholder="${t('pp.search')}" spellcheck="false" autocomplete="off" />
-      </label>
-      <div class="pp-seg" role="tablist" aria-label="${t('pp.sort')}">
-        <button type="button" role="tab" data-pp="sort" data-v="recent" aria-selected="${sort === 'recent'}">${t('pp.sortRecent')}</button>
-        <button type="button" role="tab" data-pp="sort" data-v="name" aria-selected="${sort === 'name'}">${t('pp.sortName')}</button>
+      <div class="pp-head-acts">
+        ${projects.length > 1 ? html`<button type="button" class="pp-sort" data-pp="sort" data-testid="project-sort" aria-haspopup="menu" aria-expanded="false" aria-label="${t('pp.sort')}">${t(sort === 'name' ? 'pp.sortName' : 'pp.sortRecent')}${icon('chevron-down', 12)}</button>` : ''}
+        <button type="button" class="pp-ink" data-pp="add" data-testid="project-add" aria-haspopup="menu" aria-expanded="false">${icon('plus', 14)}<span>${t('pp.new')}</span></button>
       </div>
-    </div>
-    ${rows.length
-      ? html`<div class="pp-grid">${rows.map(cardHtml)}</div>`
-      : html`<div class="pp-none">${t('pp.noMatch', { q: query.trim() })}</div>`}`;
+    </header>
+    ${projects.length >= SEARCH_FROM
+      ? html`<label class="pp-search">${icon('search', 14)}<input type="text" data-pp-q value="${query}" placeholder="${t('pp.search')}" aria-label="${t('pp.search')}" spellcheck="false" autocomplete="off" /></label>`
+      : ''}
+    ${!projects.length
+      ? html`<div class="pp-empty" data-testid="projects-empty">
+          <span class="pp-empty-ico">${icon('folder', 22)}</span>
+          <b>${t('pp.emptyTitle')}</b>
+          <p>${t('pp.emptyBody')}</p>
+        </div>`
+      : rows.length
+        ? html`<div class="pp-list" data-testid="project-list">${rows.map(rowHtml)}</div>`
+        : html`<div class="pp-none">${t('pp.noMatch', { q: query.trim() })}<button type="button" class="pp-link" data-pp="clear">${t('sidebar.clear')}</button></div>`}
+    ${recent.length
+      ? html`<section class="pp-recent" data-testid="project-recent">
+          <h2 class="pp-h2">${t('pp.recentTitle')}</h2>
+          <div class="pp-list is-quiet">${recent.map((r) => html`<div class="pp-row" data-key="rf-${r.path}">
+            <span class="pp-row-ico">${icon('history', 15)}</span>
+            <span class="pp-row-text"><b>${basename(r.path) || r.path}</b><small title="${r.path}">${tilde(r.path)}</small></span>
+            <span class="pp-row-meta"><span>${count(r.n)}</span><span class="pp-row-at">${ago(r.at)}</span></span>
+            <button type="button" class="pp-ghost" data-pp="use" data-path="${r.path}">${t('pp.addThis')}</button>
+          </div>`)}</div>
+        </section>`
+      : ''}`;
 }
 
-function cardHtml({ p, at, chats }) {
-  const running = chats.some((th) => state.views.get(th.id)?.running);
-  const instr = (p.instructions || '').trim();
-  return html`<article class="pp-card" data-key="pc-${p.id}" data-menu="${menuFor === p.id}">
-    <button type="button" class="pp-card-hit" data-pp="open" data-pid="${p.id}" aria-label="${p.name}"></button>
-    <div class="pp-card-top">
-      <span class="pp-card-ico">${icon('folder', 15)}</span>
-      <h3 class="pp-card-name">${p.name}</h3>
-      ${running ? html`<span class="pp-live" title="${t('pp.running')}"></span>` : ''}
-      <button type="button" class="pp-card-more" data-pp="menu" data-pid="${p.id}" aria-label="${t('proj.more')}" aria-expanded="${menuFor === p.id}">${icon('more', 14)}</button>
-    </div>
-    <p class="pp-card-desc" data-empty="${!instr}">${instr || t('pp.noInstr')}</p>
-    <div class="pp-card-foot">
-      <span class="pp-card-path" title="${p.cwd}">${shortPath(p.cwd)}/${basename(p.cwd)}</span>
-      <span class="pp-card-meta">${t('pp.chats', { n: chats.length })}${at ? html` · ${ago(at)}` : ''}</span>
-    </div>
-    ${menuFor === p.id ? menuHtml(p) : ''}
+/** "2 waiting for you", else "1 running". */
+function statusHtml(chats) {
+  const work = chats.map(workOf);
+  const waiting = work.filter((w) => w === 'waiting').length;
+  const running = work.filter((w) => w === 'running').length;
+  if (waiting) return html`<span class="pp-state" data-tone="waiting"><i></i>${t(waiting === 1 ? 'pp.waiting1' : 'pp.waitingN', { n: waiting })}</span>`;
+  if (running) return html`<span class="pp-state" data-tone="running"><i></i>${t(running === 1 ? 'pp.running1' : 'pp.runningN', { n: running })}</span>`;
+  return '';
+}
+
+const branchHtml = (cwd) => {
+  const b = branchOf(cwd);
+  return b ? html`<span class="pp-branch" title="${b}">${icon('git-branch', 11)}<span>${b}</span></span>` : '';
+};
+
+function rowHtml({ p, chats, at: last }) {
+  return html`<article class="pp-row" data-key="pr-${p.id}" data-pid="${p.id}">
+    <button type="button" class="pp-row-hit" data-pp="open" data-pid="${p.id}" aria-label="${p.name}"></button>
+    <span class="pp-row-ico">${icon('folder', 16)}</span>
+    <span class="pp-row-text">
+      <b><span>${p.name}</span>${p.pinned ? html`<span class="pp-pin" title="${t('pp.pinned')}">${icon('pin', 11)}</span>` : ''}</b>
+      <small><span class="pp-path" title="${p.cwd}">${tilde(p.cwd)}</span>${branchHtml(p.cwd)}</small>
+    </span>
+    ${statusHtml(chats)}
+    <span class="pp-row-meta"><span>${count(chats.length)}</span><span class="pp-row-at">${last ? ago(last) : ''}</span></span>
+    <span class="pp-row-acts">
+      <button type="button" class="pr-icon-btn" data-pp="chat" data-pid="${p.id}" aria-label="${t('proj.newChat')}" title="${t('proj.newChat')}">${icon('sparkles-pen', 14)}</button>
+      <button type="button" class="pr-icon-btn" data-pp="menu" data-pid="${p.id}" aria-haspopup="menu" aria-expanded="false" aria-label="${t('proj.more')}" title="${t('proj.more')}">${icon('more', 15)}</button>
+    </span>
   </article>`;
 }
 
-function menuHtml(p) {
-  return html`<div class="pp-menu" role="menu">
-    <button type="button" role="menuitem" data-pp="chat" data-pid="${p.id}">${icon('edit', 13)}<span>${t('proj.newChat')}</span></button>
-    <button type="button" role="menuitem" data-pp="edit" data-pid="${p.id}">${icon('pencil', 13)}<span>${t('proj.edit')}</span></button>
-    <div class="pp-menu-sep"></div>
-    <button type="button" role="menuitem" class="is-danger" data-pp="remove" data-pid="${p.id}">${icon('trash', 13)}<span>${t('proj.remove')}</span></button>
-  </div>`;
+// ── A project's page ─────────────────────────────────────────────────────────
+
+function chatHtml(th) {
+  const work = workOf(th);
+  return html`<button type="button" class="pp-chat" data-pp="thread" data-id="${th.id}" data-key="pt-${th.id}" data-work="${work}">
+    <span class="pp-chat-ico">${icon(th.group_id ? 'agents' : 'message', 14)}</span>
+    <span class="pp-chat-title">${th.title || t('sidebar.untitled')}</span>
+    ${work ? html`<span class="pp-state" data-tone="${work}"><i></i>${t(work === 'waiting' ? 'pp.waiting' : 'pp.runningNow')}</span>` : ''}
+    <span class="pp-chat-at">${ago(at(th))}</span>
+  </button>`;
 }
 
 function detailHtml(p) {
-  if (!p) return '';
-  const chats = chatsOf(p).sort((a, b) => String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at)));
+  const chats = chatsIn(p);
+  // What waits for you first, then what is at work.
+  const rank = { waiting: 0, running: 1 };
+  const active = chats.filter(workOf).sort((a, b) => rank[workOf(a)] - rank[workOf(b)]);
+  const rest = chats.filter((th) => !workOf(th));
+  const shown = allChats ? rest : rest.slice(0, PREVIEW);
   const instr = (p.instructions || '').trim();
-  const last = lastActive(p);
   return html`
     <button type="button" class="pp-back" data-pp="back">${icon('arrow-left', 14)}<span>${t('pp.all')}</span></button>
-    <header class="pp-dhead" data-menu="${menuFor === p.id}">
-      <span class="pp-dhead-ico">${icon('folder', 18)}</span>
+    <header class="pp-dhead">
       <div class="pp-dhead-text">
         <h1 class="pp-title">${p.name}</h1>
-        <span class="pp-dhead-path" title="${p.cwd}">${p.cwd}</span>
+        <span class="pp-dhead-path"><span class="pp-path" title="${p.cwd}">${tilde(p.cwd)}</span>${branchHtml(p.cwd)}</span>
       </div>
-      <button type="button" class="pp-ghost" data-pp="edit" data-pid="${p.id}">${icon('pencil', 13)}<span>${t('pp.editShort')}</span></button>
-      <button type="button" class="pp-ghost is-icon" data-pp="menu" data-pid="${p.id}" aria-label="${t('proj.more')}">${icon('more', 14)}</button>
-      ${menuFor === p.id ? menuHtml(p) : ''}
+      <button type="button" class="pr-icon-btn pp-dhead-btn" data-pp="pin" data-pid="${p.id}" aria-pressed="${!!p.pinned}" aria-label="${t(p.pinned ? 'pp.unpin' : 'pp.pin')}" title="${t(p.pinned ? 'pp.unpin' : 'pp.pin')}">${icon('pin', 15)}</button>
+      <button type="button" class="pr-icon-btn pp-dhead-btn" data-pp="menu" data-pid="${p.id}" aria-haspopup="menu" aria-expanded="false" aria-label="${t('proj.more')}" title="${t('proj.more')}">${icon('more', 16)}</button>
     </header>
     <div class="pp-detail">
       <div class="pp-main">
@@ -201,36 +240,25 @@ function detailHtml(p) {
             ${sendKeyHtml({ type: 'submit', hook: 'data-pp-send', testid: 'project-start', label: t('pp.start'), title: `${t('pp.start')} · Enter` })}
           </div>
         </form>
-        <section class="pp-chats">
-          <h2 class="pp-h2">${t('proj.chats')}<span class="pp-count">${chats.length || ''}</span></h2>
-          ${chats.length
-            ? html`<div class="pp-chat-list">${chats.map((th) => {
-                const running = !!state.views.get(th.id)?.running;
-                return html`<button type="button" class="pp-chat" data-pp="thread" data-id="${th.id}" data-key="pt-${th.id}">
-                  <span class="pp-chat-title">${th.title || t('sidebar.untitled')}</span>
-                  ${running ? html`<span class="pp-live"></span>` : ''}
-                  <span class="pp-chat-at">${ago(th.updated_at || th.created_at)}</span>
-                </button>`;
-              })}</div>`
-            : html`<div class="pp-chats-empty">${t('pp.noChats')}</div>`}
-        </section>
+        ${active.length
+          ? html`<section class="pp-chats" data-testid="project-active"><h2 class="pp-h2">${t('pp.active')}</h2><div class="pp-chat-list">${active.map(chatHtml)}</div></section>`
+          : ''}
+        ${rest.length || !active.length
+          ? html`<section class="pp-chats"><h2 class="pp-h2">${t('proj.chats')}<span class="pp-count">${rest.length || ''}</span></h2>
+              ${rest.length
+                ? html`<div class="pp-chat-list">${shown.map(chatHtml)}</div>
+                  ${rest.length > PREVIEW ? html`<button type="button" class="pp-link pp-more" data-pp="all-chats">${allChats ? t('proj.showLess') : t('proj.showAll', { n: rest.length })}</button>` : ''}`
+                : html`<div class="pp-chats-empty">${t('pp.noChats')}</div>`}
+            </section>`
+          : ''}
       </div>
       <aside class="pp-side">
-        <section class="pp-box">
-          <div class="pp-box-head"><h2 class="pp-h2">${t('proj.instructions')}</h2><button type="button" class="pp-link" data-pp="edit" data-pid="${p.id}">${instr ? t('pp.editShort') : t('pp.add')}</button></div>
+        <section class="pp-box" data-testid="project-instructions">
+          <div class="pp-box-head"><h2 class="pp-h2">${t('proj.instructions')}</h2><button type="button" class="pp-link" data-pp="edit-instr" data-pid="${p.id}">${instr ? t('pp.editShort') : t('pp.add')}</button></div>
           ${instr ? html`<p class="pp-instr pr-selectable">${instr}</p>` : html`<p class="pp-muted">${t('pp.instrEmpty')}</p>`}
+          <p class="pp-hint">${t('pp.agentsHint')}</p>
         </section>
         ${hostsBoxHtml(p)}
-        <section class="pp-box">
-          <div class="pp-box-head"><h2 class="pp-h2">${t('proj.folder')}</h2></div>
-          <div class="pp-folder"><span class="pp-folder-ico">${icon('folder', 14)}</span><span class="pp-folder-text"><b>${basename(p.cwd)}</b><small class="pr-selectable">${p.cwd}</small></span></div>
-          <p class="pp-muted">${t('pp.agentsHint')}</p>
-        </section>
-        <section class="pp-box pp-facts">
-          <div><span>${t('pp.factChats')}</span><b>${chats.length}</b></div>
-          ${last ? html`<div><span>${t('pp.factLast')}</span><b>${ago(last)}</b></div>` : ''}
-          ${p.created_at ? html`<div><span>${t('pp.factCreated')}</span><b>${new Date(p.created_at).toLocaleDateString(getLang(), { year: 'numeric', month: 'short', day: 'numeric' })}</b></div>` : ''}
-        </section>
       </aside>
     </div>`;
 }
@@ -239,253 +267,207 @@ function detailHtml(p) {
 function hostsBoxHtml(p) {
   const list = hostState.list;
   if (list == null) loadHosts();
+  if (!list?.length) return '';
   const on = new Set(p.ssh_hosts || []);
   return html`<section class="pp-box pp-hosts" data-testid="project-hosts">
     <div class="pp-box-head"><h2 class="pp-h2">${t('pp.hosts')}</h2><button type="button" class="pp-link" data-pp="manage-hosts">${t('pp.manageHosts')}</button></div>
-    ${list && list.length
-      ? html`<div class="pp-host-list">${list.map(
-          (h) => html`<button type="button" class="pp-host" role="checkbox" aria-checked="${on.has(h.id)}" data-pp="host" data-pid="${p.id}" data-host="${h.id}">
-            <span class="pp-host-check">${on.has(h.id) ? icon('check', 11) : ''}</span>
-            <span class="pp-host-text"><b>${h.label}</b><small class="pr-mono">${h.target}</small></span>
-            <span class="pr-mcp-dot" data-tone="${toneOf(h.id)}" aria-hidden="true"></span>
-          </button>`,
-        )}</div>
-        <p class="pp-muted">${t('pp.hostsHint')}</p>`
-      : html`<p class="pp-muted">${list ? t('pp.hostsNone') : t('wb.loading')}</p>`}
+    <div class="pp-host-list">${list.map(
+      (h) => html`<button type="button" class="pp-host" role="checkbox" aria-checked="${on.has(h.id)}" data-pp="host" data-pid="${p.id}" data-host="${h.id}">
+        <span class="pp-host-check">${on.has(h.id) ? icon('check', 11) : ''}</span>
+        <span class="pp-host-text"><b>${h.label}</b><small class="pr-mono">${h.target}</small></span>
+        <span class="pr-mcp-dot" data-tone="${toneOf(h.id)}" aria-hidden="true"></span>
+      </button>`,
+    )}</div>
+    <p class="pp-muted">${t('pp.hostsHint')}</p>
   </section>`;
 }
 
-async function toggleProjectHost(p, host) {
+/** A project's page, from any place. */
+const openPage = (pid) => emit('open-projects', { mode: 'detail', pid });
+
+// ── Adding and changing ──────────────────────────────────────────────────────
+
+async function save(project) {
+  const saved = await transport.call('save_project', { project });
+  await loadProjects();
+  return saved;
+}
+
+const patch = (p, change) => save({ ...p, ...change }).catch(fail);
+
+/** Makes `path` a project named after the folder, and opens it. */
+async function addFolder(path) {
+  const known = projectFor(path);
+  if (known) return openPage(known.id);
+  try {
+    const saved = await save({ id: '', name: basename(path) || path, cwd: path, instructions: '' });
+    openPage(saved.id);
+  } catch (e) {
+    fail(e);
+  }
+}
+
+async function chooseFolder() {
+  if (!transport.pickFolder) return editDialog(null);
+  const path = await transport.pickFolder().catch(() => null);
+  if (path) await addFolder(path);
+}
+
+const addMenu = () => [
+  { id: 'choose', icon: 'folder-plus', label: t('pp.pick'), run: chooseFolder },
+  { id: 'path', icon: 'pencil', label: t('pp.typePath'), run: () => editDialog(null) },
+  ...(recentFolders(4).length ? ['sep'] : []),
+  ...recentFolders(4).map((r, i) => ({ id: `recent-${i}`, icon: 'history', label: basename(r.path) || r.path, desc: tilde(r.path), run: () => addFolder(r.path) })),
+];
+
+/** The "new project" menu under `btn` (also the sidebar's +). */
+export const openAddMenu = (btn, opts) => openMenuAt(btn, addMenu(), opts);
+
+const projectMenu = (p) => [
+  { id: 'chat', icon: 'sparkles-pen', label: t('proj.newChat'), run: () => acts.startChat(p.cwd, '') },
+  { id: 'pin', icon: 'pin', label: t(p.pinned ? 'pp.unpin' : 'pp.pin'), run: () => patch(p, { pinned: !p.pinned }) },
+  { id: 'edit', icon: 'pencil', label: t('proj.edit'), run: () => editDialog(p) },
+  'sep',
+  ...(window.__TAURI__?.opener?.revealItemInDir ? [{ id: 'reveal', icon: 'external', label: t('pp.reveal'), run: () => window.__TAURI__.opener.revealItemInDir(p.cwd).catch(fail) }] : []),
+  { id: 'copy', icon: 'copy', label: t('pp.copyPath'), run: () => writeClipboard(p.cwd) },
+  'sep',
+  { id: 'remove', icon: 'trash', label: t('proj.remove'), danger: true, run: () => removeProject(p) },
+];
+
+/** Name, folder and instructions of a project (null: a new one, by its path). */
+function editDialog(p, { focus = '' } = {}) {
+  const { layer } = formModal(
+    html`${formHead(p ? t('proj.editTitle') : t('pp.createTitle'))}
+      <div class="pv-form-body ag-v2-scroll">
+        ${field(t('proj.folder'), html`<span class="pp-pathrow"><input class="pv-input pr-mono" name="cwd" value="${p?.cwd || ''}" placeholder="${t('folder.placeholder')}" autocomplete="off" autocapitalize="off" spellcheck="false" />${transport.pickFolder ? html`<button type="button" class="pv-btn" data-pick>${t('proj.choose')}</button>` : ''}</span>`)}
+        ${field(t('proj.name'), html`<input class="pv-input" name="name" value="${p?.name || ''}" maxlength="60" placeholder="${t('pp.nameAuto')}" autocomplete="off" spellcheck="false" />`)}
+        ${field(html`${t('proj.instructions')}<em class="pp-opt">${t('proj.optional')}</em>`, html`<textarea class="pv-input pv-textarea pp-instr-box" name="instructions" rows="6" placeholder="${t('proj.instructionsPh')}">${p?.instructions || ''}</textarea>`, t('proj.instructionsHint'))}
+        <div class="pr-mcp-formerr" role="alert" hidden></div>
+      </div>
+      <div class="pv-form-foot"><span class="pv-grow"></span><button type="button" class="pv-btn" data-close>${t('common.cancel')}</button><button type="submit" class="pv-btn is-ink">${p ? t('proj.save') : t('pp.create')}</button></div>`,
+    {
+      testid: 'project-form',
+      onSubmit: async (form) => {
+        const cwd = form.cwd.value.trim();
+        const name = form.name.value.trim() || basename(cwd);
+        if (!cwd) {
+          form.cwd.focus();
+          return t('pp.needFolder');
+        }
+        const clash = (state.projects || []).find((x) => x.id !== p?.id && projectFor(cwd)?.id === x.id);
+        if (clash) return t('pp.exists', { name: clash.name });
+        try {
+          const saved = await save({ ...(p || { id: '' }), name, cwd, instructions: form.instructions.value.trim() });
+          if (!p) openPage(saved.id);
+          return '';
+        } catch (e) {
+          const m = String(e?.message || e);
+          return m.startsWith('folder does not exist') ? t('pp.noFolder', { path: cwd }) : m;
+        }
+      },
+    },
+  );
+  const form = layer.querySelector('form');
+  saveOnEnter(form, form.querySelector('[type=submit]'));
+  layer.querySelector('[data-pick]')?.addEventListener('click', async () => {
+    const path = await transport.pickFolder().catch(() => null);
+    if (path) form.cwd.value = path;
+  });
+  focusOnOpen(layer, () => {
+    const el = form.elements[focus || (p ? 'name' : 'cwd')];
+    el.focus();
+    if (el.name === 'name') el.select();
+  });
+}
+
+async function toggleHost(p, host) {
   const cur = new Set(p.ssh_hosts || []);
-  if (cur.has(host)) cur.delete(host);
-  else cur.add(host);
-  const next = { ...p, ssh_hosts: [...cur] };
-  try {
-    await transport.call('save_project', { project: next });
-    await loadProjects();
-  } catch (err) {
-    emit('toast', { level: 'error', text: t('err.generic', { e: err?.message || err }) });
-  }
+  if (!cur.delete(host)) cur.add(host);
+  await patch(p, { ssh_hosts: [...cur] });
 }
 
-function folderBlock() {
-  const f = form;
-  if (f.typing) {
-    return html`<div class="pp-pathrow">
-      <input class="pp-input pr-mono" name="cwd" type="text" value="${f.cwd}" placeholder="${t('folder.placeholder')}" spellcheck="false" autocomplete="off" />
-      <button type="button" class="pp-ghost" data-pp="path-done">${t('pp.ok')}</button>
-    </div>`;
-  }
-  if (f.cwd) {
-    return html`<div class="pp-chosen">
-      <span class="pp-chosen-ico">${icon('folder', 16)}</span>
-      <span class="pp-chosen-text"><b>${basename(f.cwd) || f.cwd}</b><small>${f.cwd}</small></span>
-      <button type="button" class="pp-ghost" data-pp="pick">${t('pp.change')}</button>
-    </div>`;
-  }
-  const recent = recentFolders(4);
-  return html`
-    <button type="button" class="pp-pick" data-pp="pick">
-      <span class="pp-pick-ico">${icon('folder-plus', 18)}</span>
-      <span class="pp-pick-text"><b>${t('pp.pick')}</b><small>${t('pp.pickSub')}</small></span>
-    </button>
-    <div class="pp-pick-alt">
-      ${recent.length
-        ? html`<span class="pp-pick-label">${t('pp.recent')}</span>${recent.map((r) => html`<button type="button" class="pp-chip" data-pp="use" data-path="${r.path}" title="${r.path}">${icon('history', 12)}<span>${basename(r.path) || r.path}</span></button>`)}<span class="pp-pick-sep"></span>`
-        : ''}
-      <button type="button" class="pp-link" data-pp="type-path">${t('pp.typePath')}</button>
-    </div>`;
-}
-
-function formHtml({ first = false } = {}) {
-  const f = form;
-  const editing = !!f.id;
-  return html`
-    ${first ? '' : html`<button type="button" class="pp-back" data-pp="${editing ? 'back-detail' : 'back'}" data-pid="${f.id}">${icon('arrow-left', 14)}<span>${editing ? f.name : t('pp.all')}</span></button>`}
-    <form class="pp-form" novalidate>
-      <header class="pp-form-head">
-        <h1 class="pp-title">${editing ? t('proj.editTitle') : first ? t('pp.firstTitle') : t('pp.createTitle')}</h1>
-        <p class="pp-sub">${t('pp.what')}</p>
-      </header>
-      <div class="pp-field">
-        <span class="pp-label">${t('pp.qFolder')}</span>
-        ${folderBlock()}
-      </div>
-      <label class="pp-field">
-        <span class="pp-label">${t('pp.qName')}</span>
-        <input class="pp-input" name="name" type="text" value="${f.name}" maxlength="60" placeholder="${t('pp.namePh')}" spellcheck="false" autocomplete="off" />
-      </label>
-      <label class="pp-field">
-        <span class="pp-label">${t('pp.qInstr')} <em>${t('proj.optional')}</em></span>
-        <textarea class="pp-input pp-area" name="instructions" rows="5" placeholder="${t('proj.instructionsPh')}">${f.instructions}</textarea>
-        <span class="pp-hint">${t('proj.instructionsHint')}</span>
-      </label>
-      ${f.error ? html`<div class="pp-error">${icon('info', 13)}<span>${f.error}</span></div>` : ''}
-      <div class="pp-form-foot">
-        ${first ? '' : html`<button type="button" class="pp-ghost" data-pp="${editing ? 'back-detail' : 'back'}" data-pid="${f.id}">${t('common.cancel')}</button>`}
-        <button type="submit" class="pp-ink" ${f.busy ? 'disabled' : ''}>${editing ? t('proj.save') : t('pp.create')}</button>
-      </div>
-    </form>`;
-}
-
-// ── behaviour ────────────────────────────────────────────────────────────────
-
-/** Copies typed values into `form` before a re-render replaces the inputs. */
-function captureForm() {
-  if (!form) return;
-  const get = (n) => root.querySelector(`[name="${n}"]`);
-  if (get('name')) form.name = get('name').value;
-  if (get('instructions')) form.instructions = get('instructions').value;
-  if (get('cwd')) form.cwd = get('cwd').value.trim();
-}
-
-function setCwd(path) {
-  captureForm();
-  form.cwd = path;
-  form.typing = false;
-  form.error = '';
-  if (!form.nameTouched || !form.name.trim()) form.name = basename(path) || '';
-  render();
-  const n = $('[name="name"]', root);
-  n?.focus();
-  n?.select();
-}
-
-async function pickFolder() {
-  let p = null;
-  if (transport.pickFolder) p = await transport.pickFolder().catch(() => null);
-  else {
-    captureForm();
-    form.typing = true;
-    render();
-    $('[name="cwd"]', root)?.focus();
-    return;
-  }
-  if (p) setCwd(p);
-}
-
-async function submitForm() {
-  if (!form || form.busy) return;
-  captureForm();
-  // Default hosts are set on the project page, not in this form: keep them.
-  const next = { id: form.id, name: form.name.trim(), cwd: form.cwd.trim(), instructions: form.instructions.trim(), created_at: form.created_at || '', ssh_hosts: byId(form.id)?.ssh_hosts || [] };
-  if (!next.cwd || !next.name) {
-    form.error = t('proj.required');
-    render();
-    requestAnimationFrame(() => (next.cwd ? $('[name="name"]', root) : $('.pp-pick, [name="cwd"]', root))?.focus());
-    return;
-  }
-  const clash = (state.projects || []).find((p) => p.id !== next.id && norm(p.cwd) === norm(next.cwd));
-  if (clash) {
-    form.error = t('pp.exists', { name: clash.name });
-    render();
-    return;
-  }
-  form.busy = true;
-  render();
-  try {
-    const saved = await transport.call('save_project', { project: next });
-    await loadProjects();
-    form = null;
-    showProjects({ mode: 'detail', pid: saved?.id || projectFor(next.cwd)?.id });
-  } catch (err) {
-    form.busy = false;
-    form.error = err.message || String(err);
-    render();
-  }
-}
+// ── Events ───────────────────────────────────────────────────────────────────
 
 async function onClick(e) {
   const a = e.target.closest('[data-pp]');
   if (!a) return;
-  const pid = a.dataset.pid;
-  const p = pid ? byId(pid) : null;
+  const p = a.dataset.pid ? byId(a.dataset.pid) : null;
   switch (a.dataset.pp) {
-    case 'new':
-      showProjects({ mode: 'create' });
+    case 'add':
+      openAddMenu(a, { focus: e.detail === 0 });
       break;
-    case 'open':
-      showProjects({ mode: 'detail', pid });
-      break;
-    case 'back':
-      showProjects({ mode: 'list' });
-      break;
-    case 'back-detail':
-      showProjects(byId(pid) ? { mode: 'detail', pid } : { mode: 'list' });
-      break;
-    case 'edit':
-      showProjects({ mode: 'edit', pid });
+    case 'sort':
+      openMenuAt(a, ['recent', 'name'].map((v) => ({
+        id: v,
+        icon: v === 'name' ? 'list' : 'history',
+        label: t(v === 'name' ? 'pp.sortName' : 'pp.sortRecent'),
+        checked: sort === v,
+        run: () => {
+          sort = v;
+          lsSet('projSort', v);
+          render();
+        },
+      })), { focus: e.detail === 0 });
       break;
     case 'menu':
-      e.stopPropagation();
-      menuFor = menuFor === pid ? null : pid;
-      render();
+      if (p) openMenuAt(a, projectMenu(p), { focus: e.detail === 0 });
       break;
-    case 'remove':
-      menuFor = null;
+    case 'open':
+      showProjects({ mode: 'detail', pid: a.dataset.pid });
+      break;
+    case 'back':
+      showProjects();
+      break;
+    case 'use':
+      addFolder(a.dataset.path);
+      break;
+    case 'clear':
+      query = '';
       render();
-      if (p && (await removeProject(p)) && page.pid === pid) showProjects({ mode: 'list' });
+      $('[data-pp-q]', root)?.focus();
+      break;
+    case 'pin':
+      if (p) patch(p, { pinned: !p.pinned });
+      break;
+    case 'edit-instr':
+      if (p) editDialog(p, { focus: 'instructions' });
       break;
     case 'chat':
-      menuFor = null;
       if (p) acts.startChat(p.cwd, '');
       break;
     case 'thread':
       acts.openThread(a.dataset.id);
       break;
+    case 'all-chats':
+      allChats = !allChats;
+      render();
+      break;
     case 'host':
-      if (p) toggleProjectHost(p, a.dataset.host);
+      if (p) toggleHost(p, a.dataset.host);
       break;
     case 'manage-hosts':
       emit('open-settings', 'hosts');
       break;
-    case 'sort':
-      sort = a.dataset.v;
-      lsSet('projSort', sort);
-      render();
-      break;
-    case 'pick':
-      pickFolder();
-      break;
-    case 'use':
-      setCwd(a.dataset.path);
-      break;
-    case 'type-path':
-      captureForm();
-      form.typing = true;
-      render();
-      $('[name="cwd"]', root)?.focus();
-      break;
-    case 'path-done': {
-      const v = $('[name="cwd"]', root)?.value.trim() || '';
-      if (v) setCwd(v);
-      else {
-        captureForm();
-        form.typing = false;
-        render();
-      }
-      break;
-    }
     default:
   }
+}
+
+/** A right click on a project's row: its own menu. */
+function onContext(e) {
+  const row = e.target.closest('.pp-row[data-pid]');
+  const p = row && byId(row.dataset.pid);
+  if (!p) return;
+  e.preventDefault();
+  e.stopPropagation();
+  openMenuAt(row.querySelector('[data-pp="menu"]'), projectMenu(p));
 }
 
 function onInput(e) {
   const el = e.target;
   if (el.matches('[data-pp-q]')) {
     query = el.value;
-    const pos = el.selectionStart;
     render();
-    const q = $('[data-pp-q]', root);
-    q?.focus();
-    q?.setSelectionRange(pos, pos);
     return;
-  }
-  if (!form) return;
-  if (el.name === 'name') form.nameTouched = !!el.value.trim();
-  if (el.name === 'cwd' && !form.nameTouched) {
-    const n = $('[name="name"]', root);
-    if (n) n.value = basename(el.value.trim()) || '';
   }
   if (el.classList.contains('pp-start-input')) {
     // Grows to the composer's own limit (composer-box.css), as every box does.
@@ -499,26 +481,15 @@ function onKey(e) {
   const el = e.target;
   if (el.classList?.contains('pp-start-input') && e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
-    startFromBox(el);
-    return;
-  }
-  if (el.name === 'cwd' && e.key === 'Enter') {
+    startFromBox();
+  } else if (el.matches?.('[data-pp-q]') && e.key === 'Escape' && query) {
     e.preventDefault();
-    const v = el.value.trim();
-    if (v) setCwd(v);
-    return;
-  }
-  if (e.key === 'Escape') {
-    if (menuFor) {
-      menuFor = null;
-      render();
-    } else if (page.mode === 'edit') showProjects({ mode: 'detail', pid: page.pid });
-    else if (page.mode === 'create' && (state.projects || []).length) showProjects({ mode: 'list' });
+    query = '';
+    render();
   }
 }
 
-function startFromBox(ta) {
+function startFromBox() {
   const p = byId(page.pid);
-  if (!p) return;
-  acts.startChat(p.cwd, ta.value.trim());
+  if (p) acts.startChat(p.cwd, $('.pp-start-input', root).value.trim());
 }

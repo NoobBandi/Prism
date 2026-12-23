@@ -12,6 +12,7 @@ import { icon, brandMark } from './icons.js';
 import { t, onLang, LANGUAGES, setLang, getLang } from './i18n.js';
 import { THEMES, MOTION_TIERS, applyTheme, applyMotion, applySerif } from './theme.js';
 import { EFFORTS } from './effort.js';
+import { toggleFeature, featuresPageHtml } from './features.js';
 import { setEnabled as setMascot, setPresence } from './mascot.js';
 import { rippleInvalidate } from './ripple.js';
 import { applyPowerSaver } from './power.js';
@@ -41,6 +42,7 @@ let closeTimer = 0;
 /** Settings sections, with their icons in the section list. */
 export const SETTINGS_TABS = [
   { id: 'general', icon: 'sliders-tune' },
+  { id: 'features', icon: 'blocks' },
   { id: 'providers', icon: 'plug' },
   { id: 'hosts', icon: 'server' },
   { id: 'mcp', icon: 'hammer' },
@@ -54,7 +56,7 @@ export function settingsTab() {
 }
 
 /** Sections as the list groups them (a thin rule between groups). */
-const NAV_GROUPS = [['general', 'appearance'], ['providers', 'hosts', 'mcp', 'skills'], ['about']];
+const NAV_GROUPS = [['general', 'appearance', 'features'], ['providers', 'hosts', 'mcp', 'skills'], ['about']];
 const DOCS_URL = 'https://github.com/NoobBandi/Prism/tree/main/docs';
 const ISSUES_URL = 'https://github.com/NoobBandi/Prism/issues';
 
@@ -261,6 +263,7 @@ function tabText(id) {
     switch (id) {
       case 'general': return `${name} ${plain(generalHtml())}`;
       case 'appearance': return `${name} ${plain(appearanceHtml())}`;
+      case 'features': return `${name} ${plain(featuresPageHtml())}`;
       case 'about': return `${name} ${plain(aboutHtml())}`;
       case 'skills': return `${name} ${plain(skillsPageHtml())}`;
       case 'mcp': return `${name} ${plain(mcpPageHtml())}`;
@@ -519,6 +522,10 @@ async function onClick(e, reloadConfig) {
       break;
     case 'motion':
       applyMotion(a.dataset.value);
+      render();
+      break;
+    case 'toggle-feature':
+      await toggleFeature(a.dataset.value);
       render();
       break;
     case 'toggle-mascot':
@@ -887,7 +894,7 @@ function appearanceHtml() {
       <div class="pr-set-card-title">${icon('sparkle', 14)}<span>${t('app.motion')}</span><span class="pr-set-card-sub">${t('app.motionDesc')}</span></div>
       <div class="pr-seg is-wide">${MOTION_TIERS.map((m) => html`<button type="button" data-action="motion" data-value="${m}" data-active="${p.motion === m}">${t(`motion.${m}`)}</button>`)}</div>
       ${row(t('app.mascot'), t('app.mascotDesc'), toggle('toggle-mascot', p.mascot))}
-      ${revealRow(p.mascot, t('garden.presence'), t('garden.presenceDesc'), html`<div class="pr-seg is-wide">${['garden', 'composer', 'roam'].map((m) => html`<button type="button" data-action="presence" data-value="${m}" data-active="${p.petPresence === m}">${t(`garden.presence.${m}`)}</button>`)}</div>`)}
+      ${revealRow(p.mascot, t('pets.place'), t('pets.placeDesc'), html`<div class="pr-seg is-wide">${['composer', 'roam'].map((m) => html`<button type="button" data-action="presence" data-value="${m}" data-active="${p.petPresence === m}">${t(`pets.place.${m}`)}</button>`)}</div>`)}
       ${row(t('app.ripple'), '', toggle('toggle-ripple', p.ripple))}
       ${row(t('power.saver'), t('power.saverDesc'), toggle('toggle-power', p.powerSaver))}
       ${row(t('app.serif'), '', toggle('toggle-serif', p.serif))}
@@ -986,7 +993,7 @@ export function render() {
     markHits();
     return;
   }
-  const body = tab === 'appearance' ? appearanceHtml() : tab === 'about' ? aboutHtml() : tab === 'skills' ? skillsPageHtml() : tab === 'mcp' ? mcpPageHtml() : tab === 'hosts' ? hostsPageHtml(cfg()) : generalHtml();
+  const body = tab === 'appearance' ? appearanceHtml() : tab === 'about' ? aboutHtml() : tab === 'features' ? featuresPageHtml() : tab === 'skills' ? skillsPageHtml() : tab === 'mcp' ? mcpPageHtml() : tab === 'hosts' ? hostsPageHtml(cfg()) : generalHtml();
   const tpl = html`
       <div class="pr-settings" data-testid="settings-view" data-tab="${tab}">
         <div class="pr-set-main ag-v2-scroll">

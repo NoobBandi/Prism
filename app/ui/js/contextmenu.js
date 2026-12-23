@@ -16,6 +16,12 @@ let actions = [];
 // and the button whose press just closed its menu (that click toggles it shut).
 let anchor = null;
 let closed = { anchor: null, at: 0 };
+/** What the open menu belongs to, and where that was. */
+let origin = null;
+const originOf = (el) => {
+  const r = el.getBoundingClientRect();
+  return { el, top: r.top, left: r.left };
+};
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const key = (k) => (isMac ? `⌘${k}` : `Ctrl+${k}`);
@@ -211,6 +217,7 @@ export function openMenuAt(btn, items, { focus = false } = {}) {
   const r = btn.getBoundingClientRect();
   open(r.left, r.bottom + 4, items);
   anchor = btn;
+  origin = originOf(btn);
   btn.setAttribute('aria-expanded', 'true');
   const w = menu.offsetWidth;
   const left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8));
@@ -267,6 +274,7 @@ export function initContextMenu() {
       return;
     }
     open(e.clientX, e.clientY, items);
+    origin = originOf(e.target);
   });
   document.addEventListener('pointerdown', (e) => {
     if (!menu || menu.contains(e.target)) return;
@@ -295,5 +303,11 @@ export function initContextMenu() {
   }, true);
   window.addEventListener('blur', closeContextMenu);
   window.addEventListener('resize', closeContextMenu);
-  document.addEventListener('scroll', closeContextMenu, true);
+  // Scrolled away from what it belongs to. (Anything else may scroll under an
+  // open menu: a conversation follows its answer as it arrives.)
+  document.addEventListener('scroll', (e) => {
+    if (!menu || !origin || !e.target.contains?.(origin.el)) return;
+    const r = origin.el.getBoundingClientRect();
+    if (Math.abs(r.top - origin.top) > 1 || Math.abs(r.left - origin.left) > 1) closeContextMenu();
+  }, true);
 }

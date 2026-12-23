@@ -127,21 +127,7 @@ SOFTWARE.
   The logos are trademarks of their respective owners and are shown only to identify the
   model family in use.
 
-### 3.4 SunCalc 1.9.0
-- **Repository**: <https://github.com/mourner/suncalc>
-- **Copyright**: Copyright (c) 2011-2015, Vladimir Agafonkin
-- **License**: BSD-2-Clause
-- **Used in**: `app/ui/vendor/prism/suncalc.js` (unmodified) — sun/moon position and
-  twilight-phase math driving the 家園 (Garden) view's real-time sky.
-
-### 3.5 three.js r170 (0.170.0)
-- **Repository**: <https://github.com/mrdoob/three.js> (npm `three`)
-- **Copyright**: Copyright (c) 2010-2024 three.js authors
-- **License**: MIT — full text in `app/ui/vendor/three/LICENSE`
-- **Used in**: `app/ui/vendor/three/three.module.min.js` (unmodified `build/three.module.min.js`) —
-  WebGL renderer for the 家園 (Garden) view's 3D voxel diorama (`app/ui/js/garden/`).
-
-### 3.6 CodeMirror 6 (view 6.44.2, state 6.7.6)
+### 3.4 CodeMirror 6 (view 6.44.2, state 6.7.6)
 - **Repository**: <https://github.com/codemirror/dev> (npm `@codemirror/*`, `@lezer/*`)
 - **Copyright**: Copyright (C) 2018-2021 by Marijn Haverbeke and others
 - **License**: MIT — full text in `app/ui/vendor/codemirror/LICENSE`
@@ -152,7 +138,7 @@ SOFTWARE.
   (`style-mod`, `w3c-keyname`, `crelt`, `@marijn/find-cluster-break`). Powers the workbench
   file editor (`app/ui/js/workbench.js`).
 
-### 3.7 PDF.js 6.5.438 (legacy build)
+### 3.5 PDF.js 6.5.438 (legacy build)
 - **Repository**: <https://github.com/mozilla/pdf.js> (npm `pdfjs-dist`)
 - **Copyright**: Copyright Mozilla Foundation and contributors
 - **License**: Apache-2.0 — full text in `app/ui/vendor/pdfjs/LICENSE`
@@ -164,7 +150,7 @@ SOFTWARE.
   (`app/ui/js/docview.js`). The standard fonts carry their own licenses
   (`standard_fonts/LICENSE_FOXIT`, `LICENSE_LIBERATION`).
 
-### 3.8 KaTeX 0.19.1
+### 3.6 KaTeX 0.19.1
 - **Repository**: <https://github.com/KaTeX/KaTeX> (npm `katex`)
 - **Copyright**: Copyright (c) 2013-2020 Khan Academy and other contributors
 - **License**: MIT — full text in `app/ui/vendor/katex/LICENSE`
@@ -173,7 +159,7 @@ SOFTWARE.
   fallbacks removed from its `@font-face` rules (2026-12-10). Renders math in chat messages
   (`app/ui/js/math.js`). The KaTeX fonts are under the same MIT license.
 
-### 3.9 opencc-js 1.4.2 (with OpenCC dictionary data)
+### 3.7 opencc-js 1.4.2 (with OpenCC dictionary data)
 - **Repository**: <https://github.com/nk2028/opencc-js> (npm `opencc-js` by the nk2028 Project;
   tarball `opencc-js-1.4.2.tgz`, integrity
   `sha512-EdcspgdROiCCZDM+jZR6Pa670xW+EW2QhctPBQ8gRjg6lrx4IHEl+2s+kt5izk/TkxVRgdWuFgaGkaEdIUfdaw==`)

@@ -21,6 +21,9 @@ pub struct Project {
     /// SSH hosts attached to new conversations in this project (ids from `[ssh_hosts]`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ssh_hosts: Vec<String>,
+    /// Kept at the top of the lists.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
 }
 
 pub fn projects_path() -> PathBuf {
@@ -73,7 +76,7 @@ mod tests {
     use super::*;
 
     fn proj(id: &str, cwd: &str, ins: &str) -> Project {
-        Project { id: id.into(), name: id.into(), cwd: cwd.into(), instructions: ins.into(), created_at: String::new(), ssh_hosts: vec![] }
+        Project { id: id.into(), name: id.into(), cwd: cwd.into(), instructions: ins.into(), created_at: String::new(), ssh_hosts: vec![], pinned: false }
     }
 
     #[test]
@@ -101,5 +104,15 @@ mod tests {
         p.ssh_hosts = vec!["staging".into()];
         let back: Project = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
         assert_eq!(back.ssh_hosts, ["staging"]);
+    }
+
+    #[test]
+    fn pinning_is_optional_and_kept() {
+        let old: Project = serde_json::from_str(r#"{"id":"a","name":"a","cwd":"/w"}"#).unwrap();
+        assert!(!old.pinned);
+        assert!(!serde_json::to_string(&old).unwrap().contains("pinned"));
+        let p = Project { pinned: true, ..old };
+        let back: Project = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert!(back.pinned);
     }
 }

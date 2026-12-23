@@ -1,19 +1,15 @@
 // Pixel mascots (vendor/prism/dual-mascot-rig.js) with a presence manager.
 // The single rig lives in one host at a time, chosen by the current view and
 // the user's "pet presence" preference:
-//   • garden view            → none: the pets are 3D voxel creatures in the
-//                              garden scene (a DOM host is only used if one
-//                              was registered via registerGardenHost)
 //   • presence 'roam'        → a persistent bottom strip across every view,
-//                              run by garden/roam.js (pets wander, play and
+//                              run by roam.js (pets wander, play and
 //                              keep clear of every control; the rig is unused)
 //   • presence 'composer'    → the chat composer stage (classic behaviour)
-//   • presence 'garden'      → hidden whenever you leave the garden
 // Switching hosts cross-fades so the pets never hard-teleport between screens.
 
 import { state, activeView, on, emit } from './state.js';
 import { modelBrand, mascotCamp, lsSet } from './util.js';
-import { createRoam } from './garden/roam.js';
+import { createRoam } from './roam.js';
 
 let rig = null;
 let roam = null; // roaming engine (persists across views; only hidden/paused)
@@ -21,8 +17,8 @@ let currentHost = null;
 let currentKind = null;
 let seq = 0;
 let enabled = !!state.prefs.mascot;
-let presence = state.prefs.petPresence || 'roam';
-const hosts = { composer: null, garden: null, roam: null };
+let presence = state.prefs.petPresence === 'composer' ? 'composer' : 'roam';
+const hosts = { composer: null, roam: null };
 
 function camp() {
   const v = activeView();
@@ -63,18 +59,12 @@ export function initMascot(composerHost) {
   setEnabled(state.prefs.mascot);
 }
 
-/** garden.js registers its ground-level stage here. */
-export function registerGardenHost(el) {
-  hosts.garden = el;
-  if (state.view === 'garden') applyPresence();
-}
-
 export function getRig() {
   return rig;
 }
 
 export function setPresence(mode) {
-  presence = ['garden', 'composer', 'roam'].includes(mode) ? mode : 'roam';
+  presence = mode === 'composer' ? 'composer' : 'roam';
   state.prefs.petPresence = presence;
   lsSet('petPresence', presence);
   applyPresence();
@@ -94,15 +84,9 @@ export function setEnabled(onOff) {
 }
 
 function decide() {
-  const v = state.view;
-  // In the 家園 view the pets live in the 3D scene (garden/scene3d.js), so the
-  // DOM rig steps aside; it comes back (roam / composer) when you leave.
-  if (v === 'garden') return hosts.garden ? { kind: 'garden', host: hosts.garden } : null;
-  // Battery saver: the pets stay home, so nothing animates outside the garden.
+  // Battery saver: the pets are put away, so nothing animates.
   if (state.prefs.powerSaver) return null;
   if (presence === 'roam' && hosts.roam) return { kind: 'roam', host: hosts.roam };
-  if (presence === 'composer' && hosts.composer) return { kind: 'composer', host: hosts.composer };
-  if (presence === 'garden') return null; // pets stay home when you leave
   return hosts.composer ? { kind: 'composer', host: hosts.composer } : null;
 }
 
@@ -135,7 +119,7 @@ function mountRig(host, kind) {
       yieldMode: 'none',
       leapOffsetY: 0,
       popoverRightWidth: 0,
-      miniPileEnabled: kind === 'garden',
+      miniPileEnabled: false,
       orchestrator: false,
       reducedMotion: reduce(),
     });

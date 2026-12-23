@@ -5,6 +5,7 @@
 // show at once; message hits follow a moment later, without blocking typing.
 // Same modal shell as the "Add provider" palette.
 
+import { featureOn } from './features.js';
 import { state } from './state.js';
 import { transport } from './transport.js';
 import { html, setHtml, morph, fmtDateTime } from './util.js';
@@ -52,11 +53,11 @@ function items() {
   const q = st.query.trim().toLowerCase();
   const chats = [
     ...state.threads.filter((th) => !groupOf(th) && (!q || `${th.title} ${th.cwd} ${th.model} ${th.group || ''}`.toLowerCase().includes(q))).map((th) => ({ kind: 'chat', id: th.id, title: th.title || t('sidebar.untitled'), sub: chatSub(th), at: when(th) })),
-    ...groupItems(q),
+    ...(featureOn('groups') ? groupItems(q) : []),
   ]
     .sort((a, b) => b.at.localeCompare(a.at))
     .slice(0, q ? LIMIT : RECENT);
-  const images = (state.imageSessions || [])
+  const images = (featureOn('images') ? state.imageSessions || [] : [])
     .filter((s) => !q || String(s.title || '').toLowerCase().includes(q))
     .sort(newestFirst)
     .slice(0, q ? LIMIT : 3)
@@ -67,7 +68,7 @@ function items() {
   // What was said: the hits for the query as typed (stale ones are not shown).
   const m = st.msgs;
   if (q && m && m.q === st.query.trim()) {
-    const rows = m.hits.map((h) => ({
+    const rows = m.hits.filter((h) => featureOn('groups') || !groupOf(state.threads.find((th) => th.id === h.thread_id) || {})).map((h) => ({
       kind: 'msg',
       id: h.thread_id,
       title: h.group || h.title || t('sidebar.untitled'),

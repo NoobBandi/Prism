@@ -226,7 +226,7 @@ export function schedule() {
   rafPending = true;
   requestAnimationFrame(() => {
     rafPending = false;
-    // Another place is shown (Projects, Images, Garden …): nothing to paint.
+    // Another place is shown (Projects, Images, Groups): nothing to paint.
     // The 'view' handler draws the conversation on the way back.
     if (state.view !== 'chat' && state.view !== 'home') return;
     render();

@@ -78,21 +78,20 @@ A panel beside the conversation:
 
 ### Everything else
 
-- **Window layout**: one titlebar band with the macOS window controls, then a sidebar that collapses away entirely: new chat (⌘N) and the other places (images, projects, garden) at the top, the conversations, and Settings at the foot. Search (⌘K) opens from the title bar.
+- **Window layout**: one titlebar band with the macOS window controls, then a sidebar that collapses away entirely: new chat (⌘N) and the other places (images, projects, groups) at the top, the conversations, and Settings at the foot. Search (⌘K) opens from the title bar.
 - **Search (⌘K)** finds conversations by title, folder and model, and what was said in them (your messages and the answers): a snippet with the match and the date; choosing one opens the conversation at that message.
 - **Conversations**: pin them to the top of the sidebar, delete several at once in select mode (a running one has to be stopped first), and export one as Markdown or as its JSON record.
 - **Settings** open as a dialog over the app (⌘,), like Claude's: sections on the left with a search box that finds a setting by name and outlines it, the section on the right. Esc or a click outside closes it.
 - **Settings → Providers**: cloud and self-hosted providers side by side with status and model count. Enable models, see and override their context and capabilities, and preview a model sync before applying it. Add providers from a ⌘K palette.
 - **Inspector panel**: plan history grouped by run, checkpoints and run details.
-- **Projects page**: name a folder, add instructions specific to it, and see all of its conversations in one place.
+- **Projects**: a project is a folder with a name. The list shows each one's path, git branch, last activity and what its conversations are doing (waiting for you, running); **New project** at the top right adds a folder, and folders you used recently can be added with one click. A project's own page has a box to start a conversation in it, what is in progress, its conversations, its instructions and its default SSH hosts. Pin the ones you use most.
+- **Features** (Settings → Features): switch off Images or Groups if you do not use them. They leave the sidebar and the search; nothing is deleted. Groups at work are paused first.
 - **Images and videos**: pictures and videos from DashScope (Wan, Qwen-Image), OpenRouter and Google Gemini, and pictures from OpenAI, in one library. The page shows only the choices the model has, what a video will cost where that is known, and what it did cost where the provider says. Videos start from text, a first picture or a first and a last one. Video jobs are kept on disk and picked up again after a restart.
-- **Garden**: a 3D voxel island in real Taipei time and weather. Two pixel pets live there and can also wander around the other views.
+- **Pixel companions**: two little animals that sit on the chat box or walk along the bottom of the window, and react when a turn starts and finishes. Settings → Appearance moves them or puts them away.
 - **Languages**: English and Traditional Chinese.
 - **Notifications**: when a reply that took a while finishes, stops, or needs your approval or answer while you are looking elsewhere, Prism tells you: a system notification when the window is in the background, a small card when you are on another screen or conversation. Clicking either opens the conversation. **Settings › General › Notifications**. While a turn runs, macOS is asked not to slow Prism down in the background (App Nap).
 - **Battery**: idle animations slow down or stop, nothing animates while the window is unfocused or hidden, and a Battery saver switch (Settings → Appearance) turns off the decorative motion.
 - **Updates**: a card in the sidebar announces a new version; one click downloads it, checks its signature, installs it and reopens Prism. (On Linux this works for the AppImage; reinstall the `.deb` by hand.)
-
-![The Garden view](screenshots/garden.jpg)
 
 ## Terminal front-end
 

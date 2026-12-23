@@ -24,6 +24,7 @@ import { loadChatgpt, maybeWelcome } from './providers/chatgpt.js';
 import { openAddPalette } from './providers/palette.js';
 import './providers/onboard.js';
 import { closeVial } from './vial.js';
+import { featureOn } from './features.js';
 import { loadProjects } from './projects.js';
 import { loadHosts, draftHosts, onSshEvent } from './hosts.js';
 import { initGlide } from './motion.js';
@@ -37,7 +38,6 @@ import { initTables } from './tables.js';
 import { initExport } from './export.js';
 import { initWorkbench, toggleWorkbench } from './workbench.js';
 import { initImages, openImageSession, newImageSession, openImageWorks, loadImageSessions, currentImageTitle } from './images.js';
-import { initGarden, refreshGarden } from './garden.js';
 import { initProjectsView, showProjects, projectsTitle } from './projects-view.js';
 import { initGroupsView, showGroups, groupsTitle, loadGroups, groupFolder } from './groups-view.js';
 import { groupStatusOf } from './state.js';
@@ -92,9 +92,8 @@ const main = $('.ag-v2-main', stage);
 initComposer($('#composer-dock'), { onSend: send, onStop: stop });
 initChat({ scroll: $('#conversation'), stream: $('#stream'), planDock: $('#plan-dock') });
 initWorkbench($('#workbench'), $('#stage'));
-initSidebar($('#sidebar'), { newChat, openThread, deleteThread, deleteThreads, openSettings, newImage, openImage, openWorks, deleteImage, newGarden });
+initSidebar($('#sidebar'), { newChat, openThread, deleteThread, deleteThreads, openSettings, newImage, openImage, openWorks, deleteImage });
 initImages($('#view-images'));
-initGarden($('#view-garden'));
 initProjectsView($('#view-projects'), { openThread, startChat: startChatIn });
 initGroupsView($('#view-groups'), { startGroup, openThread, send: (text, images, meta) => send(text, images, meta), stop: () => stop(), loadThread });
 initExport({ loadThread });
@@ -120,6 +119,16 @@ on('set-no-folder', () => {
 });
 on('suggest', (text) => setComposerText(text));
 on('new-chat', () => newChat());
+// A feature switched off while its place is open (behind Settings): home.
+on('features', (id) => {
+  if (featureOn(id) || state.view !== id) return;
+  state.activeId = null;
+  resetDraftFromConfig();
+  emit('active');
+  emit('session');
+  stage.dataset.running = 'false';
+  setView('home');
+});
 on('open-projects', (next) => openProjectsView(next));
 on('open-groups', (next) => openGroupsView(next));
 on('groups-title', () => renderTitlebar());
@@ -198,7 +207,7 @@ let titlebarHtml = '';
 
 function renderTitlebar() {
   const v = activeView();
-  const title = state.view === 'images' ? currentImageTitle() : state.view === 'garden' ? t('garden.title') : state.view === 'projects' ? projectsTitle() : state.view === 'groups' ? groupsTitle() : v ? v.title || state.threads.find((x) => x.id === v.id)?.title || t('sidebar.untitled') : t('sidebar.new');
+  const title = state.view === 'images' ? currentImageTitle() : state.view === 'projects' ? projectsTitle() : state.view === 'groups' ? groupsTitle() : v ? v.title || state.threads.find((x) => x.id === v.id)?.title || t('sidebar.untitled') : t('sidebar.new');
   const conn = transport.status;
   // A group's room has no inspector or workbench: its people and work are in the room.
   const panels = !panelsOff();
@@ -433,13 +442,6 @@ function newImage() {
   emit('active');
   newImageSession();
   setView('images');
-}
-
-function newGarden() {
-  state.activeId = null;
-  emit('active');
-  setView('garden');
-  refreshGarden();
 }
 
 function openProjectsView(next = { mode: 'list' }) {
@@ -749,7 +751,7 @@ function selectAllScoped(e) {
   if (el?.matches?.('input, textarea, [contenteditable="true"], [contenteditable=""]')) return;
   e.preventDefault();
   const sel = window.getSelection();
-  if (state.view === 'home' || state.view === 'garden') {
+  if (state.view === 'home') {
     sel?.removeAllRanges();
     return;
   }
