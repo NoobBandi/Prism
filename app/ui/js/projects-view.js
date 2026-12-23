@@ -9,13 +9,13 @@ import { state, emit, on } from './state.js';
 import { transport } from './transport.js';
 import { html, setHtml, morph, $, basename, lsGet, lsSet } from './util.js';
 import { icon } from './icons.js';
-import { sendKeyHtml } from './composer-parts.js';
 import { t, onLang, getLang } from './i18n.js';
 import { loadProjects, chatsOf, recentFolders, removeProject, projectFor } from './projects.js';
 import { hostState, loadHosts, toneOf } from './hosts.js';
 import { openMenuAt, writeClipboard } from './contextmenu.js';
 import { formModal, formHead, field, focusOnOpen, saveOnEnter } from './form-modal.js';
 import { promptDialog } from './dialogs.js';
+import { resetDraftFromConfig } from './session.js';
 import { featureOn } from './features.js';
 import { runStatusOf } from './persist.js';
 
@@ -90,10 +90,7 @@ export function initProjectsView(el, actions) {
   root.addEventListener('contextmenu', onContext);
   root.addEventListener('input', onInput);
   root.addEventListener('keydown', onKey);
-  root.addEventListener('submit', (e) => {
-    e.preventDefault();
-    startFromBox();
-  });
+  followMenus();
   const rerender = () => state.view === 'projects' && render();
   for (const ev of ['projects', 'threads', 'running', 'hosts', 'features', 'persist-summary']) on(ev, rerender);
   on('attention', rerender);
@@ -110,7 +107,7 @@ export function showProjects(next = { mode: 'list' }) {
   render();
   if (next.mode === 'create') newProject(next.cwd);
   else if (next.mode === 'edit' && p) editDialog(p);
-  else if (p) $('.pp-start-input', root)?.focus();
+  else if (p) acts.focusComposer();
 }
 
 export function projectsTitle() {
@@ -123,9 +120,51 @@ function render() {
   if (!root) return;
   const p = page.mode === 'detail' ? byId(page.pid) : null;
   if (!p) page = { mode: 'list', pid: null };
+  const moved = (state.projectPage || null) !== page.pid;
+  if (moved) takeBox(page.pid);
   morph(root, html`<div class="pp-scroll ag-v2-scroll"><div class="pp-page" data-mode="${page.mode}" data-key="${page.mode}-${page.pid || ''}">${p ? detailHtml(p) : listHtml()}</div></div>`);
+  if (moved) {
+    if (p) $('.pp-composer', root).append(box());
+    emit('project-page');
+    emit('session');
+  }
   emit('projects-title');
 }
+
+// ── The message box ──────────────────────────────────────────────────────────
+// A project's page has the app's own message box (composer.js), moved here
+// while the page is open; a new conversation starts in the project's folder.
+
+const box = () => document.getElementById('composer-dock');
+
+/** The box leaves the page it is on, for `pid`'s (null: back to the chat). What
+ *  was picked for a new conversation there (model, hosts) stays behind. */
+function takeBox(pid) {
+  document.getElementById('view-chat').append(box());
+  state.projectPage = pid;
+  state.draft.ssh_hosts = null;
+  if (pid) resetDraftFromConfig();
+}
+
+export function leaveProjectPage() {
+  if (state.projectPage) takeBox(null);
+}
+
+/** A menu of the box opens downwards here: scrolled to when it doesn't fit. */
+function followMenus() {
+  // Again as it grows: the model list fills in after it opens.
+  const sizes = new ResizeObserver((list) => {
+    for (const { target } of list) {
+      if (target.isConnected) target.scrollIntoView({ block: 'nearest' });
+      else sizes.unobserve(target);
+    }
+  });
+  new MutationObserver((list) => {
+    for (const { addedNodes } of list)
+      for (const n of addedNodes) if (n.nodeType === 1 && n.matches(MENUS) && n.closest('.pp-composer')) sizes.observe(n);
+  }).observe(box(), { childList: true, subtree: true });
+}
+const MENUS = '.ag-v2-popover, .pr-menu, .pr-fm-card, .pr-slash';
 
 function listHtml() {
   const projects = state.projects || [];
@@ -242,13 +281,7 @@ function detailHtml(p) {
     </header>
     <div class="pp-detail">
       <div class="pp-main">
-        <form class="pp-start pr-composer" data-pp-start data-pid="${p.id}">
-          <textarea class="pp-start-input pr-composer__input pr-selectable" rows="1" placeholder="${t('pp.startPh', { name: p.name })}" spellcheck="false"></textarea>
-          <div class="pp-start-foot pr-composer__bar">
-            <span class="pp-start-hint pr-composer__hint">${icon('folder', 12)}<span>${basename(p.cwd)}</span>${instr ? html`<span class="pp-dot">·</span><span>${t('pp.withInstr')}</span>` : ''}</span>
-            ${sendKeyHtml({ type: 'submit', hook: 'data-pp-send', testid: 'project-start', label: t('pp.start'), title: `${t('pp.start')} · Enter` })}
-          </div>
-        </form>
+        <div class="pp-composer" data-morph="skip" data-testid="project-composer"></div>
         ${active.length
           ? html`<section class="pp-chats" data-testid="project-active"><h2 class="pp-h2">${t('pp.active')}</h2><div class="pp-chat-list">${active.map(chatHtml)}</div></section>`
           : ''}
@@ -491,29 +524,15 @@ function onInput(e) {
   if (el.matches('[data-pp-q]')) {
     query = el.value;
     render();
-    return;
-  }
-  if (el.classList.contains('pp-start-input')) {
-    // Grows to the composer's own limit (composer-box.css), as every box does.
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, parseFloat(getComputedStyle(el).maxHeight) || 380)}px`;
   }
 }
 
 function onKey(e) {
   if (e.isComposing || e.keyCode === 229) return;
   const el = e.target;
-  if (el.classList?.contains('pp-start-input') && e.key === 'Enter' && !e.shiftKey) {
-    e.preventDefault();
-    startFromBox();
-  } else if (el.matches?.('[data-pp-q]') && e.key === 'Escape' && query) {
+  if (el.matches?.('[data-pp-q]') && e.key === 'Escape' && query) {
     e.preventDefault();
     query = '';
     render();
   }
-}
-
-function startFromBox() {
-  const p = byId(page.pid);
-  if (p) acts.startChat(p.cwd, $('.pp-start-input', root).value.trim());
 }

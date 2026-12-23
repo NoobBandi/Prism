@@ -8,6 +8,7 @@
 // Keyboard: ↑↓ move, → or Enter opens a submenu, ← or Esc goes back, Space or
 // Enter flips a switch. Hovering a submenu row opens it.
 
+import { draftFolder } from './projects.js';
 import { html, setHtml } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
@@ -78,7 +79,8 @@ function stage() {
 
 function cwd() {
   const v = activeView();
-  return (v ? v.session?.cwd : state.noFolder ? '' : state.cwd) || '';
+  const f = draftFolder();
+  return (v ? v.session?.cwd : f.none ? '' : f.cwd) || '';
 }
 
 async function load() {

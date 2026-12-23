@@ -112,9 +112,23 @@
 .pp-dhead-btn[aria-pressed="true"] { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 8%, transparent); }
 .pp-detail { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 28px; align-items: start; }
 @media (max-width: 900px) { .pp-detail { grid-template-columns: minmax(0, 1fr); } .pp-page { padding: 28px 24px 56px; } }
+/* The app's message box, on a project's page: its menus open downwards (it sits high), as wide as it at most. */
+.pp-composer { position: relative; z-index: 2; min-width: 0; }
+.ag-v2-stage .pp-composer .ag-v2-composer-dock { padding: 0; background: none; }
+.ag-v2-stage .pp-composer .ag-v2-composer-wrap { max-width: none; }
+/* No folder chip in the row here: there is room for the approval's name. */
+@container composer (min-width: 480px) { .pp-composer .pr-policy-chip .pr-fc-name { display: inline; } }
+.pp-composer .ag-v2-popover-docked { top: calc(100% + 6px); bottom: auto !important; max-width: 100cqi; scroll-margin: 12px; }
+.ag-v2-stage .pp-composer .ag-v2-popover-docked { transform-origin: right top; }
+/* Opaque: a page of text is under them. */
+.ag-v2-stage .pp-composer .ag-v2-popover { background: linear-gradient(var(--popover-bg), var(--popover-bg)), var(--surface-1); }
+.pp-composer .ag-v2-popover-docked.pr-fk { right: 0 !important; }
+/* One column: at the box's edge, its submenu fits beside it. */
+@media (max-width: 900px) { .pp-composer .ag-v2-popover-docked.pr-mini { right: 0 !important; } }
+.pp-composer :is(.pr-slash, .pr-fm-card) { top: calc(100% + 8px); bottom: auto; transform-origin: left top; scroll-margin: 12px; }
 .pp-main { display: flex; flex-direction: column; gap: 28px; min-width: 0; }
 
-/* The start box: the one composer (composer-box.css); here its hint and send key. */
+/* A group's start box: the one composer (composer-box.css); here its text and hint. */
 .pp-start-input { all: unset; display: block; width: 100%; box-sizing: border-box; resize: none; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--foreground); }
 .pp-start-input::placeholder { color: var(--placeholder); }
 .pp-start-hint { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 11.5px; color: var(--placeholder); }

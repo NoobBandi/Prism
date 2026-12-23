@@ -94,13 +94,13 @@
   color: var(--background); background: var(--foreground);
   transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease, transform 140ms var(--pr-ease-out);
 }
-/* At the end of the bar (a view whose bar holds it directly: a group's, a project's). */
+/* At the end of the bar (a view whose bar holds it directly: a group's). */
 .ag-v2-stage .pr-composer__bar > .pr-composer__send { margin-left: auto; }
 .ag-v2-stage .pr-composer__send:not(:disabled):hover { background: color-mix(in srgb, var(--foreground) 86%, var(--background)); }
 .ag-v2-stage .pr-composer__send:not(:disabled):active { transform: scale(.94); }
 .ag-v2-stage .pr-composer__send:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 2px; }
 .ag-v2-stage .pr-composer__send:disabled:not(.is-running),
-.ag-v2-stage :is(.gp-composer, .ig-composer, .pp-start):not(:has(.pr-composer__input:not(:placeholder-shown))):not([data-files="true"]) .pr-composer__send:not(.is-running) {
+.ag-v2-stage :is(.gp-composer, .ig-composer):not(:has(.pr-composer__input:not(:placeholder-shown))):not([data-files="true"]) .pr-composer__send:not(.is-running) {
   color: var(--placeholder); background: color-mix(in srgb, var(--foreground) 7%, transparent); cursor: default;
 }
 .ag-v2-stage .pr-composer__send.is-running { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 10%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched); cursor: pointer; }

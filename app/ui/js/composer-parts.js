@@ -1,5 +1,5 @@
 // The parts every composer shares (GPL-3.0-only): the chat's box, the image
-// page's, a group's room and a project's start box are one box
+// page's and a group's room are one box (a project's page has the chat's own)
 // (styles/composer-box.css, `.pr-composer`): the + key at the start of its
 // bar and the round send key at its end. Each view keeps its own controls
 // between them and its own click hooks (`hook`: data-action="send",

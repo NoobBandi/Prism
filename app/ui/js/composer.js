@@ -20,7 +20,7 @@ import { current, setMode, setPolicy } from './session.js';
 import { togglePicker, closePicker, isPickerOpen, modelLabel, loadModels } from './picker.js';
 import { ctxTriggerHtml, toggleVial, closeVial, isVialOpen, refreshVial } from './vial.js';
 import { loadJobs } from './background.js';
-import { folderLabel, folderMenuHtml, projectFor, currentProject, isScratch } from './projects.js';
+import { folderLabel, folderMenuHtml, projectFor, currentProject, projectPage, draftFolder, composerShown, isScratch } from './projects.js';
 import { sweep } from './motion.js';
 import { levelsFor, nearest, GENERIC_LEVELS, modelInfo } from './reasoning.js';
 import { effortLabel } from './effort.js';
@@ -65,12 +65,14 @@ let kwPop = null;
 // home carries the box over to the new conversation: no swap.
 let boxFor = null; // the draft the box last painted
 let swappedAt = 0;
-let carried = false;
+let carried = null; // the draft that was just sent
+/** Which draft the box holds: a conversation's, a project page's, or the new chat's. */
+const draftOf = () => state.activeId || (projectPage() ? `project:${state.projectPage}` : 'new');
 function paint(fn) {
-  const key = state.activeId || 'new';
+  const key = draftOf();
   if (key !== boxFor) {
-    if (!(carried && boxFor === 'new')) swappedAt = performance.now();
-    carried = false;
+    if (!(carried && boxFor === carried)) swappedAt = performance.now();
+    carried = null;
     boxFor = key;
   }
   return performance.now() - swappedAt > 500 ? fn() : still(fn);
@@ -123,7 +125,7 @@ export function initComposer(root, { onSend, onStop }) {
   on('active', () => loadJobs());
   on('turn-complete', () => loadJobs());
 
-  draftKey = state.activeId || 'new';
+  draftKey = draftOf();
   editor = createEditor({
     host: $('#composer-editor', root),
     attachRow: $('#attach-row', root),
@@ -197,7 +199,7 @@ export function initComposer(root, { onSend, onStop }) {
       closeKeepPop();
     }
     renderRight();
-    carried = !state.activeId;
+    carried = state.activeId ? null : draftKey;
     onSend(msg.text, msg.images, meta);
     renderLeft();
     renderKeep();
@@ -412,24 +414,27 @@ export function initComposer(root, { onSend, onStop }) {
     }
   });
 
+  // Swap drafts when the box goes to another conversation, or on or off a project's page.
+  const swapDraft = () => {
+    const key = draftOf();
+    if (key === draftKey) return false;
+    drafts[draftKey] = editor.value();
+    fileDrafts.set(draftKey, editor.files());
+    // Read before the files go in: that reports a change, which saves the box as it is.
+    const text = drafts[key] || '';
+    draftKey = key;
+    hideVisionNote();
+    editor.setFiles(fileDrafts.get(key) || []);
+    editor.setValue(text, { focus: false });
+    saveDrafts();
+    return true;
+  };
   on('session', render);
   on('active', () => {
     folderOpen = false;
     hostOpen = null;
     if (isKeepPopOpen('chat')) closeKeepPop({ instant: true });
-    // Swap drafts when the conversation changes.
-    const key = state.activeId || 'new';
-    if (key !== draftKey) {
-      drafts[draftKey] = editor.value();
-      fileDrafts.set(draftKey, editor.files());
-      // Read before the files go in: that reports a change, which saves the box as it is.
-      const text = drafts[key] || '';
-      draftKey = key;
-      hideVisionNote();
-      editor.setFiles(fileDrafts.get(key) || []);
-      editor.setValue(text, { focus: false });
-      saveDrafts();
-    }
+    swapDraft();
     editor.closeSlash();
     render();
   });
@@ -457,10 +462,16 @@ export function initComposer(root, { onSend, onStop }) {
     renderLeft();
     renderKeep();
   });
-  on('view', () => {
-    renderLeft();
-    renderKeep();
-  });
+  for (const ev of ['view', 'project-page'])
+    on(ev, () => {
+      if (swapDraft()) {
+        editor.closeSlash();
+        render();
+        return;
+      }
+      renderLeft();
+      renderKeep();
+    });
   on('models', () => {
     renderMeta();
     syncVision();
@@ -475,7 +486,8 @@ export function initComposer(root, { onSend, onStop }) {
 let skillCache = { key: null, at: 0, list: [] };
 function skillList() {
   const v0 = activeView();
-  const cwd = (v0 ? v0.session?.cwd : state.noFolder ? '' : state.cwd) || '';
+  const f = draftFolder();
+  const cwd = (v0 ? v0.session?.cwd : f.none ? '' : f.cwd) || '';
   if (skillCache.key !== cwd || Date.now() - skillCache.at > 30000) {
     skillCache = { key: cwd, at: Date.now(), list: skillCache.key === cwd ? skillCache.list : [] };
     transport
@@ -504,7 +516,7 @@ function slashCommands() {
   if (view && !view.running) {
     cmds.splice(3, 0, { id: 'compact', icon: 'layers-stack', label: 'ed.cmd.compact', run: () => transport.call('submit', { thread_id: view.id, op: { type: 'compact' } }).catch(() => {}) });
   }
-  if (!view) {
+  if (!view && !projectPage()) {
     cmds.push({ id: 'folder', icon: 'folder', label: 'ed.cmd.folder', run: () => { folderOpen = true; renderMeta(); } });
   }
   return cmds;
@@ -689,7 +701,7 @@ function gitHead(cwd, fresh = false) {
 }
 function refreshHead() {
   const view = activeView();
-  gitHead((view ? view.session?.cwd : state.cwd) || state.cwd || '', true);
+  gitHead((view ? view.session?.cwd : draftFolder().cwd) || state.cwd || '', true);
 }
 
 function branchChipHtml(cwd) {
@@ -752,19 +764,22 @@ function renderMeta() {
   if (!els.meta) return;
   const view = activeView();
   const locked = !!view;
-  const none = !view && state.noFolder;
-  const cwd = none ? '' : (view ? view.session?.cwd : state.cwd) || state.cwd || '';
+  // On a project's page the folder is the project's, and the page says which.
+  const here = !view && !!projectPage();
+  const folder = draftFolder();
+  const none = !view && folder.none;
+  const cwd = none ? '' : (view ? view.session?.cwd : folder.cwd) || state.cwd || '';
   const scratch = none || isScratch(cwd);
   const project = projectFor(cwd);
   const policy = current().approval_policy || 'always_ask';
   morph(
     els.meta,
     html`
-      <button type="button" class="pr-folder-chip" data-action="folder-chip" data-testid="composer-folder" data-locked="${locked}" data-project="${!!project}" data-scratch="${scratch}" aria-haspopup="${locked ? 'dialog' : 'menu'}" aria-expanded="${folderOpen}" title="${none ? t('folder.noneSub') : cwd}">
+      ${here ? '' : html`<button type="button" class="pr-folder-chip" data-key="folder" data-action="folder-chip" data-testid="composer-folder" data-locked="${locked}" data-project="${!!project}" data-scratch="${scratch}" aria-haspopup="${locked ? 'dialog' : 'menu'}" aria-expanded="${folderOpen}" title="${none ? t('folder.noneSub') : cwd}">
         <span class="pr-fc-ico">${icon(scratch ? 'message' : 'folder', 14)}</span>
         <span class="pr-fc-name">${none ? t('folder.none') : folderLabel(cwd)}</span>
         ${locked ? '' : icon('chevron-down', 12, 'pr-fc-chev')}
-      </button>
+      </button>`}
       ${folderOpen && !locked ? folderMenuHtml() : ''}
       ${folderOpen && locked
         ? html`<div class="pr-fm-card" role="dialog" data-exit>
@@ -776,7 +791,7 @@ function renderMeta() {
             </div>
           </div>`
         : ''}
-      ${branchChipHtml(cwd)}
+      ${here ? '' : branchChipHtml(cwd)}
       ${hostChipsHtml()}
       ${modelChipHtml()}
       <button type="button" class="pr-folder-chip pr-policy-chip" data-testid="permissions-selector-trigger" data-action="policy-menu" aria-haspopup="menu" aria-expanded="${!!menu}" title="${t(`policy.${policy}Desc`)}">
@@ -790,7 +805,7 @@ function renderMeta() {
 function renderPlaceholder() {
   const running = !!activeView()?.running;
   // After "拒絕，告訴 Prism 怎麼做": what to tell it, until the next message.
-  const newIn = state.activeId ? null : currentProject();
+  const newIn = state.activeId ? null : projectPage() || currentProject();
   els.input.placeholder = approvalHint(state.activeId) || (running ? t('composer.placeholderRunning') : keepWanted() ? t('kw.chat.orderPh') : runGoing() ? t('kw.chat.replyPh') : activeView()?.group ? t('grp.placeholder') : newIn ? t('pp.startPh', { name: newIn.name }) : t('composer.placeholder'));
 }
 
@@ -812,7 +827,7 @@ function render() {
  *  (and while another place is shown, this box is hidden: nothing to draw). */
 function keepHere() {
   const v = activeView();
-  return (state.view === 'chat' || state.view === 'home') && !v?.group && !(v && state.threads.find((x) => x.id === v.id)?.group_id);
+  return composerShown() && !v?.group && !(v && state.threads.find((x) => x.id === v.id)?.group_id);
 }
 
 /** The open conversation's run, while it goes or is paused (it can resume). */
@@ -1006,7 +1021,7 @@ function syncVision() {
 // (its native drop handler takes file drops before the page sees them).
 function initDrop() {
   let lastDrop = 0;
-  const accepts = () => state.view === 'chat' || state.view === 'home';
+  const accepts = composerShown;
   const veil = (on) => {
     if (els.box) els.box.dataset.drop = String(!!on);
   };

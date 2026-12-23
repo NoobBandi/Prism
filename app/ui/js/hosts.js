@@ -8,7 +8,7 @@
 
 import { state, activeView, emit, on } from './state.js';
 import { transport } from './transport.js';
-import { projectFor } from './projects.js';
+import { projectFor, draftFolder } from './projects.js';
 import { t } from './i18n.js';
 import { showPrompt, closePrompt, diffConfirm } from './ssh-prompt.js';
 
@@ -66,7 +66,8 @@ export function labelOf(id) {
 /** Hosts of the next new conversation: picked in the + menu, else the project's. */
 export function draftHosts() {
   if (Array.isArray(state.draft.ssh_hosts)) return state.draft.ssh_hosts;
-  const p = state.noFolder ? null : projectFor(state.cwd);
+  const f = draftFolder();
+  const p = f.none ? null : projectFor(f.cwd);
   return Array.isArray(p?.ssh_hosts) ? p.ssh_hosts : [];
 }
 

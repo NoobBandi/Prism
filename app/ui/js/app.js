@@ -26,7 +26,7 @@ import { openAddPalette } from './providers/palette.js';
 import './providers/onboard.js';
 import { closeVial } from './vial.js';
 import { featureOn } from './features.js';
-import { loadProjects, currentProject } from './projects.js';
+import { loadProjects, currentProject, draftFolder } from './projects.js';
 import { loadHosts, draftHosts, onSshEvent } from './hosts.js';
 import { initGlide } from './motion.js';
 import { initUpdater } from './updater.js';
@@ -39,7 +39,7 @@ import { initTables } from './tables.js';
 import { initExport } from './export.js';
 import { initWorkbench, toggleWorkbench } from './workbench.js';
 import { initImages, openImageSession, newImageSession, openImageWorks, loadImageSessions, currentImageTitle } from './images.js';
-import { initProjectsView, showProjects, projectsTitle } from './projects-view.js';
+import { initProjectsView, showProjects, projectsTitle, leaveProjectPage } from './projects-view.js';
 import { initGroupsView, showGroups, groupsTitle, loadGroups, groupFolder } from './groups-view.js';
 import { groupStatusOf } from './state.js';
 import { openSearch } from './search.js';
@@ -95,7 +95,7 @@ initChat({ scroll: $('#conversation'), stream: $('#stream'), planDock: $('#plan-
 initWorkbench($('#workbench'), $('#stage'));
 initSidebar($('#sidebar'), { newChat, openThread, deleteThread, deleteThreads, openSettings, newImage, openImage, openWorks, deleteImage });
 initImages($('#view-images'));
-initProjectsView($('#view-projects'), { openThread, startChat: startChatIn });
+initProjectsView($('#view-projects'), { openThread, startChat: startChatIn, focusComposer });
 initGroupsView($('#view-groups'), { startGroup, openThread, send: (text, images, meta) => send(text, images, meta), stop: () => stop(), loadThread });
 initExport({ loadThread });
 initSettings($('#settings-layer'), { reloadConfig });
@@ -155,17 +155,21 @@ const placeOf = (v) => (v === 'home' || v === 'chat' ? 'chat' : v);
     bottom in one: it travels between the two instead of jumping. */
 function glideComposer(box, before) {
   if (!box || state.prefs.motion === 'off' || prefersReducedMotion()) return;
-  const by = before - box.getBoundingClientRect().top;
-  if (Math.abs(by) > 2) box.animate([{ transform: `translateY(${by}px)` }, { transform: 'none' }], { duration: 560, easing: 'cubic-bezier(.45, .05, .15, 1)' });
+  const now = box.getBoundingClientRect();
+  const by = before.top - now.top;
+  const dx = before.left + before.width / 2 - (now.left + now.width / 2);
+  if (Math.abs(by) > 2) box.animate([{ transform: `translate(${dx}px, ${by}px)` }, { transform: 'none' }], { duration: 560, easing: 'cubic-bezier(.45, .05, .15, 1)' });
 }
 
-function setView(v) {
+/** Shows a place. `sent`: a message goes there from the box, which glides along. */
+function setView(v, { sent = false } = {}) {
   // Going somewhere (⌘N, a search result …) closes Settings, which sits over the view.
   closeSettingsModal();
   const from = state.view;
   const box = $('#composer-wrap');
-  const boxTop = (from === 'home' && v === 'chat') || (from === 'chat' && v === 'home') ? box?.getBoundingClientRect().top : null;
+  const boxAt = sent || (from === 'home' && v === 'chat') || (from === 'chat' && v === 'home') ? box?.getBoundingClientRect() : null;
   state.view = v;
+  if (v !== 'projects') leaveProjectPage();
   if (from && placeOf(from) !== placeOf(v)) {
     const el = document.getElementById(`view-${placeOf(v)}`);
     if (el) {
@@ -177,7 +181,7 @@ function setView(v) {
     }
   }
   stage.dataset.view = v;
-  if (boxTop !== null) glideComposer(box, boxTop);
+  if (boxAt) glideComposer(box, boxAt);
   const lit = v === 'home' || (v === 'images' && imagesEmpty);
   $('#ripple-backdrop').dataset.dormant = String(!lit || !state.prefs.ripple);
   if (lit) rippleInvalidate();
@@ -674,10 +678,10 @@ async function send(text, images = [], meta = {}) {
         else togglePicker($('#composer-wrap'));
         return;
       }
-      const noFolder = state.noFolder;
+      const { cwd, none: noFolder, project } = draftFolder();
       const hosts = draftHosts();
       const res = await transport.call('create_thread', {
-        ...(noFolder ? { scratch: true } : { cwd: state.cwd }),
+        ...(noFolder ? { scratch: true } : { cwd }),
         provider: d.provider,
         model: d.model,
         effort: d.effort,
@@ -697,7 +701,11 @@ async function send(text, images = [], meta = {}) {
       view.title = (meta.title || text).slice(0, 48);
       state.activeId = id;
       stage.dataset.running = 'false';
-      setView('chat');
+      if (project) {
+        state.cwd = cwd;
+        state.noFolder = false;
+      }
+      setView('chat', { sent: true });
       emit('active');
       state.threads.unshift({ id, title: view.title, cwd: res.cwd || (noFolder ? '' : state.cwd), provider: d.provider, model: d.model, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), message_count: 0, ssh_hosts: hosts });
       view.session = view.session || { provider: d.provider, model: d.model, cwd: res.cwd || state.cwd, effort: d.effort, mode: d.mode, approval_policy: d.approval_policy, ssh_hosts: hosts, extra_prompt: extraPrompt };

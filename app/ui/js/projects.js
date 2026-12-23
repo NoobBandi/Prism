@@ -27,6 +27,21 @@ export function projectFor(cwd) {
   return (state.projects || []).find((p) => norm(p.cwd) === c) || null;
 }
 
+/** Where a new conversation would start: the project whose page is open, else
+ *  the folder picked on the new-chat screen. */
+export function draftFolder() {
+  const p = projectPage();
+  return p ? { cwd: p.cwd, none: false, project: p } : { cwd: state.cwd, none: !!state.noFolder, project: null };
+}
+
+/** The project whose page is open (the message box is on it), or null. */
+export function projectPage() {
+  return (state.view === 'projects' && (state.projects || []).find((p) => p.id === state.projectPage)) || null;
+}
+
+/** Whether the message box is on screen. */
+export const composerShown = () => state.view === 'chat' || state.view === 'home' || !!projectPage();
+
 /** The project of what is on screen: the open conversation's, or the one a new
  *  chat would start in. null elsewhere, and for a group's conversation. */
 export function currentProject() {
