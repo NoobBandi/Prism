@@ -69,7 +69,7 @@ export const en = {
   'upd.installing': 'Installing…',
   'upd.restarting': 'Relaunching…',
   'upd.failed': 'Update failed',
-  'upd.retry': 'Update failed — click to try again',
+  'upd.retry': 'Failed. Click to retry',
   'upd.later': 'Not now (remind me next time)',
   'upd.version': 'Version',
   'upd.check': 'Check for updates',
