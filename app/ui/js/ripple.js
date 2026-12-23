@@ -50,7 +50,13 @@ export function initRipple(backdropEl, listenEl) {
     if (!greet) return field.setCalmZones([]);
     const c = canvas.getBoundingClientRect();
     const g = greet.getBoundingClientRect();
-    field.setCalmZones([{ x: g.left - c.left - 28, y: g.top - c.top - 14, w: g.width + 56, h: g.height + 28 }]);
+    const zones = [{ x: g.left - c.left - 28, y: g.top - c.top - 14, w: g.width + 56, h: g.height + 28 }];
+    // The input box stands in the field on a new conversation: nothing behind the small print under it.
+    const box = document.getElementById('composer-wrap')?.getBoundingClientRect();
+    // (Its height from the dock, which stands still while the box glides up.)
+    const dock = document.getElementById('composer-dock')?.getBoundingClientRect();
+    if (box?.width) zones.push({ x: box.left - c.left, y: dock.top - c.top + 10, w: box.width, h: dock.height - 26, alpha: 0.06, feather: 44 });
+    field.setCalmZones(zones);
   };
 
   const setup = () => {
@@ -159,6 +165,9 @@ export function initRipple(backdropEl, listenEl) {
     clearTimeout(resizeT);
     resizeT = setTimeout(setup, 200);
   }).observe(canvas);
+  // More lines in the box: the quiet place grows with it.
+  const dockEl = document.getElementById('composer-dock');
+  if (dockEl) new ResizeObserver(() => { if (field && !dormant()) { calm(); wake(); } }).observe(dockEl);
   setup();
 
   ctrl = {

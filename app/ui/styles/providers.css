@@ -490,14 +490,14 @@ a.pv-btn { text-decoration: none; }
 :lang(en) .ag-v2-stage, .ag-v2-stage:lang(en) { --pv-flabel: 84px; }
 
 /* ── First run: the chat home becomes the setup screen ────────────────────── */
-/* While no provider exists the card replaces the greeting and the prompt
-   suggestions (they need a model); chat.js renders them, so hide them here. */
-.pr-home:has(> .pv-home-slot[data-first-run="true"]) > :is(.pr-home-greet, .pr-home-sub, .pr-home-suggest) { display: none; }
+/* While no provider exists the card replaces the greeting (it needs a model);
+   chat.js renders it, so hide it here. */
+.pr-home:has(> .pv-home-slot[data-first-run="true"]) > :is(.pr-home-greet, .pr-home-sub) { display: none; }
 .pv-home-slot[data-first-run="true"] { margin-top: 0; }
 .pv-home-slot { display: block; margin-top: 26px; width: min(560px, 100%); }
 .pv-onb { display: flex; flex-direction: column; gap: 14px; padding: 4px 2px 0; }
 .pv-onb-title { margin: 0; font: 600 22px/1.25 var(--ag-v2-display-font); letter-spacing: -0.015em; color: var(--foreground); }
-.pv-onb-sub { margin: -8px 0 0; font: 400 13.5px/1.6 var(--ag-v2-font-sans); color: var(--muted-foreground); max-width: 44ch; }
+.pv-onb-sub { margin: -8px auto 0; font: 400 13.5px/1.6 var(--ag-v2-font-sans); color: var(--muted-foreground); max-width: 44ch; }
 .pv-onb-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .pv-onb-tile {
   all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 11px; padding: 13px 14px; cursor: pointer;

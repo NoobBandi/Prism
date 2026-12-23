@@ -299,7 +299,6 @@ function onStreamClick(e) {
     }
     return;
   }
-  if (act?.dataset.action === 'suggest') return emit('suggest', act.textContent.trim());
   if (act?.dataset.action === 'toggle-changes') {
     const key = act.closest('[data-foot]')?.dataset.foot;
     if (key) {
@@ -967,15 +966,11 @@ function greeting() {
 }
 
 function homeHtml() {
-  const sugg = ['home.suggest1', 'home.suggest2', 'home.suggest3', 'home.suggest4'];
   return html`
     <div class="pr-home" data-testid="home-view">
       ${homeSlotHtml()}
       <h1 class="pr-home-greet" data-testid="home-greeting">${greeting()}</h1>
       <p class="pr-home-sub">${t('home.sub')}</p>
-      <div class="pr-home-suggest">
-        ${sugg.map((k) => html`<button type="button" class="pr-suggest" data-action="suggest">${icon('sparkle', 13)}<span>${t(k)}</span></button>`)}
-      </div>
     </div>`;
 }
 

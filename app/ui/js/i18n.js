@@ -10,10 +10,6 @@ const zhTW = {
   'home.sub': '在專案資料夾裡讀檔、改檔、跑指令 — 每一步修改都會先問你。',
   'home.folder': '專案資料夾',
   'home.pick': '選擇資料夾',
-  'home.suggest1': '說明這個專案的架構',
-  'home.suggest2': '找出可能的 bug 並修正',
-  'home.suggest3': '幫我寫單元測試',
-  'home.suggest4': '整理 README',
 
   'sidebar.new': '新對話',
   'sidebar.search': '搜尋對話…',
@@ -532,10 +528,6 @@ const en = {
   'home.sub': 'Reads, edits and runs commands in your project folder — every change asks you first.',
   'home.folder': 'Project folder',
   'home.pick': 'Choose folder',
-  'home.suggest1': 'Explain this project’s architecture',
-  'home.suggest2': 'Find and fix a likely bug',
-  'home.suggest3': 'Write unit tests',
-  'home.suggest4': 'Tidy up the README',
 
   'sidebar.new': 'New chat',
   'sidebar.search': 'Search chats…',

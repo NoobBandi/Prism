@@ -4,7 +4,7 @@ import { swapTitle } from './title-swap.js';
 import { transport } from './transport.js';
 import './errlog.js';
 import { state, on, emit, getView, activeView, applyEvent, addUserBlock, loadRecord } from './state.js';
-import { html, raw, setHtml, morph, $, basename, fmtUsd, debounce } from './util.js';
+import { html, raw, setHtml, morph, $, basename, fmtUsd, debounce, prefersReducedMotion } from './util.js';
 import { icon } from './icons.js';
 import { t, setLang, onLang } from './i18n.js';
 import { applyTheme, applyMotion, applySerif } from './theme.js';
@@ -151,10 +151,20 @@ on('image-busy', (busy) => (stage.dataset.igBusy = String(busy)));
 
 const placeOf = (v) => (v === 'home' || v === 'chat' ? 'chat' : v);
 
+/** The input box stands under the greeting on a new conversation and at the
+    bottom in one: it travels between the two instead of jumping. */
+function glideComposer(box, before) {
+  if (!box || state.prefs.motion === 'off' || prefersReducedMotion()) return;
+  const by = before - box.getBoundingClientRect().top;
+  if (Math.abs(by) > 2) box.animate([{ transform: `translateY(${by}px)` }, { transform: 'none' }], { duration: 560, easing: 'cubic-bezier(.45, .05, .15, 1)' });
+}
+
 function setView(v) {
   // Going somewhere (⌘N, a search result …) closes Settings, which sits over the view.
   closeSettingsModal();
   const from = state.view;
+  const box = $('#composer-wrap');
+  const boxTop = (from === 'home' && v === 'chat') || (from === 'chat' && v === 'home') ? box?.getBoundingClientRect().top : null;
   state.view = v;
   if (from && placeOf(from) !== placeOf(v)) {
     const el = document.getElementById(`view-${placeOf(v)}`);
@@ -167,6 +177,7 @@ function setView(v) {
     }
   }
   stage.dataset.view = v;
+  if (boxTop !== null) glideComposer(box, boxTop);
   const lit = v === 'home' || (v === 'images' && imagesEmpty);
   $('#ripple-backdrop').dataset.dormant = String(!lit || !state.prefs.ripple);
   if (lit) rippleInvalidate();

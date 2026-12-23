@@ -38,7 +38,13 @@ body[data-theme="light"] { background: #f4f7fb; }
 .pr-conversation { flex: 1 1 auto; min-height: 0; }
 .ag-v2-stage .pr-conversation[data-testid="conversation-view"] { padding: 22px 24px 28px; }
 .pr-stream { padding-bottom: 8px; }
-.pr-stream[data-home="true"] { min-height: 100%; justify-content: center; }
+/* New conversation: logo, greeting and input box stand together a little above
+   the middle. The space above is fixed, so typing more lines grows the box
+   downwards and nothing over it moves. */
+#stage[data-view="home"] .pr-conversation { flex: 0 1 auto; margin-top: clamp(0px, calc((100vh - 420px) * 0.4), 34vh); }
+#stage[data-view="home"] .pr-conversation:has([data-first-run="true"]) { margin-top: clamp(0px, calc((100vh - 560px) * 0.36), 20vh); }
+.ag-v2-stage[data-view="home"] .pr-conversation[data-testid="conversation-view"] { padding-bottom: 8px; }
+#stage[data-view="home"] #composer-dock { background: none; }
 
 /* Titlebar */
 .pr-titlebar { gap: 12px; }
@@ -137,7 +143,7 @@ body[data-theme="light"] { background: #f4f7fb; }
 .pr-row-del:hover { color: var(--danger) !important; }
 
 /* ── Home ─────────────────────────────────────────────────────────────────── */
-.pr-home { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 14px; padding: 6vh 0 2vh; animation: agProseEnter 520ms var(--ag-ease-out) both; }
+.pr-home { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 14px; animation: agProseEnter 520ms var(--ag-ease-out) both; }
 .pr-home-badge {
   display: inline-flex; align-items: center; gap: 8px; padding: 3px 10px 3px 8px; border-radius: 999px;
   font: 500 10px/16px var(--ag-v2-font-mono); letter-spacing: 0.12em; color: var(--muted-foreground);
@@ -153,7 +159,7 @@ body[data-theme="light"] { background: #f4f7fb; }
   margin: 4px 0 0; font-family: var(--ag-v2-display-font); font-weight: var(--ag-v2-display-weight);
   letter-spacing: var(--ag-v2-display-tracking); font-size: 34px; line-height: 1.2; color: var(--foreground);
 }
-.pr-home-sub { margin: 0; max-width: 460px; font-size: 13.5px; line-height: 1.6; color: var(--muted-foreground); }
+.pr-home-sub { margin: 0; max-width: 600px; font-size: 13.5px; line-height: 1.6; color: var(--muted-foreground); }
 .pr-home-suggest { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: min(560px, 100%); margin-top: 18px; }
 .pr-suggest {
   display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: var(--ag-v2-r-md);
