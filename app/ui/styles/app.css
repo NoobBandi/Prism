@@ -745,7 +745,7 @@ html[data-shell="tauri"] .pr-tb-lead { padding-left: 84px; }
   transition: padding-left var(--pr-side-dur) var(--pr-side-ease);
 }
 #stage[data-side="mini"] > .pr-titlebar .ag-v2-titlebar-left { padding-left: var(--pr-mini-w); }
-.pr-titlebar .ag-v2-titlebar-left .pr-tb-title { max-width: calc(100% - 400px); }
+.pr-titlebar .ag-v2-titlebar-left .pr-tb-title { max-width: calc(100% - 680px); }
 .pr-tb-lead { grid-column: 1; grid-row: 1; position: relative; z-index: 1; }
 .pr-titlebar .ag-v2-titlebar-actions { grid-column: 3; grid-row: 1; position: relative; z-index: 1; margin-right: 12px; }
 /* The panel buttons (usage, workbench, inspector) fold away together where there are no panels (groups.css). */
@@ -754,6 +754,13 @@ html[data-shell="tauri"] .pr-tb-lead { padding-left: 84px; }
 /* The RUNNING chip hangs off the title's right edge so the title itself stays centred. */
 .pr-tb-title { position: relative; display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
 .pr-tb-title .pr-run-chip { position: absolute; left: calc(100% + 10px); top: 50%; transform: translateY(-50%); white-space: nowrap; }
+/* A narrow window: the title starts at the content's left edge, clear of the buttons on the right. */
+@media (max-width: 1280px) {
+  .pr-titlebar .ag-v2-titlebar-left { justify-content: flex-start; padding-left: calc(var(--pr-side-w) + 18px); }
+  #stage[data-side="mini"] > .pr-titlebar .ag-v2-titlebar-left { padding-left: calc(max(var(--pr-mini-w), var(--pr-lead-min)) + 18px); }
+  .pr-titlebar .ag-v2-titlebar-left .pr-tb-title { max-width: calc(100% - 400px); }
+  .pr-tb-title .pr-run-chip { gap: 0; padding: 0 7px; font-size: 0; }
+}
 .pr-tb-btn {
   display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; flex: none;
   border: 0; border-radius: var(--ag-v2-r-sm); background: transparent; color: var(--muted-foreground); cursor: pointer;
