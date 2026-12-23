@@ -296,6 +296,9 @@ impl Thread {
         }
         out.push(grp::ask_spec(ctx.root));
         out.push(grp::plan_spec());
+        if ctx.root {
+            out.push(grp::icon_spec());
+        }
         out
     }
 
@@ -326,11 +329,15 @@ impl Thread {
         Some(PlanStore::new(ctx.home.as_deref()?, &ctx.conversation))
     }
 
-    /// `ask` and `group_plan`.
+    /// `ask`, `group_plan` and `group_icon`.
     pub(super) async fn run_group_tool(&mut self, call: &Call) -> Result<Part, Cancelled> {
         self.emit(Event::ToolCallBegin { call_id: call.id.clone(), name: call.name.clone(), arguments: call.args.clone(), read_only: true });
         let start = std::time::Instant::now();
-        let out = if call.name == grp::ASK_TOOL { self.ask(call).await? } else { self.group_plan(&call.args) };
+        let out = match call.name.as_str() {
+            grp::ASK_TOOL => self.ask(call).await?,
+            grp::ICON_TOOL => self.group_icon(&call.args).await?,
+            _ => self.group_plan(&call.args),
+        };
         Ok(self.finish_call(call, Ok(out), start.elapsed().as_millis() as u64))
     }
 
@@ -399,6 +406,27 @@ impl Thread {
             };
             self.handle_turn_op(op).await;
         }
+    }
+
+    /// Has the group's icon drawn; the room shows the pictures.
+    async fn group_icon(&mut self, args: &Value) -> Result<ToolOutput, Cancelled> {
+        use crate::images::icon;
+        let Some(ctx) = self.group.clone().filter(|c| c.root) else {
+            return Ok(ToolOutput::err("Only the lead can have the group's icon drawn."));
+        };
+        if self.persist_away() {
+            return Ok(ToolOutput::err("The person is away, and the icon is theirs to pick. Leave it for when they are back."));
+        }
+        let group = ctx.lock().g.group.clone();
+        let text = args.get("subject").and_then(Value::as_str).unwrap_or("").to_string();
+        let services = self.services.clone();
+        let started = self.drive(async move { services.draw_group_icon(&group, &text, &ctx.me).await }).await?;
+        Ok(match started.map_err(|e| e.to_string()) {
+            Ok(()) => ToolOutput::ok("The image model is drawing. The pictures will appear in the room, where the person picks one. Tell them so in one short sentence."),
+            Err(e) if e == icon::NO_MODEL => ToolOutput::err("No image model is connected. Tell the person they can connect one in Settings › Providers (Qwen/DashScope, OpenRouter, OpenAI or Google Gemini), or upload a picture from the group's info panel."),
+            Err(e) if e == icon::BUSY => ToolOutput::err("An icon for this group is being drawn already. Wait for it; don't start another."),
+            Err(e) => ToolOutput::err(e),
+        })
     }
 
     fn group_plan(&mut self, args: &Value) -> ToolOutput {

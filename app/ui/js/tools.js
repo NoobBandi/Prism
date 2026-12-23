@@ -135,6 +135,8 @@ export function argsSummary(name, args) {
       return str(a.query);
     case 'web_fetch':
       return str(a.url).replace(/^https?:\/\//i, '');
+    case 'group_icon':
+      return str(a.subject);
     case 'group_plan':
       return `${str(a.action || 'read')}${a.base_revision != null ? ` · r${a.base_revision}` : ''}`;
     case 'ask': {

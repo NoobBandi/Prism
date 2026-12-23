@@ -830,6 +830,18 @@ impl Bridge {
                     }
                 }
             });
+            // Group icons: drawn, or failed.
+            let mut icons = engine.icons().subscribe();
+            let icon_sink = sink.clone();
+            tokio::spawn(async move {
+                loop {
+                    match icons.recv().await {
+                        Ok(d) => icon_sink(json!({ "thread_id": Value::Null, "event": { "type": "group_icon", "session_id": d.session_id, "generation": d.generation } })),
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(_) => break,
+                    }
+                }
+            });
             // Background processes: every change goes to its conversation's UI.
             let mut jobs = engine.background().subscribe();
             let job_sink = sink.clone();
@@ -1514,10 +1526,21 @@ impl Handler for Bridge {
                         negative: text("negative"),
                         quality: text("quality"),
                         trusted_references: false,
+                        icon: None,
                     })
                     .await
                     .map_err(err)?;
                 Ok(json!({"session": session, "generation": generation}))
+            }
+            // A group's icon: drawn in its room (`/icon`), told by `group_icon` events.
+            "group_icons" => Ok(serde_json::to_value(self.engine.icons().of(str_arg(&args, "id")?)).map_err(err)?),
+            "group_icon_draw" => {
+                let id = str_arg(&args, "id")?;
+                let group = prism_config::groups::load_groups().into_iter().find(|g| g.id == id).ok_or_else(|| format!("no group {id}"))?;
+                let text = |k: &str| args.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+                let model = text("provider").zip(text("model")).map(|(p, m)| (p.to_string(), m.to_string()));
+                let drawn = self.engine.draw_group_icon(&group, text("text").unwrap_or(""), text("style").unwrap_or(""), model).await.map_err(err)?;
+                Ok(serde_json::to_value(drawn).map_err(err)?)
             }
             // ── Video generation ─────────────────────────────────────────────
             "video_models" => {

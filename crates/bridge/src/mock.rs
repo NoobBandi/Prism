@@ -3071,7 +3071,8 @@ impl Handler for MockBridge {
                     .collect();
                 Ok(Value::Array(out))
             }
-            "image_sessions" | "image_library" | "video_models" => Ok(json!([])),
+            "image_sessions" | "image_library" | "video_models" | "group_icons" => Ok(json!([])),
+            "group_icon_draw" => Err(prism_engine::images::icon::NO_MODEL.into()),
             "create_thread" => {
                 let mut args = args;
                 crate::take_scratch(&mut args, false)?;

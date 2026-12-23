@@ -189,7 +189,7 @@ fn gemini(base: &str, a: &Asked, before: usize) -> Answer {
 }
 
 fn req<'a>(p: &'a ProviderConfig, model: &'a str, prompt: &'a str, size: Size<'a>, refs: &'a [String]) -> GenerateRequest<'a> {
-    GenerateRequest { session_id: None, provider_id: "p", provider: p, api_key: Some("k".into()), model, prompt, size, n: 2, references: refs, seed: Some(7), negative: Some("blurry"), quality: Some("high"), trusted_references: false }
+    GenerateRequest { session_id: None, provider_id: "p", provider: p, api_key: Some("k".into()), model, prompt, size, n: 2, references: refs, seed: Some(7), negative: Some("blurry"), quality: Some("high"), trusted_references: false, icon: None }
 }
 
 fn film(model: &str, prompt: &str, tier: &str, seconds: u32, frames: &[String]) -> Request {

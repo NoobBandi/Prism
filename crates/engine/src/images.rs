@@ -25,6 +25,7 @@ pub mod caps;
 pub mod catalog;
 pub mod files;
 pub mod host;
+pub mod icon;
 mod jobs;
 mod send;
 pub mod video;
@@ -96,6 +97,9 @@ pub struct Generation {
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Set when these were drawn as a group's icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<icon::IconFor>,
     /// Absolute paths of the saved images.
     #[serde(default)]
     pub images: Vec<String>,
@@ -528,6 +532,8 @@ pub struct GenerateRequest<'a> {
     /// The caller checked `references` itself (a group's image member passes
     /// a file of the work folder); otherwise they must be library images.
     pub trusted_references: bool,
+    /// These are drawn as a group's icon.
+    pub icon: Option<icon::IconFor>,
 }
 
 #[derive(Clone, Copy)]
@@ -638,6 +644,7 @@ pub async fn generate(req: GenerateRequest<'_>) -> anyhow::Result<(ImageSession,
         negative: negative(&req, &limits),
         quality: quality.filter(|q| *q != "auto").map(str::to_string),
         created_at: created,
+        icon: req.icon.clone(),
         status: "done".into(),
         ..Default::default()
     };

@@ -25,6 +25,7 @@ use support::*;
 struct GroupServices {
     providers: HashMap<String, Arc<MockProvider>>,
     images: Mutex<Vec<ImageJob>>,
+    icons: Mutex<Vec<(String, String)>>,
 }
 
 #[async_trait]
@@ -47,6 +48,12 @@ impl Services for GroupServices {
     }
     async fn reference_limit(&self, _provider: &str, _model: &str) -> Option<usize> {
         Some(3)
+    }
+    async fn draw_group_icon(&self, _group: &prism_protocol::Group, text: &str, by: &str) -> anyhow::Result<()> {
+        let mut drawn = self.icons.lock().unwrap();
+        anyhow::ensure!(drawn.is_empty(), prism_engine::images::icon::BUSY);
+        drawn.push((text.into(), by.into()));
+        Ok(())
     }
     async fn generate_image(&self, job: ImageJob) -> anyhow::Result<Vec<PathBuf>> {
         std::fs::create_dir_all(&job.out_dir)?;
@@ -125,7 +132,7 @@ fn start_group_in(group: Group, scripts: Vec<(&'static str, Vec<Step>)>, dir: te
             p[id].push(s);
         }
     }
-    let services = Arc::new(GroupServices { providers: p.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(), images: Mutex::new(vec![]) });
+    let services = Arc::new(GroupServices { providers: p.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(), images: Mutex::new(vec![]), icons: Mutex::new(vec![]) });
     let cps = Arc::new(MockCheckpoints::default());
     let env = ThreadEnv {
         config: Config::default(),
@@ -212,6 +219,32 @@ fn all_text(req: &ModelRequest) -> String {
 
 fn names(req: &ModelRequest) -> Vec<String> {
     req.tools.iter().map(|t| t.name.clone()).collect()
+}
+
+/// "Make an icon for the group": the lead has it drawn, once, and only the lead can.
+#[tokio::test]
+async fn the_lead_has_the_groups_icon_drawn() {
+    let mut g = start_group(
+        studio(GroupBudgets::default()),
+        vec![
+            (
+                "lead",
+                vec![
+                    Step::Events(calls(&[("i1", "group_icon", r#"{"subject":"a paper bag, pixel art"}"#), ("i2", "group_icon", "{}"), ("a1", "assign", r#"{"to":["coder"],"brief":"Say hi"}"#)])),
+                    Step::Events(text("It is on the way.")),
+                ],
+            ),
+            ("coder", vec![Step::Events(text("hi"))]),
+        ],
+    );
+    g.say("@Lead draw us an icon");
+    let (_, reason) = g.turn().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    assert_eq!(*g.services.icons.lock().unwrap(), [("a paper bag, pixel art".to_string(), "lead".to_string())]);
+    let lead = g.reqs("lead");
+    let told = all_text(&lead[1]);
+    assert!(told.contains("The image model is drawing") && told.contains("being drawn already"), "{told}");
+    assert!(names(&lead[0]).contains(&"group_icon".to_string()) && !names(&g.reqs("coder")[0]).contains(&"group_icon".to_string()));
 }
 
 #[tokio::test]
@@ -1032,7 +1065,7 @@ async fn a_lead_that_cannot_see_pictures_gets_their_paths() {
     let home = tempfile::tempdir().unwrap();
     let p = MockProvider::new(vec![]);
     p.push(Step::Events(text("I can't see it, but it's saved")));
-    let services = Arc::new(GroupServices { providers: [("rev".to_string(), p.clone())].into_iter().collect(), images: Mutex::new(vec![]) });
+    let services = Arc::new(GroupServices { providers: [("rev".to_string(), p.clone())].into_iter().collect(), images: Mutex::new(vec![]), icons: Mutex::new(vec![]) });
     let env = ThreadEnv {
         config: Config::default(),
         services,

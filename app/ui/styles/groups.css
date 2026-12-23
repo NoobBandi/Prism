@@ -629,21 +629,28 @@
 .gp-p-icon:hover .gp-p-iconpen, .gp-p-icon:focus-visible .gp-p-iconpen, .gp-p-icon[aria-expanded="true"] .gp-p-iconpen, .gp-p-icon[data-saved="true"] .gp-p-iconpen { opacity: 1; }
 .gp-rhead > .gf-pic { margin-right: 4px; }
 
-/* Icons drawn by an image model. */
-.gp-ai-row { display: flex; gap: 8px; }
-.gp-ai-row .pr-select:first-child { flex: 1; min-width: 0; }
-.gp-ai-row .pr-select:last-child { flex: none; width: 110px; }
-.gp-ai-style { padding: 0 12px; }
-.pr-host-form:has(.gp-ai) .pv-form-foot [hidden] { display: none; }
-.gp-ai-shots { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
-.gp-ai-shots:empty { display: none; }
-.gp-ai-shot { all: unset; box-sizing: border-box; position: relative; display: block; aspect-ratio: 1; border-radius: 28%; overflow: hidden; cursor: pointer; transition: box-shadow 140ms var(--pr-ease-out, ease); }
-.gp-ai-shot:disabled { cursor: default; }
-.gp-ai-shot > img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.gp-ai-shot[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--surface-1), 0 0 0 5px var(--foreground); }
-.gp-ai-shot:focus-visible { box-shadow: 0 0 0 3px var(--surface-1), 0 0 0 5px color-mix(in srgb, var(--foreground) 45%, transparent); }
-.gp-ai-none { margin: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.6; color: var(--muted-foreground); }
-.gp-ai-none b { font-weight: 600; color: var(--foreground); }
+/* An icon drawn in the room: the pictures as a message, what to do with them under it. */
+.gp-ic-face { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; color: var(--muted-foreground); box-shadow: inset 0 0 0 1px var(--border); }
+.gp-ic .gp-msg-body { width: 100%; max-width: calc(100% - 40px); }
+.gp-ic-say { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--foreground); }
+.gp-ic-say b { font-weight: 600; }
+.gp-ic-bad { color: var(--destructive, #d2555a); }
+/* Four side by side, two by two where that would make them tiny. */
+.gp-ic-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(56px, calc((100% - 36px) / 4)), 1fr)); max-width: 452px; gap: 12px; margin: 4px 0 2px; }
+.gp-ic-shot { all: unset; box-sizing: border-box; position: relative; display: block; aspect-ratio: 1; border-radius: 28%; overflow: hidden; cursor: pointer; transition: box-shadow 140ms var(--pr-ease-out, ease), transform 140ms var(--pr-ease-out, ease); }
+.gp-ic-shot:disabled { cursor: default; }
+.gp-ic-shot:not(:disabled):hover { transform: translateY(-2px); }
+.gp-ic-shot > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.gp-ic-shot[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--background), 0 0 0 5px var(--foreground); }
+.gp-ic-shot:focus-visible { box-shadow: 0 0 0 3px var(--background), 0 0 0 5px color-mix(in srgb, var(--foreground) 45%, transparent); }
+.gp-ic-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+.gp-ic-chip, .gp-ic-model select { all: unset; box-sizing: border-box; height: 28px; padding: 0 11px; border-radius: 14px; font: 500 12.5px/28px var(--ag-v2-font-sans); color: var(--secondary-foreground); cursor: pointer; transition: background 120ms, color 120ms; }
+.gp-ic-chip { box-shadow: inset 0 0 0 1px var(--border); }
+.gp-ic-chip:hover, .gp-ic-model select:hover { background: var(--hover-wash); color: var(--foreground); }
+.gp-ic-chip:focus-visible, .gp-ic-model select:focus-visible { box-shadow: var(--focus-glow); }
+.gp-ic-model { position: relative; display: inline-flex; align-items: center; min-width: 0; color: var(--placeholder); }
+.gp-ic-model select { max-width: 200px; padding-right: 26px; font-weight: 400; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gp-ic-model svg { position: absolute; right: 10px; pointer-events: none; }
 
 /* Placing a picture in its frame. */
 .gp-crop { display: flex; align-items: center; justify-content: center; gap: 28px; padding: 6px 0 14px; }

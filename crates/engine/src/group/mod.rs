@@ -26,6 +26,7 @@ pub mod runtime;
 pub const ASSIGN_TOOL: &str = "assign";
 pub const ASK_TOOL: &str = "ask";
 pub const PLAN_TOOL: &str = "group_plan";
+pub const ICON_TOOL: &str = "group_icon";
 /// Members one `assign` call may target.
 pub const MAX_TARGETS: usize = 4;
 /// Files one `assign` call may pass.
@@ -34,7 +35,7 @@ pub const MAX_FILES: usize = 5;
 pub const DEFAULT_IMAGE_DIR: &str = "assets/generated";
 
 pub fn is_group_tool(name: &str) -> bool {
-    matches!(name, ASSIGN_TOOL | ASK_TOOL | PLAN_TOOL)
+    matches!(name, ASSIGN_TOOL | ASK_TOOL | PLAN_TOOL | ICON_TOOL)
 }
 
 /// A drawing request for an image member (see `Services::generate_image`).
@@ -161,6 +162,21 @@ append adds a paragraph at the end. Keep it short.".into(),
                 "base_revision": { "type": "integer" }
             },
             "required": ["action"]
+        }),
+    }
+}
+
+/// The lead's tool for the group's own icon.
+pub fn icon_spec() -> ToolSpec {
+    ToolSpec {
+        name: ICON_TOOL.into(),
+        description: "Draw an icon for this group with an image model. Use it only when the person asks for a group icon (or to change or redraw it): it uses their image credit. \
+The pictures appear in the room by themselves a little later and the person picks one there; you don't see them. Afterwards say in one short sentence that they are on the way, nothing more.".into(),
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "subject": { "type": "string", "description": "What to draw, and the style if the person named one, with every wish they gave in this conversation. Leave it out when they left it to you." }
+            }
         }),
     }
 }
@@ -744,7 +760,7 @@ pub fn router_prompt(group: &Group, recent: &str, message: &str) -> String {
     }
     s.push_str(&format!(
         "\nNew message from the person:\n{message}\n\n\
-Rules: choose one member whose role clearly fits; choose the lead for planning, general questions, follow-ups to the lead, or work that needs several members (the lead hands it out); choose \"everyone\" only when the person wants everyone's view. A follow-up usually goes to whoever the person was just talking with.\n\
+Rules: choose one member whose role clearly fits; choose the lead for planning, general questions, follow-ups to the lead, the group's own icon, or work that needs several members (the lead hands it out); choose \"everyone\" only when the person wants everyone's view. A follow-up usually goes to whoever the person was just talking with.\n\
 Answer with JSON only: {{\"to\": [\"<member id>\"]}} or {{\"to\": \"everyone\"}}."
     ));
     s

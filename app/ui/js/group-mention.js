@@ -101,7 +101,8 @@ export function syncMirror(ta, g, scrolled = false) {
   const enc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   let out = '';
   let at = 0;
-  for (const s of mentionSpans(text, g)) {
+  const cmd = /^\/(?:icon|圖示)(?=\s|$)/i.exec(text);
+  for (const s of [...(cmd ? [{ from: 0, to: cmd[0].length }] : []), ...mentionSpans(text, g)]) {
     out += `${enc(text.slice(at, s.from))}<mark class="gp-at">${enc(text.slice(s.from, s.to))}</mark>`;
     at = s.to;
   }
@@ -135,13 +136,22 @@ export function closeMenu() {
 
 export const menuOpen = () => !!menu;
 
+// What "/" at the start of the box offers (written in full, Enter sends it). `keys`: what finds it.
+const COMMANDS = [{ id: '/icon', cmd: true, icon: 'image', name: '/icon', title: 'grp.icon.cmd', keys: ['icon', '圖示', 'logo', 'avatar', '頭像'] }];
+
+/** "/ico" being typed as the whole start of the box, else null. */
+function commandAt(ta) {
+  const m = /^\/(\S{0,20})$/.exec(ta.value.slice(0, ta.selectionStart));
+  return m ? { from: 0, q: m[1].toLowerCase(), cmd: true } : null;
+}
+
 /** Opens, filters or closes the menu after the text or caret moved. */
 export function updateMenu(ta, g) {
-  const at = ta && g ? queryAt(ta) : null;
+  const at = ta && g ? commandAt(ta) || queryAt(ta) : null;
   const all = { id: ALL_ID, name: t('grp.at.all'), title: t('grp.at.allSub'), all: true };
   const pool = callable(g).length > 1 ? [all, ...callable(g)] : callable(g);
   const fits = (m) => [m.name, m.title || '', ...(m.all ? EVERYONE : [])].some((k) => k.toLowerCase().includes(at.q));
-  const items = at ? pool.filter(fits) : [];
+  const items = !at ? [] : at.cmd ? COMMANDS.filter((c) => c.name !== `/${at.q}` && c.keys.some((k) => k.startsWith(at.q))) : pool.filter(fits);
   if (!at || !items.length) return closeMenu();
   const form = ta.closest('form');
   let el = menu?.el;
@@ -167,6 +177,14 @@ export function updateMenu(ta, g) {
 
 function draw() {
   const { el, items, idx, g } = menu;
+  if (items[0].cmd) {
+    setHtml(el, html`<div class="gp-atmenu-head">${t('ed.commands')}</div>${items.map((c, i) => html`<button type="button" class="gp-atmenu-item" role="option" aria-selected="${i === idx}" data-at="${c.id}" tabindex="-1">
+      <span class="gp-atmenu-all" aria-hidden="true">${icon(c.icon, 16)}</span>
+      <span class="gp-atmenu-text"><b>${c.name}</b><small>${t(c.title)}</small></span>
+      ${i === idx ? raw('<kbd>↵</kbd>') : ''}
+    </button>`)}`);
+    return;
+  }
   setHtml(el, html`<div class="gp-atmenu-head">${t('grp.mention')}</div>${items.map((m, i) => html`<button type="button" class="gp-atmenu-item" role="option" aria-selected="${i === idx}" data-at="${m.id}" data-all="${!!m.all}" tabindex="-1">
     ${m.all ? html`<span class="gp-atmenu-all" aria-hidden="true">${icon('agents', 16)}</span>` : faceHtml(m, { size: 22, lead: m.id === g.lead })}
     <span class="gp-atmenu-text"><b>${m.name}${m.id === g.lead ? html`<em>${t('grp.lead')}</em>` : ''}</b><small>${m.title || (m.kind === 'image' ? t('grp.kind.image') : m.permission ? t(`grp.perm.${m.permission}`) : '')}</small></span>
@@ -179,11 +197,12 @@ function draw() {
 function pick(id) {
   if (!menu) return;
   const { ta, g, from } = menu;
-  const m = id === ALL_ID ? { name: t('grp.at.all') } : g.members.find((x) => x.id === id);
+  const cmd = COMMANDS.find((c) => c.id === id);
+  const m = cmd || (id === ALL_ID ? { name: t('grp.at.all') } : g.members.find((x) => x.id === id));
   closeMenu();
   if (!m) return;
   const end = ta.selectionStart;
-  const ins = `@${m.name} `;
+  const ins = cmd ? `${cmd.name} ` : `@${m.name} `;
   ta.value = ta.value.slice(0, from) + ins + ta.value.slice(end);
   const caret = from + ins.length;
   ta.setSelectionRange(caret, caret);

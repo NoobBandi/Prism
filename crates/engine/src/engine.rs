@@ -238,6 +238,8 @@ struct Inner {
     mcp_auth: Arc<crate::mcp::McpAuth>,
     /// Background processes of every conversation.
     background: Arc<crate::tools::Background>,
+    /// Group icons being drawn.
+    icons: Arc<crate::images::icon::Icons>,
     /// Keep working: the clock, the run index, the kill file, presence.
     persistent: Arc<crate::persistent::Hub>,
     /// SSH hosts: connections, prompts, audit log.
@@ -300,6 +302,48 @@ impl Inner {
 
     fn api_key(&self, cfg: &Config, id: &str) -> Option<String> {
         cfg.resolve_api_key_with(id, &*self.keys).ok().flatten()
+    }
+
+    /// Draws a group's icon with `model`, else the group's own image member's
+    /// model, the one pictures were last made with, or the first there is.
+    async fn group_icon(&self, group: &prism_protocol::Group, text: &str, style: &str, by: &str, model: Option<(String, String)>) -> anyhow::Result<crate::images::icon::Drawn> {
+        use crate::images::{host, icon};
+        let cfg = self.config();
+        let host_of = |p: &str| cfg.providers.get(p).and_then(host::of);
+        let member = || group.members.iter().filter(|m| m.kind == prism_protocol::MemberKind::Image).map(|m| (m.provider.clone(), m.model.clone())).find(|(p, _)| host_of(p).is_some());
+        let mut picked = model.filter(|(p, _)| host_of(p).is_some());
+        for known in [member(), icon::last_model(|p| host_of(p).is_some())].into_iter().flatten() {
+            // Some models only change pictures.
+            if picked.is_none() && icon::from_words(&host_of(&known.0).expect("checked"), &known.1).await {
+                picked = Some(known);
+            }
+        }
+        if picked.is_none() {
+            for (pid, pc) in &cfg.providers {
+                let Some(h) = host::of(pc) else { continue };
+                // OpenRouter lists its models to anyone; without a key they are no use.
+                let listed = match h.api {
+                    host::Api::OpenRouter if self.api_key(&cfg, pid).is_none_or(|k| k.is_empty()) => continue,
+                    host::Api::OpenRouter => vec![],
+                    _ => self.list_models(pid, false).await.unwrap_or_default(),
+                };
+                if let Some(m) = crate::images::models(&h, &listed).await.into_iter().find(|m| m.caps.refs.min == 0) {
+                    picked = Some((pid.clone(), m.id));
+                    break;
+                }
+            }
+        }
+        let Some((provider_id, model)) = picked else { anyhow::bail!(icon::NO_MODEL) };
+        icon::start(icon::Order {
+            icons: self.icons.clone(),
+            provider: cfg.provider(&provider_id)?.clone(),
+            api_key: self.api_key(&cfg, &provider_id),
+            prompt: icon::prompt(group, text, style),
+            icon: icon::IconFor { group: group.id.clone(), ask: uuid::Uuid::new_v4().to_string(), text: text.trim().to_string(), style: style.to_string(), by: by.to_string() },
+            provider_id,
+            model,
+        })
+        .await
     }
 
     fn build(&self, provider_id: &str) -> anyhow::Result<Arc<dyn Provider>> {
@@ -584,6 +628,10 @@ impl Services for Inner {
         Some(crate::images::takes(&host, model).await.refs.max as usize)
     }
 
+    async fn draw_group_icon(&self, group: &prism_protocol::Group, text: &str, by: &str) -> anyhow::Result<()> {
+        self.group_icon(group, text, "", by, None).await.map(|_| ())
+    }
+
     async fn generate_image(&self, job: crate::group::ImageJob) -> anyhow::Result<Vec<PathBuf>> {
         let cfg = self.config();
         let pc = cfg.provider(&job.provider)?.clone();
@@ -606,6 +654,7 @@ impl Services for Inner {
             negative: None,
             quality: None,
             trusted_references: true,
+            icon: None,
         })
         .await?;
         if let Some(e) = generation.error {
@@ -719,6 +768,7 @@ impl Engine {
                 mcp: crate::mcp::McpManager::with_auth(mcp_tokens, mcp_auth.clone()),
                 mcp_auth,
                 background: crate::tools::Background::new(),
+                icons: Default::default(),
                 persistent,
                 ssh: crate::ssh::SshManager::with_openssh(&home, &config_ssh.0, &config_ssh.1),
                 search: crate::store::search::SearchIndex::new(),
@@ -839,6 +889,17 @@ impl Engine {
     /// SSH hosts: connections, prompts, the audit log and backups.
     pub fn ssh(&self) -> &Arc<crate::ssh::SshManager> {
         &self.inner.ssh
+    }
+
+    /// The group icons being drawn, and those drawn before.
+    pub fn icons(&self) -> &Arc<crate::images::icon::Icons> {
+        &self.inner.icons
+    }
+
+    /// Has an image model draw icons for a group (`/icon` in its room), with
+    /// `model` (provider, model) or the one that fits best.
+    pub async fn draw_group_icon(&self, group: &prism_protocol::Group, text: &str, style: &str, model: Option<(String, String)>) -> anyhow::Result<crate::images::icon::Drawn> {
+        self.inner.group_icon(group, text, style, "", model).await
     }
 
     /// Background processes (`shell` with `background: true`) of every conversation.

@@ -106,6 +106,12 @@ pub trait Services: Send + Sync {
     async fn generate_image(&self, _job: crate::group::ImageJob) -> anyhow::Result<Vec<PathBuf>> {
         anyhow::bail!("image generation is not available here")
     }
+    /// Have an image model draw icons for a group. Returns once it started
+    /// (the room shows the pictures); fails with [`crate::images::icon::NO_MODEL`]
+    /// or [`crate::images::icon::BUSY`]. `by`: the member that asks.
+    async fn draw_group_icon(&self, _group: &prism_protocol::Group, _text: &str, _by: &str) -> anyhow::Result<()> {
+        anyhow::bail!(crate::images::icon::NO_MODEL)
+    }
     /// How many reference pictures an image model takes. None: no known limit.
     async fn reference_limit(&self, _provider: &str, _model: &str) -> Option<usize> {
         None

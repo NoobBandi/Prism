@@ -26,6 +26,7 @@ import { folderLabel, isScratch } from './projects.js';
 import { openPending } from './persist.js';
 import { parseAnswer, answerRows, answeredHtml } from './ask-card.js';
 import { statsLine } from './reply-stats.js';
+import { iconRowHtml, fillIcons } from './group-icon-chat.js';
 import { openQuiet, openSig, restUntil, wakeHtml, restHtml, quietHtml, persistMarkHtml, pendingHtml, awayHtml, verificationFor, verificationHtml } from './persist-rows.js';
 
 export { toggleOpen } from './persist-rows.js';
@@ -403,7 +404,7 @@ const markHtml = (it) => html`<div class="gp-mark" data-key="${it.key}" data-qui
  * thread's element (a streaming repaint). `quietTyping`: the typing line was
  * already up, so it doesn't enter again.
  */
-export function roomFeedHtml(rows, from, { g, active, earlier, only = null, quietTyping = false, away = null }) {
+export function roomFeedHtml(rows, from, { g, models = null, active, earlier, only = null, quietTyping = false, away = null }) {
   const shown = rows.slice(from);
   const segs = [];
   for (const r of shown) {
@@ -422,6 +423,7 @@ export function roomFeedHtml(rows, from, { g, active, earlier, only = null, quie
       let out;
       if (it.day || it.gap) out = dayHtml(it);
       else if (it.me) out = meHtml(it, g);
+      else if ('icon' in it) out = iconRowHtml(it, g, models, prev);
       else if (it.say) {
         const first = !prev?.say || prev.say.id !== it.say.id || prev.to?.id !== it.to?.id || !!prev.ask !== !!it.ask || (it.t && prev.t && it.t - prev.t >= GAP);
         out = sayHtml(it, first, g);
@@ -451,6 +453,7 @@ export function roomFeedHtml(rows, from, { g, active, earlier, only = null, quie
 /** After a morph: Markdown into the bubbles (skipped by it) and pictures, per thread. */
 export function fillRoom(node, rows, g, viewOf) {
   if (!node) return;
+  fillIcons(node, rows, g);
   const src = new Map();
   for (const it of rows) if (it.mdKey && it.text) src.set(it.mdKey, { text: it.text, streaming: !!it.streaming });
   for (const el of node.querySelectorAll('[data-md]')) {

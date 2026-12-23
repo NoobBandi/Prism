@@ -115,6 +115,7 @@ fn req<'a>(p: &'a ProviderConfig, model: &'a str, prompt: &'a str, refs: &'a [St
         negative: Some("blurry"),
         quality: Some("high"),
         trusted_references: false,
+        icon: None,
     }
 }
 
@@ -123,6 +124,8 @@ fn req<'a>(p: &'a ProviderConfig, model: &'a str, prompt: &'a str, refs: &'a [St
 async fn images_end_to_end() {
     let home = tempfile::tempdir().unwrap();
     std::env::set_var("PRISM_HOME", home.path());
+    // The engine below must never ask the system for a key.
+    std::env::set_var("PRISM_NO_KEYRING", "1");
     let f = fake().await;
     let p = provider(&f);
     let last = || f.asked.lock().unwrap().last().cloned().unwrap();
@@ -176,6 +179,34 @@ async fn images_end_to_end() {
     assert_eq!(all.generations.iter().map(|g| g.prompt.as_str()).collect::<Vec<_>>(), ["first 300", "second 100", "third 200"]);
     assert_eq!(all.title, "first 300");
     assert!(images::generate(GenerateRequest { session_id: Some("nope"), ..req(&p, "wan2.7-image", "x", &[]) }).await.is_err());
+
+    // ── A group's icon: drawn in the background, one at a time, all kept in one session ──
+    {
+        use images::icon;
+        let mut group = prism_protocol::Group { id: "g1".into(), name: "Shop".into(), description: "Runs a small shop".into(), ..serde_json::from_value(json!({"id": "", "name": "", "members": [], "lead": ""})).unwrap() };
+        let none = prism_engine::Engine::with_home(Default::default(), home.path().join("none"));
+        assert_eq!(none.draw_group_icon(&group, "", "", None).await.unwrap_err().to_string(), icon::NO_MODEL);
+        let mut cfg = prism_config::Config::default();
+        cfg.providers.insert("p".into(), ProviderConfig { api_key: Some("k".into()), ..provider(&f) });
+        let engine = prism_engine::Engine::with_home(cfg, home.path().to_path_buf());
+        let mut told = engine.icons().subscribe();
+        // The model pictures were last made with; the group's image member's comes before it.
+        let a = engine.draw_group_icon(&group, " a paper\nbag ", "", None).await.unwrap();
+        assert_eq!((a.generation.status.as_str(), a.generation.model.as_str(), a.generation.n), ("running", "wan2.7-image", 4));
+        assert_eq!(engine.draw_group_icon(&group, "", "", None).await.unwrap_err().to_string(), icon::BUSY);
+        assert_eq!(engine.icons().of("g1").len(), 1);
+        assert_eq!(told.recv().await.unwrap().generation.status, "running");
+        let done = told.recv().await.unwrap();
+        assert_eq!((done.generation.status.as_str(), done.generation.images.len(), &done.generation.icon), ("done", 4, &a.generation.icon), "{:?}", done.generation.error);
+        assert!(done.generation.prompt.starts_with("Shop: app icon for this team (Runs a small shop") && done.generation.prompt.contains("asked for: a paper bag.") && done.generation.prompt.contains("cut-paper"));
+        group.members.push(serde_json::from_value(json!({"id": "art", "name": "Artist", "provider": "p", "model": "wan2.7-image-pro", "kind": "image"})).unwrap());
+        let b = engine.draw_group_icon(&group, "", "pixel", None).await.unwrap();
+        assert!(b.generation.model == "wan2.7-image-pro" && b.generation.prompt.contains("pixel art") && b.generation.prompt.contains("roles: Artist"));
+        while told.recv().await.unwrap().generation.status == "running" {}
+        let all = engine.icons().of("g1");
+        assert_eq!(all.iter().map(|d| d.session_id.as_str()).collect::<Vec<_>>(), [a.session_id.as_str(); 2]);
+        assert!(engine.icons().of("g2").is_empty());
+    }
 
     // ── Fetching results: tried again, never asked for again; the ones that came are kept ──
     let n = f.asked.lock().unwrap().len();

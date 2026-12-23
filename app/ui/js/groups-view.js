@@ -14,7 +14,7 @@ import { html, morph, morphElement, toNode, $, basename, fmtDate, prefersReduced
 import { icon } from './icons.js';
 import { t, onLang, getLang } from './i18n.js';
 import { chooseGroupIcon } from './group-icon.js';
-import { drawGroupIcon } from './group-icon-ai.js';
+import { initGroupIcons, withIcons, iconCommand, drawIcon, redraw, takeIcon, keepPath } from './group-icon-chat.js';
 import { faceHtml, facesHtml, clusterHtml, COLORS, memberColor, initial } from './faces.js';
 import { confirmDialog } from './dialogs.js';
 import { enabledOf, providerLabel } from './providers/core.js';
@@ -151,6 +151,7 @@ export function initGroupsView(el, actions) {
     }
   });
   initRoomInput();
+  initGroupIcons({ onChange: () => state.view === 'groups' && !form && schedule(), isShown: (id) => state.view === 'groups' && page.id === id && isFocused() });
   const rerender = () => state.view === 'groups' && !form && render();
   on('groups', rerender);
   on('cwd', rerender);
@@ -378,7 +379,7 @@ function renderThread() {
   // shown); streaming text goes into the bubbles, outside the markup.
   const run = runOf(view);
   const away = run ? awaySummary(g.id, run, view) : null;
-  const tpl = roomFeedHtml(tl.rows, tl.from, { g, active: feedActive(view), earlier: tl.earlier, only: latest.id, quietTyping: quietTyping(g), away });
+  const tpl = roomFeedHtml(tl.rows, tl.from, { g, models: imageModels, active: feedActive(view), earlier: tl.earlier, only: latest.id, quietTyping: quietTyping(g), away });
   if (th._html !== tpl.s) {
     th._html = tpl.s;
     pageHtml = '';
@@ -669,7 +670,7 @@ function roomHtml(g, view, tl, stick) {
         <div class="gp-feed-in">
           ${tl.earlier ? '' : introHtml(g)}
           ${page.fresh ? step2Html() : ''}
-          ${roomFeedHtml(tl.rows, tl.from, { g, active: feedActive(view), earlier: tl.earlier, quietTyping: quietTyping(g), away })}
+          ${roomFeedHtml(tl.rows, tl.from, { g, models: imageModels, active: feedActive(view), earlier: tl.earlier, quietTyping: quietTyping(g), away })}
         </div>
       </div>
       ${page.fresh ? '' : composerHtml(g, view, tl, stick)}
@@ -866,7 +867,8 @@ function timeline(g, view) {
   // A new thread comes after the ones on the page; the first one of all starts the timeline.
   if (st.from >= threads.length) st.from = Math.max(0, threads.length - 1);
   const segs = threads.slice(st.from).map((th) => ({ th, view: th.id === view?.id ? view : ensureLoaded(th.id) }));
-  const rows = roomRows(segs, g);
+  // Icons drawn before the oldest thread on the page come with the threads above it.
+  const rows = withIcons(roomRows(segs, g), g, st.from > 0 ? Date.parse(threads[st.from].created_at || '') || 0 : 0);
   // History (the first paint, earlier rows) comes in still; new messages
   // enter once, and are history from then on.
   const now = performance.now();
@@ -1365,17 +1367,35 @@ async function patch(id, key, change, what = '', value = '') {
   if (state.view === 'groups' && !form) render();
 }
 
+const setIcon = (id, data, path = null) => {
+  keepPath(id, path);
+  return patch(id, 'icon', (n) => (n.icon = data), t('grp.icon.label'), t(data ? 'grp.icon.own' : 'grp.icon.faces'));
+};
+
+/** Puts `/icon ` in the room's box, to be finished in words. */
+function askIcon(id) {
+  page.fresh = false;
+  peek = false;
+  drafts[id] = '/icon ';
+  render();
+  const ta = $('.gp-composer .pp-start-input', root);
+  if (!ta) return;
+  ta.value = drafts[id];
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
 function pickIcon(id, by) {
-  const save = (data) => patch(id, 'icon', (n) => (n.icon = data), t('grp.icon.label'), t('grp.icon.own'));
-  if (by === 'ai') drawGroupIcon(byId(id), save);
-  else chooseGroupIcon(save, () => emit('toast', { level: 'error', text: t('grp.icon.bad') }));
+  if (by === 'ai') askIcon(id);
+  else chooseGroupIcon((data) => setIcon(id, data), () => emit('toast', { level: 'error', text: t('grp.icon.bad') }));
 }
 
 function pick(which, v) {
   const g = byId(page.id);
   closePop();
   if (!g) return;
-  if (which === 'icon') v !== 'faces' ? pickIcon(g.id, v) : patch(g.id, 'icon', (n) => (n.icon = ''), t('grp.icon.label'), t('grp.icon.faces'));
+  if (which === 'icon') v !== 'faces' ? pickIcon(g.id, v) : setIcon(g.id, '');
   else if (which === 'reply' && v !== (g.reply || 'auto')) patch(g.id, which, (n) => (n.reply = v), t('grp.reply.label'), t(`grp.reply.${v}`));
   else if (which === 'approval' && v !== g.approval_policy) patch(g.id, which, (n) => (n.approval_policy = v), t('grp.approvals'), t(`policy.${v}`));
   else if (which === 'cost' && +v !== +g.budgets.max_cost_usd) patch(g.id, which, (n) => (n.budgets.max_cost_usd = +v), t('grp.costRow'), money(v));
@@ -1655,6 +1675,11 @@ function capture() {
 }
 
 function onChange(e) {
+  if (e.target.matches('.gp-ic-model select')) {
+    scrollDown();
+    redraw(page.id, e.target.dataset.ask, { model: e.target.value });
+    return;
+  }
   if (!form || !e.target.matches('input[name="from"]')) return;
   capture();
   render();
@@ -1945,6 +1970,20 @@ function folderMoved(g, th) {
   return !g.folder && !isScratch(th.cwd || '');
 }
 
+function clearBox(g, ta) {
+  ta.value = '';
+  ta.style.height = '';
+  drafts[g.id] = '';
+  closeMenu();
+  syncMirror(ta, g);
+}
+
+/** Sending brings the view back to the newest message, at the next paint. */
+function scrollDown() {
+  const sc = $('.gp-feed', root);
+  if (sc) sc._room = '';
+}
+
 /** Sends what was typed (and attached) into the room's conversation. */
 async function start(f) {
   const g = byId(f?.dataset.id);
@@ -1955,6 +1994,14 @@ async function start(f) {
   if (files.some((x) => x.status === 'loading')) return;
   const ready = files.filter((x) => x.status === 'ready');
   if (!prompt && !ready.length) return;
+  // `/icon …` goes to an image model, not to the group.
+  const wish = iconCommand(prompt);
+  if (wish !== null) {
+    clearBox(g, ta);
+    scrollDown();
+    await drawIcon(g.id, wish);
+    return;
+  }
   const msg = compose(prompt, files);
   const meta = { title: prompt || ready[0]?.name || '', images: msg.images, imageMeta: msg.imageMeta };
   // Keep working: the message is the standing order (a run already going hears it as a message).
@@ -1966,15 +2013,9 @@ async function start(f) {
     keepOn.delete(g.id);
     closeKeepPop();
   }
-  ta.value = '';
-  ta.style.height = '';
-  drafts[g.id] = '';
+  clearBox(g, ta);
   roomFiles.set(g.id, []);
-  closeMenu();
-  syncMirror(ta, g);
-  // Sending brings the view back to the newest message.
-  const sc = $('.gp-feed', root);
-  if (sc) sc._room = '';
+  scrollDown();
   const latest = latestOf(g);
   if (latest && !folderMoved(g, latest)) {
     syncActive(latest.id);
@@ -2117,6 +2158,27 @@ async function onClick(e) {
       } catch (err) {
         emit('toast', { level: 'error', text: t('err.generic', { e: err.message }) });
       }
+      break;
+
+    // ── the group's icon, drawn in the room ──
+    case 'icon-take': {
+      const gid = page.id;
+      try {
+        await setIcon(gid, await takeIcon(a.dataset.path), a.dataset.path);
+      } catch {
+        emit('toast', { level: 'error', text: t('grp.icon.bad') });
+      }
+      break;
+    }
+    case 'icon-again':
+      scrollDown();
+      redraw(page.id, a.dataset.ask, { style: a.dataset.style });
+      break;
+    case 'icon-setup':
+      emit('open-settings', 'providers');
+      break;
+    case 'icon-upload':
+      pickIcon(page.id);
       break;
 
     case 'fresh-done':
