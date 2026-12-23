@@ -203,7 +203,7 @@ function cardHtml({ p, chats, at: last }) {
     </span>
     <span class="pp-path" title="${p.cwd}">${place(p.cwd)}</span>
     <span class="pp-card-chats">${top.length
-      ? top.map((th) => html`<span data-key="pc-${th.id}" data-work="${workOf(th)}">${icon(th.group_id ? 'agents' : 'message', 12)}<span>${th.title || t('sidebar.untitled')}</span></span>`)
+      ? top.map((th) => html`<span data-key="pc-${th.id}" data-work="${workOf(th)}">${icon(th.group_id ? 'agents' : 'message', 12)}<span data-title-of="${th.id}">${th.title || t('sidebar.untitled')}</span></span>`)
       : html`<span class="is-none">${t('proj.empty')}</span>`}</span>
     <span class="pp-card-foot">${state || branchHtml(p.cwd) || html`<span></span>`}<span class="pp-card-meta">${chats.length ? `${count(chats.length)} · ` : ''}${last ? ago(last) : ''}</span></span>
   </article>`;
@@ -215,7 +215,7 @@ function chatHtml(th) {
   const work = workOf(th);
   return html`<button type="button" class="pp-chat" data-pp="thread" data-id="${th.id}" data-key="pt-${th.id}" data-work="${work}">
     <span class="pp-chat-ico">${icon(th.group_id ? 'agents' : 'message', 14)}</span>
-    <span class="pp-chat-title">${th.title || t('sidebar.untitled')}</span>
+    <span class="pp-chat-title" data-title-of="${th.id}">${th.title || t('sidebar.untitled')}</span>
     ${work ? html`<span class="pp-state" data-tone="${work}"><i></i>${t(work === 'waiting' ? 'pp.waiting' : 'pp.runningNow')}</span>` : ''}
     <span class="pp-chat-at">${ago(at(th))}</span>
   </button>`;

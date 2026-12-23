@@ -266,3 +266,6 @@
    browser's loading segment) stands still too. */
 #stage:is([data-focus="false"], [data-power="saver"]) :is(.pr-run-status .ag-v2-live-dot, .pr-think-glyph, .gp-dots, .pr-hc-dot, .pr-ab-status i),
 #stage:is([data-focus="false"], [data-power="saver"]) .pr-br-progress::before { animation-play-state: paused !important; }
+
+/* ── A conversation's title changing (title-swap.js) ─────────────────────── */
+.ag-v2-stage .pr-title-ghost { position: absolute; margin: 0; max-width: none; pointer-events: none; z-index: 1; }

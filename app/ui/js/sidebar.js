@@ -507,7 +507,7 @@ function rowHtml(th) {
   }
   return html`<button type="button" data-testid="conversation-row-sidebar" data-glide-row data-action="open" data-id="${th.id}" data-active="${active}" data-running="${running}" data-kw="${mark ? kw : ''}" data-pinned="${isPinned(th.id)}" title="${th.cwd}">
     ${active ? html`<span class="ag-v2-glide-bg" aria-hidden="true"></span>` : ''}
-    <span class="ag-v2-row-title">${th.title || t('sidebar.untitled')}</span>
+    <span class="ag-v2-row-title" data-title-of="${th.id}">${th.title || t('sidebar.untitled')}</span>
     ${mark ? html`<span class="pr-row-kw" data-kw="${kw}" data-testid="sidebar-kw" title="${t(mark[1])}" aria-label="${t(mark[1])}">${icon(mark[0], 11)}</span>` : ''}
     ${running ? html`<span class="ag-v2-row-spinner-wrap"><span data-testid="status-loading-spinner"><span data-agent-state-dot></span><span data-agent-state-dot></span><span data-agent-state-dot></span></span></span>` : ''}
     <span class="ag-v2-row-more pr-row-copy" data-action="copy-id" data-testid="conversation-copy-id" data-id="${th.id}" title="${t('sidebar.copyId')}" role="button">${icon('copy', 12)}</span>

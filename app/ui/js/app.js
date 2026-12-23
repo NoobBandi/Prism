@@ -1,5 +1,6 @@
 // Prism desktop UI bootstrap: wires transport events into state and renderers.
 
+import { swapTitle } from './title-swap.js';
 import { transport } from './transport.js';
 import './errlog.js';
 import { state, on, emit, getView, activeView, applyEvent, addUserBlock, loadRecord } from './state.js';
@@ -218,7 +219,7 @@ function renderTitlebar() {
       </div>
       <div class="ag-v2-titlebar-left" data-tauri-drag-region>
         <span class="pr-tb-title" data-tauri-drag-region>
-          <span class="ag-v2-session-title" data-tauri-drag-region>${title}</span>
+          <span class="ag-v2-session-title" data-tauri-drag-region data-title-of="${state.view === 'chat' && v ? v.id : ''}">${title}</span>
           ${v?.running ? html`<span class="pr-run-chip" data-testid="title-running"><span class="ag-v2-live-dot" data-tone="live"></span>${t('tb.running')}</span>` : ''}
         </span>
       </div>
@@ -350,7 +351,10 @@ transport.on((payload) => {
   if (hint.title) {
     const th = state.threads.find((x) => x.id === id);
     if (th) th.title = ev.title;
-    emit('threads');
+    swapTitle(id, () => {
+      emit('threads');
+      if (isActive) renderTitlebar();
+    });
   }
   if (ev.type === 'turn_started' && isActive) emit('mascot', { event: 'send' });
   if (hint.turnComplete) {
