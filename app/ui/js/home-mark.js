@@ -17,10 +17,13 @@ import { SHAPES, PAPER } from './brand.js';
 import { state, on } from './state.js';
 import { isFocused, powerSaver } from './power.js';
 
-const OUT = { coral: 1.2, blue: 1.52 }; // seconds: when each colour leaves the prism
-const ARRIVE = 3.2; // until everything has settled
+// Coming in, in seconds. The prism stands alone for a moment, fills without
+// hurry, is seen full, and only then lets go of one colour after the other.
+const RISE = { coral: [0.75, 1.2], blue: [1.15, 1.05] }; // when each colour starts to rise, and how long it takes
+const OUT = { coral: 2.65, blue: 3.2 }; // when each colour leaves the prism
+const ARRIVE = 5.4; // until everything has settled
 const PAUSE = 6; // of breathing between two numbers
-const FIRST = 0.15; // the first number follows on from the coming in
+const FIRST = 0.8; // the first number follows on from the coming in, already drifting
 const AWAY = 120000; // ms without a hand on the mouse or keys: nobody is watching, it holds still
 const REACH = 260; // px from the mark within which the pointer is noticed
 
@@ -193,8 +196,8 @@ function arrive(t, k) {
   for (const [out, way] of [[OUT.coral, -1], [OUT.blue, -0.7]]) {
     const u = t - out;
     // It draws breath, squeezes, and rocks back from the push.
-    k.stone.squash += 0.09 * Math.sin(Math.PI * clamp((u + 0.26) / 0.34)) - 0.07 * knock(u - 0.06, 13);
-    k.stone.turn += way * 8 * knock(u, 9);
+    k.stone.squash += 0.09 * Math.sin(Math.PI * clamp((u + 0.42) / 0.56)) - 0.06 * knock(u - 0.12, 10);
+    k.stone.turn += way * 7 * knock(u - 0.05, 7);
   }
 }
 
@@ -202,8 +205,8 @@ function arrive(t, k) {
     there is no moment in between at which everything stands. */
 function breathe(t, k) {
   const wave = (from, size, secs) => size * ease((t - from) / 1.4) * Math.sin((2 * Math.PI * (t - from)) / secs);
-  const c = OUT.coral + 0.2;
-  const b = OUT.blue + 0.2;
+  const c = OUT.coral + 0.4;
+  const b = OUT.blue + 0.4;
   k.coral.x += wave(c, 30, 6.2); k.coral.y += wave(c, -24, 4.8); k.coral.turn += wave(c, 6, 7);
   k.blue.x += wave(b, -30, 7.4); k.blue.y += wave(b, 21, 5.4); k.blue.turn += wave(b, -6, 8.2);
   k.stone.turn += wave(b, 2.2, 8.4); k.stone.squash += wave(b, 0.014, 4.2);
@@ -252,7 +255,7 @@ function outlines() {
     const along = b.map(([x, y]) => ((x - cx) * (cx - mid[0]) + (y - cy) * (cy - mid[1])) / far);
     const [lo, hi] = [Math.min(...along), Math.max(...along)];
     // The side that faces outwards goes first and pulls the rest after it.
-    return { a, b, late: along.map((v) => 0.2 * (1 - (v - lo) / (hi - lo))) };
+    return { a, b, late: along.map((v) => 0.28 * (1 - (v - lo) / (hi - lo))) };
   };
   return {
     stone: new Path2D(SHAPES.stone), coral: new Path2D(SHAPES.coral), blue: new Path2D(SHAPES.blue),
@@ -283,26 +286,47 @@ function even(q) {
 /** Colour rising in the prism: everything between two wavy lines, in its own space. */
 function rising(t, top, bottom) {
   const p = new Path2D();
-  const swell = 16 * (1 - ease((t - 0.85) / 0.3));
-  const line = (y, x, way) => seam(x) - 520 + y + swell * Math.sin(x / 48 + way * 9 * t);
+  const full = RISE.blue[0] + RISE.blue[1];
+  const swell = 16 * (1 - ease((t - full + 0.35) / 0.6));
+  const line = (y, x, way) => seam(x) - 520 + y + swell * Math.sin(x / 48 + way * 6 * t);
   for (let x = 120; x <= 720; x += 20) p.lineTo(x, line(top, x, 1));
   for (let x = 720; x >= 120; x -= 20) p.lineTo(x, bottom === null ? 900 : line(bottom, x, -1));
   p.closePath();
   return p;
 }
 
+/** The same outline with its corners rounded off: each point the middle of its neighbours, three times over. */
+function soften(q) {
+  const R = 5;
+  let p = q;
+  for (let n = 0; n < 3; n++) {
+    p = p.map((_, i) => {
+      let x = 0;
+      let y = 0;
+      for (let j = -R; j <= R; j++) { const v = p[(i + j + N) % N]; x += v[0]; y += v[1]; }
+      return [x / (2 * R + 1), y / (2 * R + 1)];
+    });
+  }
+  return p;
+}
+
 /** A colour on its way from its part of the prism to its sheet. */
 function leaving(name, t, at) {
   const { a, b, late } = art.out[name];
-  const p = new Path2D();
+  const u = t - OUT[name];
   const [s, e] = [at.stone, at[name]];
   const to = (m, [x, y]) => [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f];
-  for (let i = 0; i < N; i++) {
-    const g = spring(t - OUT[name] - late[i], 9, 0.6);
-    const [x0, y0] = to(s, a[i]);
+  const line = a.map((q, i) => {
+    const g = spring(u - late[i], 5.2, 0.64);
+    const [x0, y0] = to(s, q);
     const [x1, y1] = to(e, b[i]);
-    p.lineTo(x0 + (x1 - x0) * g, y0 + (y1 - y0) * g);
-  }
+    return [x0 + (x1 - x0) * g, y0 + (y1 - y0) * g];
+  });
+  // Its corners go soft before they come out of the prism.
+  const soft = soften(line);
+  const f = ease(u / 0.22) * (1 - ease((u - 0.9) / 0.9));
+  const p = new Path2D();
+  line.forEach(([x, y], i) => p.lineTo(x + (soft[i][0] - x) * f, y + (soft[i][1] - y) * f));
   p.closePath();
   return p;
 }
@@ -337,9 +361,9 @@ function paint(m, at, t) {
     else if (t >= OUT[name]) sheet[name] = leaving(name, t, at);
     else {
       inPrism[name] = true;
-      const up = (from, secs, goal) => 720 - (720 - goal) * ease((t - from) / secs);
-      const low = up(0.42, 0.55, 520 - LAP / 2);
-      sheet[name] = moved(name === 'blue' ? rising(t, low, null) : rising(t, up(0.24, 0.66, 150), t < 0.42 ? null : low + LAP), at.stone);
+      const up = ([from, secs], goal) => 720 - (720 - goal) * ease((t - from) / secs);
+      const low = up(RISE.blue, 520 - LAP / 2);
+      sheet[name] = moved(name === 'blue' ? rising(t, low, null) : rising(t, up(RISE.coral, 150), t < RISE.blue[0] ? null : low + LAP), at.stone);
     }
   }
   const { coral, blue } = sheet;
