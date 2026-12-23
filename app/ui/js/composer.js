@@ -422,10 +422,12 @@ export function initComposer(root, { onSend, onStop }) {
     if (key !== draftKey) {
       drafts[draftKey] = editor.value();
       fileDrafts.set(draftKey, editor.files());
+      // Read before the files go in: that reports a change, which saves the box as it is.
+      const text = drafts[key] || '';
       draftKey = key;
       hideVisionNote();
       editor.setFiles(fileDrafts.get(key) || []);
-      editor.setValue(drafts[key] || '', { focus: false });
+      editor.setValue(text, { focus: false });
       saveDrafts();
     }
     editor.closeSlash();
