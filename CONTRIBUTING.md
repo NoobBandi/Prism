@@ -95,19 +95,40 @@ for f in $(find app/ui/js -name '*.js'); do node --check "$f"; done   # UI synta
   - Do not remove or reword attribution in `NOTICE`, `THIRD_PARTY_NOTICES.md`, `licenses/` or Settings › About.
   - If you add third-party code, its license must be compatible with GPL-3.0-only, and it must be listed in `THIRD_PARTY_NOTICES.md`.
 
+### Icons and colour
+
+These keep the interface calm and even. Follow them in new screens too.
+
+- **No box, circle or border behind an icon.** The exceptions are real buttons, controls on top of a photo, and avatars.
+- **Three sizes:** 16 px in one-line rows, 18 px in rows with a title and a second line, 28 px on empty pages (24 px in a small panel).
+- **Line icons up.** In a two-line row the icon sits on the title line, and every row of a list gives it the same width.
+- **Muted at rest.** Use colour only to show a state, with words beside it that say the same.
+- **No neon, glow or gradients** on icons, buttons and cards. Keep motion short, and still when the reduced-motion setting is on.
+- **Add screenshots** of new or changed screens, in dark and light, to the pull request.
+
 ### Commit messages
 
-Use the area you changed, a colon, and a short description in plain words. Look at `git log` for examples:
+Commits follow [Conventional Commits](https://www.conventionalcommits.org/): a type, the area in brackets if one fits, a colon, and a short description in plain words.
 
 ```text
-engine: web_fetch tool
-ui: centre the window title over the content area
-bridge: file_preview for PDF, Word, spreadsheets and slides
-config: keep every API key in one keychain item
+feat(mcp): sign in to remote servers in the browser
+fix(ui): centre the text of small buttons
+perf(engine): cache prompts on OpenRouter
 docs: explain MCP server settings
+chore: release v0.3.0
 ```
 
-Common areas: `engine`, `config`, `bridge`, `cli`, `protocol`, `ui`, `app` (the Tauri shell), `docs`, `ci`. Keep the subject under about 70 characters and explain the why in the body when it is not obvious.
+| Type | For |
+| --- | --- |
+| `feat` | something new for people who use Prism |
+| `fix` | a bug fix |
+| `perf` | faster, lighter or cheaper, same behaviour |
+| `refactor` | code changes that alter no behaviour |
+| `style` | code formatting only (a changed look is `feat` or `fix`) |
+| `test`, `docs`, `build`, `ci` | what they say |
+| `chore` | everything else, such as releases |
+
+Common areas: `engine`, `config`, `bridge`, `cli`, `protocol`, `ui`, `app` (the Tauri shell), or a feature such as `mcp` or `groups`. Mark a breaking change with `!` (`feat(config)!: …`). One change per commit: keep a fix apart from a feature. Keep the subject under about 70 characters and explain the why in the body when it is not obvious.
 
 ## Pull requests
 
