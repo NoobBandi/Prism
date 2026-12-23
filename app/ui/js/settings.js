@@ -8,7 +8,8 @@
 import { state, emit, on } from './state.js';
 import { transport } from './transport.js';
 import { html, setHtml, morph, $, debounce, lsSet, settleIn } from './util.js';
-import { icon, brandMark } from './icons.js';
+import { icon } from './icons.js';
+import { brandMark } from './brand.js';
 import { t, onLang, LANGUAGES, setLang, getLang } from './i18n.js';
 import { THEMES, MOTION_TIERS, applyTheme, applyMotion, applySerif } from './theme.js';
 import { EFFORTS } from './effort.js';
