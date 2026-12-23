@@ -960,16 +960,18 @@ function aboutHtml() {
   const logs = state.paths?.logs;
   return html`
     <section class="pr-ab-hero" data-testid="about-hero">
-      <span class="pr-ab-icon">${brandMark(72)}</span>
-      <h3 class="pr-ab-name">Prism</h3>
-      <p class="pr-ab-tag">${t('app.tagline')}</p>
-      <div class="pr-ab-ver">
-        <span class="pr-ab-chip pr-mono">v${state.appVersion}</span>
-        ${st ? html`<span class="pr-ab-status" data-tone="${st.tone}" title="${st.text}"><i></i><span>${st.text}</span></span>` : ''}
-      </div>
-      <div class="pr-ab-actions">
-        ${updateButton()}
-        <a class="pr-btn pr-ab-link" href="${RELEASES_URL}">${t('about.releases')}${icon('external', 12)}</a>
+      <span class="pr-ab-icon">${brandMark(136)}</span>
+      <div class="pr-ab-main">
+        <h3 class="pr-ab-name">Prism</h3>
+        <p class="pr-ab-tag">${t('app.tagline')}</p>
+        <div class="pr-ab-ver">
+          <span class="pr-ab-chip pr-mono">v${state.appVersion}</span>
+          ${st ? html`<span class="pr-ab-status" data-tone="${st.tone}" title="${st.text}"><i></i><span>${st.text}</span></span>` : ''}
+        </div>
+        <div class="pr-ab-actions">
+          ${updateButton()}
+          <a class="pr-btn pr-ab-link" href="${RELEASES_URL}">${t('about.releases')}${icon('external', 12)}</a>
+        </div>
       </div>
     </section>
     <section class="pr-set-card">
