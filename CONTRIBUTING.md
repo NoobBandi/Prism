@@ -104,6 +104,7 @@ These keep the interface calm and even. Follow them in new screens too.
 - **Line icons up.** In a two-line row the icon sits on the title line, and every row of a list gives it the same width.
 - **Muted at rest.** Use colour only to show a state, with words beside it that say the same.
 - **No neon, glow or gradients** on icons, buttons and cards. Keep motion short, and still when the reduced-motion setting is on. The logo on a new conversation is the one thing that keeps moving; it holds still in the background, in battery saver and with motion off.
+- **The app icon.** On macOS 26 and later it is `app/src-tauri/icons/Prism.icon`: three flat sheets that the system draws as glass, so keep highlights, shadows and blur out of its artwork. After changing it, push, take `Assets.car` from the **App icon** workflow (or run `icons/build-glass.sh` with Xcode 26) and commit it too. Older macOS, Windows and Linux use the flat icons beside it.
 - **Add screenshots** of new or changed screens, in dark and light, to the pull request.
 
 ### Commit messages
