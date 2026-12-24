@@ -44,26 +44,11 @@
       "layers": [
         {
           "glass": true,
-          "image-name": "all-three.svg",
-          "name": "all-three"
-        },
-        {
-          "glass": true,
-          "image-name": "blue-on-coral.svg",
-          "name": "blue-on-coral"
-        },
-        {
-          "glass": true,
-          "image-name": "blue-on-prism.svg",
-          "name": "blue-on-prism"
-        },
-        {
-          "glass": true,
           "image-name": "blue.svg",
           "name": "blue"
         }
       ],
-      "lighting": "combined",
+      "lighting": "individual",
       "specular": true,
       "blur-material": 0.4,
       "shadow": {
@@ -72,7 +57,7 @@
       },
       "translucency": {
         "enabled": true,
-        "value": 0.35
+        "value": 0.25
       }
     },
     {
@@ -80,16 +65,11 @@
       "layers": [
         {
           "glass": true,
-          "image-name": "coral-on-prism.svg",
-          "name": "coral-on-prism"
-        },
-        {
-          "glass": true,
           "image-name": "coral.svg",
           "name": "coral"
         }
       ],
-      "lighting": "combined",
+      "lighting": "individual",
       "specular": true,
       "blur-material": 0.4,
       "shadow": {
@@ -98,7 +78,7 @@
       },
       "translucency": {
         "enabled": true,
-        "value": 0.35
+        "value": 0.25
       }
     },
     {
@@ -110,7 +90,7 @@
           "name": "prism"
         }
       ],
-      "lighting": "combined",
+      "lighting": "individual",
       "specular": true,
       "blur-material": 0.4,
       "shadow": {
