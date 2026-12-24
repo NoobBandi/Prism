@@ -70,7 +70,7 @@ function itemHtml(key, scope, it, i, st, shown = true) {
         <span class="pr-ask-tick" aria-hidden="true"></span>
         <span class="pr-ask-ol"><span class="pr-ask-lb"><span class="pr-ask-lbt">${t('ask.other')}</span></span></span>
       </label>
-      <input class="pr-ask-otext" type="text" data-ask-otext="${i}" data-key="otext" value="${st.text}" placeholder="${t('ask.otherPh')}" aria-label="${it.header} · ${t('ask.other')}" autocomplete="off" spellcheck="false"${st.other ? '' : html` hidden`} />
+      <input class="pr-ask-otext" type="text" data-ask-otext="${i}" data-key="otext" value="${st.text}" placeholder="${t(st.missing ? 'ask.needOther' : 'ask.otherPh')}" aria-label="${it.header} · ${t('ask.other')}" autocomplete="off" spellcheck="false"${st.missing ? html` data-invalid=""` : ''}${st.other ? '' : html` hidden`} />
     </div>
   </div>`;
 }
@@ -134,7 +134,10 @@ function syncItem(card, item, { focusOther = false } = {}) {
   const field = item.querySelector('[data-ask-otext]');
   if (field) {
     field.hidden = !st.other;
-    if (!st.other) field.removeAttribute('data-invalid');
+    if (!st.other) {
+      st.missing = false;
+      field.removeAttribute('data-invalid');
+    }
     if (st.other && focusOther) field.focus();
   }
   // The checkbox Tab stop follows the first picked row.
@@ -229,6 +232,7 @@ function collect(card, items) {
     const st = d.items[i];
     const other = st.other ? st.text.trim() : '';
     if (st.other && !other) {
+      st.missing = true; // in the draft, so that a repaint keeps the mark
       showTab(card, i, { focus: false });
       const el = card.querySelector(`[data-ask-otext="${i}"]`);
       if (el) {
@@ -305,6 +309,7 @@ export function bindAskCards(root, itemsOf, send) {
     if (e.target.matches('[data-ask-note]')) d.note = e.target.value;
     else if (e.target.matches('[data-ask-otext]')) {
       d.items[+e.target.dataset.askOtext].text = e.target.value;
+      d.items[+e.target.dataset.askOtext].missing = false;
       e.target.removeAttribute('data-invalid');
     } else return;
     mirror(card);
