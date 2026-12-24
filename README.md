@@ -37,7 +37,7 @@ Prism reads, edits and runs commands in your project folder, and asks before it 
 - **Connectors.** Sign in to services such as Notion, GitHub, Linear or Canva in your browser, and the model can use them in a conversation.
 - **Extensible.** MCP servers, Skills and custom subagents, in the same formats Codex and Claude use.
 - **Groups.** A team of AIs in one room: a lead and members on their own models, who answer as you @ them, hand work to each other and ask you with choices. A group shows its members' faces, a picture of yours, or an icon an image model draws right in the room (`/icon a cup of coffee`, or just ask).
-- **Keep working.** In a group or an ordinary chat, turn a message into a standing order: the agents work in bursts for hours, rest at no cost in between, wake on time or on events, and stay within spending limits (preview in v0.3.0-beta09).
+- **Keep working.** In a group or an ordinary chat, turn a message into a standing order: the agents work in bursts for hours, rest at no cost in between, wake on time or on events, and stay within spending limits.
 - **Your servers over SSH.** Attach hosts to a conversation and the agent can run commands and read and edit files on them, using your own `ssh` setup. Every host has its own access level, writes show a diff first and can be restored, and passwords and keys never reach Prism or the model.
 - **Images and videos (Preview).** Make pictures and videos with DashScope, OpenRouter, Google Gemini and OpenAI models on your own keys, all kept in one library.
 - **Subagents and background processes.** The agent can hand tasks to subagents that work in parallel with their own context and report back, and leave a dev server or a long build running while it carries on. The inspector's Background tab lists both.
@@ -68,10 +68,7 @@ Download the latest build from [Releases](https://github.com/NoobBandi/Prism/rel
 | Windows | `Prism_<version>_x64-setup.exe` |
 | Linux | `.deb` / `.AppImage` |
 
-The builds are not signed with a paid certificate yet:
-
-- **macOS** — on first launch, go to **System Settings → Privacy & Security → Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/Prism.app`.
-- **Windows** — on the SmartScreen warning, choose **More info → Run anyway**.
+The macOS app is signed and notarized by Apple. The Windows build is not signed yet: on the SmartScreen warning, choose **More info → Run anyway**.
 
 From v0.2.8 on, Prism updates itself.
 
