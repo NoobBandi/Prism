@@ -6,11 +6,13 @@
 //              taken by the hand and turned, thrown (several go), or turned with a
 //              click on either side. Every spread holds another kind of light;
 //   typing     each key sends a ring of light up the pages;
-//   at ease    it breathes, and now and then turns a page by itself.
+//   left alone it breathes for a few seconds more and then stands still: no clock runs
+//              and nothing is drawn. A few times it turns a page by itself, then no more.
 //
 // js/home-book.js draws it. While another window is in front or the page is out of
 // sight it holds still; in battery saver and with motion off it is simply the logo
-// (js/power.js).
+// (js/power.js). A logo must not cost power: check with a page left alone that it asks
+// for no frames.
 
 import { raw, prefersReducedMotion } from './util.js';
 import { state, on } from './state.js';
@@ -25,9 +27,10 @@ const LIGHT = 0.86; // out of the fold
 const FALL = 1.12; // apart into the colours
 const READY = 1.7; // from here on it can be played with
 const ARRIVE = 2.5; // everything has settled
-const PAUSE = 6.5; // between two pages it turns by itself
-const AWAY = 120000; // ms without a hand on the mouse or keys: nobody is watching, it holds still
-const REACH = 340; // px from the book within which the pointer is noticed
+const BREATH = 3; // it breathes on after the last thing that was done to it, then comes to rest
+const PAUSE = 12000; // ms at rest before it turns a page by itself …
+const TURNS = 3; // … this many times, until somebody comes near again
+const REACH = 260; // px from the book within which the pointer is noticed
 
 /* ── Curves ──────────────────────────────────────────────── */
 
@@ -46,27 +49,31 @@ const knock = (t, w = 13) => (t <= 0 ? 0 : Math.exp(-5 * t) * Math.sin(w * t));
 /* ── State ───────────────────────────────────────────────── */
 
 let time = 0; // seconds since it began to come in; holds while paused
-let since = 0; // when something last happened to the pages
+let stirred = 0; // when something was last done to it
+let breath = 1; // how deep it breathes, 0 … 1
+let flow = 0; // the clock of the light on the pages: it slows down with the breath
+let turned = 0; // pages it has turned by itself
 let spread = 0; // the one lying open; with leaves on their way, the one furthest left
 let leaves = []; // pages on their way, lowest first: { spread, t, v, goal, curl, twist, held }
 let queue = []; // pages thrown after the first: { at, way }
 let pulses = []; // when a key was pressed
 let shown = null; // the mark that is on screen
 let last = 0;
-let touched = 0; // the last input
 let frame = 0; // the waiting requestAnimationFrame
+let timer = 0; // or, between slower pictures and at rest, the waiting timeout
 const tilt = { x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0 }; // towards the pointer, −1 … 1
 const hand = { x: 0, y: 0, on: 0, goal: 0 }; // the pointer over the pages, in pages
 let grip = null; // the page in the hand: { leaf, id, from, moved, x, speed, when, side }
 
 const resting = () => powerSaver() || state.prefs.motion === 'off' || prefersReducedMotion();
-const lively = () => time < ARRIVE || leaves.some((l) => Math.abs(l.v) > 0.004 || Math.abs(l.goal - l.t) > 0.002) || queue.length > 0 || pulses.length > 0 || Math.abs(hand.on - hand.goal) > 0.01
+/** Something moves that the eye follows. */
+const quick = () => time < ARRIVE || queue.length > 0 || leaves.some((l) => Math.abs(l.v) > 0.004 || Math.abs(l.goal - l.t) > 0.002)
+  || Math.abs(hand.on - hand.goal) > 0.01
   || [tilt.x - tilt.tx, tilt.y - tilt.ty, tilt.vx, tilt.vy].some((v) => Math.abs(v) > 0.004);
 
 export function homeMarkHtml() {
-  touched = performance.now();
   // Drawn again in place (another language): it carries on, it does not come in again.
-  if (!document.querySelector('.pr-home-mark')) { time = 0; since = ARRIVE; still(); }
+  if (!document.querySelector('.pr-home-mark')) { time = 0; breath = 1; still(); stir(ARRIVE); }
   queueMicrotask(watch);
   setTimeout(watch);
   return raw('<span class="pr-home-mark" data-testid="home-mark" data-morph="skip" role="img" aria-label="Prism"></span>');
@@ -102,32 +109,56 @@ function watch() {
 
 /* ── Clock ───────────────────────────────────────────────── */
 
+/** Something is done to it: it wakes. */
+function stir(at = Math.max(time, ARRIVE)) {
+  stirred = at;
+  turned = 0;
+}
+const running = () => frame || (timer && !asleep);
+let asleep = false; // at rest: only the timer for the next page is left
+
+function stop() {
+  cancelAnimationFrame(frame); clearTimeout(timer);
+  frame = timer = 0;
+  asleep = false;
+}
+
 /** Start, carry on or stop, whichever fits now. */
 function sync() {
-  cancelAnimationFrame(frame);
-  frame = 0;
+  stop();
   if (!shown?.isConnected) return;
-  if (resting()) { still(); time = Math.max(time, ARRIVE); since = time; pose(shown); return; }
+  if (resting()) { still(); time = Math.max(time, ARRIVE); stirred = time; pose(shown); return; }
   // Something begun is finished even when another window comes to the front.
-  if (!isFocused() && !lively()) return;
+  if (!isFocused() && !quick()) return;
   last = performance.now();
   frame = requestAnimationFrame(tick);
 }
 
 function tick() {
-  frame = 0;
+  frame = timer = 0;
   if (!shown?.isConnected) return;
   const now = performance.now();
-  // At ease only the light drifts, slowly: one picture in three is enough for it.
-  if (!lively() && now - last < 46) { frame = requestAnimationFrame(tick); return; }
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
   last = now;
   time += dt;
-  if ((!isFocused() || now - touched > AWAY) && !lively()) return;
-  if (lively() && time > ARRIVE) { if (leaves.length) since = time; } else if (time - since > PAUSE && !hand.goal) turn(1, 7);
+  if (!isFocused() && !quick()) return;
   for (let left = dt; left > 0; left -= 1 / 240) move(Math.min(left, 1 / 240));
+  const deep = time - stirred < BREATH;
+  breath += ((deep ? 1 : 0) - breath) * (1 - Math.exp(-(deep ? 3 : 1.6) * dt));
+  if (!deep && breath < 0.02) breath = 0;
+  flow += dt * breath;
   pose(shown);
-  frame = requestAnimationFrame(tick);
+  if (quick()) later(10); // 60 pictures a second, on a 120 Hz screen too
+  else if (pulses.length) later(16); // light on its way: 30 pictures a second …
+  else if (breath) later(34); // … breathing: 20 …
+  else if (turned < TURNS && !hand.goal) { // … at rest: none
+    asleep = true;
+    timer = setTimeout(() => { asleep = false; turned++; stirred = time + 1 - BREATH; turn(1, 7); sync(); }, PAUSE);
+  }
+}
+
+function later(ms) {
+  timer = setTimeout(() => { timer = 0; frame = requestAnimationFrame(tick); }, ms);
 }
 
 /* ── Pages ───────────────────────────────────────────────── */
@@ -138,14 +169,13 @@ function turn(way, w = 11) {
   const leaf = (way > 0 ? leaves.find((l) => l.goal < 0.5) : leaves.findLast((l) => l.goal > 0.5)) ?? lift(way);
   if (!leaf) return null;
   Object.assign(leaf, { goal: way > 0 ? 1 : 0, w, peek: false });
-  since = time;
   return leaf;
 }
 
 /** A new leaf over the pages: on the right (to go on) or on the left (to go back). */
 function lift(way) {
   if (leaves.length > 7) return null;
-  const leaf = { t: way > 0 ? 0 : 1, v: 0, goal: way > 0 ? 0 : 1, w: 11, curl: 0, twist: 0, };
+  const leaf = { t: way > 0 ? 0 : 1, v: 0, goal: way > 0 ? 0 : 1, w: 11, curl: 0, twist: 0 };
   if (way > 0) { leaf.spread = leaves.length ? leaves.at(-1).spread + 1 : spread; leaves.push(leaf); } else {
     leaf.spread = (leaves[0]?.spread ?? spread) - 1; leaves.unshift(leaf); spread = leaf.spread;
   }
@@ -187,15 +217,14 @@ function move(h) {
 function pose(m) {
   const k = {
     x: 0, y: 0, size: 1, yaw: 0, pitch: 0, roll: 0, open: 1, sheets: Array(7).fill(1), leaves, spread,
-    power: 1, spreadOf: 1, reach: 3, aim: 0, seam: 0, shadow: 1, pulses: [-1, -1, -1, -1], hand: [hand.x, hand.y, hand.on], time: 1.5,
+    power: 1, spreadOf: 1, reach: 3, aim: 0, seam: 0, shadow: 1, pulses: [-1, -1, -1, -1], hand: [hand.x, hand.y, hand.on], time: 1.5 + flow,
   };
   if (!resting()) {
     if (time < ARRIVE) arrive(time, k);
-    const calm = ease((time - FALL) / 1.4);
+    const calm = breath * ease((time - FALL) / 1.4);
     const wave = (size, secs) => size * calm * Math.sin((2 * Math.PI * (time - FALL)) / secs);
     k.y += wave(0.022, 5.2); k.yaw += wave(2.6, 9.1) + 17 * tilt.x; k.pitch += wave(1.6, 6.7) + 13 * tilt.y; k.roll += wave(0.7, 11);
     k.aim += wave(0.05, 7.4) + 0.34 * tilt.x; k.spreadOf += wave(0.035, 6.1);
-    k.time = time;
     pulses = pulses.filter((at) => time - at < 1.3).slice(-4);
     k.pulses = k.pulses.map((_, i) => (pulses[i] === undefined ? -1 : time - pulses[i]));
   }
@@ -224,15 +253,11 @@ function arrive(t, k) {
 
 /* ── Events ──────────────────────────────────────────────── */
 
-const wake = () => { if (!frame && shown) sync(); };
-addEventListener('focus', () => { touched = performance.now(); sync(); });
-for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel']) {
-  addEventListener(ev, () => { touched = performance.now(); wake(); }, { capture: true, passive: true });
-}
+const wake = () => { stir(); if (shown && !running()) sync(); };
+addEventListener('focus', wake);
 addEventListener('blur', () => { tilt.tx = tilt.ty = 0; away(); sync(); });
 document.addEventListener('visibilitychange', sync);
-on('power', sync);
-on('motion', sync);
+for (const ev of ['power', 'motion']) on(ev, () => { stir(); sync(); });
 
 document.addEventListener('input', (e) => {
   if (e.target.id !== 'composer-input' || !shown || time < READY || resting()) return;
@@ -253,9 +278,11 @@ document.addEventListener('pointermove', (e) => {
   const far = Math.hypot(x, y) * PX;
   // Full pull a good way out, fading to none at the edge of its reach.
   const f = far < REACH ? Math.min(1, far / 110) * ease((REACH - far) / 160) / (far || 1) : 0;
+  if (!f && !tilt.tx && !tilt.ty) return; // far from it: none of its business
   tilt.tx = x * PX * f; tilt.ty = y * PX * f;
+  wake();
 }, { passive: true });
-document.documentElement.addEventListener('pointerleave', () => { tilt.tx = tilt.ty = 0; });
+document.documentElement.addEventListener('pointerleave', () => { if (tilt.tx || tilt.ty) { tilt.tx = tilt.ty = 0; wake(); } });
 
 /** The pointer has left the book: a lifted page lies down again. */
 function away() {
@@ -282,7 +309,7 @@ function hold(m) {
     if (side && !leaves.length && !queue.length) Object.assign(lift(side), { peek: true });
     for (const l of leaves) if (l.peek) l.goal = side > 0 ? 0.06 + 0.05 * Math.abs(x) : 0.94 - 0.05 * Math.abs(x);
   });
-  m.addEventListener('pointerleave', () => { if (!grip) away(); });
+  m.addEventListener('pointerleave', () => { if (!grip) { away(); wake(); } });
   m.addEventListener('pointerdown', (e) => {
     if (!ready() || e.button) return;
     e.preventDefault(); // the input box keeps the cursor
@@ -294,6 +321,7 @@ function hold(m) {
     grip = { leaf, id: e.pointerId, from: x, moved: false, x, speed: 0, when: performance.now(), side };
     m.setPointerCapture(e.pointerId);
     m.dataset.held = 'true';
+    wake();
   });
   const drop = (e) => {
     delete m.dataset.held;
@@ -302,6 +330,7 @@ function hold(m) {
     const speed = performance.now() - grip.when < 90 ? grip.speed : 0; // a hand that has stopped does not throw
     grip = null;
     if (!ready()) return;
+    wake();
     if (!moved) { // a click: this side's page goes over
       if (leaf) Object.assign(leaf, { goal: side > 0 ? 1 : 0, w: 10 }); else turn(side, 12);
       return;
@@ -310,7 +339,6 @@ function hold(m) {
     Object.assign(leaf, { goal: way > 0 ? 1 : 0, w: 9 + Math.min(5, Math.abs(speed)) });
     // Thrown: more pages go after it.
     if (Math.abs(speed) > 5 && way === side) for (let i = 1; i <= Math.min(5, Math.round(Math.abs(speed) / 3)); i++) queue.push({ at: time + 0.085 * i, way });
-    since = time;
   };
   m.addEventListener('pointerup', drop);
   m.addEventListener('pointercancel', drop);

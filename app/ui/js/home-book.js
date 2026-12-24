@@ -1,6 +1,7 @@
 // Draws the book of light (js/home-mark.js moves it): real pages that bend, two
 // covers and the light on the paper, with WebGL on one small canvas that is kept
-// and handed from one new conversation to the next.
+// and handed from one new conversation to the next. The whole book is two calls to the
+// graphics card, whatever its pages are doing.
 //
 // Units: a page is 1 wide and 2·H high, the fold is the line x = 0, z is up from
 // the table. A sheet lies on the right at t = 0 and on the left at t = 1.
@@ -13,15 +14,23 @@ const SHEETS = 7; // on each side, under the open pages
 const GAP = 0.013; // between two sheets
 export const PATTERNS = 5; // different kinds of light, one to a spread
 
+const MOST = 26; // sheets at once: the shadow, two covers, both blocks and the leaves
 const VERTEX = `#version 300 es
 in vec2 a;
 uniform mat4 M;
-uniform float t, curl, twist, hump, right, left, grow;
-uniform int kind;
+uniform vec4 P[${3 * MOST}]; // three to a sheet
+uniform int first;
+flat out ivec3 what; // kind, front, back
+flat out vec2 look; // dim, seam
 out vec2 at;
 out vec3 normal;
 const float PI = 3.14159265;
 void main() {
+  int n = (first + gl_InstanceID) * 3;
+  float t = P[n].x, right = P[n].y, left = P[n].z, curl = P[n].w, twist = P[n + 1].x, hump = P[n + 1].y, grow = P[n + 1].z;
+  int kind = int(P[n + 1].w);
+  what = ivec3(kind, int(P[n + 2].x), int(P[n + 2].y));
+  look = P[n + 2].zw;
   if (kind == 2) { // the shadow on the table
     at = vec2(a.x * 2.0 - 1.0, a.y);
     normal = vec3(0, 0, 1);
@@ -49,8 +58,9 @@ precision highp float;
 precision highp int;
 in vec2 at;
 in vec3 normal;
-uniform int kind, front, back;
-uniform float power, spread, reach, aim, seam, time, dim;
+flat in ivec3 what;
+flat in vec2 look;
+uniform float power, spread, reach, aim, time;
 uniform vec4 pulses;
 uniform vec3 hand;
 uniform mat4 M;
@@ -107,6 +117,8 @@ vec4 refraction(vec2 p) {
 vec4 pattern(int n, vec2 p) { return n < 0 ? vec4(0) : n == 0 ? fan(p) : n == 1 ? rings(p) : n == 2 ? aurora(p) : n == 3 ? writing(p) : refraction(p); }
 
 void main() {
+  int kind = what.x, front = what.y, back = what.z;
+  float dim = look.x, seam = look.y;
   if (kind == 2) { float d = length(max(abs(at) - vec2(.45, .3), 0.0) / vec2(.55, .7)); colour = vec4(0, 0, 0, dim * .34 * pow(soft(1.0, 0.0, d), 1.6)); return; }
   bool up = gl_FrontFacing;
   vec3 n = normalize((M * vec4(up ? normal : -normal, 0)).xyw * vec3(1.6, 1.4, -4.0));
@@ -148,9 +160,10 @@ let gl = null;
 let canvas = null;
 let where = {}; // uniforms
 let count = 0; // indices of a sheet
+const sheets = new Float32Array(12 * MOST);
 
 function build() {
-  const g = canvas.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: true });
+  const g = canvas.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: true, powerPreference: 'low-power' });
   if (!g) return false;
   const program = g.createProgram();
   for (const [type, source] of [[g.VERTEX_SHADER, VERTEX], [g.FRAGMENT_SHADER, FRAGMENT]]) {
@@ -208,22 +221,17 @@ export function drawBook(k) {
     .multiply(far).translate(k.x, k.y).rotateAxisAngle(0, 0, 1, k.roll).rotateAxisAngle(0, 1, 0, k.yaw).rotateAxisAngle(1, 0, 0, TILT + k.pitch)
     .scale(k.size, k.size, k.size).translate(-0.5 * (1 - k.open), 0, 0);
   const set = (name, ...v) => { if (where[name]) gl[`uniform${v.length}f`](where[name], ...v); };
-  const whole = (name, v) => { if (where[name]) gl.uniform1i(where[name], v); };
   gl.uniformMatrix4fv(where.M, false, M.toFloat32Array());
   set('power', k.power); set('spread', k.spreadOf); set('reach', k.reach); set('aim', k.aim); set('time', k.time);
   set('pulses', ...k.pulses); set('hand', ...k.hand);
+  let n = 0;
   const sheet = (kind, { t, right, left, curl = 0, twist = 0, hump = k.open, grow = 1, front = 0, back = 0, dim = 1, seam = 0 }) => {
-    whole('kind', kind); whole('front', front); whole('back', back);
-    set('t', t); set('right', right); set('left', left); set('curl', curl); set('twist', twist); set('hump', hump); set('grow', grow); set('dim', dim); set('seam', seam);
-    gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0);
+    if (n < MOST) sheets.set([t, right, left, curl, twist, hump, grow, kind, front, back, dim, seam], 12 * n++);
   };
   const art = (n) => ((n % PATTERNS) + PATTERNS) % PATTERNS;
   const top = 2 * SHEETS * GAP;
 
-  gl.enable(gl.BLEND); gl.depthMask(false);
   sheet(2, { t: 0, right: 0.68 + 0.5 * k.open, left: 0.5 * (1 - k.open), dim: k.shadow });
-  gl.disable(gl.BLEND); gl.depthMask(true);
-
   sheet(1, { t: 0, right: -2.4 * GAP, left: 0, hump: 0.35 * k.open, grow: 1.055 });
   sheet(1, { t: k.open, right: top + GAP, left: -2.4 * GAP, hump: 0.35 * k.open, grow: 1.055 });
   const first = k.leaves[0]?.spread ?? k.spread;
@@ -240,4 +248,10 @@ export function drawBook(k) {
     const n = k.leaves.length;
     sheet(0, { t: l.t, right: (SHEETS + (n - 1 - i) * 0.6) * GAP, left: (SHEETS + i * 0.6) * GAP, curl: l.curl, twist: l.twist, front: art(l.spread), back: art(l.spread + 1) });
   });
+
+  gl.uniform4fv(where['P[0]'], sheets);
+  gl.enable(gl.BLEND); gl.depthMask(false); // the shadow
+  gl.uniform1i(where.first, 0); gl.drawElementsInstanced(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0, 1);
+  gl.disable(gl.BLEND); gl.depthMask(true);
+  gl.uniform1i(where.first, 1); gl.drawElementsInstanced(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0, n - 1);
 }
