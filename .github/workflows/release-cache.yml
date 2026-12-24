@@ -1,0 +1,75 @@
+name: Release Cache
+
+# Compiles the release dependencies on main. A tag can read the caches of main but
+# not those of other tags, so this is what makes Release Bundles start warm.
+# No signing key is used here.
+on:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - "**/Cargo.toml"
+      - app/package-lock.json
+      - scripts/ci-linux-deps.sh
+      - .github/workflows/release-cache.yml
+  # GitHub drops a cache after 7 days without use; new Rust versions need a new one.
+  schedule:
+    - cron: "17 3 * * 1,4"
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Compile even when the cache is up to date
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+# Part of the cache key: keep the same as in release-bundles.yml.
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  warm:
+    name: Warm (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: runner.os == 'Linux'
+        with:
+          path: ~/apt-cache
+          key: apt-ubuntu-22.04-${{ github.run_id }}
+          restore-keys: apt-ubuntu-22.04-
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: scripts/ci-linux-deps.sh
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        id: rust
+        with:
+          shared-key: bundle-${{ matrix.target }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Compile
+        if: steps.rust.outputs.cache-hit != 'true' || inputs.build
+        working-directory: app
+        run: |
+          npm ci
+          npm run tauri -- build --target ${{ matrix.target }} --no-bundle --config src-tauri/tauri.updater.conf.json
