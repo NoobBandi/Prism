@@ -1,7 +1,7 @@
 // Home-screen ASCII glyph ripple + brand horizon glow.
 // Adapted from Obsidian Prism workbench/app.js `mountRipples` (GPL-3.0),
 // trimmed to a single stage and self-driven animation loop.
-// Modified for the Prism desktop app (changed from the Obsidian Prism original): 2026-11-28 to 2026-12-05.
+// Modified for the Prism desktop app (changed from the Obsidian Prism original): 2026-11-28 to 2026-12-25.
 
 import { state } from './state.js';
 import { prefersReducedMotion } from './util.js';
@@ -37,6 +37,7 @@ export function initRipple(backdropEl, listenEl) {
   let columns = 0;
   let rows = 0;
   let raf = 0;
+  let pace = 0;
   let lastStep = performance.now();
   let drawnStatic = false;
   let mountedAt = performance.now();
@@ -83,17 +84,18 @@ export function initRipple(backdropEl, listenEl) {
 
   // Power: the field draws only while waves / the pointer aura are live, and
   // goes still (keeping its last frame) whenever the page is hidden, the
-  // window is not focused, or nobody has touched the app for IDLE_MS: a
-  // pointer merely resting over Home keeps the aura live, which redrew ~60
-  // times a second for as long as it stayed there. Any input wakes it.
+  // window is not focused, or the pointer has rested for REST_MS: the aura
+  // stays lit under it, but is not drawn over and over. Any input wakes it.
   const IDLE_MS = 20000;
+  const REST_MS = 1500;
+  let lastMove = performance.now();
   let lastInput = performance.now();
   let blurred = typeof document.hasFocus === 'function' ? !document.hasFocus() : false;
   const sleeping = (now) => {
     if (!waves || !field || dormant()) return true;
     if (prefersReducedMotion() || state.prefs.motion === 'off' || state.prefs.powerSaver || document.hidden || blurred) return drawnStatic;
     if (now - lastInput > IDLE_MS) return drawnStatic;
-    if (!drawnStatic || now - mountedAt < 1600 || aura.active) return false;
+    if (!drawnStatic || now - mountedAt < 1600 || (aura.active && now - lastMove < REST_MS)) return false;
     return typeof field.busy === 'function' ? !field.busy() : !waves.active();
   };
 
@@ -109,11 +111,12 @@ export function initRipple(backdropEl, listenEl) {
       field.draw(now, palette(stageEl, aura), false);
       drawnStatic = true;
     }
-    raf = requestAnimationFrame(step);
+    // 60 pictures a second for a wave, 30 for the soft light under the pointer; on a 120 Hz screen too.
+    pace = setTimeout(() => { pace = 0; raf = requestAnimationFrame(step); }, waves.active() ? 10 : 26);
   };
 
   function wake() {
-    if (!raf) {
+    if (!raf && !pace) {
       lastStep = performance.now();
       raf = requestAnimationFrame(step);
     }
@@ -126,6 +129,7 @@ export function initRipple(backdropEl, listenEl) {
     const y = e.clientY - r.top;
     aura.active = x >= 0 && y >= 0 && x <= r.width && y <= r.height;
     aura.x = x;
+    lastMove = performance.now();
     aura.y = y;
     field.invalidate();
     wake();
