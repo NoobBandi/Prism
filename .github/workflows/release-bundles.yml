@@ -7,7 +7,11 @@ on:
     inputs:
       tag:
         description: Existing tag to build (e.g. v0.1.0)
-        required: true
+        required: false
+      dry_run:
+        description: Build, sign and notarize this branch; publish nothing
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -16,14 +20,16 @@ env:
   CARGO_TERM_COLOR: always
   TAG: ${{ github.event.inputs.tag || github.ref_name }}
 
+# The actions are pinned to a commit: this workflow holds the signing keys.
 jobs:
   draft:
     name: Create draft release
+    if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     outputs:
       release_id: ${{ steps.draft.outputs.release_id }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.TAG }}
       - id: draft
@@ -49,6 +55,9 @@ jobs:
   bundle:
     name: Bundle (${{ matrix.label }})
     needs: draft
+    if: ${{ !cancelled() && (needs.draft.result == 'success' || inputs.dry_run) }}
+    # Holds the Apple certificate and waits for a maintainer's approval.
+    environment: release
     strategy:
       fail-fast: false
       matrix:
@@ -68,9 +77,9 @@ jobs:
             bundles: deb,appimage
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ inputs.dry_run && github.sha || env.TAG }}
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -78,14 +87,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libdbus-1-dev pkg-config
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: bundle-${{ matrix.target }}
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
           cache: npm
@@ -121,7 +130,7 @@ jobs:
 
       # tauri.updater.conf.json turns on the signed update bundles (and the
       # latest.json the app's updater reads); local builds go without them.
-      - uses: tauri-apps/tauri-action@v1
+      - uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1
         env:
           GITHUB_TOKEN: ${{ github.token }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -135,12 +144,13 @@ jobs:
       - name: Notarize the disk image
         if: runner.os == 'macOS' && env.APPLE_CERTIFICATE != ''
         env:
+          DRY_RUN: ${{ inputs.dry_run }}
           GH_TOKEN: ${{ github.token }}
         run: |
           dmg=$(ls target/${{ matrix.target }}/release/bundle/dmg/*.dmg)
           xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait --timeout 30m
           xcrun stapler staple "$dmg"
-          gh release upload "$TAG" "$dmg" --clobber
+          if [ "$DRY_RUN" != true ]; then gh release upload "$TAG" "$dmg" --clobber; fi
 
       # An unsigned / linker-only-signed bundle opens as "damaged" on Apple Silicon.
       - name: Check macOS bundle signature
