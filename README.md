@@ -33,6 +33,8 @@ Prism reads, edits and runs commands in your project folder, and asks before it 
 - **Any model.** Cloud presets (OpenAI, Anthropic, Gemini, DeepSeek, OpenRouter, Qwen…), self-hosted servers on this computer or your LAN, and sign-in with a ChatGPT plan.
 - **You stay in control.** Three approval levels, a sandbox that keeps commands writing only in the workspace (macOS), and a checkpoint before every change that you can roll back.
 - **A workbench beside the chat.** Open changed files as diffs, edit code, read PDFs, Word, spreadsheets and slides, or browse the web.
+- **Projects.** Give a project a name, a line about what it is and a work folder; its conversations stay together, and the AI knows what it is working on.
+- **Connectors.** Sign in to services such as Notion, GitHub, Linear or Canva in your browser, and the model can use them in a conversation.
 - **Extensible.** MCP servers, Skills and custom subagents, in the same formats Codex and Claude use.
 - **Groups.** A team of AIs in one room: a lead and members on their own models, who answer as you @ them, hand work to each other and ask you with choices. A group shows its members' faces, a picture of yours, or an icon an image model draws right in the room (`/icon a cup of coffee`, or just ask).
 - **Keep working.** In a group or an ordinary chat, turn a message into a standing order: the agents work in bursts for hours, rest at no cost in between, wake on time or on events, and stay within spending limits (preview in v0.3.0-beta09).
