@@ -161,7 +161,7 @@ export const zhTW = {
   'gen.web': '網路',
   'approval.web': 'Prism 想從你的電腦讀取這個網頁',
   'gen.webSearch': '使用模型供應商的網頁搜尋',
-  'gen.webSearchDesc': 'OpenAI 與 Anthropic 的模型可以自己上網搜尋並附上來源，搜尋費用由供應商另計。其他模型則會在需要時請你同意後讀取網頁。',
+  'gen.webSearchDesc': 'OpenAI 與 Anthropic 的模型可以自己上網搜尋並附上來源，搜尋費用由供應商另計。供應商設定裡填了「上網工具」的也一樣。其他模型則會在需要時請你同意後讀取網頁。',
 };
 
 export const en = {
@@ -323,5 +323,5 @@ export const en = {
   'gen.web': 'Web',
   'approval.web': 'Prism wants to read this web page from your computer',
   'gen.webSearch': 'Use the provider’s web search',
-  'gen.webSearchDesc': 'OpenAI and Anthropic models can search the web themselves and cite sources; the provider bills searches separately. Other models read web pages after you approve.',
+  'gen.webSearchDesc': 'OpenAI and Anthropic models can search the web themselves and cite sources; the provider bills searches separately. So can providers with web tools set under Advanced. Other models read web pages after you approve.',
 };

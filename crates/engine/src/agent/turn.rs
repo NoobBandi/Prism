@@ -725,7 +725,15 @@ impl Thread {
             self.cost = Some(self.cost.unwrap_or(0.0) + c);
         }
         self.last_usage = last;
-        self.rec.context_tokens = last.input_tokens + last.output_tokens;
+        // A server that searches by itself adds its rounds up; the
+        // conversation is only as long as one of them.
+        let adds_up = self.config.web.native_search && self.config.providers.get(&self.rec.provider).is_some_and(|p| !p.web_tools.is_empty());
+        let input = if adds_up {
+            context::input_of_one_round(last.input_tokens, self.full_request_estimate().max(self.current_context_estimate()))
+        } else {
+            last.input_tokens
+        };
+        self.rec.context_tokens = input + last.output_tokens;
         self.msgs_at_usage = self.rec.messages.len();
         self.emit_token_usage_with(reply);
     }

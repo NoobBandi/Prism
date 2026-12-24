@@ -527,6 +527,11 @@ export async function onProvidersChange(e) {
       await upsert(sel, { headers: Object.keys(h).length ? h : null }, { quiet: false });
       break;
     }
+    case 'web-tools': {
+      const w = v.split(/[\s,]+/).filter(Boolean);
+      if (w.join() !== (p.web_tools || []).join()) await upsert(sel, { web_tools: w.length ? w : null }, { quiet: false });
+      break;
+    }
     case 'ov-ctx': {
       const n = v ? Math.round(Number(v.replace(/k$/i, '')) * (/k$/i.test(v) ? 1024 : 1)) : null;
       await setOverride(sel, el.dataset.model, { context: n });
@@ -843,6 +848,7 @@ function advancedHtml(pid, p) {
       ? html`<div class="pv-adv-body">
           ${fieldRow(t('pv.name'), html`<input class="pv-input" data-pv-f="name" value="${p.name || ''}" placeholder="${presetFor(p)?.name || pid}" spellcheck="false" />`)}
           ${fieldRow(t('pv.headers'), html`<textarea class="pv-input pv-textarea pr-mono" data-pv-f="headers" rows="2" placeholder="X-Custom-Header: value" spellcheck="false">${headers}</textarea><div class="pv-help">${t('pv.headersHelp')}</div>`)}
+          ${p.kind === 'openai_compat' ? fieldRow(t('pv.webTools'), html`<input class="pv-input pr-mono" data-pv-f="web-tools" value="${(p.web_tools || []).join(', ')}" placeholder="ts_web_search, ts_web_fetch" spellcheck="false" autocapitalize="off" /><div class="pv-help">${t('pv.webToolsHelp')}</div>`) : ''}
           ${p.auth === 'none' && !p.location ? '' : fieldRow(t('pv.env'), html`<input class="pv-input pr-mono" data-pv-f="env" value="${p.api_key_env || ''}" placeholder="${presetFor(p)?.env || 'MY_API_KEY'}" spellcheck="false" /><div class="pv-help">${t('pv.envHelp')}</div>`)}
           ${fieldRow(t('pv.overrides'), enabled.length
             ? html`<div class="pv-ov">${enabled.map((m) => html`<div class="pv-ov-row" data-key="ov-${m}"><span class="pr-mono pv-ov-id">${m}</span><input class="pv-input pr-mono pv-ov-ctx" data-pv-f="ov-ctx" data-model="${m}" value="${ov[m]?.context ?? ''}" placeholder="${known.get(m)?.context_window ? ctxText({ context_window: known.get(m).context_window }) : 'context'}" title="${t('pv.ovCtxTip')}" />${capBtn(m, 'tools')}${capBtn(m, 'vision')}${capBtn(m, 'reasoning')}${samplingButtonHtml(pid, m, ov[m])}</div>${samplingPanelHtml(pid, m, ov[m])}`)}</div><div class="pv-help">${t('pv.overridesHelp')}</div>`

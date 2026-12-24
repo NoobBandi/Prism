@@ -318,3 +318,14 @@ async fn the_prompt_before_the_kept_turns_can_be_taken_back() {
     assert!(!now.messages.iter().any(|m| m.text() == last || is_summary(m)));
     assert_history_valid(&now.messages);
 }
+
+#[test]
+fn rounds_a_server_adds_up_are_not_the_length_of_the_conversation() {
+    use prism_engine::context::input_of_one_round;
+    // One round, however rough the estimate; then two and four.
+    assert_eq!(input_of_one_round(8_317, 7_000), 8_317);
+    assert_eq!(input_of_one_round(8_317, 11_000), 8_317);
+    assert_eq!(input_of_one_round(17_370, 8_317), 8_685);
+    assert_eq!(input_of_one_round(400_000, 100_000), 100_000);
+    assert_eq!(input_of_one_round(500, 0), 500);
+}

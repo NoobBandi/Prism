@@ -264,3 +264,31 @@ fn a_reminder_is_left_out_while_a_hosted_call_waits() {
     assert_eq!(content.len(), 2);
     assert_eq!(content[1]["text"], reminder);
 }
+
+// ── Chat Completions servers that search the web themselves ─────────────────
+
+#[test]
+fn a_chat_server_with_web_tools_of_its_own() {
+    use prism_engine::provider::openai_compat::{build_request_body, CompatOptions};
+    let def = |n: &str| ToolSpec { name: n.into(), description: String::new(), parameters: json!({}) };
+    let cfg = prism_config::ProviderConfig { web_tools: vec!["ts_web_search".into(), " ts_web_fetch ".into(), "".into()], ..serde_json::from_value(json!({ "kind": "openai_compat", "base_url": "http://x/v1" })).unwrap() };
+    let mut req = ModelRequest { model: "m".into(), messages: vec![Message::user_text("hi")], tools: vec![def("read_file"), def("web_fetch")], web_search: true, ..Default::default() };
+    let tools = |req: &ModelRequest, cfg| build_request_body(req, &CompatOptions::from_config(cfg))["tools"].as_array().cloned().unwrap_or_default();
+
+    let t = tools(&req, &cfg);
+    assert_eq!(t.len(), 3, "the server reads pages, so Prism's web_fetch stays out: {t:?}");
+    assert_eq!((t[0]["function"]["name"].as_str(), &t[1], &t[2]), (Some("read_file"), &json!({"type": "ts_web_search"}), &json!({"type": "ts_web_fetch"})));
+
+    // One that only searches: pages are still read by Prism.
+    let only = prism_config::ProviderConfig { web_tools: vec!["ts_web_search".into()], ..cfg.clone() };
+    assert_eq!(tools(&req, &only).iter().filter(|t| t["function"]["name"] == "web_fetch").count(), 1);
+
+    // Switched off in Settings, a model that takes no tools, or none set.
+    req.web_search = false;
+    assert_eq!(tools(&req, &cfg).len(), 2);
+    req.web_search = true;
+    let plain = prism_config::ProviderConfig { web_tools: vec![], ..cfg.clone() };
+    assert!(tools(&req, &plain).iter().all(|t| t["type"] == "function"));
+    req.tools.clear();
+    assert!(tools(&req, &cfg).is_empty());
+}

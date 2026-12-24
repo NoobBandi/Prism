@@ -153,6 +153,8 @@ pub struct CompatOptions {
     pub openrouter: bool,
     /// The tool call ids this service takes, when it is known to be picky.
     pub call_ids: Option<CallIds>,
+    /// Web tools the server runs itself, by `type` (`[providers.*] web_tools`).
+    pub web_tools: Vec<String>,
 }
 
 fn call_ids(cfg: &ProviderConfig) -> Option<CallIds> {
@@ -197,6 +199,7 @@ impl CompatOptions {
             sampling: SamplingRules::from_config(cfg),
             continue_final: cfg.server.as_deref() == Some("vllm") && cfg.location != Some(prism_config::Location::Cloud),
             call_ids: call_ids(cfg),
+            web_tools: cfg.web_tools.iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect(),
             openrouter: cfg.preset.as_deref() == Some("openrouter") || common::host_of(&cfg.base_url).ends_with("openrouter.ai"),
         }
     }
@@ -482,12 +485,18 @@ pub fn build_request_body(req: &ModelRequest, opts: &CompatOptions) -> Value {
         body.insert("stream_options".into(), json!({"include_usage": true}));
     }
     if !req.tools.is_empty() {
+        // Tools the server runs itself while it answers. Where it also reads
+        // pages, Prism's own tool for that stays out: one of the two is enough.
+        let hosted: &[String] = if req.web_search { &opts.web_tools } else { &[] };
+        let reads_pages = hosted.iter().any(|t| t.contains("fetch"));
         let tools: Vec<Value> = req
             .tools
             .iter()
+            .filter(|t| !(reads_pages && t.name == "web_fetch"))
             .map(|t| {
                 json!({"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.parameters}})
             })
+            .chain(hosted.iter().map(|t| json!({"type": t})))
             .collect();
         body.insert("tools".into(), Value::Array(tools));
     }

@@ -83,6 +83,17 @@ pub fn merge_usage(acc: &mut Option<Usage>, u: &Usage) {
     a.cache_write_tokens = a.cache_write_tokens.max(u.cache_write_tokens);
 }
 
+/// What one round of a request read, where the server searches while it answers
+/// and reports the tokens of all its rounds together: each sends the whole
+/// conversation again, so the total is about a multiple of `estimate`.
+pub fn input_of_one_round(input: u64, estimate: u64) -> u64 {
+    if estimate == 0 {
+        return input;
+    }
+    let rounds = (input as f64 / estimate as f64).round().max(1.0);
+    (input as f64 / rounds) as u64
+}
+
 /// Cost in USD of `usage` given per-million-token prices, if the input price is
 /// known. `input_tokens` is the whole prompt: the part read from the prompt
 /// cache and the part written to it are priced at their own rates (a cache

@@ -333,6 +333,11 @@ pub struct ProviderConfig {
     /// `openai`, `gemini`); default from the preset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_generation: Option<String>,
+    /// Chat Completions servers that search the web themselves: the `type`s
+    /// of the tools they run (`ts_web_search`), sent as they are. Used while
+    /// `[web] native_search` is on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub web_tools: Vec<String>,
     /// Wire quirk overrides (merged over the preset's).
     #[serde(default, skip_serializing_if = "Quirks::is_empty")]
     pub quirks: Quirks,
@@ -873,7 +878,7 @@ impl SkillsConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WebConfig {
     /// Let the model use its provider's own web search when it has one
-    /// (OpenAI Responses, Anthropic). Billed by the provider per search.
+    /// (OpenAI Responses, Anthropic, a provider with `web_tools`). Billed by the provider per search.
     #[serde(default = "yes")]
     pub native_search: bool,
 }
