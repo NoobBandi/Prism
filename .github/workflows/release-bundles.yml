@@ -94,6 +94,31 @@ jobs:
         working-directory: app
         run: npm ci
 
+      # The Developer ID and the key for Apple's notary service. Tauri reads the
+      # APPLE_* variables, signs the app and has it notarized; without the secrets
+      # (a fork) the build stays ad-hoc signed.
+      - name: Set up Apple signing
+        if: runner.os == 'macOS'
+        env:
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          KEY_ID: ${{ secrets.APPLE_API_KEY }}
+          KEY: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          if [ -z "$CERTIFICATE" ]; then echo "no Apple certificate: ad-hoc signature"; exit 0; fi
+          umask 077
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/notary.p8"
+          {
+            echo "APPLE_CERTIFICATE=$CERTIFICATE"
+            echo "APPLE_CERTIFICATE_PASSWORD=$CERTIFICATE_PASSWORD"
+            echo "APPLE_SIGNING_IDENTITY=$IDENTITY"
+            echo "APPLE_API_ISSUER=$ISSUER"
+            echo "APPLE_API_KEY=$KEY_ID"
+            echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/notary.p8"
+          } >> "$GITHUB_ENV"
+
       # tauri.updater.conf.json turns on the signed update bundles (and the
       # latest.json the app's updater reads); local builds go without them.
       - uses: tauri-apps/tauri-action@v1
@@ -106,15 +131,34 @@ jobs:
           releaseId: ${{ needs.draft.outputs.release_id }}
           args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config src-tauri/tauri.updater.conf.json
 
+      # Tauri has the app notarized; the disk image people download is sent as well.
+      - name: Notarize the disk image
+        if: runner.os == 'macOS' && env.APPLE_CERTIFICATE != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dmg=$(ls target/${{ matrix.target }}/release/bundle/dmg/*.dmg)
+          xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait --timeout 30m
+          xcrun stapler staple "$dmg"
+          gh release upload "$TAG" "$dmg" --clobber
+
       # An unsigned / linker-only-signed bundle opens as "damaged" on Apple Silicon.
       - name: Check macOS bundle signature
         if: runner.os == 'macOS'
         run: |
           dmg=$(ls target/${{ matrix.target }}/release/bundle/dmg/*.dmg)
           hdiutil attach -nobrowse -quiet -mountpoint /tmp/prism-dmg "$dmg"
-          codesign -dv /tmp/prism-dmg/Prism.app 2>&1 | grep -E "Signature|Info.plist|Sealed"
+          codesign -dv /tmp/prism-dmg/Prism.app 2>&1 | grep -E "Signature|Authority|Info.plist|Sealed"
           codesign --verify --deep --strict --verbose=2 /tmp/prism-dmg/Prism.app
+          if [ -n "$APPLE_CERTIFICATE" ]; then
+            xcrun stapler validate "$dmg"
+            xcrun stapler validate /tmp/prism-dmg/Prism.app
+            spctl --assess --type execute --verbose=2 /tmp/prism-dmg/Prism.app
+          fi
           hdiutil detach -quiet /tmp/prism-dmg
+      - name: Remove the notary key
+        if: always() && runner.os == 'macOS'
+        run: rm -f "$RUNNER_TEMP/notary.p8"
 
   publish:
     name: Publish release
