@@ -14,6 +14,7 @@ import { openMenuAt, writeClipboard } from './contextmenu.js';
 import { formModal, formHead, field, secretInput, onEyes, pairs, saveOnEnter, focusOnOpen } from './form-modal.js';
 import { parseServers, fromTomlServers, targetOf, nameFor, cleanName, holesIn, holeName, secretName, setWindows } from './mcp-target.js';
 import { SUGGESTED, INSTALL } from './mcp-suggest.js';
+import { connectorOf, serverOf } from './connectors.js';
 import { openUrl } from './providers/chatgpt.js';
 
 setWindows(/Win/.test(navigator.platform || navigator.userAgent));
@@ -22,12 +23,21 @@ let list = null; // [{ name, config, status }]
 let found = []; // servers other apps have: [{ app, name, command, args, url }]
 let error = '';
 let callback = ''; // where the browser comes back to, for client IDs made by hand
-const signing = new Map(); // server name → { url, turn } while its sign-in is in the browser
+const signing = new Map(); // server name → { url, code, turn } while its sign-in is in the browser
 const signErr = new Map(); // server name → { code, message } of a sign-in that failed
 const signNext = new Set(); // just added: sign in as soon as the server says it can
 const open = new Set(); // names of servers whose tools show
 const adding = new Set(); // suggestions and found servers being added
 let rerender = () => {};
+
+/** What Settings › Connectors shares with this page: the list and signing in. */
+export const mcp = {
+  list: () => list,
+  signing, signErr, adding, signIn, openWithCode, cancelSignIn, signOut, call, openForm, problemHtml,
+  stateOf: (s) => stateOf(s),
+  rerender: () => rerender(),
+  add: (x) => addOffer(x.id, () => addSuggested(x)),
+};
 
 export function initMcpPage(onChange) {
   rerender = onChange;
@@ -76,11 +86,13 @@ async function signIn(name) {
   signErr.delete(name);
   rerender();
   try {
-    const { url } = await transport.call('mcp_sign_in_start', { name });
+    const { url, code } = await transport.call('mcp_sign_in_start', { name });
     if (!current()) return;
     mine.url = url;
+    mine.code = code || '';
     rerender();
-    openUrl(url);
+    // With a code to type there, the page opens once it was copied.
+    if (!code) openUrl(url);
     await transport.call('mcp_sign_in_wait', { name });
   } catch (e) {
     const err = parseErr(e);
@@ -89,6 +101,14 @@ async function signIn(name) {
   if (!current()) return;
   signing.delete(name);
   await loadMcp();
+}
+
+/** Copy the code and open the page it is typed on. */
+function openWithCode(name) {
+  const s = signing.get(name);
+  if (!s?.code) return;
+  writeClipboard(s.code);
+  openUrl(s.url);
 }
 
 function cancelSignIn(name) {
@@ -181,7 +201,7 @@ function serverHtml(s) {
         <div class="pr-host-line">
           <span class="pr-mcp-dot" data-tone="${going ? 'busy' : STATE_TONE[st]}" aria-hidden="true">${going || st === 'starting' ? html`<span class="pr-spin is-xs"></span>` : ''}</span>
           ${going
-            ? html`<span class="pr-host-state">${t(going.url ? 'mcp.state.browser' : 'mcp.state.opening')}</span>`
+            ? html`<span class="pr-host-state">${going.code ? t('mcp.state.code', { code: going.code }) : t(going.url ? 'mcp.state.browser' : 'mcp.state.opening')}</span>`
             : st === 'ready'
             ? html`<button type="button" class="pr-mcp-count" data-mcpact="expand" aria-expanded="${isOpen}"><span>${t(n === 1 ? 'mcp.tools1' : 'mcp.tools', { n })}</span>${icon('chevron-down', 11, 'pr-mcp-chev')}</button>`
             : html`<span class="pr-host-state">${t(canSignIn && on ? 'mcp.state.signin' : s.status?.needs_auth && on ? 'mcp.state.auth' : `mcp.state.${st}`)}</span>`}
@@ -190,7 +210,8 @@ function serverHtml(s) {
         </div>
       </div>
       <div class="pr-host-ctrl">
-        ${going?.url ? html`<button type="button" class="pv-btn pr-host-go is-quiet" data-mcpact="signin-copy">${t('cg.copyLink')}</button>` : ''}
+        ${going?.code ? html`<button type="button" class="pv-btn is-ink pr-host-go" data-mcpact="signin-code">${t('mcp.copyOpen')}</button>` : ''}
+        ${going?.url && !going.code ? html`<button type="button" class="pv-btn pr-host-go is-quiet" data-mcpact="signin-copy">${t('cg.copyLink')}</button>` : ''}
         ${going ? html`<button type="button" class="pv-btn pr-host-go" data-mcpact="signin-cancel">${t('common.cancel')}</button>` : ''}
         ${!going && canSignIn ? html`<button type="button" class="pv-btn is-ink pr-host-go" data-mcpact="signin">${t('mcp.signIn')}</button>` : ''}
         ${!going && st === 'ready' && s.status?.wants_more ? html`<button type="button" class="pv-btn pr-host-go" data-mcpact="signin">${t('mcp.signInAgain')}</button>` : ''}
@@ -242,6 +263,9 @@ function suggestHtml() {
 }
 
 export function mcpPageHtml() {
+  // A server with a card on Settings › Connectors is kept there; a second one
+  // for the same service is here.
+  const own = list?.filter((s) => serverOf(list, connectorOf(s.config)) !== s || !connectorOf(s.config));
   return html`
     <section class="pr-host-sec">
       <div class="pr-host-sechead">
@@ -250,14 +274,14 @@ export function mcpPageHtml() {
       </div>
       ${error ? html`<div class="pr-skill-err">${error}</div>` : ''}
       ${list == null ? html`<div class="pr-skill-empty"><span class="pr-spin is-sm"></span>${t('wb.loading')}</div>` : ''}
-      ${list && !list.length
+      ${own && !own.length
         ? html`<div class="pr-host-box is-empty" data-testid="mcp-none">
             <span class="pr-host-tile" aria-hidden="true">${icon('plug', 28)}</span>
             <div class="pr-host-name">${t('mcp.none')}</div>
             <p class="pr-set-desc">${t('mcp.noneDesc')}</p>
           </div>`
         : ''}
-      ${list?.length ? html`<div class="pr-host-box">${list.map(serverHtml)}</div>` : ''}
+      ${own?.length ? html`<div class="pr-host-box">${own.map(serverHtml)}</div>` : ''}
     </section>
     ${list ? foundHtml() : ''}
     ${list ? suggestHtml() : ''}`;
@@ -281,9 +305,13 @@ function freeName(base, taken = new Set((list || []).map((x) => x.name))) {
   return name;
 }
 
-/** Added from a list further down: show where it went. */
-const reveal = (name) =>
-  requestAnimationFrame(() => document.querySelector(`.pr-mcp-card[data-name="${CSS.escape(name)}"]`)?.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' }));
+/** Just added: show where it went, which for a service with a card is Settings › Connectors. */
+const reveal = (name) => {
+  const s = (list || []).find((x) => x.name === name);
+  const c = s && connectorOf(s.config);
+  if (c && serverOf(list, c) === s) return emit('open-settings', 'connectors');
+  return requestAnimationFrame(() => document.querySelector(`.pr-mcp-card[data-name="${CSS.escape(name)}"]`)?.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' }));
+};
 
 async function addOffer(key, run) {
   if (adding.has(key)) return;
@@ -392,6 +420,9 @@ export async function onMcpClick(e) {
       break;
     case 'signin-cancel':
       cancelSignIn(name);
+      break;
+    case 'signin-code':
+      openWithCode(name);
       break;
     case 'signin-copy':
       writeClipboard(signing.get(name)?.url || '');
@@ -516,7 +547,7 @@ function openForm(s, preset = {}) {
           return /already exists/.test(msg) ? t('mcp.err.taken', { name }) : msg;
         }
         if (s && s.name !== name && open.delete(s.name)) open.add(name);
-        loadMcp();
+        loadMcp().then(() => !s && reveal(name));
         return '';
       },
     },

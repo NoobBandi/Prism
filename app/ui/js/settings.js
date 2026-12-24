@@ -22,6 +22,7 @@ import {
   initProvidersPage, providersPageHtml, onProvidersOpen, onProvidersClick, onProvidersInput, onProvidersChange, onProvidersKey,
 } from './providers/page.js';
 import { initSkillsPage, loadSkills, skillsPageHtml, onSkillsClick } from './skills-page.js';
+import { connectorsPageHtml, onConnectorsClick, resetConnectors } from './connectors-page.js';
 import { initMcpPage, loadMcp, mcpPageHtml, onMcpClick } from './mcp-page.js';
 import { initHostsPage, loadHostsPage, hostsPageHtml, onHostsClick, onHostsChange } from './hosts-page.js';
 import { updateState, checkForUpdate, installUpdate } from './updater.js';
@@ -46,6 +47,7 @@ export const SETTINGS_TABS = [
   { id: 'features', icon: 'blocks' },
   { id: 'providers', icon: 'plug' },
   { id: 'hosts', icon: 'server' },
+  { id: 'connectors', icon: 'link' },
   { id: 'mcp', icon: 'hammer' },
   { id: 'skills', icon: 'sparkle' },
   { id: 'appearance', icon: 'palette' },
@@ -57,7 +59,7 @@ export function settingsTab() {
 }
 
 /** Sections as the list groups them (a thin rule between groups). */
-const NAV_GROUPS = [['general', 'appearance', 'features'], ['providers', 'hosts', 'mcp', 'skills'], ['about']];
+const NAV_GROUPS = [['general', 'appearance', 'features'], ['providers', 'hosts', 'connectors', 'mcp', 'skills'], ['about']];
 const DOCS_URL = 'https://github.com/NoobBandi/Prism/tree/main/docs';
 const ISSUES_URL = 'https://github.com/NoobBandi/Prism/issues';
 
@@ -108,6 +110,7 @@ export function initSettings(el, { reloadConfig }) {
   root.addEventListener('click', async (e) => {
     if (tab === 'providers' && (await onProvidersClick(e))) return;
     if (tab === 'skills' && (await onSkillsClick(e))) return;
+    if (tab === 'connectors' && (await onConnectorsClick(e))) return;
     if (tab === 'mcp' && (await onMcpClick(e))) return;
     if (tab === 'hosts' && (await onHostsClick(e, cfg()))) return;
     const up = e.target.closest('[data-action^="about-update"]');
@@ -148,7 +151,8 @@ export function initSettings(el, { reloadConfig }) {
 function onTabOpen(id) {
   if (id === 'providers') onProvidersOpen();
   if (id === 'skills') loadSkills();
-  if (id === 'mcp') loadMcp();
+  if (id === 'mcp' || id === 'connectors') loadMcp();
+  if (id === 'connectors') resetConnectors();
   if (id === 'hosts') loadHostsPage();
 }
 
@@ -267,6 +271,7 @@ function tabText(id) {
       case 'features': return `${name} ${plain(featuresPageHtml())}`;
       case 'about': return `${name} ${plain(aboutHtml())}`;
       case 'skills': return `${name} ${plain(skillsPageHtml())}`;
+      case 'connectors': return `${name} ${plain(connectorsPageHtml())}`;
       case 'mcp': return `${name} ${plain(mcpPageHtml())}`;
       case 'hosts': return `${name} ssh ${plain(hostsPageHtml(cfg()))}`;
       case 'providers': {
@@ -1008,7 +1013,7 @@ export function render() {
     markHits();
     return;
   }
-  const body = tab === 'appearance' ? appearanceHtml() : tab === 'about' ? aboutHtml() : tab === 'features' ? featuresPageHtml() : tab === 'skills' ? skillsPageHtml() : tab === 'mcp' ? mcpPageHtml() : tab === 'hosts' ? hostsPageHtml(cfg()) : generalHtml();
+  const body = tab === 'appearance' ? appearanceHtml() : tab === 'about' ? aboutHtml() : tab === 'features' ? featuresPageHtml() : tab === 'skills' ? skillsPageHtml() : tab === 'connectors' ? connectorsPageHtml() : tab === 'mcp' ? mcpPageHtml() : tab === 'hosts' ? hostsPageHtml(cfg()) : generalHtml();
   const tpl = html`
       <div class="pr-settings" data-testid="settings-view" data-tab="${tab}">
         <div class="pr-set-main ag-v2-scroll">

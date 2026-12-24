@@ -1,0 +1,43 @@
+/* Settings › Connectors: services as cards, and one service's own page. */
+.pr-cn-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(212px, 1fr)); gap: 12px; }
+.pr-cn-card { position: relative; box-sizing: border-box; display: flex; flex-direction: column; min-width: 0; min-height: 126px; padding: 14px; border-radius: 12px;
+  background: color-mix(in srgb, var(--foreground) 2.5%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched); transition: background-color 120ms ease, box-shadow 120ms ease; }
+.pr-cn-card:has(.pr-cn-hit):hover { background: color-mix(in srgb, var(--foreground) 5%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 16%, var(--border)); }
+.pr-cn-hit { all: unset; position: absolute; inset: 0; border-radius: inherit; cursor: pointer; }
+.pr-cn-hit:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 2px; }
+.pr-cn-card > :not(.pr-cn-hit) { pointer-events: none; }
+.pr-cn-card button { pointer-events: auto; }
+.pr-cn-logo { flex: none; color: var(--foreground); }
+.pr-cn-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.pr-cn-name { flex: 1; min-width: 0; font: 600 14px/1.3 var(--ag-v2-font-sans); color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-cn-go { flex: none; color: var(--placeholder); }
+.pr-cn-desc { flex: 1; margin: 10px 0 12px; font-size: 12.5px; line-height: 1.5; color: var(--muted-foreground); }
+.pr-cn-err { color: color-mix(in srgb, var(--warning) 80%, var(--foreground)); }
+.pr-cn-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
+.pr-cn-state { display: inline-flex; align-items: center; gap: 7px; min-width: 0; font-size: 12px; color: var(--secondary-foreground); font-variant-numeric: tabular-nums; }
+.pr-cn-state i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--placeholder); }
+.pr-cn-state i[data-tone="on"] { background: var(--success); }
+.pr-cn-state i[data-tone="bad"] { background: var(--warning); }
+.pr-cn-acts { display: inline-flex; gap: 6px; }
+.pr-cn-card[data-at="paused"] :is(.pr-cn-logo, .pr-cn-name, .pr-cn-desc) { opacity: 0.55; }
+.pr-cn-more { margin: 0; font-size: 12.5px; color: var(--muted-foreground); }
+
+.pr-cn-detail { display: flex; flex-direction: column; gap: 26px; }
+.pr-cn-back { all: unset; align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; margin: -4px -6px; padding: 4px 6px; border-radius: 6px; cursor: pointer; font-size: 12.5px; color: var(--muted-foreground); }
+.pr-cn-back:hover { color: var(--foreground); background: var(--hover-wash); }
+.pr-cn-back:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent); }
+.pr-cn-head { display: flex; align-items: center; gap: 16px; }
+.pr-cn-headcopy { flex: 1; min-width: 0; }
+.pr-cn-headcopy .pr-set-desc { margin: 3px 0 0; }
+.pr-cn-title { margin: 0; font: 600 18px/1.3 var(--ag-v2-font-sans); color: var(--foreground); }
+.pr-cn-headacts { flex: none; display: flex; align-items: center; gap: 14px; }
+.pr-cn-note { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--secondary-foreground); }
+.pr-cn-tool { display: flex; align-items: center; gap: 16px; padding: 11px 14px; }
+.pr-cn-toolcopy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pr-cn-toolname { font: 500 13px/1.4 var(--ag-v2-font-sans); color: var(--foreground); }
+.pr-cn-tooldesc { font-size: 12px; line-height: 1.5; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-cn-tool > .pr-switch { flex: none; }
+.pr-cn-code { display: flex; flex-direction: column; gap: 4px; }
+.pr-cn-code b { font-size: 18px; font-weight: 600; letter-spacing: 0.08em; color: var(--foreground); }
+.pr-cn-access { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 14px; border-radius: 10px; font-size: 12.5px; line-height: 1.6; color: var(--secondary-foreground); background: color-mix(in srgb, var(--foreground) 4%, transparent); }
+.pr-cn-access > :last-child { flex: none; }

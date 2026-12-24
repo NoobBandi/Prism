@@ -126,6 +126,15 @@ SOFTWARE.
   The logos are trademarks of their respective owners and are shown only to identify the
   model family in use.
 
+### 3.3a Service logos (gilbarbara/logos and Devicon)
+- **Repositories**: <https://github.com/gilbarbara/logos> (CC0-1.0) and
+  <https://github.com/devicons/devicon> (MIT, Copyright (c) 2015 konpa)
+- **Used in**: `app/ui/js/connector-logos.js` — SVG path data of the logos on Settings ›
+  Connectors (Notion, GitHub, Linear, Atlassian, Supabase, Sentry, Cloudflare and Hugging Face
+  from gilbarbara/logos; Canva from Devicon), taken through Iconify. Near-black fills follow the
+  text colour so that they show in both themes. The logos are trademarks of their respective
+  owners and are shown only to identify the service.
+
 ### 3.4 CodeMirror 6 (view 6.44.2, state 6.7.6)
 - **Repository**: <https://github.com/codemirror/dev> (npm `@codemirror/*`, `@lezer/*`)
 - **Copyright**: Copyright (C) 2018-2021 by Marijn Haverbeke and others
