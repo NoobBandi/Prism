@@ -262,12 +262,7 @@ export function initSidebar(el, acts) {
         menuFor = null;
         openProjects.add(pid);
         persistOpen();
-        // set-folder starts a new chat when one is open; otherwise just go home.
-        if (state.activeId) emit('set-folder', project.cwd);
-        else {
-          emit('set-folder', project.cwd);
-          actions.newChat();
-        }
+        actions.startChat(project.cwd, '');
         break;
       case 'proj-menu':
         menuFor = menuFor === pid ? null : pid;

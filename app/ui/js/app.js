@@ -26,7 +26,7 @@ import { openAddPalette } from './providers/palette.js';
 import './providers/onboard.js';
 import { closeVial } from './vial.js';
 import { featureOn } from './features.js';
-import { loadProjects, currentProject, draftFolder } from './projects.js';
+import { loadProjects, currentProject, draftFolder, projectFor } from './projects.js';
 import { loadHosts, draftHosts, onSshEvent } from './hosts.js';
 import { initGlide } from './motion.js';
 import { initUpdater } from './updater.js';
@@ -93,7 +93,7 @@ const main = $('.ag-v2-main', stage);
 initComposer($('#composer-dock'), { onSend: send, onStop: stop });
 initChat({ scroll: $('#conversation'), stream: $('#stream'), planDock: $('#plan-dock') });
 initWorkbench($('#workbench'), $('#stage'));
-initSidebar($('#sidebar'), { newChat, openThread, deleteThread, deleteThreads, openSettings, newImage, openImage, openWorks, deleteImage });
+initSidebar($('#sidebar'), { newChat: newLooseChat, startChat: startChatIn, openThread, deleteThread, deleteThreads, openSettings, newImage, openImage, openWorks, deleteImage });
 initImages($('#view-images'));
 initProjectsView($('#view-projects'), { openThread, startChat: startChatIn, focusComposer });
 initGroupsView($('#view-groups'), { startGroup, openThread, send: (text, images, meta) => send(text, images, meta), stop: () => stop(), loadThread });
@@ -119,7 +119,7 @@ on('set-no-folder', () => {
   else setView('home');
 });
 on('suggest', (text) => setComposerText(text));
-on('new-chat', () => newChat());
+on('new-chat', () => newLooseChat());
 // A feature switched off while its place is open (behind Settings): home.
 on('features', (id) => {
   if (featureOn(id) || state.view !== id) return;
@@ -549,6 +549,16 @@ async function deleteImage(id) {
   }
 }
 
+/** "New chat" (sidebar, ⌘N, /new): outside any project. One in a project starts
+ *  from the project; a folder that isn't a project's stays picked. */
+function newLooseChat() {
+  if (!state.noFolder && projectFor(state.cwd)) {
+    state.noFolder = true;
+    emit('cwd');
+  }
+  newChat();
+}
+
 function newChat() {
   state.activeId = null;
   resetDraftFromConfig();
@@ -756,7 +766,7 @@ document.addEventListener('keydown', (e) => {
     openSearch({ openThread, openImage });
   } else if (e.key === 'n') {
     e.preventDefault();
-    newChat();
+    newLooseChat();
   } else if (e.key === ',') {
     e.preventDefault();
     openSettings();
