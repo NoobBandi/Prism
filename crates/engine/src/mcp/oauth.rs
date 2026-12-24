@@ -6,6 +6,10 @@
 //!   endpoints. Metadata for another server or issuer is refused.
 //! * Prism registers itself (RFC 7591) unless the config gives a client id.
 //!   A registration belongs to its issuer and callback address.
+//! * Where Prism has an app of its own that people type a code for (GitHub,
+//!   which registers nobody and wants a secret for the rest), the device flow
+//!   (RFC 8628) takes the place of the callback. A client id in the config
+//!   goes before it.
 //! * Authorization code with PKCE (S256 only), `state`, `iss` (RFC 9207) and
 //!   `resource` (RFC 8707), answered on a loopback listener.
 //! * Tokens are kept per server and only ever sent to the URL they were made
@@ -30,11 +34,25 @@ use super::PROTOCOL_VERSION;
 use crate::loopback::{self, param, random_token, write_private};
 
 /// The callback port asked for first. It stays the same so that a client id
-/// made by hand (GitHub, Asana) can name the callback address.
+/// made by hand (Asana) can name the callback address.
 pub const CALLBACK_PORT: u16 = 14562;
 const CALLBACK_PATH: &str = "/callback";
 const CLIENT_NAME: &str = "Prism";
 const CLIENT_URI: &str = "https://github.com/NoobBandi/Prism";
+/// Prism's own app at a service that registers none by itself. The id is
+/// public; there is no secret in it.
+#[derive(Debug, Clone)]
+struct OwnApp {
+    issuer: String,
+    client_id: String,
+    /// Asked for at first. More is asked for when a tool needs it (403).
+    scopes: Vec<String>,
+}
+
+fn own_apps() -> Vec<OwnApp> {
+    vec![OwnApp { issuer: "https://github.com/login/oauth".into(), client_id: "Ov23liGPIcNAh0vofAUl".into(), scopes: words("repo read:org read:user") }]
+}
+
 /// How long the browser step may take.
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// How long what was found out about a server is used again.
@@ -181,6 +199,8 @@ struct Metadata {
     issuer: String,
     authorization_endpoint: String,
     token_endpoint: String,
+    #[serde(default)]
+    device_authorization_endpoint: Option<String>,
     #[serde(default)]
     registration_endpoint: Option<String>,
     #[serde(default)]
@@ -346,6 +366,7 @@ pub struct McpAuth {
     found: Mutex<HashMap<String, (Instant, Found)>>,
     /// Told the server's name when its sign-in ended or wants more access.
     listener: Mutex<Option<Listener>>,
+    apps: Mutex<Vec<OwnApp>>,
     /// The default callback port (tests use 0: any).
     port: u16,
 }
@@ -387,6 +408,7 @@ impl McpAuth {
             renewing: Mutex::default(),
             found: Mutex::default(),
             listener: Mutex::new(None),
+            apps: Mutex::new(own_apps()),
             port,
         })
     }
@@ -404,6 +426,18 @@ impl McpAuth {
 
     pub(crate) fn on_change(&self, f: impl Fn(&str) + Send + Sync + 'static) {
         *self.listener.lock().unwrap() = Some(Arc::new(f));
+    }
+
+    /// For tests: Prism has an app at `issuer`.
+    #[doc(hidden)]
+    pub fn add_own_app(&self, issuer: &str, client_id: &str, scopes: &str) {
+        self.apps.lock().unwrap().push(OwnApp { issuer: issuer.into(), client_id: client_id.into(), scopes: words(scopes) });
+    }
+
+    /// Prism's app at the server's issuer, and where a code for it is asked for.
+    fn own_app(&self, cfg: &McpServerConfig, meta: &Metadata) -> Option<(OwnApp, String)> {
+        let at = meta.device_authorization_endpoint.clone().filter(|_| cfg.oauth_client_id().is_none())?;
+        Some((self.apps.lock().unwrap().iter().find(|a| a.issuer == meta.issuer)?.clone(), at))
     }
 
     fn tell(&self, name: &str) {
@@ -620,7 +654,7 @@ impl McpAuth {
             if !m.code_challenge_methods_supported.as_ref().is_some_and(|l| l.iter().any(|x| x == "S256")) {
                 return Err(OAuthError::Refused("it does not support PKCE".into()));
             }
-            for a in [Some(&m.authorization_endpoint), Some(&m.token_endpoint), m.registration_endpoint.as_ref(), m.revocation_endpoint.as_ref()].into_iter().flatten() {
+            for a in [Some(&m.authorization_endpoint), Some(&m.token_endpoint), m.device_authorization_endpoint.as_ref(), m.registration_endpoint.as_ref(), m.revocation_endpoint.as_ref()].into_iter().flatten() {
                 usable(a, server)?;
             }
             return Ok(Some(m));
@@ -634,7 +668,7 @@ impl McpAuth {
             return SignIn::No;
         }
         match tokio::time::timeout(Duration::from_secs(12), self.discover(cfg)).await {
-            Ok(Ok(f)) if cfg.oauth_client_id().is_some() || f.meta.registration_endpoint.is_some() => SignIn::Ready,
+            Ok(Ok(f)) if cfg.oauth_client_id().is_some() || f.meta.registration_endpoint.is_some() || self.own_app(cfg, &f.meta).is_some() => SignIn::Ready,
             Ok(Ok(_)) => SignIn::NeedsClient,
             Ok(Err(e)) => {
                 tracing::debug!(target: "mcp", "no browser sign-in: {e}");
@@ -654,6 +688,10 @@ impl McpAuth {
         let found = self.discover(cfg).await?;
         let meta = &found.meta;
         let before = self.lock().servers.get(name).filter(|l| l.url == url).cloned().unwrap_or_default();
+
+        if let Some((app, at)) = self.own_app(cfg, meta) {
+            return self.start_with_code(name, url, &server, app, &at, found.clone(), before).await;
+        }
 
         let given = cfg.oauth_client_id();
         let fixed = cfg.oauth.as_ref().and_then(|o| o.callback_port);
@@ -734,7 +772,30 @@ impl McpAuth {
         }
         let mut open = usable(&meta.authorization_endpoint, &server)?;
         open.query_pairs_mut().extend_pairs(&q);
-        Ok(PendingSignIn { auth: self.clone(), url: open.to_string(), name: name.to_string(), server: url, listener, client, is_reused, state, verifier, scopes, found })
+        let answer = Answer::Callback { listener, is_reused, state, verifier };
+        Ok(PendingSignIn { auth: self.clone(), url: open.to_string(), code: None, name: name.to_string(), server: url, answer, client, scopes, found })
+    }
+
+    /// Device authorization (RFC 8628): the person types a code on the
+    /// service's page, and Prism asks until they have.
+    #[allow(clippy::too_many_arguments)]
+    async fn start_with_code(self: &Arc<Self>, name: &str, url: String, server: &Url, app: OwnApp, at: &str, found: Found, before: Login) -> Result<PendingSignIn, OAuthError> {
+        let mut scopes = app.scopes;
+        if !before.wanted.is_empty() {
+            add_new(&mut scopes, before.tokens.iter().flat_map(|t| t.scopes.clone()));
+            add_new(&mut scopes, before.wanted);
+        }
+        let client = Client { id: app.client_id, secret: None, secret_expires_at: None, auth: "none".into(), issuer: found.meta.issuer.clone(), redirect_uri: String::new() };
+        let form = if scopes.is_empty() { vec![] } else { vec![("scope", scopes.join(" "))] };
+        let v = self.token_request(at, &client, form).await?;
+        let text = |k: &str| v.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+        let (Some(device), Some(code), Some(page)) = (text("device_code"), text("user_code"), text("verification_uri")) else {
+            return Err(OAuthError::Failed("the server sent no code to type".into()));
+        };
+        let page = usable(&page, server)?;
+        let secs = |k: &str, or: u64| Duration::from_secs(v.get(k).and_then(Value::as_u64).unwrap_or(or));
+        let answer = Answer::Code { device, every: secs("interval", 5), until: Instant::now() + secs("expires_in", 900).min(SIGN_IN_TIMEOUT) };
+        Ok(PendingSignIn { auth: self.clone(), url: page.to_string(), code: Some(code), name: name.to_string(), server: url, answer, client, scopes, found })
     }
 
     /// Dynamic client registration (RFC 7591).
@@ -913,7 +974,8 @@ fn tokens_from(body: &Value, base: &Tokens) -> Option<Tokens> {
         access: text("access_token")?,
         refresh: text("refresh_token"),
         renew_at: lasts.map(|s| now() + s - (s / 4).min(60)),
-        scopes: text("scope").map_or_else(|| base.scopes.clone(), |s| words(&s)),
+        // GitHub puts commas between them.
+        scopes: text("scope").map_or_else(|| base.scopes.clone(), |s| words(&s.replace(',', " "))),
         ..base.clone()
     })
 }
@@ -925,20 +987,61 @@ pub struct PendingSignIn {
     auth: Arc<McpAuth>,
     /// Open this in the system browser.
     pub url: String,
+    /// What the person types there, where the service works that way.
+    pub code: Option<String>,
     name: String,
     server: String,
-    listener: TcpListener,
+    answer: Answer,
     client: Client,
-    is_reused: bool,
-    state: String,
-    verifier: String,
     scopes: Vec<String>,
     found: Found,
+}
+
+/// How the answer gets here.
+enum Answer {
+    /// The browser comes back to this computer.
+    Callback { listener: TcpListener, is_reused: bool, state: String, verifier: String },
+    /// Prism asks whether the code has been typed.
+    Code { device: String, every: Duration, until: Instant },
 }
 
 impl PendingSignIn {
     /// Wait for the browser, exchange the code and save the tokens.
     pub async fn finish(self, cancel: CancellationToken) -> Result<(), OAuthError> {
+        let body = match &self.answer {
+            Answer::Callback { listener, state, verifier, .. } => self.called_back(&cancel, listener, state, verifier).await?,
+            Answer::Code { device, every, until } => tokio::select! {
+                _ = cancel.cancelled() => return Err(OAuthError::Cancelled),
+                r = self.code_typed(device, *every, *until) => r?,
+            },
+        };
+        self.keep(&body)
+    }
+
+    /// Ask, as often as the server allows, until the code was typed.
+    async fn code_typed(&self, device: &str, mut every: Duration, until: Instant) -> Result<Value, OAuthError> {
+        loop {
+            tokio::time::sleep(every).await;
+            if Instant::now() >= until {
+                return Err(OAuthError::TimedOut);
+            }
+            let form = vec![("grant_type", "urn:ietf:params:oauth:grant-type:device_code".to_string()), ("device_code", device.to_string())];
+            match self.auth.token_request(&self.found.meta.token_endpoint, &self.client, form).await {
+                Ok(b) => return Ok(b),
+                Err(TokenError::Refused(code, text)) => match code.as_str() {
+                    "authorization_pending" => {}
+                    "slow_down" => every += Duration::from_secs(5),
+                    "access_denied" => return Err(OAuthError::Declined),
+                    "expired_token" => return Err(OAuthError::TimedOut),
+                    _ => return Err(OAuthError::Failed(text)),
+                },
+                // The connection may be back at the next try.
+                Err(TokenError::Net(e)) => tracing::debug!(target: "mcp", "sign-in: {e}"),
+            }
+        }
+    }
+
+    async fn called_back(&self, cancel: &CancellationToken, listener: &TcpListener, state: &str, verifier: &str) -> Result<Value, OAuthError> {
         let meta = &self.found.meta;
         // Whose answer it is (RFC 9207), before anything in it is believed.
         let ours = |p: &loopback::Params| match param(p, "iss") {
@@ -949,7 +1052,7 @@ impl PendingSignIn {
         let params = tokio::select! {
             _ = cancel.cancelled() => return Err(self.unanswered(OAuthError::Cancelled)),
             _ = tokio::time::sleep(SIGN_IN_TIMEOUT) => return Err(self.unanswered(OAuthError::TimedOut)),
-            r = loopback::wait_callback(&self.listener, CALLBACK_PATH, &self.state, done) => r.map_err(OAuthError::Io)?,
+            r = loopback::wait_callback(listener, CALLBACK_PATH, state, done) => r.map_err(OAuthError::Io)?,
         };
         if !ours(&params) {
             return Err(OAuthError::Refused("the answer came from another issuer".into()));
@@ -967,18 +1070,22 @@ impl PendingSignIn {
             ("grant_type", "authorization_code".to_string()),
             ("code", code.to_string()),
             ("redirect_uri", self.client.redirect_uri.clone()),
-            ("code_verifier", self.verifier.clone()),
+            ("code_verifier", verifier.to_string()),
             ("resource", self.found.resource.clone()),
         ];
-        let body = match self.auth.token_request(&meta.token_endpoint, &self.client, form).await {
-            Ok(b) => b,
+        match self.auth.token_request(&meta.token_endpoint, &self.client, form).await {
+            Ok(b) => Ok(b),
             Err(e) => {
                 if matches!(&e, TokenError::Refused(c, _) if c == "invalid_client") {
                     self.drop_client();
                 }
-                return Err(e.into());
+                Err(e.into())
             }
-        };
+        }
+    }
+
+    fn keep(&self, body: &Value) -> Result<(), OAuthError> {
+        let meta = &self.found.meta;
         let base = Tokens {
             access: String::new(),
             refresh: None,
@@ -989,7 +1096,7 @@ impl PendingSignIn {
             revocation_endpoint: meta.revocation_endpoint.clone(),
             client: self.client.clone(),
         };
-        let tokens = tokens_from(&body, &base).ok_or_else(|| OAuthError::Failed("the server sent no access token".into()))?;
+        let tokens = tokens_from(body, &base).ok_or_else(|| OAuthError::Failed("the server sent no access token".into()))?;
         let mut s = self.auth.lock();
         let l = s.servers.entry(self.name.clone()).or_default();
         l.url = self.server.clone();
@@ -1002,7 +1109,7 @@ impl PendingSignIn {
     /// says so on its own page and never calls back, so the next try
     /// registers again.
     fn unanswered(&self, err: OAuthError) -> OAuthError {
-        if self.is_reused {
+        if matches!(self.answer, Answer::Callback { is_reused: true, .. }) {
             self.drop_client();
         }
         err

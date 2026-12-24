@@ -38,6 +38,9 @@ struct World {
     registered: Vec<Value>,
     token_calls: Vec<(Vec<(String, String)>, Option<String>)>,
     revoked: Vec<String>,
+    /// The form a code was asked for with, and what is said before it was typed.
+    device: Vec<(String, String)>,
+    answers: Vec<&'static str>,
 }
 
 type Shared = Arc<Mutex<World>>;
@@ -73,9 +76,25 @@ fn route(w: &mut World, req: &Req) -> Resp {
             w.registered.push(req.json());
             Resp::status(201, &json!({ "client_id": format!("client-{}", w.registered.len()), "token_endpoint_auth_method": "none", "redirect_uris": req.json()["redirect_uris"] }).to_string())
         }
+        ("POST", "/device") => {
+            w.device = form(&req.body);
+            Resp::json(json!({ "device_code": "dev-1", "user_code": "WXYZ-1234", "verification_uri": format!("{base}/type"), "expires_in": 60, "interval": 0 }))
+        }
         ("POST", "/token") => {
             let f = form(&req.body);
             w.token_calls.push((f.clone(), req.header("authorization").map(str::to_string)));
+            if get(&f, "grant_type") == Some("urn:ietf:params:oauth:grant-type:device_code") {
+                // GitHub's way: 200 with an `error`, and no `expires_in`.
+                if get(&f, "device_code") != Some("dev-1") || get(&f, "client_id") != Some("own") || get(&f, "client_secret").is_some() {
+                    return Resp::json(json!({ "error": "incorrect_device_code" }));
+                }
+                if !w.answers.is_empty() {
+                    let e = w.answers.remove(0);
+                    return Resp::json(json!({ "error": e }));
+                }
+                w.access = "gho-1".into();
+                return Resp::json(json!({ "access_token": "gho-1", "token_type": "bearer", "scope": "repo,read:org" }));
+            }
             let ok = match get(&f, "grant_type") {
                 Some("authorization_code") => {
                     let v = get(&f, "code_verifier").unwrap_or("");
@@ -436,4 +455,52 @@ async fn a_sign_in_belongs_to_one_server() {
     assert_eq!(s.state("own").await.sign_in, None);
     assert_eq!(s.e.mcp_sign_in("own").await.err(), Some(OAuthError::NoSignIn));
     s.e.mcp_shutdown().await;
+}
+
+#[tokio::test]
+async fn a_code_typed_at_the_service() {
+    let s = set().await;
+    {
+        let mut w = s.w.lock().unwrap();
+        w.no_registration = true;
+        w.meta = json!({ "device_authorization_endpoint": format!("{}/device", w.base) });
+        w.answers = vec!["authorization_pending", "authorization_pending"];
+    }
+    s.e.mcp_auth().add_own_app(&s.server.base, "own", "repo read:org");
+    s.e.save_mcp_server("gh", None, cfg(&s.url), None).unwrap();
+    assert_eq!(s.state("gh").await.sign_in.as_deref(), Some("ready"));
+
+    // Said no, and stopped while waiting: nothing is kept.
+    s.w.lock().unwrap().answers = vec!["access_denied"];
+    let p = s.e.mcp_sign_in("gh").await.unwrap();
+    assert_eq!(p.finish(CancellationToken::new()).await, Err(OAuthError::Declined));
+    s.w.lock().unwrap().answers = vec!["expired_token"];
+    assert_eq!(s.e.mcp_sign_in("gh").await.unwrap().finish(CancellationToken::new()).await, Err(OAuthError::TimedOut));
+    let stop = CancellationToken::new();
+    stop.cancel();
+    s.w.lock().unwrap().answers = vec!["authorization_pending"; 50];
+    assert_eq!(s.e.mcp_sign_in("gh").await.unwrap().finish(stop).await, Err(OAuthError::Cancelled));
+    assert!(!s.e.mcp_auth().signed_in("gh", &s.url));
+
+    s.w.lock().unwrap().answers = vec!["authorization_pending", "authorization_pending"];
+    let p = s.e.mcp_sign_in("gh").await.unwrap();
+    assert_eq!((p.code.as_deref(), p.url.as_str()), (Some("WXYZ-1234"), format!("{}/type", s.server.base).as_str()));
+    p.finish(CancellationToken::new()).await.unwrap();
+    s.e.mcp_signed_in("gh").unwrap();
+    let st = s.state("gh").await;
+    assert_eq!((st.state.as_str(), st.tools.len(), st.signed_in), ("ready", 1, true));
+    assert!(s.file().contains("\"read:org\""), "scopes with commas between them");
+    {
+        let w = s.w.lock().unwrap();
+        assert_eq!((get(&w.device, "client_id"), get(&w.device, "scope")), (Some("own"), Some("repo read:org")));
+        assert!(w.registered.is_empty(), "Prism's own app is used, not a new registration");
+    }
+
+    // A client id in the config goes before Prism's own app.
+    let mut mine = cfg(&s.url);
+    mine.oauth = Some(McpOAuthConfig { client_id: Some("mine".into()), ..Default::default() });
+    s.e.save_mcp_server("mine", None, mine, None).unwrap();
+    s.state("mine").await;
+    let p = s.e.mcp_sign_in("mine").await.unwrap();
+    assert!(p.code.is_none() && p.url.contains("client_id=mine"));
 }

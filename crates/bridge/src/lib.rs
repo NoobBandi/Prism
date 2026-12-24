@@ -938,9 +938,9 @@ impl Bridge {
                 }
                 match started {
                     Ok(pending) => {
-                        let url = pending.url.clone();
+                        let (url, code) = (pending.url.clone(), pending.code.clone());
                         all.insert(name, (cancel, Some(pending)));
-                        Ok(json!({ "url": url }))
+                        Ok(json!({ "url": url, "code": code }))
                     }
                     Err(e) => {
                         all.remove(&name);
