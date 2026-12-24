@@ -1,4 +1,6 @@
-/* The Prism logo on a new conversation, painted by js/home-mark.js. The canvas is
-   larger than the book (VIEW there) so it has room to open and to fly. */
-.pr-home-mark { position: relative; display: block; width: 96px; height: 70px; margin: 0 auto; }
-.pr-home-mark canvas { position: absolute; left: -10px; top: -32.4px; width: 116px; height: 107.9px; pointer-events: none; }
+/* The Prism logo on a new conversation: a book drawn by js/home-book.js on a canvas
+   that is larger than the book, so its pages have room to turn. */
+.pr-home-mark { position: relative; display: block; width: 156px; height: 112px; margin: 0 auto; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.pr-home-mark[data-held] { cursor: grabbing; }
+.pr-home-mark canvas { position: absolute; pointer-events: none; }
+.pr-home-mark img { display: block; width: 150px; margin: 3px auto 0; }

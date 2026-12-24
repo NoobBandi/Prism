@@ -1,105 +1,82 @@
-// The Prism logo on a new conversation: a book of light.
-//   coming in  the closed book springs up, falls open, a point of white light wakes
-//              in its fold, shoots up the pages and spreads into every colour;
-//   at ease    the pages and the light breathe a little; every few seconds the book
-//              does one small number (a page turns, the light is drawn together and
-//              spreads again, the book flaps its pages like wings);
-//   pointer    near it, the light leans towards the pointer; pointing at the book
-//              draws the light together and lets it go, a click riffles the pages.
+// The Prism logo on a new conversation: a book of light to play with.
+//   coming in  the closed book drops onto the table, light shows between its pages,
+//              the cover swings over, the pages follow one behind the other, and
+//              light pours out of the fold and falls apart into its colours;
+//   pointer    the book turns towards it; a page lifts where it points; pages can be
+//              taken by the hand and turned, thrown (several go), or turned with a
+//              click on either side. Every spread holds another kind of light;
+//   typing     each key sends a ring of light up the pages;
+//   at ease    it breathes, and now and then turns a page by itself.
 //
-// It is painted on a small canvas. While another window is in front or the page is
-// out of sight it holds still; in battery saver and with motion off it is simply
-// the logo (js/power.js).
+// js/home-book.js draws it. While another window is in front or the page is out of
+// sight it holds still; in battery saver and with motion off it is simply the logo
+// (js/power.js).
 
 import { raw, prefersReducedMotion } from './util.js';
 import { state, on } from './state.js';
 import { isFocused, powerSaver } from './power.js';
+import { bookCanvas, drawBook, PX, VIEW } from './home-book.js';
 
-// Coming in, in seconds; each step begins while the one before is still settling.
-const OPEN = 0.32; // the covers fall open
-const SPARK = 0.72; // the white point in the fold
-const BEAM = 0.92; // it shoots up the pages, still white
-const SPREAD = 1.14; // and spreads into the colours
-const ARRIVE = 2.6; // until everything has settled
-const PAUSE = 6; // of breathing between two numbers
-const FIRST = 0.8; // the first number follows on from the coming in
+// Coming in, in seconds; each step begins before the one before it has settled.
+const LAND = 0.42;
+const COVER = 0.62; // the cover goes over …
+const FOLLOW = 0.055; // … and the pages, this far apart
+const LIGHT = 0.86; // out of the fold
+const FALL = 1.12; // apart into the colours
+const READY = 1.7; // from here on it can be played with
+const ARRIVE = 2.5; // everything has settled
+const PAUSE = 6.5; // between two pages it turns by itself
 const AWAY = 120000; // ms without a hand on the mouse or keys: nobody is watching, it holds still
-const REACH = 260; // px from the mark within which the pointer is noticed
-
-// The book in its own units: the fold runs from [0, −H] down to [0, 0], a page is W wide.
-const W = 335;
-const H = 427;
-const TILT = 0.56; // how much of a page's height above the table shows as height on screen
-const LIGHTS = [[232, 96, 76], [242, 163, 60], [246, 211, 91], [95, 191, 140], [76, 151, 230], [90, 95, 208]];
-const FAN = 1.04; // half the angle of the light when it has spread
-const PAGE = '#46557d';
-const SHEETS = [['#5468ad', 22, 40], ['#1d2438', 12, 28], ['#5b6a96', 9, 20], ['#1d2438', 4, 9]]; // colour, wider by, lower by
+const REACH = 340; // px from the book within which the pointer is noticed
 
 /* ── Curves ──────────────────────────────────────────────── */
 
 const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
 const ease = (p) => { const x = clamp(p); return x * x * (3 - 2 * x); };
+/** 0 → 1, slow, quick, slow, but later at its quickest: something with weight. */
+const heavy = (p) => { const x = clamp(p); return x < 0.5 ? 4 * x ** 3 : 1 - (2 - 2 * x) ** 3 / 2; };
 /** 0 → 1 as a spring: `w` how quick, `z` how damped (below 1 it swings past). */
 function spring(t, w, z) {
   if (t <= 0) return 0;
   const d = w * Math.sqrt(1 - z * z);
   return 1 - Math.exp(-z * w * t) * (Math.cos(d * t) + ((z * w) / d) * Math.sin(d * t));
 }
-/** A knock that dies away. */
 const knock = (t, w = 13) => (t <= 0 ? 0 : Math.exp(-5 * t) * Math.sin(w * t));
-
-/* ── The numbers ─────────────────────────────────────────── */
-// Each takes the seconds since it began and adds to the pose.
-
-const NUMBERS = {
-  // One page turns over, from right to left.
-  leaf: { secs: 1.5, draw(t, k) {
-    k.leaves.push(180 * ease(t / 1.15));
-    k.lift += 5 * knock(t - 1.1, 12);
-  } },
-  // The light is drawn together to one white beam, looks left and right, and is let go.
-  fan: { secs: 2.3, draw(t, k) {
-    k.spread *= 1 - 0.93 * (ease(t / 0.4) - spring(t - 1.25, 9, 0.45));
-    k.aim += 0.5 * Math.sin(2 * Math.PI * clamp((t - 0.3) / 1.05)) * ease((t - 0.3) / 0.2);
-  } },
-  // It crouches, flaps its pages twice in the air and lands.
-  fly: { secs: 2, draw(t, k) {
-    const air = clamp((t - 0.2) / 1.05);
-    k.y -= 95 * Math.sin(Math.PI * air);
-    k.lift += 34 * Math.sin(Math.PI * air) * (0.5 - 0.5 * Math.cos(6 * Math.PI * air)) + 7 * knock(t - 1.25, 13);
-    k.squash += 0.1 * Math.sin(Math.PI * clamp(t / 0.24)) + 0.13 * knock(t - 1.25, 15);
-    k.turn += 5 * Math.sin(2 * Math.PI * air);
-  } },
-  // Three pages, one close behind the other.
-  riffle: { secs: 1.6, draw(t, k) {
-    for (let i = 0; i < 3; i++) k.leaves.push(180 * ease((t - 0.17 * i) / 0.85));
-    k.lift += 6 * knock(t - 1.1, 12);
-  } },
-};
-const ORDER = ['leaf', 'fly', 'fan'];
 
 /* ── State ───────────────────────────────────────────────── */
 
 let time = 0; // seconds since it began to come in; holds while paused
-let number = null; // { name, at } the number being played
-let next = 0; // its place in ORDER
-let since = 0; // when the last one ended (or, coming in, stands for it)
+let since = 0; // when something last happened to the pages
+let spread = 0; // the one lying open; with leaves on their way, the one furthest left
+let leaves = []; // pages on their way, lowest first: { spread, t, v, goal, curl, twist, held }
+let queue = []; // pages thrown after the first: { at, way }
+let pulses = []; // when a key was pressed
 let shown = null; // the mark that is on screen
 let last = 0;
 let touched = 0; // the last input
 let frame = 0; // the waiting requestAnimationFrame
-const lean = { x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0 }; // towards the pointer, −1 … 1
+const tilt = { x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0 }; // towards the pointer, −1 … 1
+const hand = { x: 0, y: 0, on: 0, goal: 0 }; // the pointer over the pages, in pages
+let grip = null; // the page in the hand: { leaf, id, from, moved, x, speed, when, side }
 
-const lively = () => time < ARRIVE || !!number || [lean.x, lean.y, lean.vx, lean.vy, lean.tx, lean.ty].some((v) => Math.abs(v) > 0.005);
 const resting = () => powerSaver() || state.prefs.motion === 'off' || prefersReducedMotion();
+const lively = () => time < ARRIVE || leaves.some((l) => Math.abs(l.v) > 0.004 || Math.abs(l.goal - l.t) > 0.002) || queue.length > 0 || pulses.length > 0 || Math.abs(hand.on - hand.goal) > 0.01
+  || [tilt.x - tilt.tx, tilt.y - tilt.ty, tilt.vx, tilt.vy].some((v) => Math.abs(v) > 0.004);
 
 export function homeMarkHtml() {
   touched = performance.now();
   // Drawn again in place (another language): it carries on, it does not come in again.
-  if (!document.querySelector('.pr-home-mark')) { time = 0; since = ARRIVE + FIRST - PAUSE; next = 0; number = null; }
+  if (!document.querySelector('.pr-home-mark')) { time = 0; since = ARRIVE; still(); }
   queueMicrotask(watch);
   setTimeout(watch);
-  return raw(`<span class="pr-home-mark" data-testid="home-mark" role="img" aria-label="Prism"><canvas></canvas></span>`);
+  return raw('<span class="pr-home-mark" data-testid="home-mark" data-morph="skip" role="img" aria-label="Prism"></span>');
+}
+
+/** The logo's own spread, nothing under way. */
+function still() {
+  leaves = []; queue = []; pulses = []; grip = null; spread = 0;
+  Object.assign(tilt, { x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0 });
+  Object.assign(hand, { on: 0, goal: 0 });
 }
 
 let watched = null;
@@ -110,11 +87,16 @@ const eye = new IntersectionObserver((list) => {
 });
 function watch() {
   const m = document.querySelector('.pr-home-mark');
-  if (!m || m === watched) return;
+  if (!m || (m === watched && m.firstElementChild)) return;
+  const book = bookCanvas(() => shown && pose(shown));
+  if (!book) { m.innerHTML = '<img src="assets/book.webp" alt="" draggable="false">'; watched = m; return; }
+  Object.assign(book.style, { width: `${VIEW.w}px`, height: `${VIEW.h}px`, left: `calc(50% - ${VIEW.x}px)`, top: `calc(50% - ${VIEW.y}px)` });
+  m.replaceChildren(book);
   eye.disconnect();
   watched = m;
   shown = null;
   eye.observe(m);
+  hold(m);
   pose(m);
 }
 
@@ -125,9 +107,9 @@ function sync() {
   cancelAnimationFrame(frame);
   frame = 0;
   if (!shown?.isConnected) return;
-  if (resting()) { number = null; time = Math.max(time, ARRIVE); since = time; pose(shown); return; }
+  if (resting()) { still(); time = Math.max(time, ARRIVE); since = time; pose(shown); return; }
   // Something begun is finished even when another window comes to the front.
-  if (!isFocused() && time >= ARRIVE && !number) return;
+  if (!isFocused() && !lively()) return;
   last = performance.now();
   frame = requestAnimationFrame(tick);
 }
@@ -136,229 +118,212 @@ function tick() {
   frame = 0;
   if (!shown?.isConnected) return;
   const now = performance.now();
-  // Breathing moves some 0.1 px a picture: one in three is enough for it.
+  // At ease only the light drifts, slowly: one picture in three is enough for it.
   if (!lively() && now - last < 46) { frame = requestAnimationFrame(tick); return; }
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
   last = now;
   time += dt;
-  if (number && time - number.at > NUMBERS[number.name].secs) { number = null; since = time; }
-  if ((!isFocused() || now - touched > AWAY) && time >= ARRIVE && !number) return;
-  if (!number && time > ARRIVE && time - since > PAUSE) number = { name: ORDER[next++ % ORDER.length], at: time };
-  // The pointer's pull, in small steps so a slow frame cannot make it fly off.
-  for (let left = dt; left > 0; left -= 1 / 120) {
-    const h = Math.min(left, 1 / 120);
-    lean.vx += (90 * (lean.tx - lean.x) - 10 * lean.vx) * h; lean.x += lean.vx * h;
-    lean.vy += (90 * (lean.ty - lean.y) - 10 * lean.vy) * h; lean.y += lean.vy * h;
-  }
+  if ((!isFocused() || now - touched > AWAY) && !lively()) return;
+  if (lively() && time > ARRIVE) { if (leaves.length) since = time; } else if (time - since > PAUSE && !hand.goal) turn(1, 7);
+  for (let left = dt; left > 0; left -= 1 / 240) move(Math.min(left, 1 / 240));
   pose(shown);
   frame = requestAnimationFrame(tick);
 }
 
-function play(name) {
-  if (number || time < ARRIVE || resting() || !shown) return;
-  number = { name, at: time };
-  if (!frame) sync();
+/* ── Pages ───────────────────────────────────────────────── */
+
+/** Lets a page go: `way` 1 to the left (on), −1 to the right (back). One that is lifted or on its
+    way to the other side is taken, so no two pages ever want to pass each other. */
+function turn(way, w = 11) {
+  const leaf = (way > 0 ? leaves.find((l) => l.goal < 0.5) : leaves.findLast((l) => l.goal > 0.5)) ?? lift(way);
+  if (!leaf) return null;
+  Object.assign(leaf, { goal: way > 0 ? 1 : 0, w, peek: false });
+  since = time;
+  return leaf;
+}
+
+/** A new leaf over the pages: on the right (to go on) or on the left (to go back). */
+function lift(way) {
+  if (leaves.length > 7) return null;
+  const leaf = { t: way > 0 ? 0 : 1, v: 0, goal: way > 0 ? 0 : 1, w: 11, curl: 0, twist: 0, };
+  if (way > 0) { leaf.spread = leaves.length ? leaves.at(-1).spread + 1 : spread; leaves.push(leaf); } else {
+    leaf.spread = (leaves[0]?.spread ?? spread) - 1; leaves.unshift(leaf); spread = leaf.spread;
+  }
+  return leaf;
+}
+
+/** One small step in time. */
+function move(h) {
+  tilt.vx += (110 * (tilt.tx - tilt.x) - 13 * tilt.vx) * h; tilt.x += tilt.vx * h;
+  tilt.vy += (110 * (tilt.ty - tilt.y) - 13 * tilt.vy) * h; tilt.y += tilt.vy * h;
+  hand.on += (hand.goal - hand.on) * (1 - Math.exp(-9 * h));
+  if (queue.length && time >= queue[0].at) turn(queue.shift().way, 13);
+  leaves.forEach((l, i) => {
+    const held = grip?.leaf === l;
+    const w = held ? 26 : l.peek ? 14 : l.w;
+    l.v += (w * w * (l.goal - l.t) - 2 * (held || l.peek ? 0.9 : 0.8) * w * l.v) * h;
+    l.t += l.v * h;
+    // Never through the pages that lie, nor through its neighbours.
+    if (l.t < 0 || l.t > 1) {
+      if (Math.abs(l.v) > 1.2) tilt.vx -= 0.25 * l.v; // it lands: the book feels it
+      l.t = clamp(l.t); l.v = 0;
+    }
+    if (i && l.t > leaves[i - 1].t) { l.t = leaves[i - 1].t; l.v = Math.min(l.v, leaves[i - 1].v); }
+    // Paper gives: the free edge goes ahead of a hand that pulls it and drags behind when it flies.
+    const bend = held ? 0.42 * Math.sin(Math.PI * clamp(l.t, 0.08, 0.92)) * grip.side : l.peek ? 0.2 * (l.goal < 0.5 ? 1 : -1) : -0.085 * l.v;
+    l.curl += (clamp(bend, -0.5, 0.5) - l.curl) * (1 - Math.exp(-16 * h));
+    const twist = l.peek || held ? 0.16 * clamp(-hand.y / 0.6, -1, 1) * (l.goal < 0.5 ? -1 : 1) * (held ? 0.6 : 1) : 0;
+    l.twist += (twist - l.twist) * (1 - Math.exp(-10 * h));
+  });
+  // Those that have arrived become part of the book.
+  const lies = (l, side) => l.goal === side && !l.peek && l !== grip?.leaf && Math.abs(l.t - side) < 0.002 && Math.abs(l.v) < 0.05;
+  while (leaves.length && lies(leaves[0], 1)) spread = leaves.shift().spread + 1;
+  while (leaves.length && lies(leaves.at(-1), 0)) spread = Math.min(spread, leaves.pop().spread);
+  if (leaves.length) spread = leaves[0].spread;
 }
 
 /* ── Pose ────────────────────────────────────────────────── */
 
 function pose(m) {
-  // lift: degrees the open pages stand up; leaves: pages on their way over, 0 right … 180 left;
-  // light: how bright, how far up the pages (reach), how far apart (spread, 1 = the logo), which way (aim).
-  const k = { x: 0, y: 0, turn: 0, size: 1, squash: 0, lift: 0, leaves: [], light: 1, reach: 1, spread: 1, aim: 0 };
+  const k = {
+    x: 0, y: 0, size: 1, yaw: 0, pitch: 0, roll: 0, open: 1, sheets: Array(7).fill(1), leaves, spread,
+    power: 1, spreadOf: 1, reach: 3, aim: 0, seam: 0, shadow: 1, pulses: [-1, -1, -1, -1], hand: [hand.x, hand.y, hand.on], time: 1.5,
+  };
   if (!resting()) {
     if (time < ARRIVE) arrive(time, k);
-    breathe(time - SPREAD, k);
-    if (number) NUMBERS[number.name].draw(time - number.at, k);
-    k.aim += 0.42 * lean.x; k.turn += 4 * lean.x; k.lift += 5 * Math.max(0, -lean.y);
+    const calm = ease((time - FALL) / 1.4);
+    const wave = (size, secs) => size * calm * Math.sin((2 * Math.PI * (time - FALL)) / secs);
+    k.y += wave(0.022, 5.2); k.yaw += wave(2.6, 9.1) + 17 * tilt.x; k.pitch += wave(1.6, 6.7) + 13 * tilt.y; k.roll += wave(0.7, 11);
+    k.aim += wave(0.05, 7.4) + 0.34 * tilt.x; k.spreadOf += wave(0.035, 6.1);
+    k.time = time;
+    pulses = pulses.filter((at) => time - at < 1.3).slice(-4);
+    k.pulses = k.pulses.map((_, i) => (pulses[i] === undefined ? -1 : time - pulses[i]));
   }
-  m.pose = { time, number: number?.name ?? null, ...k }; // for the checks
-  paint(m, k);
+  m.pose = { time, spread, open: k.open, power: k.power, spreadOf: k.spreadOf, aim: k.aim, yaw: k.yaw, pitch: k.pitch, y: k.y, leaves: leaves.map((l) => l.t), pulses: pulses.length, held: !!grip }; // for the checks
+  drawBook(k);
 }
 
 function arrive(t, k) {
-  k.size = spring(t, 13, 0.6);
-  k.turn = -14 * (1 - spring(t, 9, 0.45));
-  k.lift = 72 * (1 - spring(t - OPEN, 8.5, 0.5));
-  k.squash = 0.09 * knock(t - OPEN - 0.2, 13);
-  k.light = ease((t - SPARK) / 0.2);
-  k.reach = 0.1 + 0.9 * ease((t - BEAM) / 0.42);
-  k.spread = 0.06 + 0.94 * spring(t - SPREAD, 7, 0.55);
-}
-
-/** Slow and small. It begins while the light is still spreading, so there is no
-    moment in between at which everything stands. */
-function breathe(t, k) {
-  const wave = (size, secs) => size * ease(t / 1.4) * Math.sin((2 * Math.PI * t) / secs);
-  k.y += wave(-7, 5.2); k.turn += wave(1.2, 8.4); k.lift += 2.5 * ease(t / 1.4) + wave(2.5, 5.2);
-  k.aim += wave(0.07, 7.4); k.spread += wave(0.05, 6.1);
-}
-
-/* ── Paint ───────────────────────────────────────────────── */
-
-// What the canvas shows, in the book's units: room for upright pages and for flying.
-const VIEW = { x: -430, y: -720, w: 860, h: 800 };
-const SCALE = 96 / 712; // the book is 96 px wide (styles/home-mark.css)
-const STEPS = 10; // straight pieces a page's curve is made of …
-const along = (i) => (i / STEPS) ** 1.7; // … shorter near the fold, where it bends most
-const flat = document.createElement('canvas'); // both pages, laid flat, with the light on them
-const beam = document.createElement('canvas'); // the light alone
-let lit = null; // the light `flat` was painted with
-
-/** A point on a page turned by `deg` (0 flat to the right, 180 to the left), `u` of the way out. */
-function edge(deg, u, wide = W) {
-  const a = (deg * Math.PI) / 180;
-  const hump = 46 * Math.sin(Math.PI * u ** 0.62) * (1 - 0.35 * u);
-  return [wide * u * Math.cos(a), -wide * u * Math.sin(a) * TILT - hump * Math.abs(Math.cos(a))];
-}
-
-/** Rounded at the outer corners only: the fold is straight. */
-function pageShape(g, side) {
-  const r = 18;
-  const x = W + side * W;
-  g.beginPath(); g.moveTo(W, 0); g.arcTo(x, 0, x, r, r); g.arcTo(x, H, x - side * r, H, r); g.lineTo(W, H); g.closePath();
-}
-
-/** The two pages with the light on them, in `flat`. */
-function light(k, f) {
-  // Costly, and while it breathes the light hardly changes: only when it can be seen to.
-  const now = [k.light, k.reach, k.spread * FAN, k.aim, f];
-  if (lit && now.every((v, i) => Math.abs(v - lit[i]) < 0.012)) return;
-  lit = now;
-  const [w, h] = [Math.ceil(2 * W * f), Math.ceil(H * f)];
-  for (const c of [flat, beam]) if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-  const g = flat.getContext('2d');
-  g.setTransform(f, 0, 0, f, 0, 0);
-  g.clearRect(0, 0, 2 * W, H);
-  g.fillStyle = PAGE;
-  for (const side of [-1, 1]) { pageShape(g, side); g.fill(); }
-  if (k.light > 0) {
-    const b = beam.getContext('2d');
-    b.globalCompositeOperation = 'source-over';
-    b.setTransform(f, 0, 0, f, 0, 0);
-    b.clearRect(0, 0, 2 * W, H);
-    const foot = H + 12;
-    const half = FAN * Math.max(0.05, k.spread);
-    const soft = Math.min(0.16, half * 0.5);
-    const white = 1 - ease((k.spread - 0.08) / 0.5);
-    const mix = ([r, gr, bl], a) => `rgba(${[r, gr, bl].map((v) => Math.round(v + (255 - v) * white)).join(',')},${a})`;
-    // Round the source: nothing, the colours from one side to the other, nothing.
-    const c = b.createConicGradient(Math.PI / 2, W, foot); // begins straight down, out of sight
-    const at = (angle) => clamp((Math.PI + k.aim + angle) / (2 * Math.PI));
-    c.addColorStop(at(-half - soft), mix(LIGHTS[0], 0));
-    LIGHTS.forEach((v, i) => c.addColorStop(at(-half + soft + ((2 * (half - soft)) * i) / (LIGHTS.length - 1)), mix(v, 1)));
-    c.addColorStop(at(half + soft), mix(LIGHTS.at(-1), 0));
-    b.fillStyle = c;
-    b.fillRect(0, 0, 2 * W, H);
-    if (k.reach < 1) {
-      const far = b.createRadialGradient(W, foot, 0, W, foot, 640 * k.reach);
-      far.addColorStop(0.55, '#000'); far.addColorStop(1, 'rgba(0,0,0,0)');
-      b.globalCompositeOperation = 'destination-in'; b.fillStyle = far; b.fillRect(0, 0, 2 * W, H);
-      b.globalCompositeOperation = 'source-over';
-    }
-    g.globalCompositeOperation = 'source-atop'; g.globalAlpha = k.light;
-    g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(beam, 0, 0); g.setTransform(f, 0, 0, f, 0, 0);
-    g.globalAlpha = 1;
-  }
-  // The paper dips into the fold and falls away a little towards the outside.
-  g.globalCompositeOperation = 'source-atop';
-  const dip = g.createLinearGradient(0, 0, 2 * W, 0);
-  for (const [p, a] of [[0, 0.12], [0.3, 0], [0.42, 0.02], [0.5, 0.26], [0.58, 0.02], [0.7, 0], [1, 0.12]]) dip.addColorStop(p, `rgba(16,20,31,${a})`);
-  g.fillStyle = dip; g.fillRect(0, 0, 2 * W, H);
-  // The source itself, white hot, over everything.
-  if (k.light > 0) {
-    const hot = g.createRadialGradient(W, H, 0, W, H, 74);
-    for (const [p, a] of [[0, 1], [0.32, 0.92], [0.62, 0.4], [1, 0]]) hot.addColorStop(p, `rgba(255,252,240,${a * k.light})`);
-    g.fillStyle = hot; g.fillRect(0, 0, 2 * W, H);
-  }
-  g.globalCompositeOperation = 'source-over';
-}
-
-function paint(m, k) {
-  const c = m.firstElementChild;
-  const f = SCALE * devicePixelRatio;
-  const [w, h] = [Math.round(VIEW.w * f), Math.round(VIEW.h * f)];
-  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-  const g = c.getContext('2d');
-  g.setTransform(1, 0, 0, 1, 0, 0);
-  g.clearRect(0, 0, w, h);
-  if (k.size < 0.01) return;
-  light(k, f);
-  const base = new DOMMatrix([f, 0, 0, f, -VIEW.x * f, -VIEW.y * f]).translateSelf(k.x, k.y).rotateSelf(k.turn)
-    .scaleSelf(k.size * (1 + k.squash), k.size * (1 - k.squash));
-
-  // The cover and the pages below: the same curve, wider and lower.
-  g.setTransform(base);
-  for (const [colour, wide, low] of SHEETS) {
-    g.fillStyle = colour;
-    for (const deg of [180 - k.lift, k.lift]) {
-      g.beginPath();
-      const line = Array.from({ length: STEPS + 1 }, (_, i) => edge(deg, along(i), W + wide));
-      line.forEach(([x, y]) => g.lineTo(x, y - H + low * 0.35));
-      line.reverse().forEach(([x, y]) => g.lineTo(x, y + low));
-      g.closePath(); g.fill();
-    }
-  }
-  const page = (deg) => {
-    const side = deg > 90 ? -1 : 1;
-    for (let i = 0; i < STEPS; i++) {
-      const [p, q] = [edge(deg, along(i)), edge(deg, along(i + 1))];
-      const from = W + side * W * along(i);
-      const wide = side * W * (along(i + 1) - along(i));
-      const [a, b] = [(q[0] - p[0]) / wide, (q[1] - p[1]) / wide];
-      g.setTransform(base.multiply(new DOMMatrix([a, b, 0, 1, p[0] - a * from, p[1] - b * from - H])));
-      // A hair over the next piece, so no gap shows between them.
-      const over = i < STEPS - 1 ? 1.6 / f : 0;
-      const x = side > 0 ? from : from + wide - over;
-      const s = flat.width / (2 * W);
-      g.drawImage(flat, x * s, 0, (Math.abs(wide) + over) * s, flat.height, x, 0, Math.abs(wide) + over, H);
-    }
-  };
-  page(180 - k.lift);
-  page(k.lift);
-  // Those on the left lie below those still to come over.
-  for (const deg of [...k.leaves].sort((a, b) => (a > 90 ? a - 180 : 90 - a) - (b > 90 ? b - 180 : 90 - b))) {
-    if (deg <= k.lift || deg >= 180 - k.lift) continue;
-    page(deg);
-    // Its outer edge, darker the further it stands up.
-    const [x, y] = edge(deg, 1);
-    g.setTransform(base);
-    g.fillStyle = `rgba(16,20,31,${0.5 * Math.sin((deg * Math.PI) / 180) + 0.12})`;
-    g.fillRect(x - 3, y - H + 14, 6, H - 28);
-  }
-  g.setTransform(base);
-  g.fillStyle = 'rgba(16,20,31,.85)';
-  g.fillRect(-2, -H, 4, H - 26);
+  const fall = clamp(t / LAND);
+  const after = t - LAND;
+  k.open = heavy((t - COVER) / 0.62);
+  const shut = 1 - k.open;
+  k.size = 0.55 + 0.45 * ease(t / 0.36);
+  k.y = 1.15 * (1 - fall * fall) - 0.06 * knock(after, 15);
+  // It turns as it falls, lands with a nod, and leans into the opening.
+  k.yaw = -21 * shut - 46 * (1 - ease(t / 0.5)) + 5 * knock(after, 12);
+  k.pitch = 7 * shut - 16 * (1 - ease(t / 0.45)) + 6 * knock(after, 14) - 5 * Math.sin(Math.PI * clamp((t - COVER + 0.12) / 0.5));
+  k.roll = 7 * shut + 10 * (1 - ease(t / 0.5)) - 2.5 * knock(t - COVER - 0.6, 11);
+  k.shadow = ease(fall) * (1 - 0.35 * shut);
+  k.sheets = k.sheets.map((_, i) => heavy((t - COVER - 0.09 - FOLLOW * i) / 0.6));
+  k.seam = (0.3 + 0.7 * ease((t - LAND + 0.04) / 0.22)) * (1 - ease((t - COVER - 0.42) / 0.4));
+  k.power = ease((t - LIGHT) / 0.25);
+  k.reach = 0.2 + 2.2 * ease((t - LIGHT) / 0.75);
+  k.spreadOf = 0.05 + 0.95 * spring(t - FALL, 6.5, 0.6);
 }
 
 /* ── Events ──────────────────────────────────────────────── */
 
+const wake = () => { if (!frame && shown) sync(); };
 addEventListener('focus', () => { touched = performance.now(); sync(); });
 for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel']) {
-  addEventListener(ev, () => { touched = performance.now(); if (!frame && shown) sync(); }, { capture: true, passive: true });
+  addEventListener(ev, () => { touched = performance.now(); wake(); }, { capture: true, passive: true });
 }
-addEventListener('blur', () => { lean.tx = lean.ty = 0; sync(); });
+addEventListener('blur', () => { tilt.tx = tilt.ty = 0; away(); sync(); });
 document.addEventListener('visibilitychange', sync);
 on('power', sync);
 on('motion', sync);
 
-function pull(x, y) {
-  if (lean.tx === x && lean.ty === y) return;
-  lean.tx = x; lean.ty = y;
-}
-document.addEventListener('pointermove', (e) => {
-  if (!shown || time < ARRIVE || resting()) return;
-  const r = shown.getBoundingClientRect();
-  const dx = e.clientX - r.x - r.width / 2;
-  const dy = e.clientY - r.y - r.height / 2;
-  const far = Math.hypot(dx, dy);
-  // Full pull half way out, fading to none at the edge of its reach.
-  const f = far < REACH ? Math.min(1, far / 90) * ease((REACH - far) / 130) / (far || 1) : 0;
-  pull(dx * f, dy * f);
-}, { passive: true });
-document.documentElement.addEventListener('pointerleave', () => pull(0, 0));
-document.addEventListener('pointerover', (e) => {
-  const m = e.target.closest?.('.pr-home-mark');
-  if (m && !m.contains(e.relatedTarget)) play('fan');
+document.addEventListener('input', (e) => {
+  if (e.target.id !== 'composer-input' || !shown || time < READY || resting()) return;
+  // Quick typing runs together rather than flicker.
+  if (!pulses.length || time - pulses.at(-1) > 0.09) pulses.push(time);
+  wake();
 });
-document.addEventListener('click', (e) => { if (e.target.closest?.('.pr-home-mark')) play('riffle'); });
+
+/** Where the pointer is on the book, in pages from its middle. */
+function spot(e) {
+  const r = shown.getBoundingClientRect();
+  return [(e.clientX - r.x - r.width / 2) / PX, -(e.clientY - r.y - r.height / 2) / PX];
+}
+
+document.addEventListener('pointermove', (e) => {
+  if (!shown || time < READY || resting()) return;
+  const [x, y] = spot(e);
+  const far = Math.hypot(x, y) * PX;
+  // Full pull a good way out, fading to none at the edge of its reach.
+  const f = far < REACH ? Math.min(1, far / 110) * ease((REACH - far) / 160) / (far || 1) : 0;
+  tilt.tx = x * PX * f; tilt.ty = y * PX * f;
+}, { passive: true });
+document.documentElement.addEventListener('pointerleave', () => { tilt.tx = tilt.ty = 0; });
+
+/** The pointer has left the book: a lifted page lies down again. */
+function away() {
+  hand.goal = 0;
+  for (const l of leaves) if (l.peek) settle(l);
+}
+
+function settle(leaf) {
+  leaf.goal = Math.round(leaf.goal);
+  leaf.peek = false;
+}
+
+/** Everything that is done to the book itself. */
+function hold(m) {
+  const ready = () => m === shown && time >= READY && !resting();
+  m.addEventListener('pointermove', (e) => {
+    if (!ready()) return;
+    const [x, y] = spot(e);
+    Object.assign(hand, { x: clamp(x, -1, 1), y: clamp(y / 0.83, -0.76, 0.76), goal: 1 });
+    if (grip) { drag(e, x); return; }
+    // Near an outer edge the page under the pointer lifts.
+    const side = Math.abs(x) > 0.5 ? Math.sign(x) : 0;
+    for (const l of leaves) if (l.peek && (l.goal < 0.5 ? 1 : -1) !== side) settle(l);
+    if (side && !leaves.length && !queue.length) Object.assign(lift(side), { peek: true });
+    for (const l of leaves) if (l.peek) l.goal = side > 0 ? 0.06 + 0.05 * Math.abs(x) : 0.94 - 0.05 * Math.abs(x);
+  });
+  m.addEventListener('pointerleave', () => { if (!grip) away(); });
+  m.addEventListener('pointerdown', (e) => {
+    if (!ready() || e.button) return;
+    e.preventDefault(); // the input box keeps the cursor
+    const [x] = spot(e);
+    const side = x < 0 ? -1 : 1;
+    queue = [];
+    const leaf = leaves.find((l) => l.peek) ?? (leaves.length ? null : lift(side));
+    if (leaf) leaf.peek = false;
+    grip = { leaf, id: e.pointerId, from: x, moved: false, x, speed: 0, when: performance.now(), side };
+    m.setPointerCapture(e.pointerId);
+    m.dataset.held = 'true';
+  });
+  const drop = (e) => {
+    delete m.dataset.held;
+    if (!grip || e.pointerId !== grip.id) return;
+    const { leaf, moved, side } = grip;
+    const speed = performance.now() - grip.when < 90 ? grip.speed : 0; // a hand that has stopped does not throw
+    grip = null;
+    if (!ready()) return;
+    if (!moved) { // a click: this side's page goes over
+      if (leaf) Object.assign(leaf, { goal: side > 0 ? 1 : 0, w: 10 }); else turn(side, 12);
+      return;
+    }
+    const way = Math.abs(speed) > 1.2 ? -Math.sign(speed) : leaf.t > 0.5 ? 1 : -1;
+    Object.assign(leaf, { goal: way > 0 ? 1 : 0, w: 9 + Math.min(5, Math.abs(speed)) });
+    // Thrown: more pages go after it.
+    if (Math.abs(speed) > 5 && way === side) for (let i = 1; i <= Math.min(5, Math.round(Math.abs(speed) / 3)); i++) queue.push({ at: time + 0.085 * i, way });
+    since = time;
+  };
+  m.addEventListener('pointerup', drop);
+  m.addEventListener('pointercancel', drop);
+}
+
+/** The page in the hand follows it over the fold. */
+function drag(e, x) {
+  const now = performance.now();
+  const dt = Math.max(1, now - grip.when) / 1000;
+  grip.speed += ((x - grip.x) / dt - grip.speed) * Math.min(1, dt * 30);
+  Object.assign(grip, { x, when: now });
+  if (!grip.leaf) { if (leaves.length) return; grip.leaf = lift(grip.side); }
+  if (!grip.moved && Math.abs(x - grip.from) < 0.06) return;
+  grip.moved = true;
+  grip.leaf.goal = Math.acos(clamp(x / 0.96, -1, 1)) / Math.PI;
+}
