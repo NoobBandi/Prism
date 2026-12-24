@@ -417,16 +417,17 @@ async function boot() {
     emit('config'); // the About panel shows the version
     await reloadConfig();
     if (!booted) {
-      const [cwd, paths] = await Promise.all([transport.call('default_cwd').catch(() => ''), transport.call('app_paths').catch(() => null)]);
+      const [cwd, paths] = await Promise.all([transport.call('default_cwd').catch(() => ''), transport.call('app_paths').catch(() => null), loadProjects()]);
       state.cwd = cwd;
       state.paths = paths;
       state.noFolder = !!paths?.no_folder;
+      leaveProject(); // the last conversation's project isn't this one's
       emit('cwd');
       resetDraftFromConfig();
       emit('session');
       setView(state.activeId ? 'chat' : 'home');
     }
-    await Promise.all([loadThreads(), loadPins(), loadProjects(), loadImageSessions(), loadChatgpt(), loadAllJobs(), loadGroups(), loadHosts()]);
+    await Promise.all([loadThreads(), loadPins(), booted && loadProjects(), loadImageSessions(), loadChatgpt(), loadAllJobs(), loadGroups(), loadHosts()]);
     booted = true;
     maybeWelcome();
     renderTitlebar();
@@ -552,11 +553,15 @@ async function deleteImage(id) {
 /** "New chat" (sidebar, ⌘N, /new): outside any project. One in a project starts
  *  from the project; a folder that isn't a project's stays picked. */
 function newLooseChat() {
-  if (!state.noFolder && projectFor(state.cwd)) {
-    state.noFolder = true;
-    emit('cwd');
-  }
+  if (leaveProject()) emit('cwd');
   newChat();
+}
+
+/** The next new chat's folder is no project's. True when that changed it. */
+function leaveProject() {
+  if (state.noFolder || !projectFor(state.cwd)) return false;
+  state.noFolder = true;
+  return true;
 }
 
 function newChat() {
