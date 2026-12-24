@@ -120,7 +120,7 @@ html[data-shell="tauri"] .pr-set-drag { display: block; }
 .pr-ab-hero { display: flex; align-items: center; gap: 28px; padding: 14px 0 12px; }
 .pr-ab-main { flex: 1; min-width: 0; }
 .pr-ab-icon { flex: none; display: inline-flex; border-radius: 22.6%; box-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--border-etched); }
-.pr-ab-icon svg { display: block; border-radius: inherit; }
+.pr-ab-icon img { display: block; border-radius: inherit; }
 #stage[data-theme="light"] .pr-ab-icon { box-shadow: 0 12px 28px -14px rgba(15, 23, 42, 0.45), 0 0 0 1px var(--border-etched); }
 .pr-ab-name {
   margin: 0; color: var(--foreground); font-size: 32px; line-height: 1.1;

@@ -1,4 +1,4 @@
 /* The Prism logo on a new conversation, painted by js/home-mark.js. The canvas is
-   larger than the mark (VIEW there) so the sheets have room to move. */
-.pr-home-mark { position: relative; display: block; width: 72px; height: 73px; margin: 0 auto; color: var(--foreground); }
-.pr-home-mark canvas { position: absolute; left: -25.8px; top: -19.5px; width: 124.3px; height: 110.2px; pointer-events: none; }
+   larger than the book (VIEW there) so it has room to open and to fly. */
+.pr-home-mark { position: relative; display: block; width: 96px; height: 70px; margin: 0 auto; }
+.pr-home-mark canvas { position: absolute; left: -10px; top: -32.4px; width: 116px; height: 107.9px; pointer-events: none; }

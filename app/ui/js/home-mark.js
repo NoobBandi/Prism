@@ -1,40 +1,39 @@
-// The Prism logo on a new conversation, moving like cut paper on a table:
-//   coming in  the prism springs up from its foot, the logo's six colours rise in
-//              it layer by layer until it is full, and then the upper and the lower
-//              half jump out one after the other and land as the two sheets;
-//   at ease    everything breathes a little; every few seconds the sheets do one
-//              small number (a turn around the prism, a hop, opening up);
-//   pointer    near it, the sheets lean towards the pointer on springs; pointing
-//              at the mark opens it, a click sends the sheets round.
+// The Prism logo on a new conversation: a book of light.
+//   coming in  the closed book springs up, falls open, a point of white light wakes
+//              in its fold, shoots up the pages and spreads into every colour;
+//   at ease    the pages and the light breathe a little; every few seconds the book
+//              does one small number (a page turns, the light is drawn together and
+//              spreads again, the book flaps its pages like wings);
+//   pointer    near it, the light leans towards the pointer; pointing at the book
+//              draws the light together and lets it go, a click riffles the pages.
 //
-// It is painted on a small canvas: moving the same shapes as SVG took a fifth of
-// a processor core. While another window is in front or the page is out of sight
-// it holds still; in battery saver and with motion off it is simply the logo
-// (js/power.js).
+// It is painted on a small canvas. While another window is in front or the page is
+// out of sight it holds still; in battery saver and with motion off it is simply
+// the logo (js/power.js).
 
 import { raw, prefersReducedMotion } from './util.js';
-import { SHAPES, PAPER } from './brand.js';
 import { state, on } from './state.js';
 import { isFocused, powerSaver } from './power.js';
 
-// Coming in, in seconds. The prism stands alone for a moment, fills without
-// hurry, is seen full, and only then lets go of one colour after the other.
-const RISE = { from: 0.5, step: 0.08, secs: 0.65 }; // the first layer; how far apart they start; how long each takes
-const OUT = { coral: 1.98, blue: 2.4 }; // when each half jumps out of the prism
-const AIR = 0.46; // how long it flies, and then the little bounce after it
-const BOUNCE = 0.22;
-const LEAP = { coral: { up: 175, out: 30 }, blue: { up: 105, out: 105 } }; // how high, and how far to the side on the way
-const ARRIVE = 3.9; // until everything has settled
+// Coming in, in seconds; each step begins while the one before is still settling.
+const OPEN = 0.32; // the covers fall open
+const SPARK = 0.72; // the white point in the fold
+const BEAM = 0.92; // it shoots up the pages, still white
+const SPREAD = 1.14; // and spreads into the colours
+const ARRIVE = 2.6; // until everything has settled
 const PAUSE = 6; // of breathing between two numbers
-const FIRST = 0.8; // the first number follows on from the coming in, already drifting
+const FIRST = 0.8; // the first number follows on from the coming in
 const AWAY = 120000; // ms without a hand on the mouse or keys: nobody is watching, it holds still
 const REACH = 260; // px from the mark within which the pointer is noticed
 
-// Middle of each shape, in the logo's own units; the prism turns on its foot.
-const FOOT = [420, 676];
-const HEART = [440, 500];
-const CORAL = [656, 455];
-const BLUE = [575, 663];
+// The book in its own units: the fold runs from [0, −H] down to [0, 0], a page is W wide.
+const W = 335;
+const H = 427;
+const TILT = 0.56; // how much of a page's height above the table shows as height on screen
+const LIGHTS = [[232, 96, 76], [242, 163, 60], [246, 211, 91], [95, 191, 140], [76, 151, 230], [90, 95, 208]];
+const FAN = 1.04; // half the angle of the light when it has spread
+const PAGE = '#46557d';
+const SHEETS = [['#5468ad', 22, 40], ['#1d2438', 12, 28], ['#5b6a96', 9, 20], ['#1d2438', 4, 9]]; // colour, wider by, lower by
 
 /* ── Curves ──────────────────────────────────────────────── */
 
@@ -48,48 +47,36 @@ function spring(t, w, z) {
 }
 /** A knock that dies away. */
 const knock = (t, w = 13) => (t <= 0 ? 0 : Math.exp(-5 * t) * Math.sin(w * t));
-/** 0 → 1, drawing back a little first and going a little too far. */
-function swing(p) {
-  const x = clamp(p) * 2;
-  const s = 1.1;
-  return x < 1 ? (x * x * ((s + 1) * x - s)) / 2 : ((x - 2) ** 2 * ((s + 1) * (x - 2) + s) + 2) / 2;
-}
 
 /* ── The numbers ─────────────────────────────────────────── */
 // Each takes the seconds since it began and adds to the pose.
 
 const NUMBERS = {
-  // Round the prism once, the blue sheet a moment ahead so they spread out.
-  turn: { secs: 2.7, draw(t, k) {
-    k.coral.orbit += 360 * swing((t - 0.2) / 2.4);
-    k.blue.orbit += 360 * swing(t / 2.4);
-    k.stone.turn += 4 * Math.sin(Math.PI * clamp(t / 2.6)) * Math.sin(4.4 * t);
+  // One page turns over, from right to left.
+  leaf: { secs: 1.5, draw(t, k) {
+    k.leaves.push(180 * ease(t / 1.15));
+    k.lift += 5 * knock(t - 1.1, 12);
   } },
-  // One after the other: crouch, jump, land; the prism nods.
-  hop: { secs: 1.9, draw(t, k) {
-    const jump = (s, from, high) => {
-      const u = t - from;
-      const air = clamp((u - 0.14) / 0.46);
-      s.y -= high * 4 * air * (1 - air);
-      s.squash += 0.13 * Math.sin(Math.PI * clamp(u / 0.14)) - 0.1 * Math.sin(Math.PI * air) + 0.16 * knock(u - 0.6, 15);
-      s.turn += 10 * Math.sin(2 * Math.PI * air);
-    };
-    jump(k.coral, 0, 96);
-    jump(k.blue, 0.24, 78);
-    k.stone.squash += 0.09 * knock(t - 0.66, 15) + 0.07 * knock(t - 0.9, 15);
-    k.stone.turn += 3 * knock(t - 0.66);
+  // The light is drawn together to one white beam, looks left and right, and is let go.
+  fan: { secs: 2.3, draw(t, k) {
+    k.spread *= 1 - 0.93 * (ease(t / 0.4) - spring(t - 1.25, 9, 0.45));
+    k.aim += 0.5 * Math.sin(2 * Math.PI * clamp((t - 0.3) / 1.05)) * ease((t - 0.3) / 0.2);
   } },
-  // Apart, so the prism stands alone for a moment, and back with a spring.
-  open: { secs: 1.9, draw(t, k) {
-    const out = (u) => ease(u / 0.42) - spring(u - 0.62, 11, 0.42);
-    const c = out(t);
-    const b = out(t - 0.08);
-    k.coral.x += 118 * c; k.coral.y -= 74 * c; k.coral.turn += 24 * c;
-    k.blue.x += 84 * b; k.blue.y += 92 * b; k.blue.turn -= 20 * b;
-    k.stone.turn -= 5 * c;
+  // It crouches, flaps its pages twice in the air and lands.
+  fly: { secs: 2, draw(t, k) {
+    const air = clamp((t - 0.2) / 1.05);
+    k.y -= 95 * Math.sin(Math.PI * air);
+    k.lift += 34 * Math.sin(Math.PI * air) * (0.5 - 0.5 * Math.cos(6 * Math.PI * air)) + 7 * knock(t - 1.25, 13);
+    k.squash += 0.1 * Math.sin(Math.PI * clamp(t / 0.24)) + 0.13 * knock(t - 1.25, 15);
+    k.turn += 5 * Math.sin(2 * Math.PI * air);
+  } },
+  // Three pages, one close behind the other.
+  riffle: { secs: 1.6, draw(t, k) {
+    for (let i = 0; i < 3; i++) k.leaves.push(180 * ease((t - 0.17 * i) / 0.85));
+    k.lift += 6 * knock(t - 1.1, 12);
   } },
 };
-const ORDER = ['turn', 'hop', 'open'];
+const ORDER = ['leaf', 'fly', 'fan'];
 
 /* ── State ───────────────────────────────────────────────── */
 
@@ -138,7 +125,7 @@ function sync() {
   cancelAnimationFrame(frame);
   frame = 0;
   if (!shown?.isConnected) return;
-  if (resting()) { number = null; time = Math.max(time, ARRIVE); since = time; ink = ''; pose(shown); return; }
+  if (resting()) { number = null; time = Math.max(time, ARRIVE); since = time; pose(shown); return; }
   // Something begun is finished even when another window comes to the front.
   if (!isFocused() && time >= ARRIVE && !number) return;
   last = performance.now();
@@ -149,8 +136,8 @@ function tick() {
   frame = 0;
   if (!shown?.isConnected) return;
   const now = performance.now();
-  // Breathing moves some 0.1 px a picture: every other one is enough for it.
-  if (!lively() && now - last < 30) { frame = requestAnimationFrame(tick); return; }
+  // Breathing moves some 0.1 px a picture: one in three is enough for it.
+  if (!lively() && now - last < 46) { frame = requestAnimationFrame(tick); return; }
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
   last = now;
   time += dt;
@@ -176,240 +163,172 @@ function play(name) {
 /* ── Pose ────────────────────────────────────────────────── */
 
 function pose(m) {
-  const part = () => ({ x: 0, y: 0, turn: 0, orbit: 0, size: 1, squash: 0 });
-  const k = { stone: part(), coral: part(), blue: part() };
+  // lift: degrees the open pages stand up; leaves: pages on their way over, 0 right … 180 left;
+  // light: how bright, how far up the pages (reach), how far apart (spread, 1 = the logo), which way (aim).
+  const k = { x: 0, y: 0, turn: 0, size: 1, squash: 0, lift: 0, leaves: [], light: 1, reach: 1, spread: 1, aim: 0 };
   if (!resting()) {
     if (time < ARRIVE) arrive(time, k);
-    breathe(time, k);
+    breathe(time - SPREAD, k);
     if (number) NUMBERS[number.name].draw(time - number.at, k);
-    // The nearer sheet moves more than the one below it, the prism only leans.
-    k.coral.x += 64 * lean.x; k.coral.y += 54 * lean.y; k.coral.turn += 7 * lean.x;
-    k.blue.x += 38 * lean.x; k.blue.y += 32 * lean.y; k.blue.turn -= 5 * lean.x;
-    k.stone.turn += 6 * lean.x; k.stone.squash += 0.03 * lean.y;
+    k.aim += 0.42 * lean.x; k.turn += 4 * lean.x; k.lift += 5 * Math.max(0, -lean.y);
   }
-  const at = { stone: matrix(k.stone, FOOT), coral: matrix(k.coral, CORAL), blue: matrix(k.blue, BLUE) };
-  m.pose = { time, number: number?.name ?? null, at }; // for the checks
-  paint(m, at, resting() ? ARRIVE : time);
+  m.pose = { time, number: number?.name ?? null, ...k }; // for the checks
+  paint(m, k);
 }
 
 function arrive(t, k) {
-  k.stone.size = spring(t, 12, 0.58);
-  k.stone.squash = 0.5 * (spring(t - 0.05, 12, 0.5) - spring(t, 12, 0.58));
-  k.stone.turn = -18 * (1 - spring(t, 9, 0.42));
-  for (const [name, way] of [['coral', -1], ['blue', -0.7]]) {
-    const u = t - OUT[name];
-    // It crouches, throws the colour out and rocks back; the sheet lands, bounces and wobbles.
-    k.stone.squash += 0.13 * Math.sin(Math.PI * clamp((u + 0.32) / 0.36)) - 0.09 * knock(u - 0.02, 13);
-    k.stone.turn += way * 7 * knock(u, 9);
-    k[name].squash += 0.2 * knock(u - AIR, 14) + 0.1 * knock(u - AIR - BOUNCE, 15);
-  }
+  k.size = spring(t, 13, 0.6);
+  k.turn = -14 * (1 - spring(t, 9, 0.45));
+  k.lift = 72 * (1 - spring(t - OPEN, 8.5, 0.5));
+  k.squash = 0.09 * knock(t - OPEN - 0.2, 13);
+  k.light = ease((t - SPARK) / 0.2);
+  k.reach = 0.1 + 0.9 * ease((t - BEAM) / 0.42);
+  k.spread = 0.06 + 0.94 * spring(t - SPREAD, 7, 0.55);
 }
 
-/** Slow and small. Each sheet begins while it is still swinging into place, so
-    there is no moment in between at which everything stands. */
+/** Slow and small. It begins while the light is still spreading, so there is no
+    moment in between at which everything stands. */
 function breathe(t, k) {
-  const wave = (from, size, secs) => size * ease((t - from) / 1.4) * Math.sin((2 * Math.PI * (t - from)) / secs);
-  const c = OUT.coral + AIR;
-  const b = OUT.blue + AIR;
-  k.coral.x += wave(c, 30, 6.2); k.coral.y += wave(c, -24, 4.8); k.coral.turn += wave(c, 6, 7);
-  k.blue.x += wave(b, -30, 7.4); k.blue.y += wave(b, 21, 5.4); k.blue.turn += wave(b, -6, 8.2);
-  k.stone.turn += wave(b, 2.2, 8.4); k.stone.squash += wave(b, 0.014, 4.2);
-}
-
-function matrix(s, [cx, cy]) {
-  const m = new DOMMatrix();
-  if (s.orbit) m.translateSelf(...HEART).rotateSelf(s.orbit).translateSelf(-HEART[0], -HEART[1]);
-  return m.translateSelf(cx + s.x, cy + s.y).rotateSelf(s.turn)
-    .scaleSelf(Math.max(1e-3, s.size * (1 + s.squash)), Math.max(1e-3, s.size * (1 - s.squash))).translateSelf(-cx, -cy);
-}
-
-/* ── Shapes ──────────────────────────────────────────────── */
-
-const N = 120; // points along an outline while it changes shape
-let art = null; // outlines, made on first use
-
-// The layers in the full prism: the top of each, and its colour. The first two
-// become the coral sheet, the others the blue one.
-const SPLIT = 470;
-const LAYERS = [[120, 'coral'], [335, 'coralOnStone'], [SPLIT, 'blueOnStone'], [535, 'all'], [585, 'blue'], [636, 'both']];
-/** Their edges are a little aslant and never quite straight. */
-const aslant = (x) => (x - 420) * 0.16 + 12 * Math.sin((x - 210) / 62);
-
-function outlines() {
-  const el = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  const round = (d) => {
-    el.setAttribute('d', d);
-    const len = el.getTotalLength();
-    return Array.from({ length: 480 }, (_, i) => { const q = el.getPointAtLength((len * i) / 480); return [q.x, q.y]; });
-  };
-  const stone = round(SHAPES.stone);
-  // The half of the prism above (or below) the split, as an outline of its own.
-  const part = (above) => {
-    const edge = (x) => SPLIT + aslant(x);
-    const inside = ([x, y]) => (above ? y < edge(x) : y > edge(x));
-    const first = stone.findIndex((q, i) => inside(q) && !inside(stone.at(i - 1)));
-    const arc = [];
-    for (let i = first; inside(stone[i % 480]); i++) arc.push(stone[i % 480]);
-    const [from, to] = [arc.at(-1)[0], arc[0][0]];
-    for (let i = 1; i < 40; i++) { const x = from + ((to - from) * i) / 40; arc.push([x, edge(x)]); }
-    return arc;
-  };
-  const pair = (start, end) => {
-    const a = even(start);
-    return { a, b: even(end), mid: a.reduce((s, q) => [s[0] + q[0] / N, s[1] + q[1] / N], [0, 0]) };
-  };
-  return {
-    stone: new Path2D(SHAPES.stone), coral: new Path2D(SHAPES.coral), blue: new Path2D(SHAPES.blue),
-    lower: new Path2D(`M${part(false).map((q) => q.join(' ')).join('L')}Z`),
-    out: { coral: pair(part(true), round(SHAPES.coral)), blue: pair(part(false), round(SHAPES.blue)) },
-  };
-}
-
-/** N points at even distances, clockwise, from the topmost direction on. */
-function even(q) {
-  let area = 0;
-  q.forEach(([x, y], i) => { const [u, v] = q[(i + 1) % q.length]; area += x * v - u * y; });
-  const p = area < 0 ? [...q].reverse() : q;
-  const cx = p.reduce((s, v) => s + v[0], 0) / p.length;
-  let top = 0;
-  p.forEach(([x, y], i) => { if (y < p[top][1] - 0.01 || (Math.abs(y - p[top][1]) < 0.01 && Math.abs(x - cx) < Math.abs(p[top][0] - cx))) top = i; });
-  const r = [...p.slice(top), ...p.slice(0, top), p[top]];
-  const at = [0];
-  for (let i = 1; i < r.length; i++) at.push(at[i - 1] + Math.hypot(r[i][0] - r[i - 1][0], r[i][1] - r[i - 1][1]));
-  let j = 0;
-  return Array.from({ length: N }, (_, i) => {
-    const d = (at.at(-1) * i) / N;
-    while (at[j + 1] < d) j++;
-    const f = (d - at[j]) / (at[j + 1] - at[j] || 1);
-    return [r[j][0] + (r[j + 1][0] - r[j][0]) * f, r[j][1] + (r[j + 1][1] - r[j][1]) * f];
-  });
-}
-
-/** Layer `i` rising in the prism: everything below its wavy top, in the prism's own space. */
-function rising(t, i) {
-  const from = RISE.from + i * RISE.step;
-  const full = RISE.from + (LAYERS.length - 1) * RISE.step + RISE.secs;
-  const y = 740 - (740 - LAYERS[i][0]) * ease((t - from) / RISE.secs);
-  const swell = 15 * (1 - ease((t - full + 0.3) / 0.5));
-  const p = new Path2D();
-  for (let x = 120; x <= 720; x += 20) p.lineTo(x, y + aslant(x) + swell * Math.sin(x / 48 + (i % 2 ? -7 : 7) * t + i));
-  p.lineTo(720, 900);
-  p.lineTo(120, 900);
-  p.closePath();
-  return p;
-}
-
-/** The same outline with its corners rounded off: each point the middle of its neighbours, three times over. */
-function soften(q) {
-  const R = 5;
-  let p = q;
-  for (let n = 0; n < 3; n++) {
-    p = p.map((_, i) => {
-      let x = 0;
-      let y = 0;
-      for (let j = -R; j <= R; j++) { const v = p[(i + j + N) % N]; x += v[0]; y += v[1]; }
-      return [x / (2 * R + 1), y / (2 * R + 1)];
-    });
-  }
-  return p;
-}
-
-/** Half of the colours on its way out: it jumps, turns round in the air and lands. */
-function leaping(name, t, at) {
-  const { a, b, mid } = art.out[name];
-  const { up, out } = LEAP[name];
-  const to = (m, [x, y]) => [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f];
-  const u = t - OUT[name];
-  const p = clamp(u / AIR);
-  const q = clamp((u - AIR) / BOUNCE);
-  const from = to(at.stone, mid);
-  const goal = to(at[name], name === 'coral' ? CORAL : BLUE);
-  const arc = 4 * p * (1 - p);
-  const x = from[0] + (goal[0] - from[0]) * p + out * arc;
-  const y = from[1] + (goal[1] - from[1]) * p - up * arc - 0.15 * up * 4 * q * (1 - q);
-  // Longer the way it flies.
-  const dir = Math.atan2(goal[1] - from[1] - 4 * up * (1 - 2 * p), goal[0] - from[0] + 4 * out * (1 - 2 * p));
-  const long = 0.15 * ease(p / 0.25) * ease((1 - p) / 0.25);
-  const [cos, sin] = [Math.cos(dir), Math.sin(dir)];
-  const g = ease(u / 0.34);
-  const line = a.map((v, i) => {
-    const s = to(at.stone, v);
-    const e = to(at[name], b[i]);
-    const dx = (s[0] - from[0]) * (1 - g) + (e[0] - goal[0]) * g;
-    const dy = (s[1] - from[1]) * (1 - g) + (e[1] - goal[1]) * g;
-    const along = (dx * cos + dy * sin) * (1 + long);
-    const across = (dy * cos - dx * sin) * (1 - long);
-    return [x + along * cos - across * sin, y + along * sin + across * cos];
-  });
-  // Its corners go soft before they come out of the prism.
-  const soft = soften(line);
-  const f = ease((u + 0.02) / 0.07) * (1 - ease((u - 0.2) / 0.26));
-  const path = new Path2D();
-  line.forEach(([px, py], i) => path.lineTo(px + (soft[i][0] - px) * f, py + (soft[i][1] - py) * f));
-  path.closePath();
-  return { path, by: [x - from[0], y - from[1]] };
+  const wave = (size, secs) => size * ease(t / 1.4) * Math.sin((2 * Math.PI * t) / secs);
+  k.y += wave(-7, 5.2); k.turn += wave(1.2, 8.4); k.lift += 2.5 * ease(t / 1.4) + wave(2.5, 5.2);
+  k.aim += wave(0.07, 7.4); k.spread += wave(0.05, 6.1);
 }
 
 /* ── Paint ───────────────────────────────────────────────── */
 
-// What the canvas shows, in the logo's units: room around the mark for the numbers.
-const VIEW = { x: -20, y: 30, w: 1060, h: 940 };
-const SCALE = 72 / 614; // the mark is 72 px wide (styles/home-mark.css)
-let ink = ''; // the text colour, for the prism
-let inkAge = 0;
+// What the canvas shows, in the book's units: room for upright pages and for flying.
+const VIEW = { x: -430, y: -720, w: 860, h: 800 };
+const SCALE = 96 / 712; // the book is 96 px wide (styles/home-mark.css)
+const STEPS = 10; // straight pieces a page's curve is made of …
+const along = (i) => (i / STEPS) ** 1.7; // … shorter near the fold, where it bends most
+const flat = document.createElement('canvas'); // both pages, laid flat, with the light on them
+const beam = document.createElement('canvas'); // the light alone
+let lit = null; // the light `flat` was painted with
 
-function paint(m, at, t) {
-  art ??= outlines();
+/** A point on a page turned by `deg` (0 flat to the right, 180 to the left), `u` of the way out. */
+function edge(deg, u, wide = W) {
+  const a = (deg * Math.PI) / 180;
+  const hump = 46 * Math.sin(Math.PI * u ** 0.62) * (1 - 0.35 * u);
+  return [wide * u * Math.cos(a), -wide * u * Math.sin(a) * TILT - hump * Math.abs(Math.cos(a))];
+}
+
+/** Rounded at the outer corners only: the fold is straight. */
+function pageShape(g, side) {
+  const r = 18;
+  const x = W + side * W;
+  g.beginPath(); g.moveTo(W, 0); g.arcTo(x, 0, x, r, r); g.arcTo(x, H, x - side * r, H, r); g.lineTo(W, H); g.closePath();
+}
+
+/** The two pages with the light on them, in `flat`. */
+function light(k, f) {
+  // Costly, and while it breathes the light hardly changes: only when it can be seen to.
+  const now = [k.light, k.reach, k.spread * FAN, k.aim, f];
+  if (lit && now.every((v, i) => Math.abs(v - lit[i]) < 0.012)) return;
+  lit = now;
+  const [w, h] = [Math.ceil(2 * W * f), Math.ceil(H * f)];
+  for (const c of [flat, beam]) if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const g = flat.getContext('2d');
+  g.setTransform(f, 0, 0, f, 0, 0);
+  g.clearRect(0, 0, 2 * W, H);
+  g.fillStyle = PAGE;
+  for (const side of [-1, 1]) { pageShape(g, side); g.fill(); }
+  if (k.light > 0) {
+    const b = beam.getContext('2d');
+    b.globalCompositeOperation = 'source-over';
+    b.setTransform(f, 0, 0, f, 0, 0);
+    b.clearRect(0, 0, 2 * W, H);
+    const foot = H + 12;
+    const half = FAN * Math.max(0.05, k.spread);
+    const soft = Math.min(0.16, half * 0.5);
+    const white = 1 - ease((k.spread - 0.08) / 0.5);
+    const mix = ([r, gr, bl], a) => `rgba(${[r, gr, bl].map((v) => Math.round(v + (255 - v) * white)).join(',')},${a})`;
+    // Round the source: nothing, the colours from one side to the other, nothing.
+    const c = b.createConicGradient(Math.PI / 2, W, foot); // begins straight down, out of sight
+    const at = (angle) => clamp((Math.PI + k.aim + angle) / (2 * Math.PI));
+    c.addColorStop(at(-half - soft), mix(LIGHTS[0], 0));
+    LIGHTS.forEach((v, i) => c.addColorStop(at(-half + soft + ((2 * (half - soft)) * i) / (LIGHTS.length - 1)), mix(v, 1)));
+    c.addColorStop(at(half + soft), mix(LIGHTS.at(-1), 0));
+    b.fillStyle = c;
+    b.fillRect(0, 0, 2 * W, H);
+    if (k.reach < 1) {
+      const far = b.createRadialGradient(W, foot, 0, W, foot, 640 * k.reach);
+      far.addColorStop(0.55, '#000'); far.addColorStop(1, 'rgba(0,0,0,0)');
+      b.globalCompositeOperation = 'destination-in'; b.fillStyle = far; b.fillRect(0, 0, 2 * W, H);
+      b.globalCompositeOperation = 'source-over';
+    }
+    g.globalCompositeOperation = 'source-atop'; g.globalAlpha = k.light;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(beam, 0, 0); g.setTransform(f, 0, 0, f, 0, 0);
+    g.globalAlpha = 1;
+  }
+  // The paper dips into the fold and falls away a little towards the outside.
+  g.globalCompositeOperation = 'source-atop';
+  const dip = g.createLinearGradient(0, 0, 2 * W, 0);
+  for (const [p, a] of [[0, 0.12], [0.3, 0], [0.42, 0.02], [0.5, 0.26], [0.58, 0.02], [0.7, 0], [1, 0.12]]) dip.addColorStop(p, `rgba(16,20,31,${a})`);
+  g.fillStyle = dip; g.fillRect(0, 0, 2 * W, H);
+  // The source itself, white hot, over everything.
+  if (k.light > 0) {
+    const hot = g.createRadialGradient(W, H, 0, W, H, 74);
+    for (const [p, a] of [[0, 1], [0.32, 0.92], [0.62, 0.4], [1, 0]]) hot.addColorStop(p, `rgba(255,252,240,${a * k.light})`);
+    g.fillStyle = hot; g.fillRect(0, 0, 2 * W, H);
+  }
+  g.globalCompositeOperation = 'source-over';
+}
+
+function paint(m, k) {
   const c = m.firstElementChild;
   const f = SCALE * devicePixelRatio;
   const [w, h] = [Math.round(VIEW.w * f), Math.round(VIEW.h * f)];
   if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-  if (!ink || ++inkAge > 12) { ink = getComputedStyle(m).color; inkAge = 0; }
   const g = c.getContext('2d');
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(0, 0, w, h);
-  g.setTransform(f, 0, 0, f, -VIEW.x * f, -VIEW.y * f);
+  if (k.size < 0.01) return;
+  light(k, f);
+  const base = new DOMMatrix([f, 0, 0, f, -VIEW.x * f, -VIEW.y * f]).translateSelf(k.x, k.y).rotateSelf(k.turn)
+    .scaleSelf(k.size * (1 + k.squash), k.size * (1 - k.squash));
 
-  const moved = (p, mx) => { const q = new Path2D(); q.addPath(p, mx); return q; };
-  const fill = (p, colour) => { g.fillStyle = colour; g.fill(p); };
-  const stone = moved(art.stone, at.stone);
-  const inside = {}; // not yet out: only seen through the prism
-  const by = {}; // how far a half has jumped
-  const sheet = {};
-  for (const name of ['coral', 'blue']) {
-    if (t >= ARRIVE) sheet[name] = moved(art[name], at[name]);
-    else if (t >= OUT[name]) ({ path: sheet[name], by: by[name] } = leaping(name, t, at));
-    else inside[name] = true;
+  // The cover and the pages below: the same curve, wider and lower.
+  g.setTransform(base);
+  for (const [colour, wide, low] of SHEETS) {
+    g.fillStyle = colour;
+    for (const deg of [180 - k.lift, k.lift]) {
+      g.beginPath();
+      const line = Array.from({ length: STEPS + 1 }, (_, i) => edge(deg, along(i), W + wide));
+      line.forEach(([x, y]) => g.lineTo(x, y - H + low * 0.35));
+      line.reverse().forEach(([x, y]) => g.lineTo(x, y + low));
+      g.closePath(); g.fill();
+    }
   }
-  const { coral, blue } = sheet;
-  fill(stone, ink);
-  if (coral) fill(coral, PAPER.coral);
-  if (blue) fill(blue, PAPER.blue);
-  g.save(); g.clip(stone);
-  // The layers, as far as they are still in there …
-  if (inside.coral || inside.blue) {
-    g.save();
-    if (!inside.coral) g.clip(moved(art.lower, at.stone));
-    LAYERS.forEach(([, colour], i) => { if (t > RISE.from + i * RISE.step) fill(moved(rising(t, i), at.stone), PAPER[colour]); });
-    g.restore();
+  const page = (deg) => {
+    const side = deg > 90 ? -1 : 1;
+    for (let i = 0; i < STEPS; i++) {
+      const [p, q] = [edge(deg, along(i)), edge(deg, along(i + 1))];
+      const from = W + side * W * along(i);
+      const wide = side * W * (along(i + 1) - along(i));
+      const [a, b] = [(q[0] - p[0]) / wide, (q[1] - p[1]) / wide];
+      g.setTransform(base.multiply(new DOMMatrix([a, b, 0, 1, p[0] - a * from, p[1] - b * from - H])));
+      // A hair over the next piece, so no gap shows between them.
+      const over = i < STEPS - 1 ? 1.6 / f : 0;
+      const x = side > 0 ? from : from + wide - over;
+      const s = flat.width / (2 * W);
+      g.drawImage(flat, x * s, 0, (Math.abs(wide) + over) * s, flat.height, x, 0, Math.abs(wide) + over, H);
+    }
+  };
+  page(180 - k.lift);
+  page(k.lift);
+  // Those on the left lie below those still to come over.
+  for (const deg of [...k.leaves].sort((a, b) => (a > 90 ? a - 180 : 90 - a) - (b > 90 ? b - 180 : 90 - b))) {
+    if (deg <= k.lift || deg >= 180 - k.lift) continue;
+    page(deg);
+    // Its outer edge, darker the further it stands up.
+    const [x, y] = edge(deg, 1);
+    g.setTransform(base);
+    g.fillStyle = `rgba(16,20,31,${0.5 * Math.sin((deg * Math.PI) / 180) + 0.12})`;
+    g.fillRect(x - 3, y - H + 14, 6, H - 28);
   }
-  // … and the sheets. For a moment one still shows the layers it is made of.
-  for (const [name, colour, own] of [['coral', 'coralOnStone', [0, 1]], ['blue', 'blueOnStone', [2, 3, 4, 5]]]) {
-    if (!sheet[name]) continue;
-    fill(sheet[name], PAPER[colour]);
-    const left = t < ARRIVE ? 1 - ease((t - OUT[name]) / 0.26) : 0;
-    if (!left) continue;
-    g.save(); g.clip(sheet[name]); g.globalAlpha = left;
-    const m = new DOMMatrix().translateSelf(...by[name]).multiplySelf(at.stone);
-    for (const i of own) fill(moved(rising(t, i), m), PAPER[LAYERS[i][1]]);
-    g.restore();
-  }
-  g.restore();
-  if (coral) {
-    g.save(); g.clip(coral);
-    if (blue) { fill(blue, PAPER.both); g.clip(blue); } else g.clip(moved(art.lower, at.stone));
-    fill(stone, PAPER.all); g.restore();
-  }
+  g.setTransform(base);
+  g.fillStyle = 'rgba(16,20,31,.85)';
+  g.fillRect(-2, -H, 4, H - 26);
 }
 
 /* ── Events ──────────────────────────────────────────────── */
@@ -422,7 +341,6 @@ addEventListener('blur', () => { lean.tx = lean.ty = 0; sync(); });
 document.addEventListener('visibilitychange', sync);
 on('power', sync);
 on('motion', sync);
-on('theme', () => setTimeout(() => { ink = ''; if (shown && !frame) pose(shown); }, 400));
 
 function pull(x, y) {
   if (lean.tx === x && lean.ty === y) return;
@@ -441,6 +359,6 @@ document.addEventListener('pointermove', (e) => {
 document.documentElement.addEventListener('pointerleave', () => pull(0, 0));
 document.addEventListener('pointerover', (e) => {
   const m = e.target.closest?.('.pr-home-mark');
-  if (m && !m.contains(e.relatedTarget)) play('open');
+  if (m && !m.contains(e.relatedTarget)) play('fan');
 });
-document.addEventListener('click', (e) => { if (e.target.closest?.('.pr-home-mark')) play('turn'); });
+document.addEventListener('click', (e) => { if (e.target.closest?.('.pr-home-mark')) play('riffle'); });
