@@ -103,7 +103,8 @@ These keep the interface calm and even. Follow them in new screens too.
 - **Three sizes:** 16 px in one-line rows, 18 px in rows with a title and a second line, 28 px on empty pages (24 px in a small panel).
 - **Line icons up.** In a two-line row the icon sits on the title line, and every row of a list gives it the same width.
 - **Muted at rest.** Use colour only to show a state, with words beside it that say the same.
-- **No neon, glow or gradients** on icons, buttons and cards. Keep motion short, and still when the reduced-motion setting is on. The logo on a new conversation is the one thing that keeps moving; it holds still in the background, in battery saver and with motion off.
+- **No neon, glow or gradients** on icons, buttons and cards. Keep motion short, and still when the reduced-motion setting is on. The logo on a new conversation is a book to play with; it moves when somebody touches it and holds still in the background, in battery saver and with motion off.
+- **Decoration costs no power.** A page left alone draws nothing: no frames are asked for once the last movement has come to rest, and nothing draws more than 60 times a second.
 - **The app icon.** On macOS 26 and later it is `app/src-tauri/icons/Prism.icon`: a background and one picture, the book, with the glass effect turned off: the light on its pages is the artwork's own. At 32 px and below the flat icons use a simpler, larger book. After changing it, push, take `Assets.car` from the **App icon** workflow (or run `icons/build-glass.sh` with Xcode 26) and commit it too. Older macOS, Windows and Linux use the flat icons beside it.
 - **Add screenshots** of new or changed screens, in dark and light, to the pull request.
 
