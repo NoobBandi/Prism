@@ -1,6 +1,6 @@
 name: App icon
 
-# Compiles the layered macOS icon when its source changes. The result
+# Compiles the macOS icon when its source changes. The result
 # (Assets.car, and a picture of every appearance) is an artifact of the run;
 # Assets.car is committed next to its source, so a build needs no Xcode.
 on:
