@@ -158,7 +158,10 @@ function glideComposer(box, before) {
   const now = box.getBoundingClientRect();
   const by = before.top - now.top;
   const dx = before.left + before.width / 2 - (now.left + now.width / 2);
-  if (Math.abs(by) > 2) box.animate([{ transform: `translate(${dx}px, ${by}px)` }, { transform: 'none' }], { duration: 560, easing: 'cubic-bezier(.45, .05, .15, 1)' });
+  if (Math.abs(by) <= 2) return;
+  // Held at its end until it is let go: WebKit now and then showed the first frame again there.
+  const glide = box.animate([{ transform: `translate(${dx}px, ${by}px)` }, { transform: 'none' }], { duration: 560, easing: 'cubic-bezier(.45, .05, .15, 1)', fill: 'forwards' });
+  glide.onfinish = () => glide.cancel();
 }
 
 /** Shows a place. `sent`: a message goes there from the box, which glides along. */
