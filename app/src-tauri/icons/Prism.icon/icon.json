@@ -3,8 +3,8 @@
     {
       "value": {
         "linear-gradient": [
-          "srgb:0.20000,0.25098,0.36078,1.00000",
-          "srgb:0.10196,0.12549,0.18824,1.00000"
+          "srgb:0.14510,0.17647,0.23922,1.00000",
+          "srgb:0.07059,0.08627,0.13333,1.00000"
         ],
         "orientation": {
           "start": {
@@ -22,8 +22,8 @@
       "appearance": "dark",
       "value": {
         "linear-gradient": [
-          "srgb:0.11765,0.14118,0.19216,1.00000",
-          "srgb:0.05098,0.06275,0.09020,1.00000"
+          "srgb:0.10196,0.12549,0.17647,1.00000",
+          "srgb:0.04314,0.05490,0.08627,1.00000"
         ],
         "orientation": {
           "start": {
@@ -40,87 +40,22 @@
   ],
   "groups": [
     {
-      "name": "Light",
+      "name": "Book",
       "layers": [
         {
-          "glass": true,
-          "image-name": "light.svg",
-          "name": "light"
+          "glass": false,
+          "image-name": "book.png",
+          "name": "book"
         }
       ],
-      "lighting": "individual",
-      "specular": true,
-      "blur-material": 0.4,
       "shadow": {
         "kind": "neutral",
-        "opacity": 0.4
-      },
-      "translucency": {
-        "enabled": true,
-        "value": 0.25
-      }
-    },
-    {
-      "name": "Gold",
-      "layers": [
-        {
-          "glass": true,
-          "image-name": "gold.svg",
-          "name": "gold"
-        }
-      ],
-      "lighting": "individual",
-      "specular": true,
-      "blur-material": 0.4,
-      "shadow": {
-        "kind": "layer-color",
         "opacity": 0.5
       },
+      "specular": false,
       "translucency": {
-        "enabled": true,
-        "value": 0.45
-      }
-    },
-    {
-      "name": "Coral",
-      "layers": [
-        {
-          "glass": true,
-          "image-name": "coral.svg",
-          "name": "coral"
-        }
-      ],
-      "lighting": "individual",
-      "specular": true,
-      "blur-material": 0.4,
-      "shadow": {
-        "kind": "layer-color",
-        "opacity": 0.5
-      },
-      "translucency": {
-        "enabled": true,
-        "value": 0.45
-      }
-    },
-    {
-      "name": "Blue",
-      "layers": [
-        {
-          "glass": true,
-          "image-name": "blue.svg",
-          "name": "blue"
-        }
-      ],
-      "lighting": "individual",
-      "specular": true,
-      "blur-material": 0.4,
-      "shadow": {
-        "kind": "layer-color",
-        "opacity": 0.5
-      },
-      "translucency": {
-        "enabled": true,
-        "value": 0.35
+        "enabled": false,
+        "value": 0.5
       }
     }
   ],
