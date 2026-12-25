@@ -28,6 +28,7 @@
 .lv-code { padding: 2px 5px; border-radius: 5px; font: .88em var(--ag-v2-font-mono); background: var(--hover-wash); }
 .lv-mark { font-weight: 400; color: var(--placeholder); }
 .lv-link { color: var(--link); cursor: pointer; }
+.lv-web:hover { text-decoration: underline 1px; text-underline-offset: 3px; }
 .lv-missing { opacity: .65; text-decoration: underline dashed 1px; text-underline-offset: 4px; }
 
 /* Lists: the text lines up behind the bullet, also on the next line. */

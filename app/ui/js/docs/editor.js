@@ -17,7 +17,7 @@ import { t } from '../i18n.js';
 import { icon } from '../icons.js';
 import { setHtml } from '../util.js';
 import { dropAt, intake, showDrop } from './intake.js';
-import { WikiLink, isComposing, livePreview } from './live.js';
+import { WebLink, WikiLink, isComposing, livePreview } from './live.js';
 import { difference, docHost, drawnTables, insertTable, pickSize, rebuild } from './table.js';
 
 const fromOutside = Annotation.define(); // not the user's edit
@@ -127,7 +127,7 @@ function blockList(cx) {
 
 // ── The state of a note, and of a cell in it ────────────────────────────────
 
-const markdownText = (addKeymap) => markdown({ base: markdownLanguage, extensions: [WikiLink], addKeymap, completeHTMLTags: false });
+const markdownText = (addKeymap) => markdown({ base: markdownLanguage, extensions: [WikiLink, WebLink], addKeymap, completeHTMLTags: false });
 /** The picture before what "/" offers; notes after `[[` have none. */
 const optionIcon = {
   position: 20,
@@ -295,13 +295,15 @@ function goTo(view, { scrollTop, pos, past }) {
  * - `onChange()` is called for the user's edits.
  * - `onFollow(target, { newTab })`: a link was clicked; `target` is what it says
  *   before a `|`, with its `#Part`.
+ * - `onOpen(address, { newTab })`: the same for a web page, or what a
+ *   `[words](address)` leads to.
  * - `resolveImage(src)` gives an address to show an image from, or null.
  *   Without it images stay source.
  * - `loadImage(src)` does the same for one from the web, when its place was clicked.
  * - `onPictures(items)`: pictures were pasted or dropped, `[{ file } | { path }]`;
  *   it keeps them and gives what to write between `![[` and `]]` for each.
  */
-export function createDocEditor({ parent, text = '', readOnly = false, notes = () => [], onChange, onFollow, onSave, resolveImage, loadImage, onPictures }) {
+export function createDocEditor({ parent, text = '', readOnly = false, notes = () => [], onChange, onFollow, onOpen, onSave, resolveImage, loadImage, onPictures }) {
   let index = null;
   const pictures = new Map(); // src → see pictureEl()
   const coming = new Set(); // pictures on their way into the note
@@ -312,7 +314,7 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
       const name = target.split('#')[0].trim();
       return !name || host.index().has(name); // [[#Part]] is this note
     },
-    follow: (target, how) => onFollow?.(target, how),
+    follow: ({ target, address }, how) => (address ? onOpen?.(address, how) : onFollow?.(target, how)),
     save: () => onSave?.(),
     cell: () => cellSetup(host),
     /** Has the pictures kept, then calls `write(names)` when no word is being composed. */

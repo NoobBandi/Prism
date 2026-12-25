@@ -89,7 +89,7 @@ function take(view, items, from, to = from) {
 /** Source code and links keep what is pasted into them as it is. */
 function isPlain(state, pos) {
   for (let n = syntaxTree(state).resolveInner(pos, -1); n; n = n.parent) {
-    if (/Code|^(Link|Image|URL|WikiLink|WikiEmbed|HTMLBlock)$/.test(n.name)) return true;
+    if (/Code|^(Link|Image|URL|WebLink|Autolink|WikiLink|WikiEmbed|HTMLBlock)$/.test(n.name)) return true;
   }
   return false;
 }

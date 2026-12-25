@@ -10,6 +10,7 @@ import {
 } from '../../vendor/codemirror/codemirror.js';
 import { getLang, t } from '../i18n.js';
 import { PICTURE_FILE, pictureEl } from './picture.js';
+import { addressesIn } from './web.js';
 
 /** What the page around the editor provides (editor.js fills it in). Read from
  *  the state, so an editor inside a cell and a restored tab find it too. */
@@ -175,29 +176,52 @@ function popupButton(cls, text, run) {
 const PLUS = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>';
 const GRIP = `<svg width="14" height="10" viewBox="0 0 14 10" fill="currentColor" aria-hidden="true">${[3, 7].map((y) => [3, 7, 11].map((x) => `<circle cx="${x}" cy="${y}" r="1.1"/>`).join('')).join('')}</svg>`;
 
-const INLINE = /!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]|!\[([^\]]*)\]\(<?([^)>\s]+)>?\)|\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|\*\*([^*]+)\*\*|\*([^*]+)\*|~~([^~]+)~~|`([^`]+)`|\n/g;
+const INLINE = /!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]|!\[([^\]]*)\]\(<?([^)>\s]+)>?\)|\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|\[([^\]\n]+)\]\(<?((?:[^()\s<>]|\([^()\s]*\))+)>?(?:\s+"[^"]*")?\)|<(https?:[^\s<>]+)>|\*\*([^*]+)\*\*|\*([^*]+)\*|~~([^~]+)~~|`([^`]+)`|\n/g;
+
+/** A drawn link; linkUnder() reads where it leads. */
+function linkEl(cls, words, to) {
+  const el = make('span', `lv-link${cls}`, words);
+  Object.assign(el.dataset, to);
+  return el;
+}
+/** The link under the pointer: `{ target }`, `{ address }` or null. */
+function linkUnder(e) {
+  const { target, address } = e.target.closest('.lv-link')?.dataset || {};
+  return target || address ? { target, address } : null;
+}
+
+/** Text without marks, its web addresses as links. */
+function addWords(el, text) {
+  let last = 0;
+  for (const { from, to } of addressesIn(text)) {
+    const address = text.slice(from, to);
+    el.append(text.slice(last, from), linkEl(' lv-web', address, { address }));
+    last = to;
+  }
+  el.append(text.slice(last));
+  return el;
+}
 
 /** Draws a cell's text with its links and text styles. */
 function drawText(el, text, host, sized) {
   let last = 0;
   for (const m of text.matchAll(INLINE)) {
-    const [all, embed, alt, address, target, words, bold, italic, strike, code] = m;
-    el.append(text.slice(last, m.index));
+    const [all, embed, alt, address, target, words, label, page, bare, bold, italic, strike, code] = m;
+    addWords(el, text.slice(last, m.index));
     if (host.picture && (address || PICTURE_FILE.test(embed))) el.append(pictureEl(address || embed.trim(), alt || '', host.picture(address || embed.trim()), sized));
     else if (embed || address) el.append(all);
-    else if (target) {
-      const link = make('span', host.known(target) ? 'lv-link' : 'lv-link lv-missing', words || target);
-      link.dataset.target = target;
-      el.append(link);
-    } else if (bold) el.append(make('span', 'lv-b', bold));
-    else if (italic) el.append(make('span', 'lv-i', italic));
-    else if (strike) el.append(make('span', 'lv-s', strike));
+    else if (target) el.append(linkEl(host.known(target) ? '' : ' lv-missing', words || target, { target }));
+    else if (page || bare) el.append(linkEl(' lv-web', label || bare, { address: page || bare }));
+    else if (bold) el.append(addWords(make('span', 'lv-b'), bold));
+    else if (italic) el.append(addWords(make('span', 'lv-i'), italic));
+    else if (strike) el.append(addWords(make('span', 'lv-s'), strike));
     else if (code) el.append(make('span', 'lv-code', code));
     else el.append(make('br'));
     last = m.index + all.length;
   }
   // An empty cell keeps the height of a line.
-  el.append(text.slice(last) || (text ? '' : '\u200b'));
+  if (text) addWords(el, text.slice(last));
+  else el.append('\u200b');
 }
 
 // ── One table on screen ─────────────────────────────────────────────────────
@@ -283,10 +307,10 @@ class Table {
     this.gripR.onpointerdown = (e) => this.grab(e, 'r');
     this.scroll.addEventListener('mousedown', (e) => this.press(e));
     this.scroll.addEventListener('auxclick', (e) => {
-      const target = e.button === 1 && e.target.closest('.lv-link')?.dataset.target;
-      if (!target) return;
+      const link = e.button === 1 && linkUnder(e);
+      if (!link) return;
       e.preventDefault();
-      this.host.follow(target, { newTab: true });
+      this.host.follow(link, { newTab: true });
     });
     this.scroll.addEventListener('contextmenu', (e) => {
       const cell = this.cellOf(e.target);
@@ -617,7 +641,7 @@ class Table {
     if (e.button) return;
     const cell = this.cellOf(e.target);
     if (!cell) return;
-    const link = e.target.closest('.lv-link')?.dataset.target;
+    const link = linkUnder(e);
     const editing = this.at?.td === this.td(...cell);
     const before = this.range ? [this.range.r0, this.range.c0] : this.at && [this.at.r, this.at.c];
     if (e.shiftKey && before && !editing) {

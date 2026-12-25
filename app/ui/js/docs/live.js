@@ -12,6 +12,7 @@ import {
 } from '../../vendor/codemirror/codemirror.js';
 import { t } from '../i18n.js';
 import { PICTURE_FILE, pictureEl } from './picture.js';
+import { addressAt } from './web.js';
 import { besideTable, docHost, modKey, rebuild, tableEditing } from './table.js';
 
 // ── [[Note]], [[Note#Part]], [[Note|shown words]] ───────────────────────────
@@ -43,13 +44,33 @@ export const WikiLink = {
   }],
 };
 
-/** The link at `pos`: `{ from, to, target }`, the target with its `#Part`. */
-export function linkAt(state, pos) {
+/** An address of a web page written in the text, also one without https://. */
+export const WebLink = {
+  defineNodes: ['WebLink'],
+  parseInline: [{
+    name: 'WebLink',
+    before: 'Link',
+    parse(cx, next, pos) {
+      if (!(next >= 48 && next <= 57) && !(next >= 65 && next <= 90) && !(next >= 97 && next <= 122)) return -1;
+      const address = addressAt(cx.slice(pos, Math.min(cx.end, pos + 2000)), pos > cx.offset ? cx.slice(pos - 1, pos) : '');
+      return address ? cx.addElement(cx.elt('WebLink', pos, pos + address.length)) : -1;
+    },
+  }],
+};
+
+/** What a `[words](address)` or `<address>` leads to. */
+const addressOf = (state, { from, to }) => state.sliceDoc(from, to).replace(/^<(.*)>$/, '$1').replace(/\\([!-/:-@[-`{-~])/g, '$1');
+
+/** The link at `pos`: `{ from, to }` and the `target` of a link to a note (with its `#Part`) or the `address` of another. */
+function linkAt(state, pos) {
   let node = syntaxTree(state).resolveInner(pos, 1);
-  while (node && node.name !== 'WikiLink') node = node.parent;
+  while (node && !/^(WikiLink|WebLink|Link|Autolink)$/.test(node.name)) node = node.parent;
   if (!node) return null;
-  const { from, to } = node;
-  return { from, to, target: state.sliceDoc(from + 2, to - 2).split('|')[0].trim() };
+  const { name, from, to } = node;
+  if (name === 'WikiLink') return { from, to, target: state.sliceDoc(from + 2, to - 2).split('|')[0].trim() };
+  if (name === 'WebLink') return { from, to, address: state.sliceDoc(from, to) };
+  const url = node.getChild('URL');
+  return url && { from, to, address: addressOf(state, url) };
 }
 
 // ── What is drawn in place of marks ─────────────────────────────────────────
@@ -136,6 +157,7 @@ const dim = styled('lv-mark');
 const number = styled('lv-num');
 const link = styled('lv-link');
 const missingLink = styled('lv-link lv-missing');
+const webLink = styled('lv-link lv-web');
 // A table cell only has text styles: its text is not lines of a document.
 const BLOCK = /^(ATXHeading\d|HeaderMark|ListMark|TaskMarker|Blockquote|QuoteMark|HorizontalRule|FencedCode|Table|Image|WikiEmbed)$/;
 
@@ -245,18 +267,27 @@ function draw(view, sel, inCell) {
     } else if (name === 'Link') {
       if (!node.node.getChild('URL')) return undefined;
       const wordsEnd = node.node.getChildren('LinkMark')[1].from;
-      add(link, from + 1, wordsEnd);
+      add(webLink, from + 1, wordsEnd);
       if (touched(from, to)) add(dim, wordsEnd, to);
       else {
         hide(from, from + 1);
         hide(wordsEnd, to);
       }
       return false;
+    } else if (name === 'WebLink') {
+      add(webLink, from, to);
+    } else if (name === 'Autolink') {
+      add(webLink, from + 1, to - 1);
+      for (const at of [from, to - 1]) {
+        if (touched(from, to)) add(dim, at, at + 1);
+        else hide(at, at + 1);
+      }
+      return false;
     } else if (name === 'Image') {
       const url = node.node.getChild('URL');
       if (!url) return undefined;
       const alt = state.sliceDoc(from + 2, node.node.getChildren('LinkMark')[1].from);
-      return image(from, to, state.sliceDoc(url.from, url.to).replace(/^<(.*)>$/, '$1'), alt);
+      return image(from, to, addressOf(state, url), alt);
     } else if (name === 'WikiEmbed') {
       const src = state.sliceDoc(from + 3, to - 2).split('|')[0].trim();
       if (PICTURE_FILE.test(src)) image(from, to, src);
@@ -472,27 +503,28 @@ function linkUnder(e, view) {
   return pos == null ? null : linkAt(view.state, pos);
 }
 
-// The link under the button when it went down: `{ target, editing, x, y }`.
+// The link under the button when it went down: `{ link, editing, x, y }`.
 // Letting go shows the link's marks, so the text may have moved by the click.
 let pressed = null;
 function follow(e, view, newTab) {
-  const link = pressed;
+  const at = pressed;
   pressed = null;
-  if (!link || Math.hypot(e.clientX - link.x, e.clientY - link.y) > 4) return false; // dragged: a selection
-  if (link.editing && !newTab) return false;
-  view.state.facet(docHost).follow(link.target, { newTab });
+  if (!at || Math.hypot(e.clientX - at.x, e.clientY - at.y) > 4) return false; // dragged: a selection
+  if (at.editing && !newTab) return false;
+  view.state.facet(docHost).follow(at.link, { newTab });
   return true;
 }
 
 // A click follows a link, unless the caret was already in it: then it is being
-// edited. ⌘ or the middle button always follow, into a new tab.
+// edited. In front of it does not count: there it stands when a note is opened.
+// ⌘ or the middle button always follow, a note into a new tab.
 const following = EditorView.domEventHandlers({
   mousedown(e, view) {
     const link = linkUnder(e, view);
     const caret = view.state.selection.main;
     pressed = link && {
-      target: link.target,
-      editing: !view.state.readOnly && caret.from <= link.to && caret.to >= link.from,
+      link,
+      editing: !view.state.readOnly && caret.from <= link.to && caret.to > link.from,
       x: e.clientX,
       y: e.clientY,
     };

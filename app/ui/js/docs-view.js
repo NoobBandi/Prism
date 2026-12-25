@@ -14,6 +14,8 @@ import { openMenuAt, writeClipboard } from './contextmenu.js';
 import { choiceDialog, confirmDialog, promptDialog } from './dialogs.js';
 import { formModal, formHead, focusOnOpen } from './form-modal.js';
 import { noteKeeper } from './docs/note.js';
+import { webPage } from './docs/web.js';
+import { openUrl } from './providers/chatgpt.js';
 import { tabsHtml, tabName, settleRow, dragTabs } from './docs/tabs.js';
 import { group, treeHtml, recentHtml, foundHtml, hitsHtml, linksHtml, isNote, isPicture, titleOf, nameOf, dirOf } from './docs/tree.js';
 
@@ -273,6 +275,7 @@ async function bring(tab, { quiet = false, title = false, beside = false, line =
       notes: noteNames,
       onChange: typed,
       onFollow: followLink,
+      onOpen: openAddress,
       onSave: () => keeper.save(),
       resolveImage: pictureIn,
       loadImage: (url) => call('docs_web_picture', { url }),
@@ -372,6 +375,20 @@ async function followLink(target, { newTab: beside = false } = {}) {
   }
   const dir = dirOf(name);
   await newNote(dir && entryOf(dir)?.dir ? dir : dirOf(shown?.path || ''), { title: nameOf(name), beside, write: true });
+}
+
+/** Opens what a `[words](address)` or a bare address leads to: a web page in the browser, else a file of this folder. */
+async function openAddress(address, { newTab: beside = false } = {}) {
+  const page = webPage(address);
+  if (page) return openUrl(page);
+  if (/^[a-z][a-z0-9+.-]*:/i.test(address)) return fail('unsupported');
+  let [target] = address.split('#');
+  try {
+    target = decodeURIComponent(target);
+  } catch {}
+  if (!target) return undefined; // a part of this note
+  const path = await call('docs_resolve', { from: shown?.path || '', target, markdown: true }).catch(() => null);
+  return path ? open(path, { newTab: beside }) : fail('not_found');
 }
 
 /** An address for a picture in the text: beside the note, from the top, or anywhere by its name. Only from this folder. */
