@@ -3769,6 +3769,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "prism-notes"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "trash",
+]
+
+[[package]]
 name = "prism-protocol"
 version = "0.3.0"
 dependencies = [

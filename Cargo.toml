@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/protocol", "crates/config", "crates/engine", "crates/cli", "crates/bridge", "app/src-tauri"]
+members = ["crates/protocol", "crates/config", "crates/notes", "crates/engine", "crates/cli", "crates/bridge", "app/src-tauri"]
 
 
 [workspace.package]
@@ -13,6 +13,7 @@ rust-version = "1.80"
 base64 = "0.22"
 prism-protocol = { path = "crates/protocol" }
 prism-config = { path = "crates/config" }
+prism-notes = { path = "crates/notes" }
 prism-engine = { path = "crates/engine" }
 tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["rt"] }
