@@ -5,7 +5,7 @@
 // composer.
 // DOM structure and class names derived from Obsidian Prism workbench/app.js
 // (https://github.com/RMvdesi/obsidian-prism, Copyright (C) 2026 RMvdesi, GPL-3.0);
-// modified for the Prism desktop app, 2026-11-28 to 2026-12-05.
+// modified for the Prism desktop app, 2026-11-28 to 2026-12-25.
 
 import { state, emit, on } from './state.js';
 import { html, morph, $, lsGet, lsSet } from './util.js';
