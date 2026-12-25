@@ -155,6 +155,9 @@ export function initSidebar(el, acts) {
       case 'groups-page':
         emit('open-groups', { mode: 'list' });
         break;
+      case 'docs-page':
+        emit('open-docs');
+        break;
       case 'image-works':
         actions.openWorks();
         break;
@@ -352,6 +355,7 @@ const NAV = [
   { id: 'images', feature: true, action: 'new-image', icon: 'image', label: 'ig.nav', testid: 'new-image-button' },
   { id: 'projects', action: 'proj-page', icon: 'folder', label: 'proj.nav', testid: 'projects-button' },
   { id: 'groups', feature: true, action: 'groups-page', icon: 'agents', label: 'grp.nav', testid: 'groups-button' },
+  { id: 'docs', feature: true, action: 'docs-page', icon: 'book', label: 'dv.nav', testid: 'docs-button' },
 ];
 
 /** The places shown: a feature that is switched off has none. */

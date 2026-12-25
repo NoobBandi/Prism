@@ -666,12 +666,12 @@
 /* ── room (g-room): the groups place has no inspector or workbench ───────────
    Their title-bar buttons fold away and the panels slide shut while the
    groups place shows; both come back as they were elsewhere. */
-#stage[data-view="groups"] .pr-tb-panels { max-width: 0; opacity: 0; margin-left: -8px; pointer-events: none; }
-#stage[data-view="groups"] .pr-inspector { width: 0; border-left-color: transparent; }
-#stage[data-view="groups"] .pr-workbench { width: 0; border-left-color: transparent; border-top-color: transparent; }
-#stage[data-view="groups"] .pr-workbench > .pr-wb-head, #stage[data-view="groups"] .pr-workbench > .pr-wb-body { opacity: 0; transition-delay: 0ms; }
-#stage[data-view="groups"][data-wb="max"] > .ag-v2-main { display: flex; }
-#stage[data-view="groups"][data-wb="max"] > #workbench { grid-column: 3; width: 0; border: 0; }
+#stage:is([data-view="groups"], [data-view="docs"]) .pr-tb-panels { max-width: 0; opacity: 0; margin-left: -8px; pointer-events: none; }
+#stage:is([data-view="groups"], [data-view="docs"]) .pr-inspector { width: 0; border-left-color: transparent; }
+#stage:is([data-view="groups"], [data-view="docs"]) .pr-workbench { width: 0; border-left-color: transparent; border-top-color: transparent; }
+#stage:is([data-view="groups"], [data-view="docs"]) .pr-workbench > .pr-wb-head, #stage:is([data-view="groups"], [data-view="docs"]) .pr-workbench > .pr-wb-body { opacity: 0; transition-delay: 0ms; }
+#stage:is([data-view="groups"], [data-view="docs"])[data-wb="max"] > .ag-v2-main { display: flex; }
+#stage:is([data-view="groups"], [data-view="docs"])[data-wb="max"] > #workbench { grid-column: 3; width: 0; border: 0; }
 @media (prefers-reduced-motion: reduce) { .pr-tb-panels { transition: none; } }
 #stage[data-motion="off"] .pr-tb-panels { transition: none; }
 
