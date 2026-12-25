@@ -9,6 +9,8 @@ description = "Prism's documents: a folder of Markdown notes, their files and th
 serde.workspace = true
 serde_json.workspace = true
 trash = "5"
+# File names and words are compared composed (NFC): macOS may hand them out decomposed.
+unicode-normalization = "0.1"
 
 [dev-dependencies]
 tempfile = "3"
