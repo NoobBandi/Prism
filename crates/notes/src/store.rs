@@ -104,6 +104,47 @@ pub fn clean_name(name: &str) -> String {
     s.to_string()
 }
 
+/// What picture these bytes are: its MIME type and the endings a file of it
+/// may have. Only what every system Prism runs on can show.
+pub fn picture_kind(bytes: &[u8]) -> Option<(&'static str, &'static [&'static str])> {
+    let at = |i: usize, s: &[u8]| bytes.get(i..i + s.len()) == Some(s);
+    Some(if at(0, b"\x89PNG\r\n\x1a\n") {
+        ("image/png", &["png"])
+    } else if at(0, b"\xff\xd8\xff") {
+        ("image/jpeg", &["jpg", "jpeg"])
+    } else if at(0, b"GIF87a") || at(0, b"GIF89a") {
+        ("image/gif", &["gif"])
+    } else if at(0, b"RIFF") && at(8, b"WEBP") {
+        ("image/webp", &["webp"])
+    } else if at(4, b"ftypavif") || at(4, b"ftypavis") {
+        ("image/avif", &["avif"])
+    } else if at(0, b"BM") && at(6, &[0; 4]) {
+        ("image/bmp", &["bmp"])
+    } else if is_svg(bytes) {
+        ("image/svg+xml", &["svg"])
+    } else {
+        return None;
+    })
+}
+
+/// An SVG's first element is `<svg`, after what XML allows before it.
+fn is_svg(bytes: &[u8]) -> bool {
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
+    let mut s = head.trim_start_matches('\u{feff}').trim_start();
+    loop {
+        let end = match s {
+            _ if s.starts_with("<!--") => "-->",
+            _ if s.starts_with("<?") => "?>",
+            _ if s.starts_with("<!DOCTYPE svg") => ">",
+            _ => return s.strip_prefix("<svg").is_some_and(|r| r.starts_with([' ', '\t', '\r', '\n', '>'])),
+        };
+        match s.split_once(end) {
+            Some((_, rest)) => s = rest.trim_start(),
+            None => return false,
+        }
+    }
+}
+
 /// The parts of a path inside the folder; `None` for one that leaves it or
 /// names something hidden.
 fn parts(rel: &str) -> Option<Vec<&str>> {
@@ -300,6 +341,47 @@ impl Docs {
         let (rel, abs) = self.free(dir, &name, "")?;
         std::fs::create_dir(abs).map_err(io)?;
         self.entry(&rel)
+    }
+
+    /// Puts a picture into `dir`, which is made when it is not there. One with
+    /// the same bytes under this name is used again; another of the name gives
+    /// this one a number. What it is comes from the bytes, not from the name.
+    pub fn add_picture(&self, dir: &str, name: &str, bytes: &[u8]) -> Res<Entry> {
+        let kinds = picture_kind(bytes).ok_or("not_a_picture")?.1;
+        let (stem, ext) = match name.rsplit_once('.') {
+            Some((stem, ext)) if kinds.contains(&ext.to_ascii_lowercase().as_str()) => (stem, ext),
+            Some((stem, ext)) if ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "svg"].contains(&ext.to_ascii_lowercase().as_str()) => (stem, kinds[0]),
+            _ => (name, kinds[0]),
+        };
+        let stem = clean_name(stem);
+        if stem.is_empty() {
+            return Err("bad_name".into());
+        }
+        let _one = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+        if !dir.is_empty() && !taken(&self.place(dir)?) {
+            std::fs::create_dir(self.place(dir)?).map_err(io)?;
+        }
+        let ext = format!(".{ext}");
+        let same = join(dir, &format!("{stem}{ext}"));
+        let there = self.place(&same)?;
+        if std::fs::metadata(&there).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64) && std::fs::read(&there).is_ok_and(|b| b == bytes) {
+            return self.entry(&same);
+        }
+        let (rel, abs) = self.free(dir, &stem, &ext)?;
+        let done = std::fs::OpenOptions::new().write(true).create_new(true).open(&abs).and_then(|mut f| f.write_all(bytes));
+        if let Err(e) = done {
+            let _ = std::fs::remove_file(&abs); // half a picture is none
+            return Err(io(e));
+        }
+        self.entry(&rel)
+    }
+
+    /// The path inside the folder of a file somewhere on this computer; `None`
+    /// when it is not in there, or hidden.
+    pub fn inside(&self, abs: &Path) -> Option<String> {
+        let (root, abs) = (self.root.canonicalize().ok()?, abs.canonicalize().ok()?);
+        let rel = abs.strip_prefix(root).ok()?.to_str()?.replace(std::path::MAIN_SEPARATOR, "/");
+        parts(&rel).is_some().then_some(rel)
     }
 
     /// The path `rename` gives.
@@ -542,6 +624,31 @@ mod tests {
         assert_eq!(docs.versions("盒/a.md").unwrap(), v);
         assert!(docs.versions("a.md").unwrap().is_empty());
         assert_eq!(docs.versions("../a.md").unwrap_err(), "bad_path");
+    }
+
+    #[test]
+    fn pictures_go_into_the_folder_once() {
+        let (t, d) = docs();
+        let png = b"\x89PNG\r\n\x1a\n1".as_slice();
+        let add = |name: &str, b: &[u8]| d.add_picture("附件", name, b).map(|e| e.path);
+        assert_eq!(add("店面.png", png).unwrap(), "附件/店面.png", "the folder is made");
+        assert_eq!(add("店面.png", png).unwrap(), "附件/店面.png", "the same picture again");
+        assert_eq!(add("店面.png", b"\x89PNG\r\n\x1a\n2").unwrap(), "附件/店面 2.png", "another one never replaces it");
+        assert_eq!(std::fs::read(d.root().join("附件/店面.png")).unwrap(), png);
+        assert_eq!(add("a.JPEG", b"\xff\xd8\xff").unwrap(), "附件/a.JPEG");
+        assert_eq!(add("錯的.jpg", png).unwrap(), "附件/錯的.png", "named after what it is");
+        assert_eq!(add("v1.2 [草稿]", png).unwrap(), "附件/v1.2 草稿.png");
+        assert_eq!(add("貼上的圖片 17.20.05", png).unwrap(), "附件/貼上的圖片 17.20.05.png");
+        assert_eq!(add("../../x.png", png).unwrap(), "附件/x.png");
+        assert_eq!(add("x.png", b"#!/bin/sh"), Err("not_a_picture".into()));
+        assert_eq!(d.add_picture("../外面", "x.png", png), Err("bad_path".into()));
+        assert_eq!(d.inside(&d.root().join("附件/a.JPEG")).as_deref(), Some("附件/a.JPEG"));
+        let away = t.path().join("elsewhere.png");
+        std::fs::write(&away, png).unwrap();
+        assert_eq!(d.inside(&away), None);
+        let svg = |s: &str| picture_kind(s.as_bytes()).is_some();
+        assert!(svg("<svg xmlns=\"x\"/>") && svg("\u{feff}<?xml version=\"1.0\"?>\n<!-- a -->\n<svg>"));
+        assert!(!svg("<html><svg></svg></html>") && !svg("<svgx>") && !svg("<!-- <svg>"));
     }
 
     #[test]
