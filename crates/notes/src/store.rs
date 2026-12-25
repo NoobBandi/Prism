@@ -121,6 +121,10 @@ fn split(path: &str) -> (&str, &str) {
     path.rsplit_once('/').unwrap_or(("", path))
 }
 
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
 /// Two paths that lead to one file (a name that differs only in case, on macOS and Windows).
 fn same_file(a: &Path, b: &Path) -> bool {
     matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
@@ -349,16 +353,23 @@ impl Docs {
     /// Copies the file at `abs` before it is replaced. A copy that cannot be
     /// made stops the save: the text it would replace has no other place.
     fn keep_version(&self, path: &str, abs: &Path, always: bool) -> Res<()> {
-        let dir = self.versions_of(path)?;
-        let all = self.versions(path)?;
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-        let last = all.first().map_or(0, |v| v.at_ms);
-        if !always && now.saturating_sub(last) < VERSION_GAP_MS {
+        let last = self.versions(path)?.first().map_or(0, |v| v.at_ms);
+        if !always && now_ms().saturating_sub(last) < VERSION_GAP_MS {
             return Ok(());
         }
-        let failed = |e: std::io::Error| format!("no_version: {e}");
-        std::fs::create_dir_all(&dir).map_err(failed)?;
-        std::fs::copy(abs, dir.join(format!("{}.md", now.max(last + 1)))).map_err(failed)?;
+        self.add_version(path, |to| std::fs::copy(abs, to).map(|_| ()))
+    }
+
+    /// Keeps a text that will not be saved in the note: the other side of a conflict.
+    pub fn keep_text(&self, path: &str, text: &str) -> Res<()> {
+        let _one = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+        self.add_version(path, |to| std::fs::write(to, text))
+    }
+
+    fn add_version(&self, path: &str, put: impl FnOnce(&Path) -> std::io::Result<()>) -> Res<()> {
+        let (dir, all) = (self.versions_of(path)?, self.versions(path)?);
+        let at = now_ms().max(all.first().map_or(0, |v| v.at_ms + 1));
+        std::fs::create_dir_all(&dir).and_then(|()| put(&dir.join(format!("{at}.md")))).map_err(|e| format!("no_version: {e}"))?;
         for v in all.iter().skip(VERSIONS_KEPT - 1) {
             let _ = std::fs::remove_file(dir.join(format!("{}.md", v.at_ms)));
         }
@@ -491,6 +502,9 @@ mod tests {
         let v = docs.versions("a.md").unwrap();
         assert_eq!(v.len(), VERSIONS_KEPT);
         assert_eq!(docs.version_text("a.md", v[0].at_ms).unwrap(), "78");
+        docs.keep_text("a.md", "mine").unwrap();
+        let v = docs.versions("a.md").unwrap();
+        assert_eq!((docs.version_text("a.md", v[0].at_ms).unwrap().as_str(), v.len()), ("mine", VERSIONS_KEPT));
         docs.create_folder("", "箱").unwrap();
         docs.move_to("a.md", "箱").unwrap();
         docs.rename("箱", "盒").unwrap();

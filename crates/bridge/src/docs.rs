@@ -120,6 +120,7 @@ fn call_in(home: &Path, cmd: &str, args: &Value) -> Option<Result<Value, String>
         "docs_move" => docs(home).and_then(|d| out(d.move_to(path()?, or_empty(args, "dir")))),
         "docs_trash" => docs(home).and_then(|d| out(d.trash(path()?))),
         "docs_versions" => docs(home).and_then(|d| out(d.versions(path()?))),
+        "docs_keep" => docs(home).and_then(|d| out(d.keep_text(path()?, arg(args, "text")?))),
         "docs_version_text" => docs(home).and_then(|d| out(d.version_text(path()?, args["at_ms"].as_u64().ok_or("missing at_ms")?))),
         _ => return None,
     })
