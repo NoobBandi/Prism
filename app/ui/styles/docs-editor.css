@@ -1,0 +1,118 @@
+/*
+ * The note editor of the Documents page (GPL-3.0-only): js/docs/editor.js,
+ * live.js (lv-: text), table.js (tb-: tables). The editor grows with its text;
+ * the page around it scrolls and gives it its width. `.de-editor.cm-editor`
+ * and `#stage`: CodeMirror's own rules come later in the page, so these have
+ * to be more specific.
+ */
+
+/* ── Text ─────────────────────────────────────────────────────────────────── */
+.prism-app .de-editor.cm-editor { outline: none; font-size: 15.5px; color: var(--foreground); }
+.de-editor.cm-editor .cm-scroller { font-family: inherit !important; line-height: 1.8 !important; overflow: visible !important; }
+.de-editor.cm-editor .cm-content { min-width: 0; padding: 0; caret-color: var(--foreground); }
+.prism-app .de-editor .cm-content:focus-visible { outline: none; }
+.de-editor.cm-editor .cm-line { padding: 0; }
+.de-editor.cm-editor .cm-cursor { border-left: 1.6px solid var(--foreground) !important; }
+.de-editor.cm-editor .cm-selectionBackground { background: color-mix(in srgb, var(--primary) 30%, transparent) !important; }
+/* A note that cannot be edited has no drawn selection: the browser's own shows. */
+.de-editor.cm-editor .cm-content[contenteditable="false"] ::selection { background: color-mix(in srgb, var(--primary) 30%, transparent) !important; }
+
+.de-editor.cm-editor :is(.lv-h1, .lv-h2, .lv-h3, .lv-h4, .lv-h5, .lv-h6) { font-weight: 650; line-height: 1.45; }
+.de-editor.cm-editor .lv-h1 { font-size: 25px; padding-top: 14px; }
+.de-editor.cm-editor .lv-h2 { font-size: 20.5px; padding-top: 12px; }
+.de-editor.cm-editor .lv-h3 { font-size: 17.5px; padding-top: 8px; }
+
+.lv-b { font-weight: 680; }
+.lv-i { font-style: italic; }
+.lv-s { text-decoration: line-through; color: var(--muted-foreground); }
+.lv-code { padding: 2px 5px; border-radius: 5px; font: .88em var(--ag-v2-font-mono); background: var(--hover-wash); }
+.lv-mark { font-weight: 400; color: var(--placeholder); }
+.lv-link { color: var(--link); cursor: pointer; }
+.lv-missing { opacity: .65; text-decoration: underline dashed 1px; text-underline-offset: 4px; }
+
+/* Lists: the text lines up behind the bullet, also on the next line. */
+.de-editor.cm-editor .lv-li { padding-left: 22px; text-indent: -22px; }
+.lv-bullet { display: inline-block; width: 17px; padding-left: 4px; text-indent: 0; color: var(--placeholder); }
+.lv-num { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.lv-check { appearance: none; width: 15px; height: 15px; margin: 0 7px 0 0; border-radius: 4px; box-shadow: inset 0 0 0 1.2px var(--placeholder); vertical-align: -2px; text-indent: 0; }
+.lv-check:checked {
+  box-shadow: none;
+  background: var(--muted-foreground) url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 8.3 2.7 2.7L12 5.5"/></svg>');
+}
+.lv-done { color: var(--muted-foreground); }
+
+/* Quotes, callouts, code */
+.de-editor.cm-editor .lv-q { padding-left: 14px; box-shadow: inset 2px 0 0 var(--border); color: var(--secondary-foreground); }
+.de-editor.cm-editor .lv-co { padding: 0 14px 0 40px; background: color-mix(in srgb, var(--warning) 9%, transparent); }
+.de-editor.cm-editor .lv-co-first { padding-top: 9px; border-radius: 10px 10px 0 0; font-weight: 600; }
+.de-editor.cm-editor .lv-co-last { padding-bottom: 9px; border-radius: 0 0 10px 10px; }
+.de-editor.cm-editor .lv-co-first.lv-co-last { border-radius: 10px; }
+.lv-co-ic { display: inline-block; width: 26px; margin-left: -26px; color: var(--warning); vertical-align: -3px; line-height: 1; }
+.lv-co-ic svg { display: block; }
+.de-editor.cm-editor :is(.lv-pre, .lv-tsrc) { font: 13.5px/1.75 var(--ag-v2-font-mono); }
+.de-editor.cm-editor .lv-pre { padding: 0 12px; background: var(--hover-wash); }
+.lv-hr { display: inline-block; width: 100%; height: 1px; background: var(--border); vertical-align: middle; }
+
+/* Images */
+.lv-img { text-indent: 0; }
+.lv-img img { max-width: 100%; height: auto; border-radius: 6px; vertical-align: middle; }
+.lv-img[data-missing] { font-size: 13px; color: var(--muted-foreground); }
+
+/* ── Tables ───────────────────────────────────────────────────────────────── */
+/* The space around the table holds the grips and the + bars. */
+.tb { position: relative; width: fit-content; max-width: 100%; padding: 10px 20px 22px 0; cursor: text; }
+.tb-scroll { overflow-x: auto; scrollbar-width: thin; }
+.tb table { border-collapse: separate; border-spacing: 0; border: solid var(--border); border-width: 1px 0 0 1px; font-size: 14px; line-height: 1.6; }
+.tb :is(td, th) { position: relative; min-width: 72px; max-width: 420px; padding: 5px 11px; border: solid var(--border); border-width: 0 1px 1px 0; text-align: left; vertical-align: top; font-weight: 400; }
+.tb th { font-weight: 620; color: var(--secondary-foreground); }
+.tb .tb-on { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--foreground) 38%, transparent); }
+.tb .tb-sel { background: color-mix(in srgb, var(--link) 17%, transparent); }
+.prism-app .tb .cm-editor { outline: none; font-size: 14px; }
+.de-editor.cm-editor .tb .cm-scroller { line-height: 1.6 !important; }
+.de-editor.cm-editor .tb .cm-content { min-width: 46px; }
+
+.tb :is(.tb-add, .tb-grip) { position: absolute; display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--placeholder); opacity: 0; transition: opacity .12s; cursor: pointer; }
+.tb:hover .tb-add, .tb[data-edit] .tb-add { opacity: 1; }
+.tb .tb-add:hover { color: var(--foreground); background: var(--hover-wash); }
+.tb .tb-add-c { right: 2px; top: 10px; bottom: 22px; width: 17px; border: 1px solid var(--border); border-left: 0; border-radius: 0 6px 6px 0; }
+.tb .tb-add-r { left: 0; right: 20px; bottom: 4px; height: 17px; border: 1px solid var(--border); border-top: 0; border-radius: 0 0 6px 6px; }
+.tb .tb-grip { color: var(--muted-foreground); cursor: grab; touch-action: none; }
+.tb .tb-grip[data-on="1"] { opacity: 1; }
+.tb .tb-grip:hover { color: var(--foreground); }
+.tb .tb-grip-c { top: -3px; width: 26px; height: 13px; margin-left: -13px; }
+.tb .tb-grip-r { left: -20px; width: 20px; height: 26px; margin-top: -13px; }
+.tb-grip-r svg { transform: rotate(90deg); }
+.cm-content[contenteditable="false"] .tb { cursor: default; }
+.cm-content[contenteditable="false"] :is(.tb-add, .tb-grip) { display: none; }
+@media (prefers-reduced-motion: reduce) { .tb :is(.tb-add, .tb-grip) { transition: none; } }
+#stage[data-motion="off"] .tb :is(.tb-add, .tb-grip) { transition: none; }
+
+/* Where a dragged column or row will land; the size a pulled + bar adds. */
+.tb-drop { position: absolute; border-radius: 1px; background: var(--link); pointer-events: none; }
+.tb-drop.tb-ghost { z-index: 3; display: grid; place-items: center; border-radius: 4px; background: color-mix(in srgb, var(--link) 12%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--link) 60%, transparent); color: var(--link); font-size: 13px; font-weight: 600; }
+.tb-drop[hidden] { display: none; }
+.tb-trap { position: absolute; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; pointer-events: none; }
+
+/* ── Menus and lists ──────────────────────────────────────────────────────── */
+/* Same surface as the right-click menu (motion.css), without its line of colours. */
+#stage :is(.tb-menu, .de-list) {
+  padding: 4px; border: 0; border-radius: 10px; background: var(--surface-2);
+  box-shadow: 0 14px 36px -10px rgba(0, 0, 0, .6), 0 0 0 1px var(--border);
+}
+#stage[data-theme="light"] :is(.tb-menu, .de-list) { background: var(--card); box-shadow: 0 14px 36px -12px rgba(15, 23, 42, .25), 0 0 0 1px rgba(15, 23, 42, .08); }
+.tb-menu { position: fixed; z-index: 200; min-width: 150px; }
+.tb-menu button { display: block; width: 100%; height: 28px; padding: 0 10px; border: 0; border-radius: 7px; background: none; text-align: left; font-size: 13px; color: var(--secondary-foreground); cursor: pointer; }
+.tb-menu button:is(:hover, :focus-visible) { outline: none; background: var(--hover-wash); color: var(--foreground); }
+.tb-menu hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--border-etched); }
+#stage .tb-size { padding: 10px; }
+.tb-size-grid { display: grid; grid-template-columns: repeat(8, 20px); gap: 3px; }
+.tb-size .tb-size-grid button { width: 20px; height: 20px; padding: 0; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--border); }
+.tb-size .tb-size-grid button.on { background: color-mix(in srgb, var(--link) 28%, transparent); box-shadow: inset 0 0 0 1px var(--link); }
+.tb-size p { margin: 8px 0 0; font-size: 12px; text-align: center; color: var(--muted-foreground); }
+
+#stage .de-list { overflow: hidden; }
+#stage .de-list > ul { max-height: 220px; font: 13.5px/1.5 var(--ag-v2-font-sans); }
+#stage .de-list > ul > li { padding: 5px 10px; border-radius: 7px; color: var(--secondary-foreground); }
+#stage .de-list > ul > li[aria-selected] { background: var(--hover-wash); color: var(--foreground); }
+#stage .de-list .cm-completionDetail { margin-left: 10px; font-size: 12px; font-style: normal; color: var(--placeholder); }
+#stage .de-list .cm-completionMatchedText { text-decoration: none; }

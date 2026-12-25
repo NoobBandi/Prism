@@ -1,0 +1,457 @@
+// The note editor of the Documents page (GPL-3.0-only): Markdown that looks
+// formatted while it is written. live.js draws the text, table.js the tables;
+// here is what the page talks to: createDocEditor().
+//
+// - The text is LF only; the caller turns CRLF into it and back.
+// - A tab that is put away is a snapshot (text, selection, undo history, place
+//   on the page). A snapshot can come back in another editor than it was
+//   taken in, so everything a state needs from its editor is read from the
+//   docHost facet, which restore() points at the new one.
+// - Text and settings from outside wait while a word is being composed.
+
+import {
+  Annotation, ChangeSet, Compartment, EditorState, EditorView, Transaction, autocompletion, completionKeymap, defaultKeymap,
+  drawSelection, highlightSpecialChars, history, historyKeymap, indentUnit, indentWithTab, keymap, markdown, markdownLanguage,
+} from '../../vendor/codemirror/codemirror.js';
+import { t } from '../i18n.js';
+import { WikiLink, isComposing, livePreview } from './live.js';
+import { difference, docHost, drawnTables, insertTable, pickSize, rebuild } from './table.js';
+
+const fromOutside = Annotation.define(); // not the user's edit
+const hostSlot = new Compartment();
+const lockSlot = new Compartment();
+const lock = (on) => [EditorState.readOnly.of(on), EditorView.editable.of(!on)];
+
+// ── The notes a link can lead to ────────────────────────────────────────────
+
+const fold = (s) => s.normalize('NFC').toLowerCase();
+const withoutEnding = (path) => path.replace(/\.(md|markdown)$/i, '');
+const folderOf = (path) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
+
+/** Names → does such a note exist? A note answers to its title, its aliases and its path (or the end of it). */
+function indexNotes(notes) {
+  const names = new Set();
+  const titles = new Map(); // title → how many notes have it
+  const list = notes.map(({ path, title, aliases = [] }) => ({ path, title, key: fold(title), aliases: aliases.map((text) => ({ text, key: fold(text) })) }));
+  for (const { path, key, aliases } of list) {
+    names.add(fold(path)).add(fold(withoutEnding(path))).add(key);
+    for (const alias of aliases) names.add(alias.key);
+    titles.set(key, (titles.get(key) || 0) + 1);
+  }
+  // Of two notes with the same title, a link has to say which: by its path.
+  for (const note of list) {
+    const alone = titles.get(note.key) === 1;
+    note.target = alone ? note.title : withoutEnding(note.path);
+    note.folder = alone ? undefined : folderOf(note.path) || '/';
+  }
+  const seen = new Map();
+  const has = (name) => {
+    const key = fold(name);
+    if (names.has(key)) return true;
+    if (!key.includes('/')) return false;
+    if (!seen.has(key)) seen.set(key, list.some(({ path }) => fold(withoutEnding(path)).endsWith(`/${withoutEnding(key)}`)));
+    return seen.get(key);
+  };
+  return { list, has };
+}
+
+// ── What is offered while typing ────────────────────────────────────────────
+
+/** After `[[`: the notes whose title or alias has the typed words, and a new one of that name. */
+function noteList(cx) {
+  if (cx.view?.composing) return null;
+  const typed = cx.matchBefore(/\[\[[^\[\]\n|#]*/);
+  if (!typed) return null;
+  const index = cx.state.facet(docHost).index();
+  const words = typed.text.slice(2).trim();
+  const key = fold(words);
+  const apply = (link) => (view, _option, from, to) => {
+    const end = view.state.sliceDoc(to, to + 2) === ']]' ? to + 2 : to;
+    view.dispatch({
+      changes: { from, to: end, insert: `${link}]]` },
+      selection: { anchor: from + link.length + 2 },
+      effects: rebuild.of(null),
+      userEvent: 'input.complete',
+    });
+  };
+  const options = [];
+  for (const { title, key: name, aliases, target, folder } of index.list) {
+    if (name.includes(key)) options.push({ label: title, detail: folder, apply: apply(target) });
+    else {
+      const alias = aliases.find((a) => a.key.includes(key));
+      if (alias) options.push({ label: alias.text, detail: title, apply: apply(`${target}|${alias.text}`) });
+    }
+  }
+  if (words && !index.has(words)) options.push({ label: t('de.create', { name: words }), apply: apply(words) });
+  return { from: typed.from + 2, filter: false, options };
+}
+
+// "/" at the start of a line: what can be put here.
+const BLOCKS = [
+  ['de.b.table', null],
+  ['de.b.heading', '## '],
+  ['de.b.list', '- '],
+  ['de.b.task', '- [ ] '],
+  ['de.b.numbered', '1. '],
+  ['de.b.callout', '> [!tip] '],
+  ['de.b.rule', '---\n'],
+];
+function blockList(cx) {
+  if (cx.view?.composing) return null;
+  const typed = cx.matchBefore(/^\/[^\s\/]*/);
+  if (!typed) return null;
+  const key = fold(typed.text.slice(1));
+  const options = BLOCKS.map(([name, insert]) => ({
+    label: t(name),
+    apply(view, _option, from, to) {
+      view.dispatch({ changes: { from, to, insert: insert || '' }, selection: { anchor: from + (insert || '').length }, userEvent: 'input.complete' });
+      if (!insert) insertTable(view);
+    },
+  }));
+  return { from: typed.from, filter: false, options: options.filter((o) => fold(o.label).includes(key)) };
+}
+
+// ── The state of a note, and of a cell in it ────────────────────────────────
+
+const markdownText = (addKeymap) => markdown({ base: markdownLanguage, extensions: [WikiLink], addKeymap, completeHTMLTags: false });
+const offer = (...sources) => [
+  autocompletion({ override: sources, icons: false, activateOnTypingDelay: 40, tooltipClass: () => 'de-list' }),
+  keymap.of(completionKeymap),
+];
+/** No spell checking or automatic capitals: they rewrite Markdown and names. */
+const field = (label) => EditorView.contentAttributes.of(() => ({ spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off', 'aria-label': t(label) }));
+const saveKey = keymap.of([{
+  key: 'Mod-s',
+  preventDefault: true,
+  stopPropagation: true,
+  run(view) {
+    view.state.facet(docHost).save();
+    return true;
+  },
+}]);
+
+const cellSetup = (host) => [docHost.of(host), markdownText(false), offer(noteList), drawSelection(), field('de.cell'), livePreview({ inCell: true }), saveKey];
+
+const setup = [
+  highlightSpecialChars(),
+  history(),
+  drawSelection(),
+  EditorView.lineWrapping,
+  indentUnit.of('    '),
+  EditorState.allowMultipleSelections.of(true),
+  markdownText(true),
+  livePreview(),
+  offer(noteList, blockList),
+  saveKey,
+  keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+  EditorView.editorAttributes.of({ class: 'de-editor' }),
+  field('de.body'),
+  EditorView.updateListener.of((u) => u.state.facet(docHost).updated(u)),
+];
+
+// ── Text that changed outside ───────────────────────────────────────────────
+
+const linesOf = (text) => text.match(/[^\n]*\n|[^\n]+/g) || [];
+
+/**
+ * What has to change in `old` to make it `next`, as editor changes. Lines that
+ * are in both stay untouched, also between two changes, so a caret there does
+ * not move. (Lines that occur once in both texts are the fixed points.)
+ */
+export function changesBetween(old, next) {
+  const a = linesOf(old);
+  const b = linesOf(next);
+  const starts = [0];
+  for (const line of a) starts.push(starts[starts.length - 1] + line.length);
+  const changes = [];
+  const replace = (from, before, after) => {
+    const d = difference(before, after);
+    if (d.from !== d.to || d.insert) changes.push({ from: from + d.from, to: from + d.to, insert: d.insert });
+  };
+
+  // Lines a0–a1 become b0–b1.
+  const compare = (a0, a1, b0, b1) => {
+    while (a0 < a1 && b0 < b1 && a[a0] === b[b0]) {
+      a0++;
+      b0++;
+    }
+    while (a0 < a1 && b0 < b1 && a[a1 - 1] === b[b1 - 1]) {
+      a1--;
+      b1--;
+    }
+    if (a0 === a1 && b0 === b1) return;
+    const fixed = a0 < a1 && b0 < b1 ? commonLines(a, a0, a1, b, b0, b1) : [];
+    if (fixed.length) {
+      for (const [i, j] of fixed) {
+        compare(a0, i, b0, j);
+        [a0, b0] = [i + 1, j + 1];
+      }
+      compare(a0, a1, b0, b1);
+    } else if (a1 - a0 === b1 - b0) {
+      for (let i = 0; i < a1 - a0; i++) replace(starts[a0 + i], a[a0 + i], b[b0 + i]);
+    } else replace(starts[a0], a.slice(a0, a1).join(''), b.slice(b0, b1).join(''));
+  };
+  compare(0, a.length, 0, b.length);
+  return changes;
+}
+
+/** Pairs `[i, j]` of lines that occur exactly once on both sides, in the same order on both. */
+function commonLines(a, a0, a1, b, b0, b1) {
+  const once = (lines, from, to) => {
+    const at = new Map();
+    for (let i = from; i < to; i++) at.set(lines[i], at.has(lines[i]) ? -1 : i);
+    return at;
+  };
+  const inB = once(b, b0, b1);
+  const pairs = [...once(a, a0, a1)].filter(([line, i]) => i >= 0 && (inB.get(line) ?? -1) >= 0).map(([line, i]) => [i, inB.get(line)]);
+  // The longest run that also rises in b: `ends[k]` is the last pair of the best run of length k + 1.
+  const ends = [];
+  for (const pair of pairs) {
+    let lo = 0;
+    let hi = ends.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (ends[mid].pair[1] < pair[1]) lo = mid + 1;
+      else hi = mid;
+    }
+    ends[lo] = { pair, before: ends[lo - 1] };
+  }
+  const run = [];
+  for (let end = ends[ends.length - 1]; end; end = end.before) run.unshift(end.pair);
+  return run;
+}
+
+// ── The place on the page ───────────────────────────────────────────────────
+
+/** What scrolls the text: the editor grows with it, so mostly something around it. */
+function scrollerOf(view) {
+  for (let el = view.scrollDOM; el; el = el.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(el).overflowY)) return el;
+  }
+  return document.scrollingElement;
+}
+
+/** The line at the top edge and how far it is scrolled past; above the text, only the distance. */
+function placeOf(view) {
+  const scroller = scrollerOf(view);
+  const { scrollTop } = scroller;
+  const past = scroller.getBoundingClientRect().top - view.documentTop;
+  if (past <= 0) return { scrollTop };
+  const line = view.lineBlockAtHeight(past);
+  return { scrollTop, pos: line.from, past: past - line.top };
+}
+
+function goTo(view, { scrollTop, pos, past }) {
+  const scroller = scrollerOf(view);
+  if (pos === undefined) {
+    scroller.scrollTop = scrollTop;
+    return;
+  }
+  // Lines that were not on screen yet have a guessed height. Each round
+  // measures what is there now and gets closer; it takes two or three.
+  for (let i = 0; i < 8; i++) {
+    view.requestMeasure();
+    const line = view.lineBlockAt(Math.min(pos, view.state.doc.length));
+    const off = view.documentTop + line.top + past - scroller.getBoundingClientRect().top;
+    if (Math.abs(off) < 1) break;
+    scroller.scrollTop += off;
+    view.coordsAtPos(line.from); // measures at once instead of on the next frame
+  }
+}
+
+// ── The editor ──────────────────────────────────────────────────────────────
+
+/**
+ * An editor for one note in `parent`.
+ *
+ * - `notes()` gives `[{ path, title, aliases }]`: what `[[` offers and which
+ *   links lead somewhere. It is read once; call `refresh()` after it changed.
+ * - `onChange()` is called for the user's edits.
+ * - `onFollow(target, { newTab })`: a link was clicked; `target` is what it says
+ *   before a `|`, with its `#Part`.
+ * - `resolveImage(src)` gives an address to show an image from, or null.
+ *   Without it images stay source.
+ */
+export function createDocEditor({ parent, text = '', readOnly = false, notes = () => [], onChange, onFollow, onSave, resolveImage }) {
+  let index = null;
+  const pictures = new Map(); // src → { url, ready }
+
+  const host = {
+    index: () => (index ??= indexNotes(notes())),
+    known(target) {
+      const name = target.split('#')[0].trim();
+      return !name || host.index().has(name); // [[#Part]] is this note
+    },
+    follow: (target, how) => onFollow?.(target, how),
+    save: () => onSave?.(),
+    cell: () => cellSetup(host),
+    picture: resolveImage && ((src) => {
+      if (!pictures.has(src)) {
+        const picture = { url: undefined };
+        picture.ready = Promise.resolve().then(() => resolveImage(src)).catch(() => null).then((url) => {
+          picture.url = url || null;
+        });
+        pictures.set(src, picture);
+      }
+      return pictures.get(src);
+    }),
+    updated,
+  };
+  const provide = () => [docHost.of(host), EditorState.phrases.of({ Completions: t('de.list'), 'Control character': t('de.control') })];
+
+  const view = new EditorView({
+    parent,
+    state: EditorState.create({ doc: text, extensions: [setup, hostSlot.of(provide()), lockSlot.of(lock(readOnly))] }),
+  });
+
+  // ── Waiting for a composition ──
+  const waiting = { text: null, refresh: false, readOnly: null };
+  let timer = 0;
+  let composedAt = -Infinity;
+  // While a word is composed: the texts the page may know (from before the word,
+  // and as text() gave them since), each with what was typed after it. A change
+  // from outside is worked out against the one it is closest to, so the word
+  // stays, and is not doubled when a half-written one was saved and comes back.
+  let given = [];
+
+  const openCell = () => drawnTables(view).find((table) => table.at);
+  const composing = () => {
+    const cell = openCell();
+    return isComposing(view) || (!!cell && isComposing(cell.at.view));
+  };
+  // Its last changes arrive a moment after a composition says it is over.
+  const busy = () => composing() || performance.now() - composedAt < 60;
+
+  function updated(u) {
+    if (!u.docChanged) return;
+    if (!busy() && waiting.text === null) given = [];
+    if (given.length) given = given.map(({ doc, typed }) => ({ doc, typed: typed.compose(u.changes) }));
+    else if (composing()) given = [{ doc: u.startState.doc, typed: u.changes }];
+    if (u.transactions.some((tr) => tr.docChanged && !tr.annotation(fromOutside))) onChange?.();
+  }
+  const composeStart = () => {
+    if (waiting.text === null && !composing()) given = []; // WebKit says "start" again within one word
+  };
+  const composeEnd = () => {
+    composedAt = performance.now();
+  };
+  // On the way down: a table keeps the events of its cells to itself.
+  view.dom.addEventListener('compositionstart', composeStart, true);
+  view.dom.addEventListener('compositionend', composeEnd, true);
+
+  /** Also while something older is still waiting: what comes later must win. */
+  const mustWait = () => busy() || timer !== 0;
+  function later() {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (busy()) {
+        later();
+        return;
+      }
+      const { text: next, refresh, readOnly: on } = waiting;
+      forget();
+      if (next !== null) {
+        const versions = given;
+        given = [];
+        replaceText(next, versions);
+        // The word just composed is in the note but not in the text from outside.
+        if (view.state.doc.toString() !== next) onChange?.();
+      }
+      if (refresh) redraw();
+      if (on !== null) setLock(on);
+    }, composing() ? 120 : 40);
+  }
+  function forget() {
+    clearTimeout(timer);
+    timer = 0;
+    Object.assign(waiting, { text: null, refresh: false, readOnly: null });
+  }
+
+  /** The transaction that makes the text `next`, keeping what was typed since the closest of `versions`. */
+  function outsideEdit(state, next, versions = []) {
+    const nothing = ChangeSet.empty(state.doc.length);
+    const [closest] = (versions.length ? versions : [{ doc: state.doc, typed: nothing }]).map(({ doc, typed }) => {
+      const parts = changesBetween(doc.toString(), next);
+      const size = parts.reduce((sum, { from, to, insert }) => sum + to - from + insert.length, 0);
+      return { size, changes: ChangeSet.of(parts, doc.length).map(typed) };
+    }).sort((a, b) => a.size - b.size);
+    return { changes: closest.changes, annotations: [fromOutside.of(true), Transaction.addToHistory.of(false)] };
+  }
+  function replaceText(next, versions) {
+    const edit = outsideEdit(view.state, next, versions);
+    if (edit.changes.empty) return;
+    const table = openCell();
+    const shape = table && [table.rows, table.cols].join();
+    view.dispatch(edit);
+    // Rows came or went: the open cell may be another one now.
+    if (table?.at && [table.rows, table.cols].join() !== shape) table.close(view.dom.contains(document.activeElement));
+  }
+
+  function redraw() {
+    index = null;
+    for (const [src, picture] of pictures) if (picture.url === null) pictures.delete(src); // it may exist now
+    view.dispatch({ effects: [hostSlot.reconfigure(provide()), rebuild.of(null)] });
+    for (const table of drawnTables(view)) table.redraw();
+    openCell()?.at.view.dispatch({ effects: rebuild.of(null) });
+  }
+
+  function setLock(on) {
+    if (view.state.readOnly === on) return;
+    if (on) openCell()?.close(false);
+    view.dispatch({ effects: lockSlot.reconfigure(lock(on)) });
+  }
+
+  return {
+    view,
+    /** The note as it is written, with LF. */
+    text() {
+      const { doc } = view.state;
+      if (given.length) given.push({ doc, typed: ChangeSet.empty(doc.length) });
+      return doc.toString();
+    },
+    /** The note changed outside: only what differs is replaced. Waits for a composition to end. */
+    setText(next) {
+      if (mustWait()) {
+        waiting.text = next;
+        later();
+      } else replaceText(next);
+    },
+    /** Everything to bring a tab back later. Take it while the editor is still on screen. */
+    snapshot() {
+      const place = placeOf(view);
+      const { state } = view;
+      return { state: waiting.text === null ? state : state.update(outsideEdit(state, waiting.text, given)).state, place };
+    },
+    restore({ state, place }) {
+      forget();
+      given = [];
+      view.setState(state.update({ effects: hostSlot.reconfigure(provide()) }).state);
+      goTo(view, place);
+    },
+    setReadOnly(on) {
+      if (mustWait()) {
+        waiting.readOnly = on;
+        later();
+      } else setLock(on);
+    },
+    focus() {
+      (openCell()?.at.view || view).focus();
+    },
+    /** The grid to choose the size of a new table from, under `button`. */
+    openTableSize(button) {
+      if (!view.state.readOnly) pickSize(view, button);
+    },
+    /** The list of notes, the files of images or the language changed. */
+    refresh() {
+      if (mustWait()) {
+        waiting.refresh = true;
+        later();
+      } else redraw();
+    },
+    destroy() {
+      forget();
+      document.querySelector('.tb-menu')?.remove();
+      view.destroy();
+    },
+  };
+}
