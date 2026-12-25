@@ -70,11 +70,42 @@ export function treeHtml({ kids, notes }, { opened, current, more }) {
 
 export const recentHtml = (paths, current) => paths.map((path) => rowHtml({ path }, { current, key: 'r' }));
 
+/** A text with the places in `ranges` (in characters) marked. */
+export function marked(text, ranges) {
+  const c = [...text];
+  const out = [];
+  let at = 0;
+  for (const [a, b] of ranges) {
+    if (a < at) continue;
+    out.push(c.slice(at, a).join(''), html`<mark>${c.slice(a, b).join('')}</mark>`);
+    at = b;
+  }
+  out.push(c.slice(at).join(''));
+  return out;
+}
+
+/** What the search in the notes themselves found: the title, and the line with the words. */
+export const hitsHtml = (hits, current) => hits.map((h) => html`<div class="dv-row is-hit" data-key="s-${h.path}" data-path="${h.path}" data-kind="note" data-current="${h.path === current}">
+    <button type="button" class="dv-row-hit" data-dv="open" data-path="${h.path}" ${h.ranges.length ? html`data-line="${h.line}"` : ''} title="${h.path}">
+      <span class="dv-hit-top"><span class="dv-row-name">${marked(h.title, h.title_ranges)}</span><span class="dv-row-sub">${dirOf(h.path)}</span></span>${h.snippet ? html`<span class="dv-hit-line">${marked(h.snippet, h.ranges)}</span>` : ''}
+    </button>${moreBtn(h.path)}
+  </div>`);
+
+/** Under the note: who links to it, and who has its name without a link. */
+export function linksHtml({ backlinks, unlinked }, openNames) {
+  const rows = (list) => list.map((n) => html`<li>${n.mentions.map((m, i) => html`<button type="button" class="dv-back" data-dv="open" data-path="${n.path}" data-line="${m.line}" title="${n.path}"><b>${i ? '' : n.title}</b><span>${marked(m.snippet, [m.range])}</span></button>`)}</li>`);
+  if (!backlinks.length && !unlinked.length) return '';
+  return html`<div class="dv-links-in">
+    ${backlinks.length ? html`<h2>${t(backlinks.length === 1 ? 'dv.back1' : 'dv.back', { n: backlinks.length })}</h2><ul>${rows(backlinks)}</ul>` : ''}
+    ${unlinked.length ? html`<button type="button" class="dv-named" data-dv="named" aria-expanded="${openNames}"><span class="dv-turn">${icon('chevron-right', 12)}</span>${t(unlinked.length === 1 ? 'dv.named1' : 'dv.named', { n: unlinked.length })}</button>${openNames ? html`<ul>${rows(unlinked)}</ul>` : ''}` : ''}
+  </div>`;
+}
+
 /** Notes whose title, else whose folder, has every word of `q`. */
-export function foundHtml(entries, q, current) {
+export function foundHtml(entries, q, current, not = new Set()) {
   const words = q.normalize('NFC').toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const has = (s) => { const low = s.normalize('NFC').toLocaleLowerCase(); return words.every((w) => low.includes(w)); };
-  const hits = entries.filter((e) => !e.dir && isNote(e.path) && has(e.path.replace(/\.[^.]+$/, '')));
+  const hits = entries.filter((e) => !e.dir && isNote(e.path) && !not.has(e.path) && has(e.path.replace(/\.[^.]+$/, '')));
   hits.sort((a, b) => has(titleOf(b.path)) - has(titleOf(a.path)) || b.mtime_ms - a.mtime_ms);
   return hits.slice(0, FOUND).map((e) => rowHtml(e, { current, sub: dirOf(e.path), key: 's' }));
 }

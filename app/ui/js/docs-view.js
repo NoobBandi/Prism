@@ -10,11 +10,11 @@ import { html, setHtml, morph, $, debounce, fmtDateTime, lsGet, lsSet } from './
 import { icon } from './icons.js';
 import { t, onLang, getLang } from './i18n.js';
 import { openMenuAt, writeClipboard } from './contextmenu.js';
-import { confirmDialog, promptDialog } from './dialogs.js';
+import { choiceDialog, confirmDialog, promptDialog } from './dialogs.js';
 import { formModal, formHead, focusOnOpen } from './form-modal.js';
 import { noteKeeper } from './docs/note.js';
 import { tabsHtml, tabName, settleRow, dragTabs } from './docs/tabs.js';
-import { group, treeHtml, recentHtml, foundHtml, isNote, isPicture, titleOf, nameOf, dirOf } from './docs/tree.js';
+import { group, treeHtml, recentHtml, foundHtml, hitsHtml, linksHtml, isNote, isPicture, titleOf, nameOf, dirOf } from './docs/tree.js';
 
 const RECENT = 5;
 
@@ -24,6 +24,10 @@ let entries = [];
 let tree = group([]);
 let truncated = false;
 let query = '';
+let hits = []; // what the notes themselves have of it
+let names = []; // { path, title, aliases }: what a [[link]] can lead to
+let about = null; // docs_about of the note in front, with its path
+let openNames = false;
 let opened = new Set(); // folders that stand open
 let more = new Set(); // folders whose long list is shown whole
 let recent = [];
@@ -87,13 +91,17 @@ export function initDocsView(el) {
   root.addEventListener('input', onInput);
   root.addEventListener('keydown', onKey);
   root.addEventListener('focusout', onLeaveField);
-  root.addEventListener('compositionend', () => (composing = performance.now()));
+  root.addEventListener('compositionend', (e) => {
+    composing = performance.now();
+    if (e.target.matches?.('[data-dv-q]')) search();
+  });
   on('view', (v) => v !== 'docs' && keeper.save());
   window.addEventListener('blur', () => keeper.save());
   window.addEventListener('focus', () => state.view === 'docs' && look());
   onLang(() => {
     if (where) draw();
     editor?.refresh();
+    drawLinks();
   });
 }
 
@@ -112,11 +120,13 @@ function look() {
       const had = entries;
       if (!where.exists) entries = [];
       else ({ entries, truncated } = await call('docs_tree'));
+      names = entries.length ? await call('docs_names') : [];
       tree = group(entries);
       if (before !== where.folder) await enter();
       else if (where.exists) prune();
       draw();
       if (editor && had.map((e) => e.path).join('\n') !== entries.map((e) => e.path).join('\n')) editor.refresh();
+      lookAround();
       if (where.exists && keeper.note) await keeper.seen(entryOf(keeper.note.path));
     } catch (e) {
       fail(e);
@@ -209,8 +219,9 @@ function show(tab, how = {}) {
   return run;
 }
 
-async function bring(tab, { quiet = false, title = false, beside = false } = {}) {
+async function bring(tab, { quiet = false, title = false, beside = false, line = 0 } = {}) {
   if (tab === shown) {
+    if (line) goToLine(line);
     if (!quiet) editor?.focus();
     return true;
   }
@@ -238,12 +249,15 @@ async function bring(tab, { quiet = false, title = false, beside = false } = {})
     else tabs.splice(beside ? at + 1 : at, beside ? 0 : 1, tab);
   }
   shown = tab;
+  about = null;
+  openNames = false;
   if (n) {
     recent = [tab.path, ...recent.filter((p) => p !== tab.path)].slice(0, 30);
     for (let d = dirOf(tab.path); d; d = dirOf(d)) opened.add(d);
   }
   remember();
   draw();
+  drawLinks();
   if (n) {
     const host = $('.dv-editor', root);
     host.replaceChildren();
@@ -264,7 +278,9 @@ async function bring(tab, { quiet = false, title = false, beside = false } = {})
       editor.setReadOnly(n.readonly);
       editor.setText(n.text); // it may have been changed elsewhere meanwhile
     }
+    lookAround();
     count();
+    if (line) goToLine(line);
     if (title) {
       const f = $('.dv-title', root);
       f.focus();
@@ -272,6 +288,27 @@ async function bring(tab, { quiet = false, title = false, beside = false } = {})
     } else if (!quiet) editor.focus();
   }
   return true;
+}
+
+function goToLine(n) {
+  if (!editor) return;
+  const { doc } = editor.view.state;
+  const { from } = doc.line(Math.min(Math.max(1, n), doc.lines));
+  editor.view.dispatch({ selection: { anchor: from }, scrollIntoView: true });
+}
+
+/** Asks who links to the note in front, and puts it under the text. */
+async function lookAround() {
+  const path = shown?.kind === 'note' ? shown.path : '';
+  const now = path ? await call('docs_about', { path }).catch(() => null) : null;
+  if (path !== (shown?.kind === 'note' ? shown.path : '')) return;
+  about = now;
+  drawLinks();
+}
+
+function drawLinks() {
+  const el = root && $('.dv-links', root);
+  if (el) setHtml(el, about ? linksHtml(about, openNames) : '');
 }
 
 /** Opens a note or a picture: where it already is, else in the tab in front or in a new one. */
@@ -316,24 +353,13 @@ function step(by) {
 
 // ── What the text leads to ──────────────────────────────────────────────────
 
-const noteNames = () => entries.filter((e) => !e.dir && isNote(e.path)).map((e) => ({ path: e.path, title: titleOf(e.path) }));
+const noteNames = () => names;
 const fold = (s) => s.normalize('NFC').toLowerCase();
-const bare = (p) => fold(p).replace(/\.(md|markdown)$/, '');
-
-/** The note a link means: by its path, else by its title or the end of its path, the nearest one first. */
-function noteFor(name) {
-  const key = bare(name).replace(/^\/+/, '');
-  const here = fold(dirOf(shown?.path || ''));
-  const all = noteNames().map((x) => x.path);
-  const far = (p) => (fold(dirOf(p)) === here ? 0 : p.split('/').length);
-  return all.find((p) => bare(p) === key) || all.filter((p) => bare(p).endsWith(`/${key}`)).sort((a, b) => far(a) - far(b) || (a < b ? -1 : 1))[0] || null;
-}
-
 /** A clicked link. To a note that is not there yet: it is made. */
 async function followLink(target, { newTab: beside = false } = {}) {
   const name = target.split('#')[0].trim();
   if (!name) return;
-  const path = noteFor(name);
+  const path = await call('docs_resolve', { from: shown?.path || '', target: name }).catch(() => null);
   if (path) {
     open(path, { newTab: beside });
     return;
@@ -404,12 +430,30 @@ async function newFolder(dir = '') {
 /** A path after `from` became `to`: the thing itself and all that is in it. */
 const follow = (path, from, to) => (path === from ? to : path.startsWith(`${from}/`) ? to + path.slice(from.length) : path);
 
+/** Links to it stand in other notes: says in which, and asks. Null: leave everything as it is. */
+async function withLinks(args) {
+  const notes = await call('docs_touches', args);
+  if (!notes.length) return false;
+  const n = notes.length;
+  const some = notes.slice(0, 6).map((x) => titleOf(x.path));
+  const says = await choiceDialog({
+    title: t(n === 1 ? 'dv.touch1' : 'dv.touch', { n }),
+    body: t('dv.touchBody', { names: some.join(t('dv.comma')) + (n > some.length ? t('dv.andMore', { n: n - some.length }) : '') }),
+    choices: [{ id: 'no', label: t('dv.touchNo') }, { id: 'yes', label: t('dv.touchYes'), primary: true }],
+  });
+  return says && says === 'yes';
+}
+
 /** `docs_rename` / `docs_move`, and everything here that knows the old path. */
 async function relocate(cmd, args) {
   const inIt = keeper.note && follow(keeper.note.path, args.path, '\0') !== keeper.note.path;
-  if (inIt && !(await settled())) return null;
+  // The links in the open note may change as well, so it is saved in any case.
+  if (!(await settled())) return null;
   try {
-    const e = await call(cmd, args);
+    const links = await withLinks(args);
+    if (links === null) return null;
+    const e = await call(cmd, { ...args, links });
+    if (e.links.left.length) emit('toast', { level: 'error', text: t('dv.touchLeft', { names: e.links.left.map(titleOf).join(t('dv.comma')) }) });
     const to = (p) => follow(p, args.path, e.path);
     opened = new Set([...opened].map(to));
     recent = recent.map(to);
@@ -573,7 +617,7 @@ function listHtml() {
   const here = shown?.path || '';
   const n = tree.notes.get('') || 0;
   const late = recent.filter((p) => entryOf(p)).slice(0, RECENT);
-  const found = q ? foundHtml(entries, q, here) : null;
+  const found = q ? [...hitsHtml(hits, here), ...foundHtml(entries, q, here, new Set(hits.map((h) => h.path)))] : null;
   return html`<aside class="dv-list" aria-label="${t('dv.nav')}">
     <div class="dv-head"><b>${t('dv.nav')}</b>
       <button type="button" class="pr-icon-btn" data-dv="new" data-testid="docs-new" aria-label="${t('dv.new')}" title="${t('dv.new')}">${icon('plus', 16)}</button>
@@ -604,6 +648,7 @@ function mainHtml() {
           ${at}
           <textarea class="dv-title" rows="1" spellcheck="false" aria-label="${t('dv.titleLabel')}" data-morph="skip"></textarea>
           <div class="dv-editor" data-morph="skip"></div>
+          <div class="dv-links" data-morph="skip"></div>
         </div></div>
         <span class="dv-words" data-morph="skip"></span>`
       : shown?.kind === 'picture'
@@ -679,7 +724,11 @@ async function onClick(e) {
     case 'more-rows':
       more.add(path);
       return draw();
-    case 'open': return open(path, { newTab: e.metaKey || e.ctrlKey });
+    case 'open': return open(path, { newTab: e.metaKey || e.ctrlKey, line: +a.dataset.line || 0 });
+    case 'named':
+      openNames = !openNames;
+      drawLinks();
+      return $('.dv-named', root)?.focus();
     case 'tab': return show(tabs.find((x) => x.id === a.dataset.tab));
     case 'tab-close': return closeTab(tabs.find((x) => x.id === a.dataset.tab));
     case 'tab-new': return newTab();
@@ -689,6 +738,7 @@ async function onClick(e) {
     case 'place-menu': return openMenuAt(a, placeMenu(), { focus: e.detail === 0 });
     case 'clear':
       query = '';
+      hits = [];
       draw();
       return $('[data-dv-q]', root)?.focus();
     case 'save': return keeper.save();
@@ -744,9 +794,18 @@ function onInput(e) {
   else if (e.target.matches('[data-dv-q]')) {
     query = e.target.value;
     // The list is redrawn around the box, never under a composition.
-    if (!e.isComposing) draw();
+    if (!e.isComposing) search();
   }
 }
+
+/** The notes with the words in them. The list waits for the answer, so it does not jump twice. */
+const search = debounce(async () => {
+  const q = query;
+  const found = q.trim() ? await call('docs_search', { query: q, limit: 60 }).catch(() => []) : [];
+  if (q !== query) return;
+  hits = found;
+  draw();
+}, 90);
 
 /** Enter while a word is being composed belongs to the input method (WebKit sends it just after the end). */
 const composes = (e) => e.isComposing || e.keyCode === 229 || performance.now() - composing < 100;
@@ -773,6 +832,7 @@ function onKey(e) {
     if (e.key === 'Escape' && query) {
       e.preventDefault();
       query = '';
+      hits = [];
       e.target.value = '';
       draw();
     } else if (e.key === 'Enter') $('.dv-rows .dv-row-hit', root)?.click();
