@@ -10,6 +10,13 @@ export function esc(v) {
     .replace(/'/g, '&#39;');
 }
 
+// Characters that can make a text read differently from what it is: control
+// characters, the ones that turn the writing direction, and invisible ones.
+// (A joiner between two emoji is part of the picture.)
+const HIDDEN = /\r(?!\n)|[\0-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\xad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u200b\u200c\u200e\u200f\u2028-\u202e\u2060-\u206f\u3164\ufeff\uffa0\ufff9-\ufffb\u{1d173}-\u{1d17a}\u{e0000}-\u{e007f}]|(?<!\p{Extended_Pictographic}[\ufe0f\u{1f3fb}-\u{1f3ff}]?)\u200d|\u200d(?!\p{Extended_Pictographic})/gu;
+/** `text` with its hidden characters written out, such as ⟨U+202E⟩: for what a person is asked to approve. */
+export const showHidden = (text) => String(text ?? '').replace(HIDDEN, (c) => `⟨U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}⟩`);
+
 const RAW = Symbol('raw');
 /** Mark a trusted HTML string (built by our own templates) to skip escaping. */
 export function raw(s) {

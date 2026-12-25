@@ -32,7 +32,7 @@
 
 import { state, activeView, emit, on, getView } from './state.js';
 import { transport } from './transport.js';
-import { html, setHtml, $, reveal, stopReveal, easeSize, settleIn } from './util.js';
+import { html, setHtml, showHidden, $, reveal, stopReveal, easeSize, settleIn } from './util.js';
 import { icon } from './icons.js';
 import { t, getLang } from './i18n.js';
 import { diffHtml } from './diff.js';
@@ -350,24 +350,25 @@ const folderRow = (cwd) => html`<div class="pr-approve-where">${icon('folder', 1
 const cmdInset = (cmd, where) => html`<div class="pr-ap-inset pr-ap-cmd"><pre class="pr-approve-cmd pr-selectable">${cmd}</pre>${where}</div>`;
 
 /** A file: its name and counts on a row that folds its diff. */
-function fileInset(path, diff, lead = '') {
+function fileInset(path, diff, lead = '', folds = true) {
   const { html: dh, stats } = diffHtml(diff);
-  return html`<div class="pr-ap-inset pr-approve-file" data-open="${diffOpen}">
-    <button type="button" class="pr-approve-file-head" data-ap-toggle="diff" aria-expanded="${diffOpen}" title="${t(diffOpen ? 'approval.hideDiff' : 'approval.showDiff')}">
+  const open = diffOpen || !folds;
+  return html`<div class="pr-ap-inset pr-approve-file" data-open="${open}">
+    <button type="button" class="pr-approve-file-head" data-ap-toggle="diff" aria-expanded="${open}" title="${t(open ? 'approval.hideDiff' : 'approval.showDiff')}" ${folds ? '' : 'disabled'}>
       ${lead}<span class="pr-mono">${path}</span>
       <span class="pr-diff-stats"><b class="is-add">+${stats.add}</b><b class="is-del">−${stats.del}</b></span>
-      ${icon('chevron-down', 12, 'pr-ap-chev')}
+      ${folds ? icon('chevron-down', 12, 'pr-ap-chev') : ''}
     </button>
     <div class="pr-ap-fold"><div class="pr-ap-fold-in"><div class="pr-approve-diff">${diff ? dh : html`<div class="pr-dim pr-pad">${t('approval.emptyDiff')}</div>`}</div></div></div>
   </div>`;
 }
 
 /** An MCP tool: its server and name, its arguments (long ones folded to a few lines). */
-function mcpInset(a) {
+function mcpInset(a, folds = true) {
   const args = String(a.arguments || '').trim();
   const has = args && args !== '{}';
   const lines = has ? args.split('\n').length : 0;
-  const long = lines > 7;
+  const long = folds && lines > 7;
   return html`<div class="pr-ap-inset pr-ap-mcp" data-long="${long}" data-open="${!long}">
     <div class="pr-ap-mcp-head">${icon('plug', 12)}<span class="pr-mono">${a.server}</span><span class="pr-approve-sep">·</span><span class="pr-mono pr-ap-mcp-tool">${a.tool}</span></div>
     ${has ? html`<pre class="pr-approve-cmd is-json pr-selectable">${args}</pre>` : html`<div class="pr-approve-other">${t('approval.noArgs')}</div>`}
@@ -382,7 +383,7 @@ function webOf(a) {
   return { url, host };
 }
 
-function bodyHtml(req) {
+function bodyHtml(req, folds = true) {
   const a = req.approval || {};
   if (a.kind === 'command' && a.sandbox_denied) {
     // The sandbox stopped it: what it said, then the command to run outside.
@@ -410,11 +411,11 @@ function bodyHtml(req) {
       <p class="pr-approve-note is-warn">${icon('shield-alert', 12)}<span>${t('approval.sensitiveNote')}</span></p>`;
   }
   if (a.kind === 'remote_file_change') {
-    return html`${fileInset(a.path, a.diff, hostBadge(a))}
+    return html`${fileInset(a.path, a.diff, hostBadge(a), folds)}
       <p class="pr-approve-note is-remote">${icon('undo', 12)}<span>${prodPrefix(a)}${t('approval.remoteFileNote')}</span></p>`;
   }
-  if (a.kind === 'mcp_tool') return mcpInset(a);
-  if (a.kind === 'file_change') return fileInset(a.path, a.diff);
+  if (a.kind === 'mcp_tool') return mcpInset(a, folds);
+  if (a.kind === 'file_change') return fileInset(a.path, a.diff, '', folds);
   if (req.tool === 'web_fetch') {
     const { url, host } = webOf(a);
     return html`<div class="pr-ap-inset pr-approve-web"><div class="pr-approve-web-host">${host || url}</div><div class="pr-approve-web-url pr-mono">${url}</div></div>`;
@@ -441,7 +442,20 @@ function titleOf(req) {
   return t('approval.qOther', { tool: req.tool });
 }
 
-function boxHtml(view, req) {
+/** A request as it is shown: nothing in it can hide or change its order. */
+function readable(v) {
+  if (typeof v === 'string') return showHidden(v);
+  if (Array.isArray(v)) return v.map(readable);
+  return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, readable(x)])) : v;
+}
+
+/** What a request that waits as a card asks about, whole and unfolded (persist-rows.js). */
+export function askedHtml(approval, tool) {
+  return html`<div class="pr-approve is-inline is-card">${bodyHtml({ tool, approval: readable(approval) }, false)}</div>`;
+}
+
+function boxHtml(view, asked) {
+  const req = { ...readable(asked), request_id: asked.request_id };
   const a = req.approval || {};
   const kind = a.kind;
   const web = req.tool === 'web_fetch';
