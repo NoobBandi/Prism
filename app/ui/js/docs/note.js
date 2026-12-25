@@ -77,8 +77,12 @@ export function noteKeeper({ text, changed, theirs, saved }) {
     },
     /** Reads a note. The one before it is saved first; one that can't be stays open. */
     async open(path) {
-      if (!(await save())) throw new Error('unsaved');
-      const n = await transport.call('docs_read', { path });
+      let n;
+      // What is written while the next one is read is saved as well.
+      do {
+        if (!(await save())) throw new Error('unsaved');
+        n = await transport.call('docs_read', { path });
+      } while (note?.status === 'unsaved' && !note.readonly);
       note = { path: n.path, eol: n.eol, mtime_ms: n.mtime_ms, readonly: n.readonly, status: 'saved', problem: '', error: '' };
       return n;
     },
