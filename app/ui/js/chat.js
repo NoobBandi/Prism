@@ -2,7 +2,7 @@
 // (with thought translation), tool cards, notices, checkpoint markers, plan dock.
 // DOM structure and class names derived from Obsidian Prism workbench/app.js
 // (https://github.com/RMvdesi/obsidian-prism, Copyright (C) 2026 RMvdesi, GPL-3.0);
-// modified for the Prism desktop app, 2026-11-28 to 2026-12-05.
+// modified for the Prism desktop app, 2026-11-28 to 2026-12-26.
 
 import { state, activeView, emit, on, addUserBlock, guardEdit, findBlock, attachJobs, exitOnly } from './state.js';
 import { transport } from './transport.js';
@@ -12,7 +12,11 @@ import { t, getLang, onLang } from './i18n.js';
 import { renderMarkdown } from './markdown.js';
 import { exportMessage } from './export.js';
 import { toolCardHtml, toolVerb, argsSummary } from './tools.js';
-import { aggregate, changesCardHtml, statHtml, totals, restoredBackups } from './changes.js';
+import { featureOn } from './features.js';
+import { convTitle } from './save.js';
+import { noteText } from './docs/names.js';
+import { openNote, undoNote, saveNote } from './docs/chat.js';
+import { aggregate, changesCardHtml, statHtml, totals, restoredBackups, noteKey } from './changes.js';
 import { restoreRemote, labelOf as hostLabel } from './hosts.js';
 import { restoreCheckpoint } from './inspector.js';
 import { modelLabel } from './picker.js';
@@ -179,6 +183,12 @@ export function initChat(els) {
     for (const b of v.blocks) if (b.kind === 'text' || b.kind === 'reasoning') b.rev++;
     schedule();
   };
+  // Other notes are there now: what names one becomes a link, or no longer is.
+  on('notes', () => {
+    for (const v of state.views.values()) for (const b of v.blocks) if ((b.kind === 'text' || b.kind === 'user') && b.text?.includes('[[')) b.rev++;
+    schedule();
+  });
+  on('features', () => schedule());
   on('zh', zhRedraw);
   on('zh-ready', zhRedraw);
   schedule();
@@ -322,10 +332,22 @@ function onStreamClick(e) {
     });
     return;
   }
+  if (act?.dataset.action === 'open-note') return openNote(act.dataset.path);
+  if (act?.dataset.action === 'undo-note' && v) {
+    const key = act.closest('[data-foot]')?.dataset.foot;
+    const f = segmentsOf(v).find((s) => s.key === key)?.files?.find((x) => x.note && x.path === act.dataset.path);
+    if (!f) return;
+    act.disabled = true;
+    undoNote(f).then(() => {
+      act.disabled = false;
+      schedule();
+    });
+    return;
+  }
   if (act?.dataset.action === 'open-diff' && v) {
     const key = act.closest('[data-foot]')?.dataset.foot;
     const host = act.dataset.host || '';
-    const f = segmentsOf(v).find((s) => s.key === key)?.files?.find((x) => x.path === act.dataset.path && (x.host || '') === host);
+    const f = segmentsOf(v).find((s) => s.key === key)?.files?.find((x) => x.path === act.dataset.path && !x.note && (x.host || '') === host);
     // A file on a host opens as its diff only, named by host and path.
     if (f?.host) return emit('open-diff', { ...f, path: `${hostLabel(f.host)}:${f.path}`, cwd: '' });
     if (f) return emit('open-diff', { ...f, cwd: v.session?.cwd || '' });
@@ -424,6 +446,9 @@ function onStreamClick(e) {
         b.rev++;
         schedule();
       }
+      break;
+    case 'note-turn':
+      saveNote(convTitle(v.id), turnText(v, act));
       break;
     case 'export-turn':
       exportMessage(turnText(v, act), v.id);
@@ -813,9 +838,9 @@ function userBody(b) {
 /** The typed prompt, with fenced code blocks as compact code cards (the composer
    serialises code blocks / long pastes as ``` fences). */
 function promptBody(text) {
-  if (!text.includes('```')) return text ? html`<div class="pr-user-text">${text}</div>` : '';
+  if (!text.includes('```')) return text ? html`<div class="pr-user-text">${noteText(text)}</div>` : '';
   return html`${parseFences(text).map((p) => {
-    if (p.kind === 'text') return p.text.trim() ? html`<div class="pr-user-text">${p.text.replace(/^\n+|\n+$/g, '')}</div>` : '';
+    if (p.kind === 'text') return p.text.trim() ? html`<div class="pr-user-text">${noteText(p.text.replace(/^\n+|\n+$/g, ''))}</div>` : '';
     const lines = p.text.split('\n').length;
     const body = html`<pre class="pr-user-code"><code>${p.text}</code></pre>`;
     const label = p.lang === 'text' ? t('ed.pasted') : p.lang || 'code';
@@ -1242,7 +1267,8 @@ function footHtml(seg, view) {
       ? html`<div class="pr-msg-actions is-ai" data-user="${seg.user?.id ?? ''}" data-blocks="${ids}">
           ${seg.blocks.length
             ? html`<button type="button" class="pr-msg-act" data-action="copy-turn" data-blocks="${ids}" data-tip="${t('msg.copy')}" data-tip-keep aria-label="${t('msg.copy')}">${icon('copy', 14)}${icon('check', 14, 'pr-ok')}</button>
-              <button type="button" class="pr-msg-act" data-action="export-turn" data-blocks="${ids}" data-tip="${t('exp.message')}" data-tip-desc="${t('exp.messageTip')}" aria-label="${t('exp.message')}" data-testid="export-message">${icon('download', 14)}</button>`
+              <button type="button" class="pr-msg-act" data-action="export-turn" data-blocks="${ids}" data-tip="${t('exp.message')}" data-tip-desc="${t('exp.messageTip')}" aria-label="${t('exp.message')}" data-testid="export-message">${icon('download', 14)}</button>
+              ${featureOn('docs') ? html`<button type="button" class="pr-msg-act" data-action="note-turn" data-blocks="${ids}" data-tip="${t('nt.save')}" data-tip-desc="${t('nt.saveTip')}" aria-label="${t('nt.save')}" data-testid="note-message">${icon('book', 14)}</button>` : ''}`
             : ''}
           ${seg.again
             ? html`<span class="pr-regen" data-testid="regen">
@@ -1510,7 +1536,7 @@ function render() {
       }
     } else if (seg.foot) {
       const files = seg.files || [];
-      const k = `${seg.blocks.map((b) => b.id).join(',')}|${files.map((f) => `${f.host || ''}:${f.path}:${f.added}:${f.removed}:${f.backup && restoredBackups.has(f.backup) ? 'r' : ''}`).join(',')}|${openChanges.has(seg.key)}|${getLang()}|${footKey(seg, view)}`;
+      const k = `${seg.blocks.map((b) => b.id).join(',')}|${files.map((f) => `${f.host || ''}:${f.path}:${f.added}:${f.removed}:${(f.backup && restoredBackups.has(f.backup)) || (f.note && restoredBackups.has(noteKey(f))) ? 'r' : ''}`).join(',')}|${openChanges.has(seg.key)}|${featureOn('docs')}|${getLang()}|${footKey(seg, view)}`;
       node = segs.get(seg.key);
       if (!node || node.dataset.k !== k) {
         const next = toNode(footHtml(seg, view));

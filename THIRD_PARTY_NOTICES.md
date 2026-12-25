@@ -33,7 +33,7 @@ Files copied **unmodified** (only a header comment added, 2026-11-28):
 | `app/ui/vendor/prism/ripple-core.js` | `ripple-core.js` |
 | `app/ui/vendor/prism/effort-slider.js` | `vendor/effort-slider/upstream-client.js` (see §2) |
 
-Files **adapted** from Obsidian Prism (modified 2026-11-28 to 2026-12-25; each file's header
+Files **adapted** from Obsidian Prism (modified 2026-11-28 to 2026-12-26; each file's header
 says so):
 
 | Path in this repo | Derived from |

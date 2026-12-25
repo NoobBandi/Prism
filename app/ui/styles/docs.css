@@ -132,3 +132,12 @@
 @media (max-width: 860px) { .dv-list { width: 210px; } .dv-sheet { padding-left: 24px; padding-right: 24px; } }
 @media (prefers-reduced-motion: reduce) { .dv-turn { transition: none; } }
 #stage[data-motion="off"] .dv-turn { transition: none; }
+
+/* ── Notes in conversations ─────────────────────────────────────────────── */
+.pr-note-link, .pr-md .pr-note-link { color: var(--link); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--link) 35%, transparent); cursor: pointer; }
+.pr-note-link:hover, .pr-md .pr-note-link:hover { border-bottom-color: var(--link); }
+.pr-note-link:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 55%, transparent); outline-offset: 2px; border-radius: 3px; }
+.pr-slash-item.is-note .pr-slash-name { font-family: var(--ag-v2-font-sans); max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }
+.pr-toast-act { all: unset; flex: none; pointer-events: auto; margin-left: 6px; padding: 3px 8px; border-radius: 6px; font-weight: 500; color: var(--link); cursor: pointer; }
+.pr-toast-act:hover { background: var(--hover-wash); }
+.pr-toast-act:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 55%, transparent); }

@@ -10,7 +10,7 @@
 // where it stands and holds its controls.
 // DOM structure and class names derived from Obsidian Prism workbench/app.js
 // (https://github.com/RMvdesi/obsidian-prism, Copyright (C) 2026 RMvdesi, GPL-3.0);
-// modified for the Prism desktop app, 2026-11-28 to 2026-12-05.
+// modified for the Prism desktop app, 2026-11-28 to 2026-12-26.
 
 import { state, activeView, emit, on } from './state.js';
 import { html, setHtml, morph, $, fmtUsd, modelBrand, lsGet, lsSet, easeSize, reveal, stopReveal, still } from './util.js';
@@ -28,6 +28,7 @@ import { createEditor } from './editor.js';
 import { togglePlusMenu, closePlusMenu } from './plus-menu.js';
 import { transport } from './transport.js';
 import { mentionables } from './groups.js';
+import { noteMentions } from './docs/names.js';
 import { pending, readFile, readPath, compose, parseMessage, clipIcon, imageIcon, MAX_FILES } from './attachments.js';
 import { attachedIds, hostById, statusOf, toneOf, stateText, labelOf, toggleAttached, connectHost, disconnectHost, hostState } from './hosts.js';
 import { isActive, kwAct } from './persist.js';
@@ -140,7 +141,7 @@ export function initComposer(root, { onSend, onStop }) {
     onSubmit: () => send(),
     commands: slashCommands,
     skills: skillList,
-    mentions: mentionables,
+    mentions: (q) => [...mentionables().filter((m) => m.id.toLowerCase().includes(q)), ...noteMentions(q)],
     onFiles: (list) => addFiles(list),
     imageWarn: () => visionOf() !== true,
   });

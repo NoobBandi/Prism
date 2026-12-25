@@ -36,6 +36,7 @@ import { html, setHtml, $, reveal, stopReveal, easeSize, settleIn } from './util
 import { icon } from './icons.js';
 import { t, getLang } from './i18n.js';
 import { diffHtml } from './diff.js';
+import { titleOf as noteTitle } from './docs/tree.js';
 import { hostById } from './hosts.js';
 import { isActive } from './persist.js';
 
@@ -375,6 +376,17 @@ function mcpInset(a) {
   </div>`;
 }
 
+/** A change to a note: the text's, or where the note goes. */
+function noteBody(a) {
+  if (!a.to) return html`${fileInset(a.path, a.diff)}
+    <p class="pr-approve-note is-remote">${icon('undo', 12)}<span>${t(a.created ? 'nt.newNote' : 'nt.editNote')}</span></p>`;
+  return html`<div class="pr-ap-inset pr-ap-cmd">
+      <div class="pr-approve-remote-read">${icon('file', 13)}<span class="pr-mono">${a.path}</span></div>
+      <div class="pr-approve-remote-read">${icon('arrow-right', 13)}<span class="pr-mono">${a.to}</span></div>
+    </div>
+    ${a.links ? html`<p class="pr-approve-note is-remote">${icon('link', 12)}<span>${t(a.links === 1 ? 'nt.links1' : 'nt.links', { n: a.links })}</span></p>` : ''}`;
+}
+
 function webOf(a) {
   const url = String(a.description || '').replace(/^fetch /, '');
   let host = '';
@@ -415,6 +427,7 @@ function bodyHtml(req) {
   }
   if (a.kind === 'mcp_tool') return mcpInset(a);
   if (a.kind === 'file_change') return fileInset(a.path, a.diff);
+  if (a.kind === 'note_change') return noteBody(a);
   if (req.tool === 'web_fetch') {
     const { url, host } = webOf(a);
     return html`<div class="pr-ap-inset pr-approve-web"><div class="pr-approve-web-host">${host || url}</div><div class="pr-approve-web-url pr-mono">${url}</div></div>`;
@@ -436,6 +449,7 @@ function titleOf(req) {
   if (kind === 'remote_file_read') return t('approval.qRemoteRead', { f: base || a.path, host });
   if (kind === 'command') return t('approval.qCommand');
   if (kind === 'file_change') return t('approval.qFile', { f: base || a.path });
+  if (kind === 'note_change') return t(a.to ? 'nt.qMove' : a.created ? 'nt.qNew' : 'nt.qEdit', { f: noteTitle(a.path) });
   if (kind === 'mcp_tool') return t('approval.qMcp', { tool: a.tool, server: a.server });
   if (req.tool === 'web_fetch') return t('approval.qWeb', { host: webOf(a).host || t('approval.thisSite') });
   return t('approval.qOther', { tool: req.tool });
@@ -445,7 +459,7 @@ function boxHtml(view, req) {
   const a = req.approval || {};
   const kind = a.kind;
   const web = req.tool === 'web_fetch';
-  const glyph = REMOTE.has(kind) ? 'server' : kind === 'command' ? 'terminal' : kind === 'file_change' ? 'file-edit' : kind === 'mcp_tool' ? 'plug' : web ? 'globe' : 'shield-alert';
+  const glyph = REMOTE.has(kind) ? 'server' : kind === 'command' ? 'terminal' : kind === 'file_change' ? 'file-edit' : kind === 'note_change' ? 'book' : kind === 'mcp_tool' ? 'plug' : web ? 'globe' : 'shield-alert';
   const prod = REMOTE.has(kind) && !!hostById(a.host)?.production;
   const choices = [{ d: 'approve', label: t('approval.allow') }];
   if (sessionOk(req)) choices.push({ d: 'approve_for_session', label: REMOTE.has(kind) ? t('approval.allowSessionHost', { host: a.host_label || a.host }) : t('approval.allowSession') });

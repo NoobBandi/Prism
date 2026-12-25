@@ -5,7 +5,7 @@
 // composer.
 // DOM structure and class names derived from Obsidian Prism workbench/app.js
 // (https://github.com/RMvdesi/obsidian-prism, Copyright (C) 2026 RMvdesi, GPL-3.0);
-// modified for the Prism desktop app, 2026-11-28 to 2026-12-25.
+// modified for the Prism desktop app, 2026-11-28 to 2026-12-26.
 
 import { state, emit, on } from './state.js';
 import { html, morph, $, lsGet, lsSet } from './util.js';
@@ -53,6 +53,7 @@ function threadAction(act, id) {
   if (act === 'open') actions.openThread(id);
   else if (act === 'copy-id') writeClipboard(id, t('sidebar.copiedId'));
   else if (act === 'copy-path') writeClipboard(transcriptPath(id), t('sidebar.copiedPath'));
+  else if (act === 'save-note') emit('note-conversation', { id });
   else if (act === 'export-md') emit('export-conversation', { id });
   else if (act === 'export-json') emit('export-conversation-json', { id });
   else if (act === 'pin' || act === 'unpin') setPinned(id, act === 'pin');

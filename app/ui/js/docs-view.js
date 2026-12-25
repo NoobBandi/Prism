@@ -15,6 +15,7 @@ import { choiceDialog, confirmDialog, promptDialog } from './dialogs.js';
 import { formModal, formHead, focusOnOpen } from './form-modal.js';
 import { noteKeeper } from './docs/note.js';
 import { webPage } from './docs/web.js';
+import { refreshNames, linkTo } from './docs/names.js';
 import { openUrl } from './providers/chatgpt.js';
 import { tabsHtml, tabName, settleRow, dragTabs } from './docs/tabs.js';
 import { group, treeHtml, recentHtml, foundHtml, hitsHtml, linksHtml, isNote, isPicture, titleOf, nameOf, dirOf } from './docs/tree.js';
@@ -23,6 +24,7 @@ const RECENT = 5;
 const PICTURE_LIMIT = 25 * 1024 * 1024; // as docs.rs
 
 let root;
+let ask;
 let where = null; // docs_state: { folder, exists, suggested }
 let entries = [];
 let tree = group([]);
@@ -77,8 +79,10 @@ const keeper = noteKeeper({
   },
 });
 
-export function initDocsView(el) {
+/** `ask(text)`: starts a conversation with `text` in its box. */
+export function initDocsView(el, fns) {
   root = el;
+  ({ ask } = fns);
   root.addEventListener('click', onClick);
   root.addEventListener('auxclick', onAuxClick);
   root.addEventListener('mousedown', (e) => e.button === 1 && e.target.closest('.dv-row-hit, .dv-tab') && e.preventDefault());
@@ -101,6 +105,12 @@ export function initDocsView(el) {
   });
   listenForDrops();
   on('view', (v) => v !== 'docs' && keeper.save());
+  // The AI changed one, or a change by it was taken back.
+  on('notes-changed', async () => {
+    if (state.view !== 'docs') return;
+    await looking;
+    look();
+  });
   window.addEventListener('blur', () => keeper.save());
   window.addEventListener('focus', () => state.view === 'docs' && look());
   onLang(() => {
@@ -110,8 +120,13 @@ export function initDocsView(el) {
   });
 }
 
-export function showDocs() {
-  look();
+/** `path`: the note to open. */
+export async function showDocs(path) {
+  await looking;
+  await look();
+  if (!path) return;
+  if (entryOf(path)) await open(path, { newTab: true });
+  else fail('not_found');
 }
 
 // ── The folder ──────────────────────────────────────────────────────────────
@@ -623,6 +638,13 @@ async function versions(path) {
   focusOnOpen(layer, () => $(list.length ? '.dv-ver' : '.pv-btn', layer)?.focus());
 }
 
+/** A new conversation that has the note in its first line. */
+async function askAbout(path) {
+  if (!(await leaving())) return;
+  await refreshNames();
+  ask(`${linkTo(path)} `);
+}
+
 // ── Menus ───────────────────────────────────────────────────────────────────
 
 const opener = () => window.__TAURI__?.opener;
@@ -641,6 +663,7 @@ function menuOf(path) {
     ...(dir ? [{ id: 'new', icon: 'file-edit', label: t('dv.new'), run: () => newNote(path) }, { id: 'newdir', icon: 'folder-plus', label: t('dv.newFolder'), run: () => newFolder(path) }, 'sep'] : []),
     { id: 'rename', icon: 'pencil', label: t('dv.rename'), run: () => rename(path) },
     { id: 'move', icon: 'folder', label: t('dv.moveTo'), run: () => moveTo(path) },
+    ...(!dir && isNote(path) && where.ai ? [{ id: 'ask', icon: 'message', label: t('nt.ask'), run: () => askAbout(path) }] : []),
     ...(keeper.note?.path === path ? [{ id: 'versions', icon: 'history', label: t('dv.versions'), run: () => versions(path) }] : []),
     'sep',
     ...fileItems(path, dir),
@@ -666,6 +689,11 @@ const placeMenu = () => [
   { id: 'refresh', icon: 'refresh', label: t('dv.refresh'), run: look },
   'sep',
   ...fileItems('', true),
+  'sep',
+  { id: 'ai', icon: 'message', label: t('nt.ai'), desc: t('nt.aiDesc'), checked: !!where.ai, run: async () => {
+    where = await call('docs_use', { ai: !where.ai }).catch((e) => (fail(e), where));
+    emit('notes-changed');
+  } },
   'sep',
   { id: 'change', icon: 'folder', label: t('dv.change'), run: async () => useFolder(await chooseFolder()) },
 ];

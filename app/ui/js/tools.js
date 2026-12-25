@@ -8,6 +8,7 @@ import { statHtml, totals } from './changes.js';
 import { jobState } from './background.js';
 import { labelOf, hostById } from './hosts.js';
 import { exitOnly } from './state.js';
+import { titleOf } from './docs/tree.js';
 
 const TOOL_ICON = {
   read_file: 'file',
@@ -30,6 +31,11 @@ const TOOL_ICON = {
   ssh_read_file: 'file',
   ssh_write_file: 'file-edit',
   ssh_apply_patch: 'file-edit',
+  notes_search: 'search',
+  notes_read: 'book',
+  notes_write: 'file-edit',
+  notes_edit: 'file-edit',
+  notes_move: 'folder',
 };
 
 /** Tools that act on an SSH host (their row carries the host). */
@@ -92,6 +98,9 @@ function str(v) {
   return typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v);
 }
 
+/** `[[Folder/Title.md|x]]` as a person would write it. */
+const noteName = (v) => str(v).replace(/^\[\[|\]\]$/g, '').split('|')[0].replace(/\.md$/i, '');
+
 /** One-line human summary of the arguments. */
 export function argsSummary(name, args) {
   const a = args && typeof args === 'object' ? args : {};
@@ -135,6 +144,15 @@ export function argsSummary(name, args) {
       return str(a.query);
     case 'web_fetch':
       return str(a.url).replace(/^https?:\/\//i, '');
+    case 'notes_search':
+      return [str(a.query), a.tag ? `#${str(a.tag).replace(/^#/, '')}` : '', str(a.folder)].filter(Boolean).join('  ·  ');
+    case 'notes_read':
+    case 'notes_edit':
+      return noteName(a.note);
+    case 'notes_write':
+      return noteName(a.path);
+    case 'notes_move':
+      return `${noteName(a.note)} → ${noteName(a.to)}`;
     case 'group_icon':
       return str(a.subject);
     case 'group_plan':
@@ -183,12 +201,19 @@ function prettyArgs(args) {
 function openTargets(b) {
   if (b.status !== 'ok') return [];
   if (REMOTE_TOOLS.has(b.name)) return [];
+  if (b.name.startsWith('notes_')) return [];
   if (b.changes?.length) return b.changes.filter((c) => c.kind !== 'deleted').map((c) => c.path).slice(0, 6);
   if (b.name === 'read_file' || b.name === 'write_file' || b.name === 'edit_file') {
     const p = b.args?.path || b.args?.file;
     return typeof p === 'string' && p ? [p] : [];
   }
   return [];
+}
+
+/** The note a finished call read or changed. */
+function noteTarget(b) {
+  if (b.status !== 'ok') return '';
+  return b.changes?.find((c) => c.note)?.path || (b.name === 'notes_read' && /^(.+\.(?:md|markdown)) \(changed /i.exec(b.output || '')?.[1]) || '';
 }
 
 const hostOf = (u) => { try { return new URL(u).host.replace(/^www\./, ''); } catch { return u; } };
@@ -232,7 +257,7 @@ export function toolCardHtml(b) {
   const summary = argsSummary(b.name, b.args);
   const dur = b.duration_ms != null ? fmtDuration(b.duration_ms) : '';
   const out = b.output || '';
-  const mono = b.name !== 'update_plan' && b.name !== 'web_search';
+  const mono = b.name !== 'update_plan' && b.name !== 'web_search' && !b.name.startsWith('notes_');
   const sumHtml = PATHY.has(b.name) ? pathHtml(summary) : summary;
   const web = b.name === 'web_search' || b.name === 'web_fetch';
   const sources = web ? webSources(b) : [];
@@ -267,6 +292,7 @@ export function toolCardHtml(b) {
             ${openTargets(b).length
               ? html`<div class="pr-tool-open">${openTargets(b).map((p) => html`<button type="button" class="pr-tool-open-btn" data-action="open-file" data-path="${p}">${icon('file-code', 12)}<span>${t('wb.openIn', { name: p.split('/').pop() })}</span></button>`)}</div>`
               : ''}
+            ${noteTarget(b) ? html`<div class="pr-tool-open"><button type="button" class="pr-tool-open-btn" data-action="open-note" data-path="${noteTarget(b)}">${icon('book', 12)}<span>${t('nt.openIn', { f: titleOf(noteTarget(b)) })}</span></button></div>` : ''}
             ${b.job ? jobHtml(b) : ''}
             ${web && b.status === 'ok' && (sources.length || hostedSearch) ? sourcesHtml(b, sources) : ''}
             ${hostedSearch ? '' : html`<div class="pr-tool-sec">

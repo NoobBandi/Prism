@@ -367,7 +367,7 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
     const m = /(^|\s)\$([\w.-]{0,64})$/.exec(ta.value.slice(0, ta.selectionStart));
     return m ? { ta, from: ta.selectionStart - m[2].length - 1, q: m[2].toLowerCase() } : null;
   }
-  /** `@member` being typed before the caret (group conversations): { ta, from, q }. */
+  /** `@member` (group conversations) or `@note` being typed before the caret: { ta, from, q }. */
   function mentionQuery() {
     const ta = document.activeElement;
     if (!ta || !host.contains(ta) || !ta.matches('textarea.pr-seg-text') || ta.selectionStart !== ta.selectionEnd) return null;
@@ -390,7 +390,7 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
     }
     if (!items.length && (at = mentionQuery())) {
       kind = 'member';
-      items = (mentions() || []).filter((m) => m.id.toLowerCase().includes(at.q)).slice(0, 8);
+      items = (mentions(at.q) || []).slice(0, 8);
     }
     let pop = $('.pr-slash', host.parentElement);
     if (!items.length) {
@@ -408,9 +408,9 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
     setHtml(
       pop,
       kind === 'member'
-        ? html`<div class="pr-slash-label">${t('grp.mention')}</div>${items.map(
-            (c, i) => html`<button type="button" role="option" class="pr-slash-item is-skill" data-ed="slash" data-id="${c.id}" aria-selected="${i === slash.idx}">
-              <span class="pr-slash-ico">${icon('agents', 13)}</span><span class="pr-slash-name">@${c.id}</span><span class="pr-slash-desc">${c.desc}</span>
+        ? html`${items.map(
+            (c, i) => html`${i && !c.note === !items[i - 1].note ? '' : html`<div class="pr-slash-label">${t(c.note ? 'dv.nav' : 'grp.mention')}</div>`}<button type="button" role="option" class="pr-slash-item is-skill ${c.note ? 'is-note' : ''}" data-ed="slash" data-id="${c.id}" aria-selected="${i === slash.idx}">
+              <span class="pr-slash-ico">${icon(c.note ? 'file' : 'agents', 13)}</span><span class="pr-slash-name">${c.note ? c.name : `@${c.id}`}</span><span class="pr-slash-desc">${c.desc}</span>
               ${i === slash.idx ? html`<kbd>↵</kbd>` : ''}</button>`,
           )}`
         : kind === 'skill'
@@ -432,7 +432,7 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
       $('.pr-slash', host.parentElement)?.remove();
       slash = null;
       const end = ta.selectionStart;
-      const ins = `${kind === 'member' ? '@' : '$'}${id} `;
+      const ins = id.startsWith('[[') ? `${id} ` : `${kind === 'member' ? '@' : '$'}${id} `;
       ta.value = ta.value.slice(0, from) + ins + ta.value.slice(end).replace(/^ /, '');
       ta.selectionStart = ta.selectionEnd = from + ins.length;
       ta.focus();

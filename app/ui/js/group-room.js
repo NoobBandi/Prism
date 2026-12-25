@@ -21,6 +21,7 @@ import { renderMarkdown } from './markdown.js';
 import { faceHtml, facesHtml } from './faces.js';
 import { rowsOf, stateOf, lastText, isAssign, memberOf, questionsHtml, fillThumbs, whyNot } from './groups.js';
 import { mentionsHtml, markMentions } from './group-mention.js';
+import { noteText } from './docs/names.js';
 import { parseMessage, fileChipHtml, imageChipHtml } from './attachments.js';
 import { folderLabel, isScratch } from './projects.js';
 import { openPending } from './persist.js';
@@ -282,7 +283,7 @@ function meHtml(it, g) {
   const chips = [...pics, ...docs];
   return html`<div class="gp-me" data-key="${it.key}" data-quiet="${it.quiet}" data-testid="group-me">
     ${chips.length ? html`<div class="gp-me-files pr-att-row">${chips}</div>` : ''}
-    ${parsed.prompt ? html`<div class="gp-me-bubble pr-selectable">${mentionsHtml(parsed.prompt, g)}</div>` : ''}
+    ${parsed.prompt ? html`<div class="gp-me-bubble pr-selectable">${noteText(parsed.prompt, (s) => mentionsHtml(s, g))}</div>` : ''}
     ${it.when ? html`<time class="gp-me-time">${hhmm(it.when)}</time>` : ''}
   </div>`;
 }
@@ -319,6 +320,7 @@ function doing(b) {
     if (/^(read_file|list_dir|grep|glob|repo_map)$/.test(n)) return t('grp.room.doing.read');
     if (/^(write_file|edit_file|apply_patch)$/.test(n)) return t('grp.room.doing.write');
     if (/^web_/.test(n)) return t('grp.room.doing.web');
+    if (/^notes_/.test(n)) return t(/^notes_(search|read)$/.test(n) ? 'grp.room.doing.read' : 'grp.room.doing.write');
     if (/plan$/.test(n)) return t('grp.room.doing.plan');
     if (isAssign(b)) return t('grp.room.doing.hand');
     return t('grp.room.doing.work');

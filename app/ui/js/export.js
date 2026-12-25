@@ -21,6 +21,7 @@ import { toolVerb, argsSummary } from './tools.js';
 import { roomRows } from './group-room.js';
 import { modelLabel } from './picker.js';
 import { providerLabel } from './providers/core.js';
+import { saveNote } from './docs/chat.js';
 import { saveText, fileName, convTitle, isoMinute } from './save.js';
 
 let loadThread = null;
@@ -29,6 +30,12 @@ let loadThread = null;
 export function initExport(fns) {
   loadThread = fns.loadThread;
   on('export-conversation', (ev) => exportConversation(ev.id));
+  on('note-conversation', async ({ id }) => {
+    const md = chatMarkdown(await loaded(id), state.threads.find((x) => x.id === id));
+    // The note has its title already.
+    if (md) saveNote(convTitle(id), md.replace(/^# .*\n+/, ''));
+    else emit('toast', { level: 'info', text: t('exp.empty') });
+  });
   on('export-conversation-json', (ev) => exportConversationJson(ev.id));
   on('export-group', (ev) => exportGroup(ev.id));
 }

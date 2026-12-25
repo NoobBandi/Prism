@@ -11,6 +11,7 @@ import { t } from './i18n.js';
 import { extractMath, insertMath } from './math.js';
 import { decorateTables } from './tables.js';
 import { zhFragment } from './zh.js';
+import { markNotes } from './docs/names.js';
 
 const marked = new Marked({ gfm: true, breaks: false });
 
@@ -69,6 +70,7 @@ export function renderMarkdown(el, text, { streaming = false, zh = false } = {})
   insertMath(frag, math);
   frag.querySelectorAll('pre').forEach((pre) => pre.replaceWith(codeCard(pre)));
   decorateTables(frag);
+  markNotes(frag);
   if (zh) zhFragment(frag);
   frag.querySelectorAll('blockquote').forEach((q) => q.classList.add('ag-v2-md-quote'));
   frag.querySelectorAll('a[href]').forEach((a) => {

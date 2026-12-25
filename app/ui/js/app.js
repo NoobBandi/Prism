@@ -42,6 +42,7 @@ import { initImages, openImageSession, newImageSession, openImageWorks, loadImag
 import { initProjectsView, showProjects, projectsTitle, leaveProjectPage } from './projects-view.js';
 import { initGroupsView, showGroups, groupsTitle, loadGroups, groupFolder } from './groups-view.js';
 import { initDocsView, showDocs } from './docs-view.js';
+import { initNotes } from './docs/chat.js';
 import { groupStatusOf } from './state.js';
 import { openSearch } from './search.js';
 import { attachReplies, syncReplies } from './regen.js';
@@ -98,8 +99,12 @@ initSidebar($('#sidebar'), { newChat: newLooseChat, startChat: startChatIn, open
 initImages($('#view-images'));
 initProjectsView($('#view-projects'), { openThread, startChat: startChatIn, focusComposer });
 initGroupsView($('#view-groups'), { startGroup, openThread, send: (text, images, meta) => send(text, images, meta), stop: () => stop(), loadThread });
-initDocsView($('#view-docs'));
+initDocsView($('#view-docs'), { ask: (text) => {
+  newLooseChat();
+  setComposerText(text);
+} });
 initExport({ loadThread });
+initNotes();
 initSettings($('#settings-layer'), { reloadConfig });
 initInspector($('#inspector'));
 initApproval();
@@ -134,11 +139,12 @@ on('features', (id) => {
 });
 on('open-projects', (next) => openProjectsView(next));
 on('open-groups', (next) => openGroupsView(next));
-on('open-docs', () => {
+on('open-docs', (at) => {
   state.activeId = null;
   emit('active');
+  if (state.settingsOpen) closeSettingsModal();
   setView('docs');
-  showDocs();
+  showDocs(at?.path);
 });
 on('groups-title', () => renderTitlebar());
 on('open-settings', (tab) => openSettings(tab));
@@ -394,12 +400,15 @@ transport.on((payload) => {
     // An answer made again: its prompt's kept answers, as the engine numbered them.
     if (view.regenFor) syncReplies(view, { errorText });
   }
+  // A note was changed, by whoever in whichever conversation.
+  const inner = ev.type === 'subagent' || ev.type === 'group_member' ? ev.event : ev;
+  if (inner?.type === 'file_changes' && inner.changes?.some((c) => c.note)) emit('notes-changed');
   if (ev.type === 'tool_call_end' && !ev.is_error && isActive) {
     const b = view.blocks.find((x) => x.kind === 'tool' && x.call_id === ev.call_id);
-    if (b && (/write|patch|edit/.test(b.name) || b.changes?.length)) emit('files-changed', { cwd: view.session?.cwd || '', paths: (b.changes || []).map((c) => c.path) });
+    if (b && !b.name.startsWith('notes_') && (/write|patch|edit/.test(b.name) || b.changes?.length)) emit('files-changed', { cwd: view.session?.cwd || '', paths: (b.changes || []).map((c) => c.path) });
   }
   // A subagent wrote files: refresh the workbench like for the main agent.
-  if ((ev.type === 'subagent' || ev.type === 'group_member') && ev.event?.type === 'file_changes' && isActive) {
+  if (inner !== ev && inner?.type === 'file_changes' && !inner.changes?.every((c) => c.note) && isActive) {
     emit('files-changed', { cwd: view.session?.cwd || '', paths: (ev.event.changes || []).map((c) => c.path) });
   }
   if (ev.type === 'session_configured' && !ev.context_window) fillContextWindow(view);
