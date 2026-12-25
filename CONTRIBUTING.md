@@ -57,6 +57,7 @@ On macOS, `scripts/macos-dev-signing.sh setup` (once) and then `scripts/macos-de
 ```text
 crates/protocol   Types shared by the engine and UI: messages, model requests, stream events, ops
 crates/config     ~/.prism/config.toml, provider presets, endpoint resolving, keyring access, MCP
+crates/notes      The documents folder: its files and the links between the notes
 crates/engine     The agent engine
   provider/         OpenAI-compatible, Anthropic, Gemini, OpenAI Responses, models.dev catalog
   agent/            Thread loop (one tokio task per conversation), cancel, interject, build/plan

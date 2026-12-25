@@ -79,6 +79,12 @@ async fn prism_call(
         }
         return app.opener().open_path(path.to_string_lossy(), None::<&str>).map(|()| Value::Null).map_err(|e| e.to_string());
     }
+    // A note, picture or PDF of the documents folder, in the system's own app for it.
+    if cmd == "docs_open_file" {
+        let path = args.as_ref().and_then(|a| a.get("path")).and_then(Value::as_str).unwrap_or_default();
+        let path = prism_bridge::docs::file_to_open(path)?;
+        return app.opener().open_path(path.to_string_lossy(), None::<&str>).map(|()| Value::Null).map_err(|e| e.to_string());
+    }
     let handler = state.0.clone();
     let _awake = LONG_CALLS.contains(&cmd.as_str()).then(|| work.hold());
     let out = handler.call(&cmd, args.unwrap_or(Value::Null)).await;
