@@ -11,6 +11,7 @@
 //! | simple shell with session-approved prefix | Allow | Allow | Allow |
 //! | other shell | Allow | Ask | Ask |
 //! | file change to a sensitive path (`.git/`, `.env*`, `.ssh/`, keys ...) | Allow | Ask | Ask (even if session-approved) |
+//! | a note of the documents folder, an MCP tool that writes | Allow | Ask unless tool session-approved | Ask unless tool session-approved |
 //! | other file change / other tool | Allow | Allow | Ask unless tool session-approved |
 //!
 //! ¹ never remembered for the conversation: it would go around the SSH
@@ -472,8 +473,9 @@ pub fn evaluate(
             }
         },
         // MCP tools that are not read-only act on outside systems (open an
-        // issue, write a row): asked even in "dangerous only" mode.
-        ApprovalKind::McpTool { .. } => match policy {
+        // issue, write a row), and notes are the person's own words, with no
+        // git behind them: asked even in "dangerous only" mode.
+        ApprovalKind::McpTool { .. } | ApprovalKind::NoteChange { .. } => match policy {
             ApprovalPolicy::FullAuto => Decision::Allow,
             _ => {
                 if session.tools.contains(tool) {

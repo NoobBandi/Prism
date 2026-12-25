@@ -162,7 +162,7 @@ fn fc(path: &str, kind: FileChangeKind, added: u32, removed: u32) -> FileChange 
     if ctx > 0 {
         diff.push_str(" // unchanged line 3\n");
     }
-    FileChange { path: path.into(), kind, added, removed, diff, host: None, backup: None }
+    FileChange { path: path.into(), kind, added, removed, diff, host: None, backup: None, note: None }
 }
 
 fn now() -> String {

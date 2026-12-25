@@ -662,6 +662,7 @@ pub fn fingerprint(tool: &str, kind: &ApprovalKind, cwd: &str) -> String {
     let body = match kind {
         ApprovalKind::Command { command, cwd: c, .. } => format!("cmd\u{1f}{}\u{1f}{}", norm(command), c),
         ApprovalKind::FileChange { path, diff } => format!("file\u{1f}{path}\u{1f}{:016x}", fnv(diff.as_bytes())),
+        ApprovalKind::NoteChange { path, diff, to, .. } => format!("note\u{1f}{path}\u{1f}{}\u{1f}{:016x}", to.as_deref().unwrap_or(""), fnv(diff.as_bytes())),
         ApprovalKind::McpTool { server, tool, arguments } => format!("mcp\u{1f}{server}\u{1f}{tool}\u{1f}{}", norm(arguments)),
         ApprovalKind::Other { description } => format!("other\u{1f}{}", norm(description)),
         ApprovalKind::RemoteCommand { host, command, cwd: c, .. } => format!("rcmd\u{1f}{host}\u{1f}{}\u{1f}{c}", norm(command)),
@@ -694,6 +695,8 @@ pub fn approval_summary(tool: &str, kind: &ApprovalKind) -> String {
     match kind {
         ApprovalKind::Command { command, .. } => one(command),
         ApprovalKind::FileChange { path, .. } => format!("{tool} {path}"),
+        ApprovalKind::NoteChange { path, to: Some(to), .. } => format!("{tool} {path} → {to}"),
+        ApprovalKind::NoteChange { path, .. } => format!("{tool} {path}"),
         ApprovalKind::McpTool { server, tool, .. } => format!("{server} › {tool}"),
         ApprovalKind::Other { description } => format!("{tool}: {}", one(description)),
         ApprovalKind::RemoteCommand { host_label, command, .. } => format!("{host_label}: {}", one(command)),
@@ -721,6 +724,8 @@ pub fn hard_ask(kind: &ApprovalKind) -> bool {
             WORDS.iter().any(|w| c.contains(w)) || c.contains("| sh ") || c.contains("| bash ")
         }
         ApprovalKind::FileChange { path, .. } => path.starts_with('/') || path.starts_with('~') || path.split(['/', '\\']).any(|p| p == ".."),
+        // Every note keeps the text a change replaced.
+        ApprovalKind::NoteChange { .. } => false,
         ApprovalKind::McpTool { .. } => true,
         ApprovalKind::Other { .. } => false,
     }

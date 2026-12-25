@@ -275,6 +275,18 @@ impl Renderer {
                     self.line(&format!("  {DIM}… {} more lines{RESET}", lines.len() - max));
                 }
             }
+            ApprovalKind::NoteChange { path, to: Some(to), links, .. } => {
+                self.line(&format!("  {BOLD}{path} → {to}{RESET}"));
+                if *links > 0 {
+                    self.line(&format!("  {DIM}links in {links} other note(s) go along{RESET}"));
+                }
+            }
+            ApprovalKind::NoteChange { path, diff, .. } => {
+                self.line(&format!("  {BOLD}note {path}{RESET}"));
+                for l in diff.lines().take(120) {
+                    self.line(&format!("  {l}"));
+                }
+            }
             ApprovalKind::Other { description } => self.line(&format!("  {description}")),
             ApprovalKind::McpTool { server, tool, arguments } => {
                 self.line(&format!("  {BOLD}{server} › {tool}{RESET}"));

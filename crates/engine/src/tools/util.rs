@@ -190,6 +190,7 @@ pub fn file_change(rel: &str, old: Option<&str>, new: Option<&str>) -> prism_pro
         diff,
         host: None,
         backup: None,
+        note: None,
     }
 }
 

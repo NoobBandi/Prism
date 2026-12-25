@@ -128,6 +128,7 @@ pub mod apply_patch;
 pub mod background;
 pub mod grep;
 pub mod list_dir;
+pub mod notes;
 pub mod read_file;
 pub mod registry;
 pub mod repo_map;
