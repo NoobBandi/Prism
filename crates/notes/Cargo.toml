@@ -7,7 +7,6 @@ description = "Prism's documents: a folder of Markdown notes, their files and th
 
 [dependencies]
 serde.workspace = true
-serde_json.workspace = true
 trash = "5"
 
 [dev-dependencies]
