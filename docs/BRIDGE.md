@@ -563,7 +563,7 @@ One folder of Markdown notes. Paths are relative to it, with `/`; names that sta
 | `docs_rename` / `docs_move` | `{ path, name, links? }` / `{ path, dir, links? }` | `Entry` and `links: { changed, left }`. `exists`: nothing is ever replaced. With `links: true` the links to it in other notes are changed too; `left`: notes that could not be |
 | `docs_touches` | `{ path, name }` or `{ path, dir }` | `{ path, links }[]` — the notes such a rename would change |
 | `docs_names` | – | `{ path, title, aliases }[]` — what a `[[link]]` can lead to |
-| `docs_resolve` | `{ from?, target }` | the path of the note a link means, or `null` |
+| `docs_resolve` | `{ from?, target, markdown? }` | the path of the note a link means, or `null`; `markdown`: the target of a `[words](note.md)`, not of a `[[note]]` |
 | `docs_about` | `{ path }` | `{ headings, tags, aliases, backlinks, unlinked }`; `backlinks` / `unlinked`: `{ path, title, mentions: { line, snippet, range }[] }[]`, ranges in characters |
 | `docs_search` | `{ query, limit? }` | `{ path, title, title_ranges, line, snippet, ranges }[]`, best first |
 | `docs_trash` | `{ path }` | `null`, moved to the system's Trash |

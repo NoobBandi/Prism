@@ -219,7 +219,8 @@ fn call_in(home: &Path, cmd: &str, args: &Value) -> Option<Result<Value, String>
         "docs_about" => docs(home).and_then(|d| with_index(&d, |i| about(i, path()?))),
         "docs_resolve" => docs(home).and_then(|d| {
             let to = arg(args, "target")?;
-            Ok(json!(with_index(&d, |i| i.resolve(or_empty(args, "from"), to, LinkKind::Wiki).map(str::to_string))))
+            let kind = if args["markdown"] == true { LinkKind::Markdown } else { LinkKind::Wiki };
+            Ok(json!(with_index(&d, |i| i.resolve(or_empty(args, "from"), to, kind).map(str::to_string))))
         }),
         "docs_search" => docs(home).and_then(|d| out(Ok(with_index(&d, |i| i.search(or_empty(args, "query"), args["limit"].as_u64().unwrap_or(50).min(200) as usize))))),
         "docs_add_picture" => docs(home).and_then(|d| add_picture(&d, args)),
@@ -323,6 +324,7 @@ mod tests {
         assert_eq!((a["backlinks"][0]["path"].as_str(), a["unlinked"][0]["path"].as_str(), a["headings"][0]["text"].as_str()), (Some("菜單.md"), Some("日記.md"), Some("算法")));
         assert_eq!(call("docs_resolve", json!({ "from": "菜單.md", "target": "成本" })).unwrap(), "計畫/成本.md");
         assert_eq!(call("docs_resolve", json!({ "from": "菜單.md", "target": "沒有" })).unwrap(), Value::Null);
+        assert_eq!(call("docs_resolve", json!({ "from": "計畫/成本.md", "target": "../菜單.md", "markdown": true })).unwrap(), "菜單.md");
         assert_eq!(call("docs_search", json!({ "query": "38" })).unwrap()[0]["path"], "計畫/成本.md");
         assert_eq!(call("docs_names", json!({})).unwrap().as_array().unwrap().len(), 3);
         let to = json!({ "path": "計畫/成本.md", "name": "試算", "links": true });
