@@ -14,6 +14,8 @@ import {
   drawSelection, highlightSpecialChars, history, historyKeymap, indentUnit, indentWithTab, keymap, markdown, markdownLanguage,
 } from '../../vendor/codemirror/codemirror.js';
 import { t } from '../i18n.js';
+import { icon } from '../icons.js';
+import { setHtml } from '../util.js';
 import { WikiLink, isComposing, livePreview } from './live.js';
 import { difference, docHost, drawnTables, insertTable, pickSize, rebuild } from './table.js';
 
@@ -88,21 +90,22 @@ function noteList(cx) {
 
 // "/" at the start of a line: what can be put here.
 const BLOCKS = [
-  ['de.b.table', null],
-  ['de.b.heading', '## '],
-  ['de.b.list', '- '],
-  ['de.b.task', '- [ ] '],
-  ['de.b.numbered', '1. '],
-  ['de.b.callout', '> [!tip] '],
-  ['de.b.rule', '---\n'],
+  ['de.b.table', null, 'table'],
+  ['de.b.heading', '## ', 'heading'],
+  ['de.b.list', '- ', 'list'],
+  ['de.b.task', '- [ ] ', 'check-square'],
+  ['de.b.numbered', '1. ', 'list-numbered'],
+  ['de.b.callout', '> [!tip] ', 'bulb'],
+  ['de.b.rule', '---\n', 'rule'],
 ];
 function blockList(cx) {
   if (cx.view?.composing) return null;
   const typed = cx.matchBefore(/^\/[^\s\/]*/);
   if (!typed) return null;
   const key = fold(typed.text.slice(1));
-  const options = BLOCKS.map(([name, insert]) => ({
+  const options = BLOCKS.map(([name, insert, ico]) => ({
     label: t(name),
+    ico,
     apply(view, _option, from, to) {
       view.dispatch({ changes: { from, to, insert: insert || '' }, selection: { anchor: from + (insert || '').length }, userEvent: 'input.complete' });
       if (!insert) insertTable(view);
@@ -114,8 +117,19 @@ function blockList(cx) {
 // ── The state of a note, and of a cell in it ────────────────────────────────
 
 const markdownText = (addKeymap) => markdown({ base: markdownLanguage, extensions: [WikiLink], addKeymap, completeHTMLTags: false });
+/** The picture before what "/" offers; notes after `[[` have none. */
+const optionIcon = {
+  position: 20,
+  render({ ico }) {
+    if (!ico) return null;
+    const el = document.createElement('span');
+    el.className = 'de-ico';
+    setHtml(el, icon(ico, 16));
+    return el;
+  },
+};
 const offer = (...sources) => [
-  autocompletion({ override: sources, icons: false, activateOnTypingDelay: 40, tooltipClass: () => 'de-list' }),
+  autocompletion({ override: sources, icons: false, addToOptions: [optionIcon], activateOnTypingDelay: 40, tooltipClass: () => 'de-list' }),
   keymap.of(completionKeymap),
 ];
 /** No spell checking or automatic capitals: they rewrite Markdown and names. */
