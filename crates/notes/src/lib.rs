@@ -6,12 +6,14 @@
 //! - [`store`]: the folder itself: its tree, and making, saving, renaming,
 //!   moving and removing notes, with a copy of the old text kept each time.
 //! - [`index`]: what the notes say about each other: links, tags, search.
+//! - [`shared`]: which folder it is, and what the page and the AI share.
 //!
 //! Every path that comes in or goes out is relative to the folder, with `/`
 //! between its parts. Folders and files whose name starts with a dot
 //! (`.obsidian`, `.git`, `.trash`) are never listed, read or written.
 
 pub mod index;
+pub mod shared;
 pub mod store;
 
 use std::path::Path;

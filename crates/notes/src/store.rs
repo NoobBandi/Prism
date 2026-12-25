@@ -205,7 +205,7 @@ impl Docs {
         if abs.is_dir() { Ok(abs) } else { Err("not_found".into()) }
     }
 
-    fn entry(&self, rel: &str) -> Res<Entry> {
+    pub fn entry(&self, rel: &str) -> Res<Entry> {
         let m = std::fs::metadata(self.place(rel)?).map_err(io)?;
         Ok(Entry { path: rel.to_string(), dir: m.is_dir(), size: if m.is_dir() { 0 } else { m.len() }, mtime_ms: mtime_ms(&m) })
     }
@@ -415,7 +415,8 @@ impl Docs {
         self.relocate(path, &self.moved(path, dir)?)
     }
 
-    fn relocate(&self, from: &str, to: &str) -> Res<Entry> {
+    /// Gives a note, file or folder another path. Nothing is ever replaced.
+    pub fn relocate(&self, from: &str, to: &str) -> Res<Entry> {
         if from == to {
             return self.entry(from);
         }
