@@ -173,7 +173,7 @@ fn push_environment(s: &mut String, cwd: &Path, date: &str) {
     }
 }
 
-fn push_agents_md(s: &mut String, agents_md: Option<&str>) {
+pub(super) fn push_agents_md(s: &mut String, agents_md: Option<&str>) {
     if let Some(md) = agents_md {
         s.push_str("\n\n# Project instructions (AGENTS.md)\nThe project provides these instructions; follow them unless they conflict with the user's request.\n\n");
         s.push_str(md);

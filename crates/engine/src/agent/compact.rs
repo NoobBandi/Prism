@@ -65,7 +65,7 @@ impl Thread {
         }
         self.rec.messages = msgs;
         let after = self.full_request_estimate();
-        self.rec.context_tokens = after;
+        self.set_context_tokens(after);
         self.msgs_at_usage = self.rec.messages.len();
         self.emit(Event::Compacted {
             tokens_before: before_est,

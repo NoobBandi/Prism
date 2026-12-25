@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::reply::{ContinueCtx, Reply, StepTiming, CUT_OFF_CALL};
 use super::{new_id, prompt, Cancelled, Thread};
-use crate::context;
+use crate::context::{self, breakdown};
 use crate::policy::{self, Decision};
 use crate::provider::{Provider, ProviderError};
 use crate::tools::{DynTool, ToolContext, ToolError, ToolOutput};
@@ -401,7 +401,31 @@ impl Thread {
             && !self.rec.messages.iter().any(|m| m.role == Role::User)
     }
 
+    /// Set how full the context is, and what it is made of.
+    pub(super) fn set_context_tokens(&mut self, tokens: u64) {
+        self.rec.context_tokens = tokens;
+        if self.fixed.is_none() {
+            // Resumed, and nothing asked yet.
+            self.fixed = Some(self.measured_request().1);
+        }
+        let threshold = self.config.auto_compact_threshold;
+        self.rec.context_breakdown = self.fixed.as_ref().map(|f| f.parts(tokens, self.context_window(), threshold));
+    }
+
     pub(super) fn build_request(&self) -> ModelRequest {
+        self.assemble_request().0
+    }
+
+    /// [`Self::build_request`], and the size of what is in it besides the messages.
+    fn measured_request(&self) -> (ModelRequest, breakdown::Fixed) {
+        let (req, memory, skills) = self.assemble_request();
+        let fixed = breakdown::Fixed::measure(req.system.as_deref().unwrap_or(""), &memory, &skills, &req.tools);
+        (req, fixed)
+    }
+
+    /// The request, with the sections of its system prompt that are counted
+    /// apart: project instructions (by source) and the skills list.
+    fn assemble_request(&self) -> (ModelRequest, Vec<(String, String)>, String) {
         // In a copy of the work folder the project is still the work folder.
         let project = self.project.as_deref().unwrap_or(&self.cwd);
         let agents_md = context::load_agents_md(project);
@@ -414,9 +438,19 @@ impl Thread {
         };
         self.push_group_prompt(&mut system);
         self.push_persist_prompt(&mut system);
-        if let Some(p) = prism_config::projects::described_project(project) {
-            prompt::push_project(&mut system, &p);
+        let mut memory = Vec::new();
+        if agents_md.is_some() {
+            let mut s = String::new();
+            prompt::push_agents_md(&mut s, agents_md.as_deref());
+            memory.push(("AGENTS.md".to_string(), s));
         }
+        if let Some(p) = prism_config::projects::described_project(project) {
+            let mut s = String::new();
+            prompt::push_project(&mut s, &p);
+            system.push_str(&s);
+            memory.push((p.name.clone(), s));
+        }
+        let mut skills = String::new();
         let extra = self.config.extra_prompt(&self.rec.provider, &self.rec.model, self.rec.extra_prompt.as_ref());
         let mut messages = self.rec.messages.clone();
         // A reply's numbers are for the UI, never for the model.
@@ -429,6 +463,7 @@ impl Thread {
             let set = crate::skills::discover(&self.cwd, home, dirs::home_dir().as_deref(), &self.config.skills.disabled);
             if let Some(sec) = crate::skills::prompt_section(&set, &messages) {
                 system.push_str(&sec);
+                skills = sec;
             }
             crate::skills::inline_invoked(&set, &mut messages);
         }
@@ -457,7 +492,7 @@ impl Thread {
             (Some(a), Some(b)) => Some(a.max(b)),
             (a, b) => a.or(b),
         };
-        ModelRequest {
+        let req = ModelRequest {
             model: self.rec.model.clone(),
             system: Some(system),
             messages,
@@ -472,7 +507,8 @@ impl Thread {
             continue_final: false,
             conversation: Some(self.rec.id.clone()),
             paid_cache_writes: self.model_info.as_ref().and_then(|m| m.cache_write_price_per_mtok).is_some_and(|p| p > 0.0),
-        }
+        };
+        (req, memory, skills)
     }
 
     /// The server refused this model's pictures: requests leave them out from
@@ -572,7 +608,8 @@ impl Thread {
                     return TurnEndReason::Error;
                 }
             };
-            let mut req = self.build_request();
+            let (mut req, fixed) = self.measured_request();
+            self.fixed = Some(fixed);
             let asked_search = req.web_search;
             let pictures = req.messages.iter().flat_map(|m| &m.parts).filter(|p| matches!(p, Part::Image { .. })).count();
             let req_estimate =
@@ -733,7 +770,7 @@ impl Thread {
         } else {
             last.input_tokens
         };
-        self.rec.context_tokens = input + last.output_tokens;
+        self.set_context_tokens(input + last.output_tokens);
         self.msgs_at_usage = self.rec.messages.len();
         self.emit_token_usage_with(reply);
     }
