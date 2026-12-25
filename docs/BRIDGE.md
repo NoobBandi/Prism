@@ -195,6 +195,13 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
     is false (production hosts, `sudo`, commands that reach another host).
     `approval.kind == "command"` with `"ssh": true` is a local `ssh`/`scp`/
     `rsync` to a host: always asked, never remembered.
+  - Changes to the person's notes (`notes_write`, `notes_edit`, `notes_move`)
+    ask with `approval.kind == "note_change"` (`{path, diff, created, to?,
+    links}`; paths in the documents folder; `to`: it is moved there, and the
+    links to it in `links` other notes change too). Their `file_changes`
+    entries have `note` (`{mtime_ms, version?, from?}`): give it to
+    `docs_undo` to take the change back. They are not in the workspace, so
+    there is no checkpoint for them.
   - `session_configured` has `ssh_hosts` (left out when empty): the hosts
     attached to the conversation (`Op::SetHosts {hosts}` changes them).
     `file_changes` entries of remote files have `host` and `backup` (restore
