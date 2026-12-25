@@ -14,4 +14,5 @@ unicode-normalization = "0.1"
 memchr = "2"
 
 [dev-dependencies]
+serde_json = { workspace = true }
 tempfile = "3"

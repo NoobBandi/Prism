@@ -6,8 +6,10 @@
 //! Commands: see "Documents" in `docs/BRIDGE.md`. Errors are short codes.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use prism_config::prism_home;
+use prism_notes::index::{Index, LinkKind};
 use prism_notes::store::{Docs, Save};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -36,6 +38,54 @@ fn docs(home: &Path) -> Result<Docs, String> {
     // (FNV-1a, written out: std's hash may change, and these names must not.)
     let id = root.to_string_lossy().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
     Ok(Docs::new(&root, home.join("docs-versions").join(format!("{id:016x}"))))
+}
+
+/// What the notes of the folder in use say about each other. Read again from
+/// the files that changed each time it is asked, so it is never behind them.
+static INDEX: Mutex<Option<(PathBuf, Index)>> = Mutex::new(None);
+
+fn with_index<T>(d: &Docs, f: impl FnOnce(&Index) -> T) -> T {
+    let mut held = INDEX.lock().unwrap_or_else(|e| e.into_inner());
+    if !held.as_ref().is_some_and(|(root, _)| root == d.root()) {
+        *held = Some((d.root().to_path_buf(), Index::new()));
+    }
+    let (root, index) = held.as_mut().expect("just made");
+    index.refresh(root);
+    f(index)
+}
+
+/// Where `docs_rename` (`name`) or `docs_move` (`dir`) would put it.
+fn target(d: &Docs, args: &Value) -> Result<String, String> {
+    let path = arg(args, "path")?;
+    match args.get("name").and_then(Value::as_str) {
+        Some(name) => d.renamed(path, name),
+        None => d.moved(path, or_empty(args, "dir")),
+    }
+}
+
+/// Renames or moves; with `links`, the links to it in other notes go along.
+fn relocate(d: &Docs, args: &Value) -> Result<Value, String> {
+    let path = arg(args, "path")?;
+    let to = target(d, args)?;
+    // Worked out before anything moves, for the texts as they are now.
+    let plan = if args["links"].as_bool() == Some(true) { with_index(d, |i| i.rename_edits(path, &to)) } else { Vec::new() };
+    let entry = if args.get("name").is_some() { d.rename(path, arg(args, "name")?) } else { d.move_to(path, or_empty(args, "dir")) }?;
+    let (mut changed, mut left) = (Vec::new(), Vec::new());
+    for n in plan {
+        match d.edit(&n) {
+            Ok(()) => changed.push(n.new_path),
+            Err(_) => left.push(n.new_path),
+        }
+    }
+    let mut v = serde_json::to_value(entry).map_err(|e| e.to_string())?;
+    v["links"] = json!({ "changed": changed, "left": left });
+    Ok(v)
+}
+
+/// What stands around a note: who links to it, who only names it, its parts.
+fn about(i: &Index, path: &str) -> Result<Value, String> {
+    let n = i.note(path).ok_or("not_found")?;
+    Ok(json!({ "headings": n.headings, "tags": n.tags, "aliases": n.aliases, "backlinks": i.backlinks(path), "unlinked": i.unlinked(path, 50) }))
 }
 
 fn state(home: &Path) -> Value {
@@ -116,8 +166,24 @@ fn call_in(home: &Path, cmd: &str, args: &Value) -> Option<Result<Value, String>
         }),
         "docs_new" => docs(home).and_then(|d| out(d.create(or_empty(args, "dir"), arg(args, "title")?, or_empty(args, "text")))),
         "docs_new_folder" => docs(home).and_then(|d| out(d.create_folder(or_empty(args, "dir"), arg(args, "name")?))),
-        "docs_rename" => docs(home).and_then(|d| out(d.rename(path()?, arg(args, "name")?))),
-        "docs_move" => docs(home).and_then(|d| out(d.move_to(path()?, or_empty(args, "dir")))),
+        "docs_rename" => arg(args, "name").and_then(|_| relocate(&docs(home)?, args)),
+        "docs_move" => docs(home).and_then(|d| {
+            let mut args = args.clone();
+            args.as_object_mut().map(|a| a.remove("name"));
+            relocate(&d, &args)
+        }),
+        "docs_touches" => docs(home).and_then(|d| {
+            let (path, to) = (path()?, target(&d, args)?);
+            let plan = with_index(&d, |i| i.rename_edits(path, &to));
+            Ok(plan.iter().map(|n| json!({ "path": n.path, "links": n.edits.len() })).collect())
+        }),
+        "docs_names" => docs(home).map(|d| with_index(&d, |i| i.list().into_iter().map(|n| json!({ "path": n.path, "title": n.title, "aliases": n.aliases })).collect())),
+        "docs_about" => docs(home).and_then(|d| with_index(&d, |i| about(i, path()?))),
+        "docs_resolve" => docs(home).and_then(|d| {
+            let to = arg(args, "target")?;
+            Ok(json!(with_index(&d, |i| i.resolve(or_empty(args, "from"), to, LinkKind::Wiki).map(str::to_string))))
+        }),
+        "docs_search" => docs(home).and_then(|d| out(Ok(with_index(&d, |i| i.search(or_empty(args, "query"), args["limit"].as_u64().unwrap_or(50).min(200) as usize))))),
         "docs_trash" => docs(home).and_then(|d| out(d.trash(path()?))),
         "docs_versions" => docs(home).and_then(|d| out(d.versions(path()?))),
         "docs_keep" => docs(home).and_then(|d| out(d.keep_text(path()?, arg(args, "text")?))),
@@ -179,5 +245,31 @@ mod tests {
         for f in ["run.command", "x.app", "none.md", "../home/docs.json"] {
             assert!(openable(&home, f).is_err(), "{f}");
         }
+    }
+
+    #[test]
+    fn links_are_found_and_follow_a_rename() {
+        let d = tempfile::tempdir().unwrap();
+        let (home, notes) = (d.path().join("home"), d.path().join("Notes"));
+        let call = |c: &str, a: Value| call_in(&home, c, &a).unwrap();
+        call("docs_open", json!({ "path": notes, "create": true })).unwrap();
+        call("docs_new_folder", json!({ "name": "計畫" })).unwrap();
+        call("docs_new", json!({ "title": "成本", "dir": "計畫", "text": "# 算法\n每杯 38 元\n" })).unwrap();
+        call("docs_new", json!({ "title": "菜單", "text": "看 [[成本#算法|這裡]]\n" })).unwrap();
+        call("docs_new", json!({ "title": "日記", "text": "今天想了成本。\n" })).unwrap();
+        let a = call("docs_about", json!({ "path": "計畫/成本.md" })).unwrap();
+        assert_eq!((a["backlinks"][0]["path"].as_str(), a["unlinked"][0]["path"].as_str(), a["headings"][0]["text"].as_str()), (Some("菜單.md"), Some("日記.md"), Some("算法")));
+        assert_eq!(call("docs_resolve", json!({ "from": "菜單.md", "target": "成本" })).unwrap(), "計畫/成本.md");
+        assert_eq!(call("docs_resolve", json!({ "from": "菜單.md", "target": "沒有" })).unwrap(), Value::Null);
+        assert_eq!(call("docs_search", json!({ "query": "38" })).unwrap()[0]["path"], "計畫/成本.md");
+        assert_eq!(call("docs_names", json!({})).unwrap().as_array().unwrap().len(), 3);
+        let to = json!({ "path": "計畫/成本.md", "name": "試算", "links": true });
+        assert_eq!(call("docs_touches", to.clone()).unwrap(), json!([{ "path": "菜單.md", "links": 1 }]));
+        let e = call("docs_rename", to).unwrap();
+        assert_eq!((e["path"].as_str(), &e["links"]), (Some("計畫/試算.md"), &json!({ "changed": ["菜單.md"], "left": [] })));
+        assert_eq!(std::fs::read_to_string(notes.join("菜單.md")).unwrap(), "看 [[試算#算法|這裡]]\n");
+        // Without `links` nothing but the name changes.
+        call("docs_rename", json!({ "path": "計畫/試算.md", "name": "成本" })).unwrap();
+        assert_eq!(call("docs_resolve", json!({ "target": "試算" })).unwrap(), Value::Null);
     }
 }

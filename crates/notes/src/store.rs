@@ -15,6 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
+use crate::index::{apply_edits, NoteEdits};
 use crate::{is_note, mtime_ms, walk, Entry};
 
 /// The largest note opened as text.
@@ -224,6 +225,26 @@ impl Docs {
         self.entry(s.path)
     }
 
+    /// Makes the edits a rename asks for in one note, and keeps its old text.
+    /// They are for the text it had when they were worked out: a note that was
+    /// changed since is left alone (`changed_on_disk`).
+    pub fn edit(&self, n: &NoteEdits) -> Res<()> {
+        let abs = self.place(&n.new_path)?;
+        let _one = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+        let m = std::fs::metadata(&abs).map_err(io)?;
+        if (mtime_ms(&m), m.len()) != (n.mtime_ms, n.size) {
+            return Err("changed_on_disk".into());
+        }
+        // As it is on the disk: the ranges count its `\r` as well.
+        let old = String::from_utf8(std::fs::read(&abs).map_err(io)?).map_err(|_| "not_a_note")?;
+        let new = apply_edits(&old, &n.edits);
+        if new == old {
+            return Err("changed_on_disk".into());
+        }
+        self.keep_version(&n.new_path, &abs, true)?;
+        self.write(&abs, new.as_bytes())
+    }
+
     /// Beside the file first, then in its place: a crash leaves the old text or the new.
     fn write(&self, abs: &Path, body: &[u8]) -> Res<()> {
         let name = abs.file_name().ok_or("bad_path")?.to_string_lossy();
@@ -281,9 +302,8 @@ impl Docs {
         self.entry(&rel)
     }
 
-    /// Gives a note, file or folder another name in the place it is in. A
-    /// file keeps its ending.
-    pub fn rename(&self, path: &str, name: &str) -> Res<Entry> {
+    /// The path `rename` gives.
+    pub fn renamed(&self, path: &str, name: &str) -> Res<String> {
         let (dir, old) = split(path);
         let ext = match old.rsplit_once('.') {
             Some((stem, ext)) if !stem.is_empty() && !self.place(path)?.is_dir() => format!(".{ext}"),
@@ -293,13 +313,24 @@ impl Docs {
         if stem.is_empty() {
             return Err("bad_name".into());
         }
-        self.relocate(path, &join(dir, &format!("{stem}{ext}")))
+        Ok(join(dir, &format!("{stem}{ext}")))
+    }
+
+    /// The path `move_to` gives.
+    pub fn moved(&self, path: &str, dir: &str) -> Res<String> {
+        self.dir(dir)?;
+        Ok(join(dir, split(path).1))
+    }
+
+    /// Gives a note, file or folder another name in the place it is in. A
+    /// file keeps its ending.
+    pub fn rename(&self, path: &str, name: &str) -> Res<Entry> {
+        self.relocate(path, &self.renamed(path, name)?)
     }
 
     /// Moves a note, file or folder into `dir` (empty: the folder itself).
     pub fn move_to(&self, path: &str, dir: &str) -> Res<Entry> {
-        self.dir(dir)?;
-        self.relocate(path, &join(dir, split(path).1))
+        self.relocate(path, &self.moved(path, dir)?)
     }
 
     fn relocate(&self, from: &str, to: &str) -> Res<Entry> {
@@ -511,6 +542,19 @@ mod tests {
         assert_eq!(docs.versions("盒/a.md").unwrap(), v);
         assert!(docs.versions("a.md").unwrap().is_empty());
         assert_eq!(docs.versions("../a.md").unwrap_err(), "bad_path");
+    }
+
+    #[test]
+    fn an_edit_is_only_for_the_text_it_was_made_for() {
+        let (_t, d) = docs();
+        std::fs::write(d.root().join("a.md"), "x [[b]]\r\n").unwrap();
+        let e = d.entry("a.md").unwrap();
+        let mut n = NoteEdits { path: "a.md".into(), new_path: "a.md".into(), mtime_ms: e.mtime_ms, size: e.size, edits: vec![crate::index::Edit { start: 4, end: 5, text: "c".into() }] };
+        d.edit(&n).unwrap();
+        assert_eq!(std::fs::read_to_string(d.root().join("a.md")).unwrap(), "x [[c]]\r\n");
+        assert_eq!(d.version_text("a.md", d.versions("a.md").unwrap()[0].at_ms).unwrap(), "x [[b]]\n");
+        n.size += 1;
+        assert_eq!(d.edit(&n).unwrap_err(), "changed_on_disk");
     }
 
     #[test]

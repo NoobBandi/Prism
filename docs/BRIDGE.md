@@ -560,7 +560,12 @@ One folder of Markdown notes. Paths are relative to it, with `/`; names that sta
 | `docs_read` | `{ path }` | `{ path, text, eol, size, mtime_ms, readonly }` (`text` has `\n` line ends) |
 | `docs_save` | `{ path, text, eol?, expected_mtime_ms?, keep? }` | `Entry`. `changed_on_disk` / `not_found`: somebody else changed or removed it since; without `expected_mtime_ms` it is written anyway. The text it replaces is kept (one per five minutes; `keep: true`: always) |
 | `docs_new` / `docs_new_folder` | `{ dir?, title, text? }` / `{ dir?, name }` | `Entry`; a taken name gets a number |
-| `docs_rename` / `docs_move` | `{ path, name }` / `{ path, dir }` | `Entry`. `exists`: nothing is ever replaced |
+| `docs_rename` / `docs_move` | `{ path, name, links? }` / `{ path, dir, links? }` | `Entry` and `links: { changed, left }`. `exists`: nothing is ever replaced. With `links: true` the links to it in other notes are changed too; `left`: notes that could not be |
+| `docs_touches` | `{ path, name }` or `{ path, dir }` | `{ path, links }[]` — the notes such a rename would change |
+| `docs_names` | – | `{ path, title, aliases }[]` — what a `[[link]]` can lead to |
+| `docs_resolve` | `{ from?, target }` | the path of the note a link means, or `null` |
+| `docs_about` | `{ path }` | `{ headings, tags, aliases, backlinks, unlinked }`; `backlinks` / `unlinked`: `{ path, title, mentions: { line, snippet, range }[] }[]`, ranges in characters |
+| `docs_search` | `{ query, limit? }` | `{ path, title, title_ranges, line, snippet, ranges }[]`, best first |
 | `docs_trash` | `{ path }` | `null`, moved to the system's Trash |
 | `docs_versions` / `docs_version_text` | `{ path }` / `{ path, at_ms }` | `{ at_ms, size }[]`, newest first / the text |
 | `docs_keep` | `{ path, text }` | `null` — keeps a text as an old version without saving it (the side of a conflict that was not chosen) |
