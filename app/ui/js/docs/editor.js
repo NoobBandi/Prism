@@ -24,6 +24,15 @@ const hostSlot = new Compartment();
 const lockSlot = new Compartment();
 const lock = (on) => [EditorState.readOnly.of(on), EditorView.editable.of(!on)];
 
+/** CodeMirror's own words. Another object makes it draw everything anew, which
+ *  closes an open cell, so it stays the same one until the language changes. */
+let said = {};
+function phrases() {
+  const now = { Completions: t('de.list'), 'Control character': t('de.control') };
+  if (now.Completions !== said.Completions) said = now;
+  return said;
+}
+
 // ── The notes a link can lead to ────────────────────────────────────────────
 
 const fold = (s) => s.normalize('NFC').toLowerCase();
@@ -311,7 +320,7 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
     }),
     updated,
   };
-  const provide = () => [docHost.of(host), EditorState.phrases.of({ Completions: t('de.list'), 'Control character': t('de.control') })];
+  const provide = () => [docHost.of(host), EditorState.phrases.of(phrases())];
 
   const view = new EditorView({
     parent,
