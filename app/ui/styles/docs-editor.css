@@ -57,6 +57,14 @@
 .lv-img { text-indent: 0; }
 .lv-img img { max-width: 100%; height: auto; border-radius: 6px; vertical-align: middle; }
 .lv-img[data-missing] { font-size: 13px; color: var(--muted-foreground); }
+.tb .lv-img img { max-width: 220px; max-height: 160px; }
+/* One from the web, until it is asked for. */
+.prism-app .lv-load { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; height: 30px; padding: 0 10px; border: 1px dashed var(--border); border-radius: 8px; background: none; font: 13px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); vertical-align: middle; cursor: pointer; }
+.prism-app .lv-load:is(:hover, :focus-visible):not(:disabled) { background: var(--hover-wash); color: var(--foreground); }
+.prism-app .lv-load:disabled { cursor: default; color: var(--muted-foreground); }
+.lv-load small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--placeholder); }
+/* Where a dragged picture would go. */
+.de-drop { position: fixed; z-index: 200; width: 2px; border-radius: 1px; background: var(--link); pointer-events: none; }
 
 /* ── Tables ───────────────────────────────────────────────────────────────── */
 /* The space around the table holds the grips and the + bars. */

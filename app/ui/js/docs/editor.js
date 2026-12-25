@@ -16,12 +16,14 @@ import {
 import { t } from '../i18n.js';
 import { icon } from '../icons.js';
 import { setHtml } from '../util.js';
+import { dropAt, intake, showDrop } from './intake.js';
 import { WikiLink, isComposing, livePreview } from './live.js';
 import { difference, docHost, drawnTables, insertTable, pickSize, rebuild } from './table.js';
 
 const fromOutside = Annotation.define(); // not the user's edit
 const hostSlot = new Compartment();
 const lockSlot = new Compartment();
+const fetched = new Map(); // pictures from the web that were asked for: address → data
 const lock = (on) => [EditorState.readOnly.of(on), EditorView.editable.of(!on)];
 
 /** CodeMirror's own words. Another object makes it draw everything anew, which
@@ -153,7 +155,7 @@ const saveKey = keymap.of([{
   },
 }]);
 
-const cellSetup = (host) => [docHost.of(host), markdownText(false), offer(noteList), drawSelection(), field('de.cell'), livePreview({ inCell: true }), saveKey];
+const cellSetup = (host) => [docHost.of(host), markdownText(false), offer(noteList), drawSelection(), field('de.cell'), livePreview({ inCell: true }), intake, saveKey];
 
 const setup = [
   highlightSpecialChars(),
@@ -164,6 +166,7 @@ const setup = [
   EditorState.allowMultipleSelections.of(true),
   markdownText(true),
   livePreview(),
+  intake,
   offer(noteList, blockList),
   saveKey,
   keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
@@ -294,10 +297,14 @@ function goTo(view, { scrollTop, pos, past }) {
  *   before a `|`, with its `#Part`.
  * - `resolveImage(src)` gives an address to show an image from, or null.
  *   Without it images stay source.
+ * - `loadImage(src)` does the same for one from the web, when its place was clicked.
+ * - `onPictures(items)`: pictures were pasted or dropped, `[{ file } | { path }]`;
+ *   it keeps them and gives what to write between `![[` and `]]` for each.
  */
-export function createDocEditor({ parent, text = '', readOnly = false, notes = () => [], onChange, onFollow, onSave, resolveImage }) {
+export function createDocEditor({ parent, text = '', readOnly = false, notes = () => [], onChange, onFollow, onSave, resolveImage, loadImage, onPictures }) {
   let index = null;
-  const pictures = new Map(); // src → { url, ready }
+  const pictures = new Map(); // src → see pictureEl()
+  const coming = new Set(); // pictures on their way into the note
 
   const host = {
     index: () => (index ??= indexNotes(notes())),
@@ -308,7 +315,18 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
     follow: (target, how) => onFollow?.(target, how),
     save: () => onSave?.(),
     cell: () => cellSetup(host),
+    /** Has the pictures kept, then calls `write(names)` when no word is being composed. */
+    async takeIn(items, there, write) {
+      const work = (async () => {
+        const names = (await Promise.resolve(onPictures?.(items)).catch(() => null)) || [];
+        while (there() && busy()) await new Promise((done) => setTimeout(done, 40));
+        if (there()) write(names);
+      })();
+      coming.add(work);
+      await work.finally(() => coming.delete(work));
+    },
     picture: resolveImage && ((src) => {
+      if (!pictures.has(src) && loadImage && /^https?:/i.test(src)) askFirst(src);
       if (!pictures.has(src)) {
         const picture = { url: undefined };
         picture.ready = Promise.resolve().then(() => resolveImage(src)).catch(() => null).then((url) => {
@@ -320,6 +338,21 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
     }),
     updated,
   };
+  /** A picture from the web: it is loaded when its place is clicked, once for the time Prism runs. */
+  function askFirst(src) {
+    const be = (picture) => {
+      pictures.set(src, picture);
+      api.refresh();
+    };
+    const load = async () => {
+      be({ web: 'loading' });
+      const url = await Promise.resolve(loadImage(src)).catch(() => null);
+      if (url) fetched.set(src, url);
+      if (fetched.size > 60) fetched.delete(fetched.keys().next().value);
+      if (view.dom.isConnected) be(url ? { url } : { web: 'failed', load });
+    };
+    pictures.set(src, fetched.has(src) ? { url: fetched.get(src) } : { web: 'ask', load });
+  }
   const provide = () => [docHost.of(host), EditorState.phrases.of(phrases())];
 
   const view = new EditorView({
@@ -424,7 +457,7 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
     view.dispatch({ effects: lockSlot.reconfigure(lock(on)) });
   }
 
-  return {
+  const api = {
     view,
     /** The note as it is written, with LF. */
     text() {
@@ -464,6 +497,15 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
     openTableSize(button) {
       if (!view.state.readOnly) pickSize(view, button);
     },
+    /** Files dragged over the page or let go there (the app gets paths, not files); without a point they left it. */
+    dragged(x, y) {
+      showDrop(view, x, y);
+    },
+    dropPaths(paths, x, y) {
+      dropAt(view, paths.map((path) => ({ path })), x, y);
+    },
+    /** Resolves when pictures that were just pasted stand in the text. */
+    arrived: () => Promise.all(coming),
     /** The list of notes, the files of images or the language changed. */
     refresh() {
       if (mustWait()) {
@@ -474,7 +516,9 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
     destroy() {
       forget();
       document.querySelector('.tb-menu')?.remove();
+      showDrop(view);
       view.destroy();
     },
   };
+  return api;
 }

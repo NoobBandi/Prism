@@ -7,6 +7,9 @@ export const zhTW = {
   'de.control': '控制字元',
   'de.task': '待辦事項',
   'de.imageMissing': '找不到圖片：{p}',
+  'de.web.ask': '載入圖片',
+  'de.web.loading': '載入中…',
+  'de.web.failed': '載入不了，再試一次',
 
   // ── "/" at the start of a line ──
   'de.b.table': '表格',
@@ -53,6 +56,9 @@ export const en = {
   'de.control': 'Control character',
   'de.task': 'Task',
   'de.imageMissing': 'Image not found: {p}',
+  'de.web.ask': 'Load image',
+  'de.web.loading': 'Loading…',
+  'de.web.failed': 'Could not load. Try again',
 
   // ── "/" at the start of a line ──
   'de.b.table': 'Table',

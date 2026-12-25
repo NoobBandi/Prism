@@ -9,6 +9,7 @@ import {
   completionStatus, defaultKeymap, ensureSyntaxTree, keymap, redo, selectAll, syntaxTree, tooltips, undo,
 } from '../../vendor/codemirror/codemirror.js';
 import { getLang, t } from '../i18n.js';
+import { PICTURE_FILE, pictureEl } from './picture.js';
 
 /** What the page around the editor provides (editor.js fills it in). Read from
  *  the state, so an editor inside a cell and a restored tab find it too. */
@@ -174,15 +175,17 @@ function popupButton(cls, text, run) {
 const PLUS = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>';
 const GRIP = `<svg width="14" height="10" viewBox="0 0 14 10" fill="currentColor" aria-hidden="true">${[3, 7].map((y) => [3, 7, 11].map((x) => `<circle cx="${x}" cy="${y}" r="1.1"/>`).join('')).join('')}</svg>`;
 
-const INLINE = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|\*\*([^*]+)\*\*|\*([^*]+)\*|~~([^~]+)~~|`([^`]+)`|\n/g;
+const INLINE = /!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]|!\[([^\]]*)\]\(<?([^)>\s]+)>?\)|\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|\*\*([^*]+)\*\*|\*([^*]+)\*|~~([^~]+)~~|`([^`]+)`|\n/g;
 
 /** Draws a cell's text with its links and text styles. */
-function drawText(el, text, host) {
+function drawText(el, text, host, sized) {
   let last = 0;
   for (const m of text.matchAll(INLINE)) {
-    const [all, target, words, bold, italic, strike, code] = m;
+    const [all, embed, alt, address, target, words, bold, italic, strike, code] = m;
     el.append(text.slice(last, m.index));
-    if (target) {
+    if (host.picture && (address || PICTURE_FILE.test(embed))) el.append(pictureEl(address || embed.trim(), alt || '', host.picture(address || embed.trim()), sized));
+    else if (embed || address) el.append(all);
+    else if (target) {
       const link = make('span', host.known(target) ? 'lv-link' : 'lv-link lv-missing', words || target);
       link.dataset.target = target;
       el.append(link);
@@ -250,6 +253,7 @@ class Table {
     this.want = null; // the cell to open once the next source is drawn: [r, c, side]
     this.range = null; // selected cells: { r0, r1, c0, c1, a, b }
     this.dragging = false;
+    this.sized = () => view.requestMeasure(); // a picture in a cell has its height now
 
     this.scroll = make('div', 'tb-scroll');
     this.table = make('table');
@@ -372,7 +376,7 @@ class Table {
       for (const td of tr.cells) {
         if (td === this.at?.td) continue;
         td.textContent = '';
-        drawText(td, td.shown || '', this.host);
+        drawText(td, td.shown || '', this.host, this.sized);
       }
     }
   }
@@ -401,7 +405,7 @@ class Table {
         else if (td.shown !== text) {
           td.shown = text;
           td.textContent = '';
-          drawText(td, text, this.host);
+          drawText(td, text, this.host, this.sized);
         }
       }
     });
@@ -485,7 +489,7 @@ class Table {
     td.classList.remove('tb-on');
     td.textContent = '';
     td.shown = text;
-    drawText(td, text, this.host);
+    drawText(td, text, this.host, this.sized);
     delete this.box.dataset.edit;
     if (focus) this.view.focus();
   }

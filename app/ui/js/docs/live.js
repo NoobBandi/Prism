@@ -11,6 +11,7 @@ import {
   Decoration, EditorSelection, EditorView, Prec, ViewPlugin, WidgetType, keymap, startCompletion, syntaxTree,
 } from '../../vendor/codemirror/codemirror.js';
 import { t } from '../i18n.js';
+import { PICTURE_FILE, pictureEl } from './picture.js';
 import { besideTable, docHost, modKey, rebuild, tableEditing } from './table.js';
 
 // ── [[Note]], [[Note#Part]], [[Note|shown words]] ───────────────────────────
@@ -109,7 +110,6 @@ class Checkbox extends WidgetType {
   }
 }
 
-/** `picture`: the host's `{ url, ready }` for this source; url is undefined until it is known, null when there is none. */
 class Picture extends WidgetType {
   constructor(src, alt, picture) {
     super();
@@ -119,32 +119,10 @@ class Picture extends WidgetType {
     return other.picture === this.picture && other.alt === this.alt;
   }
   toDOM(view) {
-    const el = document.createElement('span');
-    el.className = 'lv-img';
-    const fill = () => {
-      const { url } = this.picture;
-      if (!url) {
-        el.dataset.missing = '';
-        el.textContent = t('de.imageMissing', { p: this.src });
-        return;
-      }
-      const img = document.createElement('img');
-      img.alt = this.alt;
-      img.draggable = false;
-      img.onload = () => view.requestMeasure(); // the line has another height now
-      img.onerror = () => {
-        this.picture.url = null;
-        fill();
-      };
-      img.src = url;
-      el.replaceChildren(img);
-    };
-    if (this.picture.url === undefined) this.picture.ready.then(fill);
-    else fill();
-    return el;
+    return pictureEl(this.src, this.alt, this.picture, () => view.requestMeasure()); // the line has another height now
   }
-  ignoreEvent() {
-    return false;
+  ignoreEvent(e) {
+    return !!e.target.closest?.('button');
   }
 }
 
@@ -160,7 +138,6 @@ const link = styled('lv-link');
 const missingLink = styled('lv-link lv-missing');
 // A table cell only has text styles: its text is not lines of a document.
 const BLOCK = /^(ATXHeading\d|HeaderMark|ListMark|TaskMarker|Blockquote|QuoteMark|HorizontalRule|FencedCode|Table|Image|WikiEmbed)$/;
-const PICTURE_FILE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
 
 /** Draws what is on screen. `sel`: the selection that decides which marks show. */
 function draw(view, sel, inCell) {

@@ -9,6 +9,7 @@ import { transport } from './transport.js';
 import { html, setHtml, morph, $, debounce, fmtDateTime, lsGet, lsSet } from './util.js';
 import { icon } from './icons.js';
 import { t, onLang, getLang } from './i18n.js';
+import { bytesToBase64 } from './attachments.js';
 import { openMenuAt, writeClipboard } from './contextmenu.js';
 import { choiceDialog, confirmDialog, promptDialog } from './dialogs.js';
 import { formModal, formHead, focusOnOpen } from './form-modal.js';
@@ -17,6 +18,7 @@ import { tabsHtml, tabName, settleRow, dragTabs } from './docs/tabs.js';
 import { group, treeHtml, recentHtml, foundHtml, hitsHtml, linksHtml, isNote, isPicture, titleOf, nameOf, dirOf } from './docs/tree.js';
 
 const RECENT = 5;
+const PICTURE_LIMIT = 25 * 1024 * 1024; // as docs.rs
 
 let root;
 let where = null; // docs_state: { folder, exists, suggested }
@@ -95,6 +97,7 @@ export function initDocsView(el) {
     composing = performance.now();
     if (e.target.matches?.('[data-dv-q]')) search();
   });
+  listenForDrops();
   on('view', (v) => v !== 'docs' && keeper.save());
   window.addEventListener('blur', () => keeper.save());
   window.addEventListener('focus', () => state.view === 'docs' && look());
@@ -197,6 +200,7 @@ async function leaving() {
   const f = $('.dv-title', root);
   if (f && f === document.activeElement) f.blur();
   await naming;
+  await editor?.arrived();
   return settled();
 }
 
@@ -271,6 +275,8 @@ async function bring(tab, { quiet = false, title = false, beside = false, line =
       onFollow: followLink,
       onSave: () => keeper.save(),
       resolveImage: pictureIn,
+      loadImage: (url) => call('docs_web_picture', { url }),
+      onPictures: takePictures,
     });
     if (tab.snap) {
       editor.restore(tab.snap);
@@ -382,6 +388,54 @@ async function pictureIn(src) {
   }
   const e = entryOf(at.join('/')) || entryOf(name.replace(/^\/+/, '')) || entries.find((x) => !x.dir && fold(nameOf(x.path)) === fold(nameOf(name)));
   return e && !e.dir && isPicture(e.path) ? (await call('file_read', { path: abs(e.path) })).data_url || null : null;
+}
+
+/** Copies pasted or dropped pictures into the folder's own place for them, and gives the shortest name that leads to each. */
+async function takePictures(items) {
+  const { folder } = where;
+  const dir = ['附件', 'Attachments', 'attachments'].find((d) => entryOf(d)?.dir) || t('dv.attachments');
+  const paths = [];
+  let failed = null;
+  for (const { file, path, quiet } of items) {
+    try {
+      if (file?.size > PICTURE_LIMIT) throw new Error('picture_too_large');
+      // A picture that was copied, not a file, comes without a name of its own.
+      const named = file && !/^image\.\w+$/i.test(file.name) ? file.name : `${t('dv.pasted')} ${stamp()}`;
+      paths.push((await call('docs_add_picture', path ? { dir, path } : { dir, name: named, data: bytesToBase64(await file.arrayBuffer()) })).path);
+    } catch (e) {
+      if (!quiet || !/not_found|not_a_picture/.test(e?.message || e)) failed = e;
+    }
+  }
+  if (failed) fail(failed);
+  if (!paths.length) return [];
+  await looking;
+  await look();
+  if (where.folder !== folder) return [];
+  return paths.map((path) => (entries.some((e) => !e.dir && e.path !== path && fold(nameOf(e.path)) === fold(nameOf(path))) ? path : nameOf(path)));
+}
+
+/** "2026-12-25 17.05.09": a time as a file name can have it. */
+function stamp() {
+  const d = new Date();
+  return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace('T', ' ').replaceAll(':', '.');
+}
+
+/** Files dragged from the system: the app's window gets their paths, a browser the files (docs/intake.js). */
+function listenForDrops() {
+  const ev = window.__TAURI__?.event;
+  if (!ev?.listen) return;
+  const here = () => (state.view === 'docs' && shown?.kind === 'note' && !document.querySelector('.pr-modal-layer') ? editor : null);
+  // Windows counts the screen's own dots, the others the page's.
+  const at = ({ position: { x, y } }) => (/Win/.test(navigator.platform) ? [x / devicePixelRatio, y / devicePixelRatio] : [x, y]);
+  ev.listen('tauri://drag-over', (e) => here()?.dragged(...at(e.payload))).catch(() => {});
+  ev.listen('tauri://drag-leave', () => editor?.dragged()).catch(() => {});
+  ev.listen('tauri://drag-drop', (e) => {
+    const paths = (e.payload?.paths || []).filter(isPicture);
+    editor?.dragged();
+    if (!here() || !e.payload?.paths?.length) return;
+    if (paths.length) editor.dropPaths(paths, ...at(e.payload));
+    else fail('not_a_picture');
+  }).catch(() => {});
 }
 
 function typed() {
