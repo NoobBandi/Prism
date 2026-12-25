@@ -12,8 +12,8 @@ import { t, onLang, getLang } from './i18n.js';
 import { openMenuAt, writeClipboard } from './contextmenu.js';
 import { confirmDialog, promptDialog } from './dialogs.js';
 import { formModal, formHead, focusOnOpen } from './form-modal.js';
-import { createDocEditor } from './docs/editor.js';
 import { noteKeeper } from './docs/note.js';
+import { tabsHtml, tabName, settleRow, dragTabs } from './docs/tabs.js';
 import { group, treeHtml, recentHtml, foundHtml, isNote, isPicture, titleOf, nameOf, dirOf } from './docs/tree.js';
 
 const RECENT = 5;
@@ -27,10 +27,19 @@ let query = '';
 let opened = new Set(); // folders that stand open
 let more = new Set(); // folders whose long list is shown whole
 let recent = [];
-let shown = null; // { kind: 'note' | 'picture', path, src? }
+let tabs = []; // { id, kind: 'note' | 'picture' | 'empty', path, snap?, src? }
+let shown = null; // the tab in front
+let closed = []; // paths of closed tabs, the last one at the end
+let ids = 0;
 let editor = null;
 let composing = 0; // when the last composition in the title ended
 let looking = null;
+let naming = null; // the title on its way to being the file's name
+let queue = Promise.resolve(); // one tab after the other comes to the front
+
+// The editor is a big module; it is read when the first note is opened.
+let editorMod = null;
+const loadEditor = () => (editorMod ??= import('./docs/editor.js'));
 
 const words = (e) => {
   const c = String(e?.message || e).replace(/^Error:\s*/, '');
@@ -63,6 +72,17 @@ const keeper = noteKeeper({
 export function initDocsView(el) {
   root = el;
   root.addEventListener('click', onClick);
+  root.addEventListener('auxclick', onAuxClick);
+  root.addEventListener('mousedown', (e) => e.button === 1 && e.target.closest('.dv-row-hit, .dv-tab') && e.preventDefault());
+  dragTabs(root, (id, to) => {
+    const tab = tabs.find((x) => x.id === id);
+    tabs = tabs.filter((x) => x !== tab);
+    tabs.splice(to, 0, tab);
+    remember();
+    draw();
+  });
+  document.addEventListener('keydown', onTabKey);
+  window.addEventListener('resize', debounce(() => state.view === 'docs' && settleRow(root), 120));
   root.addEventListener('contextmenu', onContext);
   root.addEventListener('input', onInput);
   root.addEventListener('keydown', onKey);
@@ -73,6 +93,7 @@ export function initDocsView(el) {
   window.addEventListener('focus', () => state.view === 'docs' && look());
   onLang(() => {
     if (where) draw();
+    editor?.refresh();
   });
 }
 
@@ -88,11 +109,14 @@ function look() {
     try {
       const before = where?.folder;
       where = await call('docs_state');
-      if (before !== where.folder) await enter();
+      const had = entries;
       if (!where.exists) entries = [];
       else ({ entries, truncated } = await call('docs_tree'));
       tree = group(entries);
+      if (before !== where.folder) await enter();
+      else if (where.exists) prune();
       draw();
+      if (editor && had.map((e) => e.path).join('\n') !== entries.map((e) => e.path).join('\n')) editor.refresh();
       if (where.exists && keeper.note) await keeper.seen(entryOf(keeper.note.path));
     } catch (e) {
       fail(e);
@@ -104,23 +128,34 @@ function look() {
 
 /** Another folder: what stood open in it the last time. */
 async function enter() {
-  shut();
+  drop();
+  tabs = [];
+  closed = [];
   query = '';
   more = new Set();
   const kept = (lsGet('docs', {}) || {})[where.folder] || {};
   opened = new Set(kept.opened || []);
   recent = kept.recent || [];
-  if (where.exists && kept.last) await openNote(kept.last, { quiet: true });
+  if (!where.exists) return;
+  tabs = (kept.tabs || []).filter(entryOf).map((path) => tabOf(path));
+  const tab = tabs.find((x) => x.path === kept.last) || tabs[0];
+  if (tab) await show(tab, { quiet: true });
+}
+
+/** Tabs whose file is gone are closed. The one in front asks first: its text may be the only one. */
+function prune() {
+  if (truncated) return;
+  tabs = tabs.filter((x) => x === shown || !x.path || entryOf(x.path));
 }
 
 function remember() {
   if (!where?.folder) return;
-  lsSet('docs', { ...(lsGet('docs', {}) || {}), [where.folder]: { opened: [...opened], recent, last: shown?.kind === 'note' ? shown.path : '' } });
+  lsSet('docs', { ...(lsGet('docs', {}) || {}), [where.folder]: { opened: [...opened], recent, tabs: tabs.map((x) => x.path).filter(Boolean), last: shown?.path || '' } });
 }
 
 async function useFolder(path, create = false) {
   if (!path) return;
-  if (!(await settled())) return;
+  if (!(await leaving())) return;
   try {
     await call('docs_open', { path, create });
     await look();
@@ -134,71 +169,193 @@ const chooseFolder = () => (transport.pickFolder
   ? transport.pickFolder().catch(() => null)
   : promptDialog({ title: t('dv.pathTitle'), body: t('folder.browserHint'), value: where?.suggested || '', confirm: t('common.confirm') }));
 
-// ── The open note ───────────────────────────────────────────────────────────
+// ── The open notes ──────────────────────────────────────────────────────────
 
-/** Whether the open note may be left: saved, or its text given up. */
+const tabOf = (path = '') => ({ id: String(++ids), kind: !path ? 'empty' : isNote(path) ? 'note' : 'picture', path });
+
+/** Whether everything written is on the disk, so that the note may be left. */
 async function settled() {
   if (await keeper.save()) return true;
+  if (editor?.view.composing) return false;
   $('.dv-alert', root)?.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(5px)' }, { transform: 'translateX(-4px)' }, { transform: 'none' }], { duration: 220 });
   if (!keeper.note?.problem) fail(keeper.note?.error || 'no_version');
   return false;
 }
 
-function shut() {
+/** The same, and a title that is being written becomes the file's name first. */
+async function leaving() {
+  const f = $('.dv-title', root);
+  if (f && f === document.activeElement) f.blur();
+  await naming;
+  return settled();
+}
+
+/** Takes the editor away. */
+function drop() {
   editor?.destroy();
   editor = null;
   keeper.close();
   shown = null;
 }
 
-async function openNote(path, { quiet = false, title = false } = {}) {
-  if (shown?.path === path && keeper.note) {
-    editor?.focus();
+/**
+ * Brings a tab to the front. One that is not in the row yet takes the place of
+ * the tab in front, or stands beside it (`beside`). There is only one editor:
+ * a tab that is left keeps its text, undo history and place as a snapshot.
+ */
+function show(tab, how = {}) {
+  const run = queue.then(() => bring(tab, how));
+  queue = run.catch(() => {});
+  return run;
+}
+
+async function bring(tab, { quiet = false, title = false, beside = false } = {}) {
+  if (tab === shown) {
+    if (!quiet) editor?.focus();
     return true;
   }
-  if (!(await settled())) return false;
+  if (!(await leaving())) return false;
+  let n = null;
+  let mod = null;
   try {
-    const n = await keeper.open(path);
-    editor?.destroy();
-    editor = null;
-    shown = { kind: 'note', path };
-    recent = [path, ...recent.filter((p) => p !== path)].slice(0, 30);
-    for (let d = dirOf(path); d; d = dirOf(d)) opened.add(d);
-    remember();
-    draw();
+    if (tab.kind === 'note') {
+      mod = await loadEditor();
+      n = await keeper.open(tab.path);
+    } else if (tab.kind === 'picture') tab.src = (await call('file_read', { path: abs(tab.path) })).data_url || '';
+  } catch (e) {
+    if (!quiet) fail(e);
+    return false;
+  }
+  // From here to the new editor nothing waits, so no key falls in between.
+  const old = shown;
+  if (editor && old) old.snap = editor.snapshot();
+  editor?.destroy();
+  editor = null;
+  if (!n) keeper.close();
+  if (!tabs.includes(tab)) {
+    const at = tabs.indexOf(old);
+    if (at < 0) tabs.push(tab);
+    else tabs.splice(beside ? at + 1 : at, beside ? 0 : 1, tab);
+  }
+  shown = tab;
+  if (n) {
+    recent = [tab.path, ...recent.filter((p) => p !== tab.path)].slice(0, 30);
+    for (let d = dirOf(tab.path); d; d = dirOf(d)) opened.add(d);
+  }
+  remember();
+  draw();
+  if (n) {
     const host = $('.dv-editor', root);
     host.replaceChildren();
-    const made = await createDocEditor({ parent: host, text: n.text, readOnly: n.readonly, label: titleOf(path), onChange: typed, onSave: () => keeper.save() });
-    // Another note was opened while the editor loaded.
-    if (shown?.path !== path || !host.isConnected) {
-      made.destroy();
-      return false;
+    $('.dv-page', root).scrollTop = 0;
+    editor = mod.createDocEditor({
+      parent: host,
+      text: n.text,
+      readOnly: n.readonly,
+      notes: noteNames,
+      onChange: typed,
+      onFollow: followLink,
+      onSave: () => keeper.save(),
+      resolveImage: pictureIn,
+    });
+    if (tab.snap) {
+      editor.restore(tab.snap);
+      tab.snap = null;
+      editor.setReadOnly(n.readonly);
+      editor.setText(n.text); // it may have been changed elsewhere meanwhile
     }
-    editor = made;
     count();
     if (title) {
       const f = $('.dv-title', root);
       f.focus();
       f.select();
     } else if (!quiet) editor.focus();
-    return true;
-  } catch (e) {
-    if (!quiet) fail(e);
-    return false;
   }
+  return true;
 }
 
-async function openOther(path) {
-  if (!isPicture(path)) return call('docs_open_file', { path }).catch((e) => fail(/unknown command/.test(e?.message) ? 'unsupported' : e));
-  if (!(await settled())) return;
-  try {
-    const f = await call('file_read', { path: abs(path) });
-    shut();
-    shown = { kind: 'picture', path, src: f.data_url || '' };
-    draw();
-  } catch (e) {
-    fail(e);
+/** Opens a note or a picture: where it already is, else in the tab in front or in a new one. */
+function open(path, { newTab = false, ...how } = {}) {
+  if (!isNote(path) && !isPicture(path)) return openOutside(path);
+  const there = tabs.find((x) => x.path === path);
+  return there ? show(there, how) : show(tabOf(path), { ...how, beside: newTab && shown?.kind !== 'empty' });
+}
+
+const openOutside = (path) => call('docs_open_file', { path }).catch((e) => fail(/unknown command/.test(e?.message) ? 'unsupported' : e));
+
+const newTab = () => (shown?.kind === 'empty' ? null : show(tabs.find((x) => x.kind === 'empty') || tabOf(), { beside: true }));
+
+/** `lost`: its text is given up, or its file is in the Trash. */
+async function closeTab(tab, { lost = false } = {}) {
+  if (!tab || !tabs.includes(tab)) return;
+  if (tab === shown) {
+    if (!lost && !(await leaving())) return;
+    const at = tabs.indexOf(tab);
+    drop();
+    tabs = tabs.filter((x) => x !== tab);
+    if (tab.path && !lost) closed = [...closed, tab.path].slice(-20);
+    const next = tabs[Math.min(at, tabs.length - 1)];
+    if (next && (await show(next))) return;
+  } else {
+    tabs = tabs.filter((x) => x !== tab);
+    if (tab.path) closed = [...closed, tab.path].slice(-20);
   }
+  remember();
+  draw();
+}
+
+async function reopen() {
+  let path = closed.pop();
+  while (path && (!entryOf(path) || tabs.some((x) => x.path === path))) path = closed.pop();
+  if (path) await open(path, { newTab: true });
+}
+
+function step(by) {
+  if (tabs.length > 1) show(tabs[(tabs.indexOf(shown) + by + tabs.length) % tabs.length]);
+}
+
+// ── What the text leads to ──────────────────────────────────────────────────
+
+const noteNames = () => entries.filter((e) => !e.dir && isNote(e.path)).map((e) => ({ path: e.path, title: titleOf(e.path) }));
+const fold = (s) => s.normalize('NFC').toLowerCase();
+const bare = (p) => fold(p).replace(/\.(md|markdown)$/, '');
+
+/** The note a link means: by its path, else by its title or the end of its path, the nearest one first. */
+function noteFor(name) {
+  const key = bare(name).replace(/^\/+/, '');
+  const here = fold(dirOf(shown?.path || ''));
+  const all = noteNames().map((x) => x.path);
+  const far = (p) => (fold(dirOf(p)) === here ? 0 : p.split('/').length);
+  return all.find((p) => bare(p) === key) || all.filter((p) => bare(p).endsWith(`/${key}`)).sort((a, b) => far(a) - far(b) || (a < b ? -1 : 1))[0] || null;
+}
+
+/** A clicked link. To a note that is not there yet: it is made. */
+async function followLink(target, { newTab: beside = false } = {}) {
+  const name = target.split('#')[0].trim();
+  if (!name) return;
+  const path = noteFor(name);
+  if (path) {
+    open(path, { newTab: beside });
+    return;
+  }
+  const dir = dirOf(name);
+  await newNote(dir && entryOf(dir)?.dir ? dir : dirOf(shown?.path || ''), { title: nameOf(name), beside, write: true });
+}
+
+/** An address for a picture in the text: beside the note, from the top, or anywhere by its name. Only from this folder. */
+async function pictureIn(src) {
+  let name = src;
+  try {
+    name = decodeURIComponent(src);
+  } catch {}
+  if (/^[a-z][a-z0-9+.-]*:/i.test(name)) return null;
+  const at = [];
+  for (const part of `${dirOf(shown?.path || '')}/${name}`.split('/')) {
+    if (part === '..') at.pop();
+    else if (part && part !== '.') at.push(part);
+  }
+  const e = entryOf(at.join('/')) || entryOf(name.replace(/^\/+/, '')) || entries.find((x) => !x.dir && fold(nameOf(x.path)) === fold(nameOf(name)));
+  return e && !e.dir && isPicture(e.path) ? (await call('file_read', { path: abs(e.path) })).data_url || null : null;
 }
 
 function typed() {
@@ -214,14 +371,15 @@ const count = debounce(() => {
   el.textContent = t('dv.words', { n: n.toLocaleString(getLang()) });
 }, 250);
 
-async function newNote(dir = shown ? dirOf(shown.path) : '') {
-  if (!(await settled())) return;
+/** `write`: it has its name already, so on to the text. */
+async function newNote(dir = shown ? dirOf(shown.path) : '', { title = t('dv.untitled'), beside = true, write = false } = {}) {
+  if (!(await leaving())) return;
   try {
-    const e = await call('docs_new', { dir, title: t('dv.untitled') });
+    const e = await call('docs_new', { dir, title });
     if (dir) opened.add(dir);
     query = '';
     await look();
-    await openNote(e.path, { title: true });
+    await open(e.path, { title: !write, newTab: beside });
   } catch (e) {
     fail(e);
   }
@@ -255,8 +413,9 @@ async function relocate(cmd, args) {
     const to = (p) => follow(p, args.path, e.path);
     opened = new Set([...opened].map(to));
     recent = recent.map(to);
-    if (shown) shown.path = to(shown.path);
-    if (inIt) keeper.moved(to(keeper.note.path), args.path === shown?.path ? e.mtime_ms : 0);
+    for (const tab of tabs) tab.path = to(tab.path);
+    closed = closed.map(to);
+    if (inIt) keeper.moved(to(keeper.note.path), args.path === keeper.note.path ? e.mtime_ms : 0);
     remember();
     await look();
     return e;
@@ -294,12 +453,14 @@ async function trash(path) {
   const n = dir ? entries.filter((e) => !e.dir && e.path.startsWith(`${path}/`)).length : 0;
   const ok = await confirmDialog({ title: t(dir ? 'dv.trashDir' : 'dv.trashNote', { name: titleOf(path) }), body: dir && n ? t('dv.trashDirBody', { n }) : t('dv.trashNoteBody'), confirm: t('dv.trash'), danger: true });
   if (!ok) return;
-  const inIt = shown && follow(shown.path, path, '\0') !== shown.path;
+  const inIt = shown?.path && follow(shown.path, path, '\0') !== shown.path;
   // What is written goes to the Trash with it.
   if (inIt && !(await settled())) return;
   try {
     await call('docs_trash', { path });
-    if (inIt) shut();
+    const gone = tabs.filter((x) => x.path && follow(x.path, path, '\0') !== x.path);
+    tabs = tabs.filter((x) => x === shown || !gone.includes(x));
+    if (gone.includes(shown)) await closeTab(shown, { lost: true });
     recent = recent.filter((p) => follow(p, path, '\0') === p);
     remember();
   } catch (e) {
@@ -361,6 +522,7 @@ function menuOf(path) {
   const e = entryOf(path);
   const dir = !!e?.dir;
   return [
+    ...(!dir && (isNote(path) || isPicture(path)) && !tabs.some((x) => x.path === path) ? [{ id: 'newtab', icon: 'plus', label: t('dv.openInTab'), run: () => open(path, { newTab: true }) }, 'sep'] : []),
     ...(dir ? [{ id: 'new', icon: 'file-edit', label: t('dv.new'), run: () => newNote(path) }, { id: 'newdir', icon: 'folder-plus', label: t('dv.newFolder'), run: () => newFolder(path) }, 'sep'] : []),
     { id: 'rename', icon: 'pencil', label: t('dv.rename'), run: () => rename(path) },
     { id: 'move', icon: 'folder', label: t('dv.moveTo'), run: () => moveTo(path) },
@@ -371,6 +533,18 @@ function menuOf(path) {
     { id: 'trash', icon: 'trash', label: t('dv.trash'), danger: true, run: () => trash(path) },
   ];
 }
+
+const tabMenu = (tab) => [
+  { id: 'close', icon: 'x', label: t('dv.close'), run: () => closeTab(tab) },
+  ...(tabs.length > 1 ? [{ id: 'others', icon: 'x', label: t('dv.closeOthers'), run: async () => {
+    if (!(await show(tab))) return;
+    closed = [...closed, ...tabs.filter((x) => x !== tab && x.path).map((x) => x.path)].slice(-20);
+    tabs = [tab];
+    remember();
+    draw();
+  } }] : []),
+  ...(tab.path ? ['sep', ...menuOf(tab.path)] : []),
+];
 
 const placeMenu = () => [
   { id: 'newdir', icon: 'folder-plus', label: t('dv.newFolder'), run: () => newFolder() },
@@ -416,19 +590,25 @@ function listHtml() {
 }
 
 function mainHtml() {
-  if (!shown) return html`<section class="dv-main" data-key="none"><div class="dv-empty">${icon('book', 28)}<p>${t('dv.pick')}</p><button type="button" class="pp-ink" data-dv="new">${icon('plus', 14)}${t('dv.new')}</button></div></section>`;
-  const dir = dirOf(shown.path);
-  return html`<section class="dv-main" data-key="${shown.kind}">
-    <div class="dv-bar"><span class="dv-crumb">${dir.split('/').filter(Boolean).join(' / ')}</span><span class="dv-state" role="status"></span>
-      <button type="button" class="pr-icon-btn" data-dv="menu" data-path="${shown.path}" data-testid="docs-more" aria-haspopup="menu" aria-expanded="false" aria-label="${t('dv.more')}" title="${t('dv.more')}">${icon('more', 16)}</button></div>
+  const note = shown?.kind === 'note';
+  const dir = dirOf(shown?.path || '');
+  const at = html`<span class="dv-crumb">${dir.split('/').filter(Boolean).join(' / ')}</span>`;
+  return html`<section class="dv-main">
+    ${tabs.length ? html`<div class="dv-bar">${tabsHtml(tabs, shown)}
+      <span class="dv-state" role="status"></span>
+      ${note && !keeper.note?.readonly ? html`<button type="button" class="pr-icon-btn" data-dv="table" data-testid="docs-table" aria-haspopup="dialog" aria-label="${t('dv.table')}" title="${t('dv.table')}">${icon('table', 16)}</button>` : ''}
+      ${shown?.path ? html`<button type="button" class="pr-icon-btn" data-dv="menu" data-path="${shown.path}" data-testid="docs-more" aria-haspopup="menu" aria-expanded="false" aria-label="${t('dv.more')}" title="${t('dv.more')}">${icon('more', 16)}</button>` : ''}</div>` : ''}
     <div class="dv-alert-slot" data-morph="skip"></div>
-    ${shown.kind === 'picture'
-      ? html`<div class="dv-picture"><img src="${shown.src}" alt="${nameOf(shown.path)}" /></div>`
-      : html`<div class="dv-page ag-v2-scroll"><div class="dv-sheet">
+    ${note
+      ? html`<div class="dv-page ag-v2-scroll" data-key="page"><div class="dv-sheet">
+          ${at}
           <textarea class="dv-title" rows="1" spellcheck="false" aria-label="${t('dv.titleLabel')}" data-morph="skip"></textarea>
           <div class="dv-editor" data-morph="skip"></div>
         </div></div>
-        <span class="dv-words" data-morph="skip"></span>`}
+        <span class="dv-words" data-morph="skip"></span>`
+      : shown?.kind === 'picture'
+        ? html`<div class="dv-picture" data-key="picture"><img src="${shown.src}" alt="${nameOf(shown.path)}" /></div>`
+        : html`<div class="dv-empty" data-key="none">${icon('book', 28)}<p>${t('dv.pick')}</p><button type="button" class="pp-ink" data-dv="new">${icon('plus', 14)}${t('dv.new')}</button></div>`}
   </section>`;
 }
 
@@ -438,6 +618,7 @@ function draw() {
   const f = $('.dv-title', root);
   if (f && f !== document.activeElement) setTitle(f);
   drawState();
+  settleRow(root);
 }
 
 function setTitle(f) {
@@ -456,7 +637,12 @@ function drawState() {
   const n = keeper.note;
   const el = root && $('.dv-state', root);
   if (!el) return;
-  el.textContent = !n ? '' : n.readonly ? t('dv.readonly') : n.status === 'saving' ? t('dv.saving') : n.status === 'unsaved' ? t('dv.unsaved') : t('dv.saved');
+  $('.dv-tab[data-on="true"]', root).dataset.unsaved = String(n?.status === 'unsaved');
+  const say = !n ? '' : n.readonly ? t('dv.readonly') : n.status === 'saving' ? t('dv.saving') : n.status === 'unsaved' ? t('dv.unsaved') : t('dv.saved');
+  if (el.textContent !== say) {
+    el.textContent = say;
+    settleRow(root); // it is wider or narrower now
+  }
   el.dataset.tone = n?.error || n?.problem ? 'warn' : '';
   const slot = $('.dv-alert-slot', root);
   const kind = n?.problem || (n?.error ? `error-${n.error}` : '');
@@ -493,7 +679,12 @@ async function onClick(e) {
     case 'more-rows':
       more.add(path);
       return draw();
-    case 'open': return isNote(path) ? openNote(path) : openOther(path);
+    case 'open': return open(path, { newTab: e.metaKey || e.ctrlKey });
+    case 'tab': return show(tabs.find((x) => x.id === a.dataset.tab));
+    case 'tab-close': return closeTab(tabs.find((x) => x.id === a.dataset.tab));
+    case 'tab-new': return newTab();
+    case 'tab-all': return openMenuAt(a, tabs.map((x) => ({ id: `tab-${x.id}`, icon: x === shown ? 'check' : 'file', label: tabName(x), run: () => show(x) })), { focus: e.detail === 0 });
+    case 'table': return editor?.openTableSize(a);
     case 'menu': return openMenuAt(a, menuOf(path), { focus: e.detail === 0 });
     case 'place-menu': return openMenuAt(a, placeMenu(), { focus: e.detail === 0 });
     case 'clear':
@@ -505,15 +696,42 @@ async function onClick(e) {
       await keeper.keepMine();
       return look();
     case 'theirs': return keeper.takeTheirs().catch(fail);
-    case 'close':
-      shut();
-      remember();
-      return draw();
+    case 'close': return closeTab(shown, { lost: true });
     default:
   }
 }
 
+function onAuxClick(e) {
+  if (e.button !== 1) return;
+  const tab = e.target.closest('.dv-tab');
+  const row = e.target.closest('.dv-row-hit[data-dv="open"]');
+  if (tab) closeTab(tabs.find((x) => x.id === tab.dataset.tab));
+  else if (row) open(row.dataset.path, { newTab: true });
+  else return;
+  e.preventDefault();
+}
+
+/** ⌘T, ⌘W, ⇧⌘T and ⌃Tab. Without a tab ⌘W is the window's, as everywhere. */
+function onTabKey(e) {
+  if (state.view !== 'docs' || state.settingsOpen || !where?.exists || e.defaultPrevented || composes(e) || document.querySelector('.pr-modal-layer:not([hidden])')) return;
+  const mod = /Mac/.test(navigator.platform) ? e.metaKey && !e.ctrlKey : e.ctrlKey;
+  const key = e.key.toLowerCase();
+  if (e.key === 'Tab' && e.ctrlKey && !e.metaKey && !e.altKey) step(e.shiftKey ? -1 : 1);
+  else if (!mod || e.altKey) return;
+  else if (key === 't') e.shiftKey ? reopen() : newTab();
+  else if (key === 'w' && !e.shiftKey && tabs.length) closeTab(shown || tabs[0]);
+  else return;
+  e.preventDefault();
+}
+
 function onContext(e) {
+  const tab = e.target.closest('.dv-tab');
+  if (tab) {
+    e.preventDefault();
+    e.stopPropagation();
+    openMenuAt(tab, tabMenu(tabs.find((x) => x.id === tab.dataset.tab)));
+    return;
+  }
   const b = e.target.closest('.dv-row')?.querySelector('[data-dv="menu"]');
   if (!b) return;
   e.preventDefault();
@@ -561,26 +779,43 @@ function onKey(e) {
     else if (e.key === 'ArrowDown') { e.preventDefault(); $('.dv-rows .dv-row-hit', root)?.focus(); }
     return;
   }
+  const hit = e.target.closest?.('.dv-tab-hit');
+  if (hit && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    const all = [...root.querySelectorAll('.dv-tab-hit')];
+    all[all.indexOf(hit) + (e.key === 'ArrowLeft' ? -1 : 1)]?.focus();
+    e.preventDefault();
+    return;
+  }
   const row = e.target.closest?.('.dv-row-hit');
-  if (!row || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (!row) return;
+  if (e.key === 'Backspace' && e.metaKey) {
+    e.preventDefault();
+    trash(row.dataset.path);
+    return;
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
   const rows = [...root.querySelectorAll('.dv-row-hit')];
   const at = rows.indexOf(row);
   const go = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[e.key];
   const dir = row.dataset.dv === 'toggle' ? row.dataset.path : null;
   if (go != null) rows[go]?.focus();
   else if (dir && ((e.key === 'ArrowRight' && !opened.has(dir)) || (e.key === 'ArrowLeft' && opened.has(dir)))) row.click();
-  else if (e.key === 'Backspace' && e.metaKey) trash(row.dataset.path);
   else return;
   e.preventDefault();
 }
 
 /** Leaving the title gives the file its new name. */
-async function onLeaveField(e) {
+function onLeaveField(e) {
   if (!e.target.matches?.('.dv-title') || !shown || !keeper.note) return;
   const f = e.target;
-  const path = shown.path;
+  const { path } = shown;
   const name = f.value.replace(/\s+/g, ' ').trim();
-  if (!name || name === titleOf(path)) return setTitle(f);
-  await relocate('docs_rename', { path, name });
-  if (shown) setTitle(f);
+  if (!name || name === titleOf(path)) {
+    setTitle(f);
+    return;
+  }
+  naming = relocate('docs_rename', { path, name }).then(() => {
+    naming = null;
+    if (shown?.kind === 'note' && f.isConnected) setTitle(f);
+  });
 }

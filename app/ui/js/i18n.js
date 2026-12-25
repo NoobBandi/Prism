@@ -1053,8 +1053,9 @@ import * as images from './i18n/images.js';
 import * as extend from './i18n/extend.js';
 import * as features from './i18n/features.js';
 import * as docs from './i18n/docs.js';
+import * as docsEditor from './i18n/docs-editor.js';
 
-for (const extra of [provider, chat, power, v02x, v028, v029, agents, bg, cps, sandbox, repomap, groups, hostsI18n, persist, exportI18n, tuning, replies, images, extend, features, docs]) {
+for (const extra of [provider, chat, power, v02x, v028, v029, agents, bg, cps, sandbox, repomap, groups, hostsI18n, persist, exportI18n, tuning, replies, images, extend, features, docs, docsEditor]) {
   Object.assign(zhTW, extra.zhTW);
   Object.assign(en, extra.en);
 }
