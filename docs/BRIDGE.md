@@ -554,7 +554,8 @@ One folder of Markdown notes. Paths are relative to it, with `/`; names that sta
 
 | cmd | args | result |
 | --- | --- | --- |
-| `docs_state` | – | `{ folder, exists, suggested }` — the folder chosen (`null`: none yet; `exists: false`: not there now) and one to offer |
+| `docs_state` | – | `{ folder, exists, suggested, ai }` — the folder chosen (`null`: none yet; `exists: false`: not there now), one to offer, and whether conversations may use the notes |
+| `docs_use` | `{ on?, ai? }` | the new state. `on`: the page is switched on (Settings › Features; the UI tells the engine at start); `ai`: conversations may use the notes. Both true and a folder there: they get the `notes_*` tools |
 | `docs_open` | `{ path, create? }` | the new state. Errors: `not_found`, `bad_path`, `not_this_folder` (the home folder, a whole disk, Prism's own files) |
 | `docs_tree` | – | `{ entries: Entry[], truncated }`, folders included, sorted by path |
 | `docs_read` | `{ path }` | `{ path, text, eol, size, mtime_ms, readonly }` (`text` has `\n` line ends) |
@@ -568,6 +569,7 @@ One folder of Markdown notes. Paths are relative to it, with `/`; names that sta
 | `docs_search` | `{ query, limit? }` | `{ path, title, title_ranges, line, snippet, ranges }[]`, best first |
 | `docs_trash` | `{ path }` | `null`, moved to the system's Trash |
 | `docs_versions` / `docs_version_text` | `{ path }` / `{ path, at_ms }` | `{ at_ms, size }[]`, newest first / the text |
+| `docs_undo` | `{ path, undo, force? }` | `null` — takes a change by the AI back (`undo`: the change's `note`, see `file_changes`): the text before it, the place before a move (links go along), or the Trash for a note made new. What it says now is kept as an old version. `changed_since`: it was changed after that; `force` does it anyway |
 | `docs_keep` | `{ path, text }` | `null` — keeps a text as an old version without saving it (the side of a conflict that was not chosen) |
 | `docs_add_picture` | `{ dir, name, data }` or `{ dir, path }` | `Entry` — puts a picture (base64, or a file on this computer) into `dir`, made when missing; the same picture under the same name is used again, a taken name gets a number, and one from inside the folder is not copied. Errors: `not_a_picture`, `picture_too_large` (over 25 MB), `not_found` |
 | `docs_web_picture` | `{ url }` | a `data:` address of a picture on the web, for showing only; asked for with a click, and only from public addresses |

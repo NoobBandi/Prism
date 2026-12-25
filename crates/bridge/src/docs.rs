@@ -6,12 +6,12 @@
 //! Commands: see "Documents" in `docs/BRIDGE.md`. Errors are short codes.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 use prism_config::prism_home;
 use prism_notes::index::{Index, LinkKind};
+use prism_notes::shared::{docs, move_with_links, undo, with_index, Settings, Undo};
 use prism_notes::store::{picture_kind, Docs, Save};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -28,34 +28,6 @@ fn out<T: Serialize>(r: Result<T, String>) -> Result<Value, String> {
     r.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
 }
 
-/// The folder chosen, whether it is there now or not (a disk can be unplugged).
-fn folder(home: &Path) -> Option<PathBuf> {
-    let v: Value = serde_json::from_str(&std::fs::read_to_string(home.join("docs.json")).ok()?).ok()?;
-    v["folder"].as_str().filter(|s| !s.is_empty()).map(PathBuf::from)
-}
-
-fn docs(home: &Path) -> Result<Docs, String> {
-    let root = folder(home).ok_or("no_folder")?;
-    // Each folder has its own old versions: two can hold a note of the same path.
-    // (FNV-1a, written out: std's hash may change, and these names must not.)
-    let id = root.to_string_lossy().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
-    Ok(Docs::new(&root, home.join("docs-versions").join(format!("{id:016x}"))))
-}
-
-/// What the notes of the folder in use say about each other. Read again from
-/// the files that changed each time it is asked, so it is never behind them.
-static INDEX: Mutex<Option<(PathBuf, Index)>> = Mutex::new(None);
-
-fn with_index<T>(d: &Docs, f: impl FnOnce(&Index) -> T) -> T {
-    let mut held = INDEX.lock().unwrap_or_else(|e| e.into_inner());
-    if !held.as_ref().is_some_and(|(root, _)| root == d.root()) {
-        *held = Some((d.root().to_path_buf(), Index::new()));
-    }
-    let (root, index) = held.as_mut().expect("just made");
-    index.refresh(root);
-    f(index)
-}
-
 /// Where `docs_rename` (`name`) or `docs_move` (`dir`) would put it.
 fn target(d: &Docs, args: &Value) -> Result<String, String> {
     let path = arg(args, "path")?;
@@ -69,19 +41,7 @@ fn target(d: &Docs, args: &Value) -> Result<String, String> {
 fn relocate(d: &Docs, args: &Value) -> Result<Value, String> {
     let path = arg(args, "path")?;
     let to = target(d, args)?;
-    // Worked out before anything moves, for the texts as they are now.
-    let plan = if args["links"].as_bool() == Some(true) { with_index(d, |i| i.rename_edits(path, &to)) } else { Vec::new() };
-    let entry = if args.get("name").is_some() { d.rename(path, arg(args, "name")?) } else { d.move_to(path, or_empty(args, "dir")) }?;
-    let (mut changed, mut left) = (Vec::new(), Vec::new());
-    for n in plan {
-        match d.edit(&n) {
-            Ok(()) => changed.push(n.new_path),
-            Err(_) => left.push(n.new_path),
-        }
-    }
-    let mut v = serde_json::to_value(entry).map_err(|e| e.to_string())?;
-    v["links"] = json!({ "changed": changed, "left": left });
-    Ok(v)
+    out(move_with_links(d, path, &to, args["links"].as_bool() == Some(true)))
 }
 
 /// What stands around a note: who links to it, who only names it, its parts.
@@ -127,10 +87,11 @@ pub fn picture_url(bytes: &[u8]) -> Result<Value, String> {
 }
 
 fn state(home: &Path) -> Value {
-    let folder = folder(home);
+    let s = Settings::load(home);
     json!({
-        "folder": folder,
-        "exists": folder.as_ref().is_some_and(|f| f.is_dir()),
+        "folder": s.folder,
+        "exists": s.folder.as_ref().is_some_and(|f| f.is_dir()),
+        "ai": s.ai,
         "suggested": dirs::document_dir().or_else(dirs::home_dir).map(|d| d.join("Prism")),
     })
 }
@@ -157,9 +118,18 @@ fn open(home: &Path, args: &Value) -> Result<Value, String> {
     if real.parent().is_none() || is(dirs::home_dir()) || home.canonicalize().is_ok_and(|h| real.starts_with(h)) {
         return Err("not_this_folder".into());
     }
-    std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
-    let tmp = home.join("docs.json.tmp");
-    std::fs::write(&tmp, json!({ "folder": path }).to_string()).and_then(|()| std::fs::rename(&tmp, home.join("docs.json"))).map_err(|e| e.to_string())?;
+    Settings { folder: Some(path), ..Settings::load(home) }.save(home)?;
+    Ok(state(home))
+}
+
+/// What the engine has to know: the page is switched on (`on`), and whether
+/// conversations may use the notes (`ai`).
+fn set_use(home: &Path, args: &Value) -> Result<Value, String> {
+    let old = Settings::load(home);
+    let new = Settings { on: args["on"].as_bool().unwrap_or(old.on), ai: args["ai"].as_bool().unwrap_or(old.ai), ..old.clone() };
+    if new != old {
+        new.save(home)?;
+    }
     Ok(state(home))
 }
 
@@ -191,6 +161,11 @@ fn call_in(home: &Path, cmd: &str, args: &Value) -> Option<Result<Value, String>
     Some(match cmd {
         "docs_state" => Ok(state(home)),
         "docs_open" => open(home, args),
+        "docs_use" => set_use(home, args),
+        "docs_undo" => docs(home).and_then(|d| {
+            let u: Undo = serde_json::from_value(args["undo"].clone()).map_err(|e| e.to_string())?;
+            undo(&d, path()?, &u, args["force"] == true).map(|()| Value::Null)
+        }),
         "docs_tree" => docs(home).and_then(|d| d.tree()).map(|(entries, truncated)| json!({ "entries": entries, "truncated": truncated })),
         "docs_read" => docs(home).and_then(|d| out(d.read(path()?))),
         "docs_save" => docs(home).and_then(|d| {
@@ -284,6 +259,25 @@ mod tests {
     }
 
     #[test]
+    fn what_conversations_may_use_and_taking_a_change_back() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().join("home");
+        let call = |cmd: &str, args: Value| call_in(&home, cmd, &args).unwrap();
+        call("docs_use", json!({ "on": true })).unwrap();
+        call("docs_open", json!({ "path": d.path().join("Notes"), "create": true })).unwrap();
+        assert!(prism_notes::shared::docs_for_ai(&home).is_some(), "choosing a folder leaves the switch alone");
+        assert_eq!(call("docs_use", json!({ "ai": false })).unwrap()["ai"], false);
+        assert!(prism_notes::shared::docs_for_ai(&home).is_none());
+        let made = call("docs_new", json!({ "title": "A", "text": "one\n" })).unwrap();
+        let e = call("docs_save", json!({ "path": "A.md", "text": "two\n", "keep": true })).unwrap();
+        let version = &call("docs_versions", json!({ "path": "A.md" })).unwrap()[0]["at_ms"];
+        assert_eq!(call("docs_undo", json!({ "path": "A.md", "undo": { "mtime_ms": 1, "version": version } })).unwrap_err(), "changed_since");
+        call("docs_undo", json!({ "path": "A.md", "undo": { "mtime_ms": e["mtime_ms"], "version": version } })).unwrap();
+        assert_eq!(call("docs_read", json!({ "path": "A.md" })).unwrap()["text"], "one\n");
+        assert!(made["mtime_ms"].is_u64());
+    }
+
+    #[test]
     fn folders_that_are_no_place_for_notes() {
         let d = tempfile::tempdir().unwrap();
         let home = d.path().join("home");
@@ -293,7 +287,7 @@ mod tests {
             assert_eq!(open(&home, &json!({ "path": p })).unwrap_err(), "not_this_folder", "{p:?}");
         }
         assert_eq!(open(&home, &json!({ "path": "notes" })).unwrap_err(), "bad_path");
-        assert!(folder(&home).is_none());
+        assert!(Settings::load(&home).folder.is_none());
     }
 
     #[test]
