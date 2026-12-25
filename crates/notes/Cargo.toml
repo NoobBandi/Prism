@@ -11,6 +11,8 @@ serde_json.workspace = true
 trash = "5"
 # File names and words are compared composed (NFC): macOS may hand them out decomposed.
 unicode-normalization = "0.1"
+# Looks through every note on each search; many times faster than `str::find`.
+memchr = "2"
 
 [dev-dependencies]
 tempfile = "3"

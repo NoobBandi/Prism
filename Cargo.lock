@@ -3772,6 +3772,7 @@ dependencies = [
 name = "prism-notes"
 version = "0.3.0"
 dependencies = [
+ "memchr",
  "serde",
  "serde_json",
  "tempfile",
