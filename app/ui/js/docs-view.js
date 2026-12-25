@@ -1,0 +1,821 @@
+// Documents place: one folder of Markdown notes on this computer.
+//
+// Left the folders and notes, right the note that is open. What is on the disk
+// is looked at when the place is opened, when Prism comes to the front and
+// after every change made here; nothing asks for it in between.
+
+import { state, emit, on } from './state.js';
+import { transport } from './transport.js';
+import { html, setHtml, morph, $, debounce, fmtDateTime, lsGet, lsSet } from './util.js';
+import { icon } from './icons.js';
+import { t, onLang, getLang } from './i18n.js';
+import { openMenuAt, writeClipboard } from './contextmenu.js';
+import { confirmDialog, promptDialog } from './dialogs.js';
+import { formModal, formHead, focusOnOpen } from './form-modal.js';
+import { noteKeeper } from './docs/note.js';
+import { tabsHtml, tabName, settleRow, dragTabs } from './docs/tabs.js';
+import { group, treeHtml, recentHtml, foundHtml, isNote, isPicture, titleOf, nameOf, dirOf } from './docs/tree.js';
+
+const RECENT = 5;
+
+let root;
+let where = null; // docs_state: { folder, exists, suggested }
+let entries = [];
+let tree = group([]);
+let truncated = false;
+let query = '';
+let opened = new Set(); // folders that stand open
+let more = new Set(); // folders whose long list is shown whole
+let recent = [];
+let tabs = []; // { id, kind: 'note' | 'picture' | 'empty', path, snap?, src? }
+let shown = null; // the tab in front
+let closed = []; // paths of closed tabs, the last one at the end
+let ids = 0;
+let editor = null;
+let composing = 0; // when the last composition in the title ended
+let looking = null;
+let naming = null; // the title on its way to being the file's name
+let queue = Promise.resolve(); // one tab after the other comes to the front
+
+// The editor is a big module; it is read when the first note is opened.
+let editorMod = null;
+const loadEditor = () => (editorMod ??= import('./docs/editor.js'));
+
+const words = (e) => {
+  const c = String(e?.message || e).replace(/^Error:\s*/, '');
+  const k = `dv.err.${c.split(':')[0]}`;
+  return t(k) === k ? t('err.generic', { e: c }) : t(k);
+};
+const fail = (e) => emit('toast', { level: 'error', text: words(e) });
+const call = (cmd, args) => transport.call(cmd, args);
+const entryOf = (path) => entries.find((e) => e.path === path);
+const abs = (path) => {
+  const f = where.folder.replace(/[\\/]+$/, '');
+  const s = f.includes('\\') ? '\\' : '/';
+  return path ? `${f}${s}${path.replaceAll('/', s)}` : f;
+};
+
+const keeper = noteKeeper({
+  text: () => (editor?.view.composing ? null : editor?.text()),
+  changed: () => drawState(),
+  theirs: (n) => {
+    editor?.setText(n.text);
+    editor?.setReadOnly(n.readonly);
+    count();
+  },
+  saved: (e) => {
+    const was = entryOf(e.path);
+    if (was) Object.assign(was, e);
+  },
+});
+
+export function initDocsView(el) {
+  root = el;
+  root.addEventListener('click', onClick);
+  root.addEventListener('auxclick', onAuxClick);
+  root.addEventListener('mousedown', (e) => e.button === 1 && e.target.closest('.dv-row-hit, .dv-tab') && e.preventDefault());
+  dragTabs(root, (id, to) => {
+    const tab = tabs.find((x) => x.id === id);
+    tabs = tabs.filter((x) => x !== tab);
+    tabs.splice(to, 0, tab);
+    remember();
+    draw();
+  });
+  document.addEventListener('keydown', onTabKey);
+  window.addEventListener('resize', debounce(() => state.view === 'docs' && settleRow(root), 120));
+  root.addEventListener('contextmenu', onContext);
+  root.addEventListener('input', onInput);
+  root.addEventListener('keydown', onKey);
+  root.addEventListener('focusout', onLeaveField);
+  root.addEventListener('compositionend', () => (composing = performance.now()));
+  on('view', (v) => v !== 'docs' && keeper.save());
+  window.addEventListener('blur', () => keeper.save());
+  window.addEventListener('focus', () => state.view === 'docs' && look());
+  onLang(() => {
+    if (where) draw();
+    editor?.refresh();
+  });
+}
+
+export function showDocs() {
+  look();
+}
+
+// ── The folder ──────────────────────────────────────────────────────────────
+
+/** Looks at the folder again, and at the open note's file. One look at a time. */
+function look() {
+  return (looking ??= (async () => {
+    try {
+      const before = where?.folder;
+      where = await call('docs_state');
+      const had = entries;
+      if (!where.exists) entries = [];
+      else ({ entries, truncated } = await call('docs_tree'));
+      tree = group(entries);
+      if (before !== where.folder) await enter();
+      else if (where.exists) prune();
+      draw();
+      if (editor && had.map((e) => e.path).join('\n') !== entries.map((e) => e.path).join('\n')) editor.refresh();
+      if (where.exists && keeper.note) await keeper.seen(entryOf(keeper.note.path));
+    } catch (e) {
+      fail(e);
+    } finally {
+      looking = null;
+    }
+  })());
+}
+
+/** Another folder: what stood open in it the last time. */
+async function enter() {
+  drop();
+  tabs = [];
+  closed = [];
+  query = '';
+  more = new Set();
+  const kept = (lsGet('docs', {}) || {})[where.folder] || {};
+  opened = new Set(kept.opened || []);
+  recent = kept.recent || [];
+  if (!where.exists) return;
+  tabs = (kept.tabs || []).filter(entryOf).map((path) => tabOf(path));
+  const tab = tabs.find((x) => x.path === kept.last) || tabs[0];
+  if (tab) await show(tab, { quiet: true });
+}
+
+/** Tabs whose file is gone are closed. The one in front asks first: its text may be the only one. */
+function prune() {
+  if (truncated) return;
+  tabs = tabs.filter((x) => x === shown || !x.path || entryOf(x.path));
+}
+
+function remember() {
+  if (!where?.folder) return;
+  lsSet('docs', { ...(lsGet('docs', {}) || {}), [where.folder]: { opened: [...opened], recent, tabs: tabs.map((x) => x.path).filter(Boolean), last: shown?.path || '' } });
+}
+
+async function useFolder(path, create = false) {
+  if (!path) return;
+  if (!(await leaving())) return;
+  try {
+    await call('docs_open', { path, create });
+    await look();
+  } catch (e) {
+    fail(e);
+  }
+}
+
+/** The system's folder dialog; a browser has none, so there it asks for the path. */
+const chooseFolder = () => (transport.pickFolder
+  ? transport.pickFolder().catch(() => null)
+  : promptDialog({ title: t('dv.pathTitle'), body: t('folder.browserHint'), value: where?.suggested || '', confirm: t('common.confirm') }));
+
+// ── The open notes ──────────────────────────────────────────────────────────
+
+const tabOf = (path = '') => ({ id: String(++ids), kind: !path ? 'empty' : isNote(path) ? 'note' : 'picture', path });
+
+/** Whether everything written is on the disk, so that the note may be left. */
+async function settled() {
+  if (await keeper.save()) return true;
+  if (editor?.view.composing) return false;
+  $('.dv-alert', root)?.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(5px)' }, { transform: 'translateX(-4px)' }, { transform: 'none' }], { duration: 220 });
+  if (!keeper.note?.problem) fail(keeper.note?.error || 'no_version');
+  return false;
+}
+
+/** The same, and a title that is being written becomes the file's name first. */
+async function leaving() {
+  const f = $('.dv-title', root);
+  if (f && f === document.activeElement) f.blur();
+  await naming;
+  return settled();
+}
+
+/** Takes the editor away. */
+function drop() {
+  editor?.destroy();
+  editor = null;
+  keeper.close();
+  shown = null;
+}
+
+/**
+ * Brings a tab to the front. One that is not in the row yet takes the place of
+ * the tab in front, or stands beside it (`beside`). There is only one editor:
+ * a tab that is left keeps its text, undo history and place as a snapshot.
+ */
+function show(tab, how = {}) {
+  const run = queue.then(() => bring(tab, how));
+  queue = run.catch(() => {});
+  return run;
+}
+
+async function bring(tab, { quiet = false, title = false, beside = false } = {}) {
+  if (tab === shown) {
+    if (!quiet) editor?.focus();
+    return true;
+  }
+  if (!(await leaving())) return false;
+  let n = null;
+  let mod = null;
+  try {
+    if (tab.kind === 'note') {
+      mod = await loadEditor();
+      n = await keeper.open(tab.path);
+    } else if (tab.kind === 'picture') tab.src = (await call('file_read', { path: abs(tab.path) })).data_url || '';
+  } catch (e) {
+    if (!quiet) fail(e);
+    return false;
+  }
+  // From here to the new editor nothing waits, so no key falls in between.
+  const old = shown;
+  if (editor && old) old.snap = editor.snapshot();
+  editor?.destroy();
+  editor = null;
+  if (!n) keeper.close();
+  if (!tabs.includes(tab)) {
+    const at = tabs.indexOf(old);
+    if (at < 0) tabs.push(tab);
+    else tabs.splice(beside ? at + 1 : at, beside ? 0 : 1, tab);
+  }
+  shown = tab;
+  if (n) {
+    recent = [tab.path, ...recent.filter((p) => p !== tab.path)].slice(0, 30);
+    for (let d = dirOf(tab.path); d; d = dirOf(d)) opened.add(d);
+  }
+  remember();
+  draw();
+  if (n) {
+    const host = $('.dv-editor', root);
+    host.replaceChildren();
+    $('.dv-page', root).scrollTop = 0;
+    editor = mod.createDocEditor({
+      parent: host,
+      text: n.text,
+      readOnly: n.readonly,
+      notes: noteNames,
+      onChange: typed,
+      onFollow: followLink,
+      onSave: () => keeper.save(),
+      resolveImage: pictureIn,
+    });
+    if (tab.snap) {
+      editor.restore(tab.snap);
+      tab.snap = null;
+      editor.setReadOnly(n.readonly);
+      editor.setText(n.text); // it may have been changed elsewhere meanwhile
+    }
+    count();
+    if (title) {
+      const f = $('.dv-title', root);
+      f.focus();
+      f.select();
+    } else if (!quiet) editor.focus();
+  }
+  return true;
+}
+
+/** Opens a note or a picture: where it already is, else in the tab in front or in a new one. */
+function open(path, { newTab = false, ...how } = {}) {
+  if (!isNote(path) && !isPicture(path)) return openOutside(path);
+  const there = tabs.find((x) => x.path === path);
+  return there ? show(there, how) : show(tabOf(path), { ...how, beside: newTab && shown?.kind !== 'empty' });
+}
+
+const openOutside = (path) => call('docs_open_file', { path }).catch((e) => fail(/unknown command/.test(e?.message) ? 'unsupported' : e));
+
+const newTab = () => (shown?.kind === 'empty' ? null : show(tabs.find((x) => x.kind === 'empty') || tabOf(), { beside: true }));
+
+/** `lost`: its text is given up, or its file is in the Trash. */
+async function closeTab(tab, { lost = false } = {}) {
+  if (!tab || !tabs.includes(tab)) return;
+  if (tab === shown) {
+    if (!lost && !(await leaving())) return;
+    const at = tabs.indexOf(tab);
+    drop();
+    tabs = tabs.filter((x) => x !== tab);
+    if (tab.path && !lost) closed = [...closed, tab.path].slice(-20);
+    const next = tabs[Math.min(at, tabs.length - 1)];
+    if (next && (await show(next))) return;
+  } else {
+    tabs = tabs.filter((x) => x !== tab);
+    if (tab.path) closed = [...closed, tab.path].slice(-20);
+  }
+  remember();
+  draw();
+}
+
+async function reopen() {
+  let path = closed.pop();
+  while (path && (!entryOf(path) || tabs.some((x) => x.path === path))) path = closed.pop();
+  if (path) await open(path, { newTab: true });
+}
+
+function step(by) {
+  if (tabs.length > 1) show(tabs[(tabs.indexOf(shown) + by + tabs.length) % tabs.length]);
+}
+
+// ── What the text leads to ──────────────────────────────────────────────────
+
+const noteNames = () => entries.filter((e) => !e.dir && isNote(e.path)).map((e) => ({ path: e.path, title: titleOf(e.path) }));
+const fold = (s) => s.normalize('NFC').toLowerCase();
+const bare = (p) => fold(p).replace(/\.(md|markdown)$/, '');
+
+/** The note a link means: by its path, else by its title or the end of its path, the nearest one first. */
+function noteFor(name) {
+  const key = bare(name).replace(/^\/+/, '');
+  const here = fold(dirOf(shown?.path || ''));
+  const all = noteNames().map((x) => x.path);
+  const far = (p) => (fold(dirOf(p)) === here ? 0 : p.split('/').length);
+  return all.find((p) => bare(p) === key) || all.filter((p) => bare(p).endsWith(`/${key}`)).sort((a, b) => far(a) - far(b) || (a < b ? -1 : 1))[0] || null;
+}
+
+/** A clicked link. To a note that is not there yet: it is made. */
+async function followLink(target, { newTab: beside = false } = {}) {
+  const name = target.split('#')[0].trim();
+  if (!name) return;
+  const path = noteFor(name);
+  if (path) {
+    open(path, { newTab: beside });
+    return;
+  }
+  const dir = dirOf(name);
+  await newNote(dir && entryOf(dir)?.dir ? dir : dirOf(shown?.path || ''), { title: nameOf(name), beside, write: true });
+}
+
+/** An address for a picture in the text: beside the note, from the top, or anywhere by its name. Only from this folder. */
+async function pictureIn(src) {
+  let name = src;
+  try {
+    name = decodeURIComponent(src);
+  } catch {}
+  if (/^[a-z][a-z0-9+.-]*:/i.test(name)) return null;
+  const at = [];
+  for (const part of `${dirOf(shown?.path || '')}/${name}`.split('/')) {
+    if (part === '..') at.pop();
+    else if (part && part !== '.') at.push(part);
+  }
+  const e = entryOf(at.join('/')) || entryOf(name.replace(/^\/+/, '')) || entries.find((x) => !x.dir && fold(nameOf(x.path)) === fold(nameOf(name)));
+  return e && !e.dir && isPicture(e.path) ? (await call('file_read', { path: abs(e.path) })).data_url || null : null;
+}
+
+function typed() {
+  keeper.typed();
+  count();
+}
+
+const count = debounce(() => {
+  const el = root && $('.dv-words', root);
+  if (!el || !editor) return;
+  // A Chinese character is a word, and so is a run of letters.
+  const n = (editor.text().match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[\p{L}\p{N}][\p{L}\p{N}'’_-]*/gu) || []).length;
+  el.textContent = t('dv.words', { n: n.toLocaleString(getLang()) });
+}, 250);
+
+/** `write`: it has its name already, so on to the text. */
+async function newNote(dir = shown ? dirOf(shown.path) : '', { title = t('dv.untitled'), beside = true, write = false } = {}) {
+  if (!(await leaving())) return;
+  try {
+    const e = await call('docs_new', { dir, title });
+    if (dir) opened.add(dir);
+    query = '';
+    await look();
+    await open(e.path, { title: !write, newTab: beside });
+  } catch (e) {
+    fail(e);
+  }
+}
+
+async function newFolder(dir = '') {
+  const name = await promptDialog({ title: t('dv.newFolder'), confirm: t('pp.create') });
+  if (!name) return;
+  try {
+    const e = await call('docs_new_folder', { dir, name });
+    if (dir) opened.add(dir);
+    opened.add(e.path);
+    remember();
+    await look();
+  } catch (e) {
+    fail(e);
+  }
+}
+
+// ── Changing what is there ──────────────────────────────────────────────────
+
+/** A path after `from` became `to`: the thing itself and all that is in it. */
+const follow = (path, from, to) => (path === from ? to : path.startsWith(`${from}/`) ? to + path.slice(from.length) : path);
+
+/** `docs_rename` / `docs_move`, and everything here that knows the old path. */
+async function relocate(cmd, args) {
+  const inIt = keeper.note && follow(keeper.note.path, args.path, '\0') !== keeper.note.path;
+  if (inIt && !(await settled())) return null;
+  try {
+    const e = await call(cmd, args);
+    const to = (p) => follow(p, args.path, e.path);
+    opened = new Set([...opened].map(to));
+    recent = recent.map(to);
+    for (const tab of tabs) tab.path = to(tab.path);
+    closed = closed.map(to);
+    if (inIt) keeper.moved(to(keeper.note.path), args.path === keeper.note.path ? e.mtime_ms : 0);
+    remember();
+    await look();
+    return e;
+  } catch (e) {
+    fail(e);
+    return null;
+  }
+}
+
+async function rename(path) {
+  const e = entryOf(path);
+  const name = await promptDialog({ title: t('dv.rename'), value: titleOf(path), confirm: t('dv.rename') });
+  if (e && name && name !== titleOf(path)) await relocate('docs_rename', { path, name });
+}
+
+async function moveTo(path) {
+  const dirs = ['', ...entries.filter((e) => e.dir).map((e) => e.path).sort(new Intl.Collator(getLang(), { numeric: true }).compare)].filter((d) => d !== dirOf(path) && d !== path && !d.startsWith(`${path}/`));
+  const { layer, close } = formModal(
+    html`${formHead(t('dv.moveTo'))}
+      <div class="pv-form-body ag-v2-scroll dv-dirs">${dirs.map((d) => html`<button type="button" class="dv-dir" data-dir="${d}">${icon('folder', 16)}<span>${d || t('dv.top')}</span></button>`)}</div>`,
+    { testid: 'docs-move', onSubmit: () => null },
+  );
+  layer.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-dir]');
+    if (!b) return;
+    close();
+    const done = await relocate('docs_move', { path, dir: b.dataset.dir });
+    if (done) emit('toast', { level: 'success', text: t('dv.moved', { dir: b.dataset.dir || t('dv.top') }) });
+  });
+  focusOnOpen(layer, () => $('.dv-dir', layer)?.focus());
+}
+
+async function trash(path) {
+  const dir = !!entryOf(path)?.dir;
+  const n = dir ? entries.filter((e) => !e.dir && e.path.startsWith(`${path}/`)).length : 0;
+  const ok = await confirmDialog({ title: t(dir ? 'dv.trashDir' : 'dv.trashNote', { name: titleOf(path) }), body: dir && n ? t('dv.trashDirBody', { n }) : t('dv.trashNoteBody'), confirm: t('dv.trash'), danger: true });
+  if (!ok) return;
+  const inIt = shown?.path && follow(shown.path, path, '\0') !== shown.path;
+  // What is written goes to the Trash with it.
+  if (inIt && !(await settled())) return;
+  try {
+    await call('docs_trash', { path });
+    const gone = tabs.filter((x) => x.path && follow(x.path, path, '\0') !== x.path);
+    tabs = tabs.filter((x) => x === shown || !gone.includes(x));
+    if (gone.includes(shown)) await closeTab(shown, { lost: true });
+    recent = recent.filter((p) => follow(p, path, '\0') === p);
+    remember();
+  } catch (e) {
+    fail(e);
+  }
+  await look();
+}
+
+/** Older texts of a note: look at one, put it back. */
+async function versions(path) {
+  let list;
+  try {
+    list = await call('docs_versions', { path });
+  } catch (e) {
+    return fail(e);
+  }
+  const { layer, close } = formModal(
+    html`${formHead(t('dv.versions'))}
+      <div class="dv-vers">${list.length
+        ? html`<div class="dv-vers-list ag-v2-scroll">${list.map((v) => html`<button type="button" class="dv-ver" data-at="${v.at_ms}" aria-pressed="false">${fmtDateTime(new Date(v.at_ms).toISOString(), getLang())}</button>`)}</div><pre class="dv-ver-text ag-v2-scroll pr-selectable" tabindex="0"></pre>`
+        : html`<p class="pp-muted">${t('dv.versionsNone')}</p>`}</div>
+      <div class="pv-form-foot"><span class="pv-grow"></span><button type="button" class="pv-btn" data-close>${t('dv.close')}</button>${list.length ? html`<button type="submit" class="pv-btn is-ink">${t('dv.putBack')}</button>` : ''}</div>`,
+    {
+      testid: 'docs-versions',
+      wide: true,
+      onSubmit: async () => {
+        const text = $('.dv-ver-text', layer).textContent;
+        if (keeper.note?.path !== path || !(await settled())) return null;
+        // The text it takes the place of becomes an old version itself.
+        await call('docs_keep', { path, text: editor.text() }).catch(fail);
+        editor.setText(text);
+        typed();
+        close();
+        return null;
+      },
+    },
+  );
+  const pick = async (b) => {
+    const text = await call('docs_version_text', { path, at_ms: +b.dataset.at }).catch((e) => (fail(e), ''));
+    for (const x of layer.querySelectorAll('.dv-ver')) x.setAttribute('aria-pressed', String(x === b));
+    $('.dv-ver-text', layer).textContent = text;
+  };
+  layer.addEventListener('click', (e) => e.target.closest('.dv-ver') && pick(e.target.closest('.dv-ver')));
+  if (list.length) pick($('.dv-ver', layer));
+  focusOnOpen(layer, () => $(list.length ? '.dv-ver' : '.pv-btn', layer)?.focus());
+}
+
+// ── Menus ───────────────────────────────────────────────────────────────────
+
+const opener = () => window.__TAURI__?.opener;
+const revealLabel = () => t(/Mac/.test(navigator.platform) ? 'dv.revealMac' : /Win/.test(navigator.platform) ? 'dv.revealWin' : 'dv.reveal');
+const fileItems = (path, dir) => [
+  ...(opener()?.revealItemInDir ? [{ id: 'reveal', icon: 'external', label: revealLabel(), run: () => opener().revealItemInDir(abs(path)).catch(fail) }] : []),
+  ...(!dir && opener() ? [{ id: 'openwith', icon: 'file', label: t('dv.openWith'), run: async () => (await keeper.save(), call('docs_open_file', { path }).catch(fail)) }] : []),
+  { id: 'copy', icon: 'copy', label: t('dv.copyPath'), run: () => writeClipboard(abs(path)) },
+];
+
+function menuOf(path) {
+  const e = entryOf(path);
+  const dir = !!e?.dir;
+  return [
+    ...(!dir && (isNote(path) || isPicture(path)) && !tabs.some((x) => x.path === path) ? [{ id: 'newtab', icon: 'plus', label: t('dv.openInTab'), run: () => open(path, { newTab: true }) }, 'sep'] : []),
+    ...(dir ? [{ id: 'new', icon: 'file-edit', label: t('dv.new'), run: () => newNote(path) }, { id: 'newdir', icon: 'folder-plus', label: t('dv.newFolder'), run: () => newFolder(path) }, 'sep'] : []),
+    { id: 'rename', icon: 'pencil', label: t('dv.rename'), run: () => rename(path) },
+    { id: 'move', icon: 'folder', label: t('dv.moveTo'), run: () => moveTo(path) },
+    ...(keeper.note?.path === path ? [{ id: 'versions', icon: 'history', label: t('dv.versions'), run: () => versions(path) }] : []),
+    'sep',
+    ...fileItems(path, dir),
+    'sep',
+    { id: 'trash', icon: 'trash', label: t('dv.trash'), danger: true, run: () => trash(path) },
+  ];
+}
+
+const tabMenu = (tab) => [
+  { id: 'close', icon: 'x', label: t('dv.close'), run: () => closeTab(tab) },
+  ...(tabs.length > 1 ? [{ id: 'others', icon: 'x', label: t('dv.closeOthers'), run: async () => {
+    if (!(await show(tab))) return;
+    closed = [...closed, ...tabs.filter((x) => x !== tab && x.path).map((x) => x.path)].slice(-20);
+    tabs = [tab];
+    remember();
+    draw();
+  } }] : []),
+  ...(tab.path ? ['sep', ...menuOf(tab.path)] : []),
+];
+
+const placeMenu = () => [
+  { id: 'newdir', icon: 'folder-plus', label: t('dv.newFolder'), run: () => newFolder() },
+  { id: 'refresh', icon: 'refresh', label: t('dv.refresh'), run: look },
+  'sep',
+  ...fileItems('', true),
+  'sep',
+  { id: 'change', icon: 'folder', label: t('dv.change'), run: async () => useFolder(await chooseFolder()) },
+];
+
+// ── Drawing ─────────────────────────────────────────────────────────────────
+
+function startHtml() {
+  const at = where.folder && !where.exists;
+  const short = (p) => String(p || '').replace(/^\/(Users|home)\/[^/]+/, '~');
+  return html`<div class="dv-start" data-key="start"><div class="dv-start-in">
+    <h1 class="pp-title">${t(at ? 'dv.gone' : 'dv.startTitle')}</h1>
+    <p>${at ? t('dv.goneBody', { path: short(where.folder) }) : t('dv.startBody')}</p>
+    ${at ? html`<button type="button" class="dv-choice" data-dv="look">${icon('refresh', 18)}<span><b>${t('dv.retry')}</b></span></button>` : html`<button type="button" class="dv-choice" data-dv="start-new">${icon('folder-plus', 18)}<span><b>${t('dv.startNew')}</b><small>${short(where.suggested)}</small></span></button>`}
+    <button type="button" class="dv-choice" data-dv="change">${icon('folder', 18)}<span><b>${t('dv.startOpen')}</b><small>${t('dv.startOpenDesc')}</small></span></button>
+  </div></div>`;
+}
+
+function listHtml() {
+  const q = query.trim();
+  const here = shown?.path || '';
+  const n = tree.notes.get('') || 0;
+  const late = recent.filter((p) => entryOf(p)).slice(0, RECENT);
+  const found = q ? foundHtml(entries, q, here) : null;
+  return html`<aside class="dv-list" aria-label="${t('dv.nav')}">
+    <div class="dv-head"><b>${t('dv.nav')}</b>
+      <button type="button" class="pr-icon-btn" data-dv="new" data-testid="docs-new" aria-label="${t('dv.new')}" title="${t('dv.new')}">${icon('plus', 16)}</button>
+      <button type="button" class="pr-icon-btn" data-dv="place-menu" aria-haspopup="menu" aria-expanded="false" aria-label="${t('dv.more')}" title="${t('dv.more')}">${icon('more', 16)}</button></div>
+    <div class="dv-search">${icon('search', 14)}<input type="text" data-dv-q value="${query}" placeholder="${t('dv.search')}" aria-label="${t('dv.search')}" spellcheck="false" />${query ? html`<button type="button" class="pr-icon-btn" data-dv="clear" aria-label="${t('dv.clear')}">${icon('x', 12)}</button>` : ''}</div>
+    <div class="dv-rows ag-v2-scroll">
+      ${found
+        ? found.length ? found : html`<p class="dv-none">${t('dv.none', { q })}</p>`
+        : html`${late.length ? html`<h2 class="dv-sec">${t('dv.recent')}</h2>${recentHtml(late, '')}` : ''}
+          ${entries.length ? html`<h2 class="dv-sec">${t('dv.files')}</h2>${treeHtml(tree, { opened, current: here, more })}` : ''}`}
+    </div>
+    <div class="dv-foot">${truncated ? t('dv.cut') : t(n === 1 ? 'dv.count1' : 'dv.count', { n: n.toLocaleString(getLang()) })}</div>
+  </aside>`;
+}
+
+function mainHtml() {
+  const note = shown?.kind === 'note';
+  const dir = dirOf(shown?.path || '');
+  const at = html`<span class="dv-crumb">${dir.split('/').filter(Boolean).join(' / ')}</span>`;
+  return html`<section class="dv-main">
+    ${tabs.length ? html`<div class="dv-bar">${tabsHtml(tabs, shown)}
+      <span class="dv-state" role="status"></span>
+      ${note && !keeper.note?.readonly ? html`<button type="button" class="pr-icon-btn" data-dv="table" data-testid="docs-table" aria-haspopup="dialog" aria-label="${t('dv.table')}" title="${t('dv.table')}">${icon('table', 16)}</button>` : ''}
+      ${shown?.path ? html`<button type="button" class="pr-icon-btn" data-dv="menu" data-path="${shown.path}" data-testid="docs-more" aria-haspopup="menu" aria-expanded="false" aria-label="${t('dv.more')}" title="${t('dv.more')}">${icon('more', 16)}</button>` : ''}</div>` : ''}
+    <div class="dv-alert-slot" data-morph="skip"></div>
+    ${note
+      ? html`<div class="dv-page ag-v2-scroll" data-key="page"><div class="dv-sheet">
+          ${at}
+          <textarea class="dv-title" rows="1" spellcheck="false" aria-label="${t('dv.titleLabel')}" data-morph="skip"></textarea>
+          <div class="dv-editor" data-morph="skip"></div>
+        </div></div>
+        <span class="dv-words" data-morph="skip"></span>`
+      : shown?.kind === 'picture'
+        ? html`<div class="dv-picture" data-key="picture"><img src="${shown.src}" alt="${nameOf(shown.path)}" /></div>`
+        : html`<div class="dv-empty" data-key="none">${icon('book', 28)}<p>${t('dv.pick')}</p><button type="button" class="pp-ink" data-dv="new">${icon('plus', 14)}${t('dv.new')}</button></div>`}
+  </section>`;
+}
+
+function draw() {
+  if (!root) return;
+  morph(root, where.exists ? html`<div class="dv" data-key="dv">${listHtml()}${mainHtml()}</div>` : startHtml());
+  const f = $('.dv-title', root);
+  if (f && f !== document.activeElement) setTitle(f);
+  drawState();
+  settleRow(root);
+}
+
+function setTitle(f) {
+  f.value = titleOf(shown.path);
+  f.readOnly = !!keeper.note?.readonly;
+  fit(f);
+}
+
+function fit(f) {
+  f.style.height = 'auto';
+  f.style.height = `${f.scrollHeight}px`;
+}
+
+/** The line that says whether it is saved, and the box that asks when it can't be. */
+function drawState() {
+  const n = keeper.note;
+  const el = root && $('.dv-state', root);
+  if (!el) return;
+  $('.dv-tab[data-on="true"]', root).dataset.unsaved = String(n?.status === 'unsaved');
+  const say = !n ? '' : n.readonly ? t('dv.readonly') : n.status === 'saving' ? t('dv.saving') : n.status === 'unsaved' ? t('dv.unsaved') : t('dv.saved');
+  if (el.textContent !== say) {
+    el.textContent = say;
+    settleRow(root); // it is wider or narrower now
+  }
+  el.dataset.tone = n?.error || n?.problem ? 'warn' : '';
+  const slot = $('.dv-alert-slot', root);
+  const kind = n?.problem || (n?.error ? `error-${n.error}` : '');
+  if (slot.dataset.kind === kind) return;
+  slot.dataset.kind = kind;
+  const box = (title, body, acts) => html`<div class="dv-alert" role="alert">${icon('alert-triangle', 18)}<div><b>${title}</b>${body ? html`<span>${body}</span>` : ''}</div>${acts}</div>`;
+  const btn = (act, label, ink) => html`<button type="button" class="${ink ? 'pp-ink is-sm' : 'pp-ghost'}" data-dv="${act}">${label}</button>`;
+  setHtml(slot, !kind ? '' : n.problem === 'changed'
+    ? box(t('dv.conflict'), t('dv.conflictBody'), html`${btn('theirs', t('dv.takeTheirs'))}${btn('mine', t('dv.keepMine'), true)}`)
+    : n.problem === 'removed'
+      ? box(t('dv.removed'), t('dv.removedBody'), html`${btn('close', t('dv.close'))}${btn('mine', t('dv.saveAgain'), true)}`)
+      : box(words(n.error), '', btn('save', t('dv.retry'), true)));
+}
+
+// ── Events ──────────────────────────────────────────────────────────────────
+
+async function onClick(e) {
+  const a = e.target.closest('[data-dv]');
+  if (!a) {
+    // The empty part of the sheet belongs to the text.
+    if (e.target.matches?.('.dv-page, .dv-sheet')) editor?.focus();
+    return;
+  }
+  const path = a.dataset.path;
+  switch (a.dataset.dv) {
+    case 'new': return newNote();
+    case 'look': return look();
+    case 'start-new': return useFolder(where.suggested, true);
+    case 'change': return useFolder(await chooseFolder());
+    case 'toggle':
+      if (!opened.delete(path)) opened.add(path);
+      remember();
+      return draw();
+    case 'more-rows':
+      more.add(path);
+      return draw();
+    case 'open': return open(path, { newTab: e.metaKey || e.ctrlKey });
+    case 'tab': return show(tabs.find((x) => x.id === a.dataset.tab));
+    case 'tab-close': return closeTab(tabs.find((x) => x.id === a.dataset.tab));
+    case 'tab-new': return newTab();
+    case 'tab-all': return openMenuAt(a, tabs.map((x) => ({ id: `tab-${x.id}`, icon: x === shown ? 'check' : 'file', label: tabName(x), run: () => show(x) })), { focus: e.detail === 0 });
+    case 'table': return editor?.openTableSize(a);
+    case 'menu': return openMenuAt(a, menuOf(path), { focus: e.detail === 0 });
+    case 'place-menu': return openMenuAt(a, placeMenu(), { focus: e.detail === 0 });
+    case 'clear':
+      query = '';
+      draw();
+      return $('[data-dv-q]', root)?.focus();
+    case 'save': return keeper.save();
+    case 'mine':
+      await keeper.keepMine();
+      return look();
+    case 'theirs': return keeper.takeTheirs().catch(fail);
+    case 'close': return closeTab(shown, { lost: true });
+    default:
+  }
+}
+
+function onAuxClick(e) {
+  if (e.button !== 1) return;
+  const tab = e.target.closest('.dv-tab');
+  const row = e.target.closest('.dv-row-hit[data-dv="open"]');
+  if (tab) closeTab(tabs.find((x) => x.id === tab.dataset.tab));
+  else if (row) open(row.dataset.path, { newTab: true });
+  else return;
+  e.preventDefault();
+}
+
+/** ⌘T, ⌘W, ⇧⌘T and ⌃Tab. Without a tab ⌘W is the window's, as everywhere. */
+function onTabKey(e) {
+  if (state.view !== 'docs' || state.settingsOpen || !where?.exists || e.defaultPrevented || composes(e) || document.querySelector('.pr-modal-layer:not([hidden])')) return;
+  const mod = /Mac/.test(navigator.platform) ? e.metaKey && !e.ctrlKey : e.ctrlKey;
+  const key = e.key.toLowerCase();
+  if (e.key === 'Tab' && e.ctrlKey && !e.metaKey && !e.altKey) step(e.shiftKey ? -1 : 1);
+  else if (!mod || e.altKey) return;
+  else if (key === 't') e.shiftKey ? reopen() : newTab();
+  else if (key === 'w' && !e.shiftKey && tabs.length) closeTab(shown || tabs[0]);
+  else return;
+  e.preventDefault();
+}
+
+function onContext(e) {
+  const tab = e.target.closest('.dv-tab');
+  if (tab) {
+    e.preventDefault();
+    e.stopPropagation();
+    openMenuAt(tab, tabMenu(tabs.find((x) => x.id === tab.dataset.tab)));
+    return;
+  }
+  const b = e.target.closest('.dv-row')?.querySelector('[data-dv="menu"]');
+  if (!b) return;
+  e.preventDefault();
+  e.stopPropagation();
+  openMenuAt(b, menuOf(b.dataset.path));
+}
+
+function onInput(e) {
+  if (e.target.matches('.dv-title')) fit(e.target);
+  else if (e.target.matches('[data-dv-q]')) {
+    query = e.target.value;
+    // The list is redrawn around the box, never under a composition.
+    if (!e.isComposing) draw();
+  }
+}
+
+/** Enter while a word is being composed belongs to the input method (WebKit sends it just after the end). */
+const composes = (e) => e.isComposing || e.keyCode === 229 || performance.now() - composing < 100;
+
+function onKey(e) {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && !e.defaultPrevented) {
+    e.preventDefault();
+    keeper.save();
+    return;
+  }
+  if (e.target.matches('.dv-title')) {
+    if (composes(e)) return;
+    if (e.key === 'Enter' || (e.key === 'ArrowDown' && e.target.selectionStart === e.target.value.length)) {
+      e.preventDefault();
+      editor?.focus();
+    } else if (e.key === 'Escape') {
+      setTitle(e.target);
+      editor?.focus();
+    }
+    return;
+  }
+  if (e.target.matches('[data-dv-q]')) {
+    if (composes(e)) return;
+    if (e.key === 'Escape' && query) {
+      e.preventDefault();
+      query = '';
+      e.target.value = '';
+      draw();
+    } else if (e.key === 'Enter') $('.dv-rows .dv-row-hit', root)?.click();
+    else if (e.key === 'ArrowDown') { e.preventDefault(); $('.dv-rows .dv-row-hit', root)?.focus(); }
+    return;
+  }
+  const hit = e.target.closest?.('.dv-tab-hit');
+  if (hit && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    const all = [...root.querySelectorAll('.dv-tab-hit')];
+    all[all.indexOf(hit) + (e.key === 'ArrowLeft' ? -1 : 1)]?.focus();
+    e.preventDefault();
+    return;
+  }
+  const row = e.target.closest?.('.dv-row-hit');
+  if (!row) return;
+  if (e.key === 'Backspace' && e.metaKey) {
+    e.preventDefault();
+    trash(row.dataset.path);
+    return;
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const rows = [...root.querySelectorAll('.dv-row-hit')];
+  const at = rows.indexOf(row);
+  const go = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[e.key];
+  const dir = row.dataset.dv === 'toggle' ? row.dataset.path : null;
+  if (go != null) rows[go]?.focus();
+  else if (dir && ((e.key === 'ArrowRight' && !opened.has(dir)) || (e.key === 'ArrowLeft' && opened.has(dir)))) row.click();
+  else return;
+  e.preventDefault();
+}
+
+/** Leaving the title gives the file its new name. */
+function onLeaveField(e) {
+  if (!e.target.matches?.('.dv-title') || !shown || !keeper.note) return;
+  const f = e.target;
+  const { path } = shown;
+  const name = f.value.replace(/\s+/g, ' ').trim();
+  if (!name || name === titleOf(path)) {
+    setTitle(f);
+    return;
+  }
+  naming = relocate('docs_rename', { path, name }).then(() => {
+    naming = null;
+    if (shown?.kind === 'note' && f.isConnected) setTitle(f);
+  });
+}

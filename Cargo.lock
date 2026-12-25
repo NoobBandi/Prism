@@ -3692,6 +3692,7 @@ dependencies = [
  "pdf-extract",
  "prism-config",
  "prism-engine",
+ "prism-notes",
  "prism-protocol",
  "quick-xml",
  "regex",
@@ -3774,7 +3775,6 @@ version = "0.3.0"
 dependencies = [
  "memchr",
  "serde",
- "serde_json",
  "tempfile",
  "trash",
  "unicode-normalization",

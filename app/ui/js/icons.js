@@ -26,6 +26,8 @@ const EXTRA = {
   copy: '<rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/>',
   pencil: '<path d="M4 20h4L19.3 8.7a2.1 2.1 0 0 0-3-3L5 17v3Z"/><path d="m14.5 7.5 3 3"/>',
   folder: '<path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2.2h7.4a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/>',
+  table: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.8h17M3.5 14.6h17M10 9.8v9.7"/>',
+  book: '<path d="M12 6.8C10.3 5.5 7.6 4.9 4 5v13c3.6-.1 6.3.5 8 1.8 1.7-1.3 4.4-1.9 8-1.8V5c-3.6-.1-6.3.5-8 1.8Z"/><path d="M12 6.8v13"/>',
   file: '<path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5Z"/><path d="M14 3.5v5h5"/>',
   'file-edit': '<path d="M13 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h4"/><path d="M13 3.5v5h5"/><path d="m14.5 19.5 5.2-5.2a1.6 1.6 0 0 0-2.3-2.3l-5.2 5.2-.6 2.9Z"/>',
   // A server: two stacked units with a status light each (SSH hosts).

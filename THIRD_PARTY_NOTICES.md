@@ -33,7 +33,7 @@ Files copied **unmodified** (only a header comment added, 2026-11-28):
 | `app/ui/vendor/prism/ripple-core.js` | `ripple-core.js` |
 | `app/ui/vendor/prism/effort-slider.js` | `vendor/effort-slider/upstream-client.js` (see §2) |
 
-Files **adapted** from Obsidian Prism (modified 2026-11-28 to 2026-12-05; each file's header
+Files **adapted** from Obsidian Prism (modified 2026-11-28 to 2026-12-25; each file's header
 says so):
 
 | Path in this repo | Derived from |
@@ -135,16 +135,17 @@ SOFTWARE.
   text colour so that they show in both themes. The logos are trademarks of their respective
   owners and are shown only to identify the service.
 
-### 3.4 CodeMirror 6 (view 6.44.2, state 6.7.6)
+### 3.4 CodeMirror 6 (view 6.44.5, state 6.7.6)
 - **Repository**: <https://github.com/codemirror/dev> (npm `@codemirror/*`, `@lezer/*`)
 - **Copyright**: Copyright (C) 2018-2021 by Marijn Haverbeke and others
 - **License**: MIT — full text in `app/ui/vendor/codemirror/LICENSE`
 - **Used in**: `app/ui/vendor/codemirror/codemirror.js` — an unmodified esbuild bundle (ES module) of
-  `@codemirror/{state,view,commands,language,search,autocomplete,lint,legacy-modes}`, the
+  `@codemirror/{state,view,commands,language,search,autocomplete,lint,legacy-modes,streamparser}`, the
   `@codemirror/lang-*` packages (JavaScript, JSON, CSS, HTML, Markdown, Python, Rust, C/C++, Java,
   Go, PHP, SQL, XML, YAML), their `@lezer/*` grammars, and their MIT dependencies
   (`style-mod`, `w3c-keyname`, `crelt`, `@marijn/find-cluster-break`). Powers the workbench
-  file editor (`app/ui/js/workbench.js`).
+  file editor (`app/ui/js/workbench.js`) and the note editor (`app/ui/js/docs/`). Exact versions
+  and the build: `scripts/vendor-codemirror/` (rebuilt 2026-12-25).
 
 ### 3.5 PDF.js 6.5.438 (legacy build)
 - **Repository**: <https://github.com/mozilla/pdf.js> (npm `pdfjs-dist`)
