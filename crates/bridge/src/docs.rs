@@ -8,9 +8,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine as _;
 use prism_config::prism_home;
 use prism_notes::index::{Index, LinkKind};
-use prism_notes::store::{Docs, Save};
+use prism_notes::store::{picture_kind, Docs, Save};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -86,6 +88,42 @@ fn relocate(d: &Docs, args: &Value) -> Result<Value, String> {
 fn about(i: &Index, path: &str) -> Result<Value, String> {
     let n = i.note(path).ok_or("not_found")?;
     Ok(json!({ "headings": n.headings, "tags": n.tags, "aliases": n.aliases, "backlinks": i.backlinks(path), "unlinked": i.unlinked(path, 50) }))
+}
+
+/// Pictures up to this size are taken in and shown (`files.rs` shows as much).
+pub const PICTURE_LIMIT: usize = 25 * 1024 * 1024;
+
+/// A picture for a note: `data` (base64) or the `path` of a file on this
+/// computer, copied into `dir`. A file that is in the folder already stays there.
+fn add_picture(d: &Docs, args: &Value) -> Result<Value, String> {
+    let Some(path) = args.get("path").and_then(Value::as_str) else {
+        let data = arg(args, "data")?;
+        if data.len() / 4 * 3 > PICTURE_LIMIT + 3 {
+            return Err("picture_too_large".into());
+        }
+        let bytes = B64.decode(data).map_err(|_| "not_a_picture")?;
+        return out(d.add_picture(or_empty(args, "dir"), arg(args, "name")?, &bytes));
+    };
+    let path = match path.strip_prefix("~/") {
+        Some(rest) => dirs::home_dir().ok_or("bad_path")?.join(rest),
+        None => PathBuf::from(path),
+    };
+    let meta = std::fs::metadata(&path).ok().filter(|m| path.is_absolute() && m.is_file()).ok_or("not_found")?;
+    if meta.len() > PICTURE_LIMIT as u64 {
+        return Err("picture_too_large".into());
+    }
+    let bytes = std::fs::read(&path).map_err(|e| if e.kind() == std::io::ErrorKind::PermissionDenied { "permission_denied".to_string() } else { e.to_string() })?;
+    if let Some(rel) = d.inside(&path) {
+        picture_kind(&bytes).ok_or("not_a_picture")?;
+        return Ok(json!({ "path": rel, "size": meta.len() }));
+    }
+    out(d.add_picture(or_empty(args, "dir"), &path.file_name().unwrap_or_default().to_string_lossy(), &bytes))
+}
+
+/// A picture from the web, for the page to show: it may load none itself.
+pub fn picture_url(bytes: &[u8]) -> Result<Value, String> {
+    let (mime, _) = picture_kind(bytes).ok_or("not_a_picture")?;
+    Ok(json!(format!("data:{mime};base64,{}", B64.encode(bytes))))
 }
 
 fn state(home: &Path) -> Value {
@@ -184,6 +222,7 @@ fn call_in(home: &Path, cmd: &str, args: &Value) -> Option<Result<Value, String>
             Ok(json!(with_index(&d, |i| i.resolve(or_empty(args, "from"), to, LinkKind::Wiki).map(str::to_string))))
         }),
         "docs_search" => docs(home).and_then(|d| out(Ok(with_index(&d, |i| i.search(or_empty(args, "query"), args["limit"].as_u64().unwrap_or(50).min(200) as usize))))),
+        "docs_add_picture" => docs(home).and_then(|d| add_picture(&d, args)),
         "docs_trash" => docs(home).and_then(|d| out(d.trash(path()?))),
         "docs_versions" => docs(home).and_then(|d| out(d.versions(path()?))),
         "docs_keep" => docs(home).and_then(|d| out(d.keep_text(path()?, arg(args, "text")?))),
@@ -195,6 +234,29 @@ fn call_in(home: &Path, cmd: &str, args: &Value) -> Option<Result<Value, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pictures_come_in_as_bytes_or_from_a_path() {
+        let d = tempfile::tempdir().unwrap();
+        let (home, notes, away) = (d.path().join("home"), d.path().join("Notes"), d.path().join("店 面.png"));
+        let call = |cmd: &str, args: Value| call_in(&home, cmd, &args).unwrap();
+        call("docs_open", json!({ "path": notes, "create": true })).unwrap();
+        let png = b"\x89PNG\r\n\x1a\n1";
+        std::fs::write(&away, png).unwrap();
+        let e = call("docs_add_picture", json!({ "dir": "附件", "name": "image.png", "data": B64.encode(png) })).unwrap();
+        assert_eq!(e["path"], "附件/image.png");
+        let from = |p: &Path| call("docs_add_picture", json!({ "dir": "附件", "path": p }));
+        assert_eq!(from(&away).unwrap()["path"], "附件/店 面.png");
+        assert!(away.is_file(), "it is a copy");
+        std::fs::write(notes.join("在這.png"), png).unwrap();
+        assert_eq!(from(&notes.join("在這.png")).unwrap()["path"], "在這.png", "one of the folder is not copied");
+        assert_eq!(from(&d.path().join("no.png")).unwrap_err(), "not_found");
+        assert_eq!(from(Path::new("no.png")).unwrap_err(), "not_found");
+        std::fs::write(d.path().join("key.png"), "secret").unwrap();
+        assert_eq!(from(&d.path().join("key.png")).unwrap_err(), "not_a_picture");
+        assert_eq!(picture_url(png).unwrap(), format!("data:image/png;base64,{}", B64.encode(png)));
+        assert_eq!(picture_url(b"<html>").unwrap_err(), "not_a_picture");
+    }
 
     #[test]
     fn a_folder_is_chosen_once_and_used() {

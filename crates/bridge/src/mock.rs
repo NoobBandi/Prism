@@ -3236,6 +3236,10 @@ impl Handler for MockBridge {
             "file_read" | "file_write" | "file_stat" | "file_list" | "file_preview" => {
                 crate::files::call(cmd, &args).unwrap_or(Ok(Value::Null))
             }
+            "docs_web_picture" => match args["url"].as_str() {
+                Some(u) if u.contains("missing") => Err("HTTP 404".into()),
+                _ => crate::docs::picture_url(br##"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#6b8fb5"/></svg>"##),
+            },
             c if c.starts_with("docs_") => crate::docs::call(c, &args).unwrap_or_else(|| Err(format!("unknown command '{c}'"))),
             "create_group_thread" => {
                 let group = crate::group_for_thread(&args)?;
