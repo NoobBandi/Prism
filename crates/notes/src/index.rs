@@ -12,6 +12,7 @@
 
 mod fold;
 mod parse;
+mod rename;
 mod resolve;
 mod search;
 
@@ -21,6 +22,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 pub use parse::{parse, Heading, Link, LinkKind, Note};
+pub use rename::{apply_edits, Edit, NoteEdits};
 pub use search::SearchHit;
 
 use crate::{is_note, title_of, walk, Entry};
