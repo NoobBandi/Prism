@@ -234,6 +234,25 @@ pub struct BackgroundJob {
     pub host: Option<String>,
 }
 
+/// One part of the context window (see [`Event::TokenUsage`]). `id`, in the
+/// order sent: `system`, `memory`, `skills`, `tools`, `mcp`, `messages` (these
+/// add up to `context_tokens`) and `reserved` (the room auto-compact keeps
+/// free, not part of the sum). Empty parts are left out.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContextPart {
+    pub id: String,
+    pub tokens: u64,
+    /// The part by source (`memory`) or MCP server (`mcp`); they add up to `tokens`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<ContextItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContextItem {
+    pub label: String,
+    pub tokens: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
@@ -361,6 +380,9 @@ pub enum Event {
         /// the reply's numbers (also kept on the message, `Message::stats`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reply: Option<crate::message::ReplyStats>,
+        /// What `context_tokens` is made of, when the engine measured it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        breakdown: Option<Vec<ContextPart>>,
     },
     /// Context was compacted.
     Compacted {

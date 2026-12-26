@@ -24,7 +24,7 @@ use prism_protocol::{
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::context;
+use crate::context::{self, breakdown};
 use crate::engine::ThreadHandle;
 use crate::policy::SessionApprovals;
 use crate::provider::{Provider, ProviderError};
@@ -169,6 +169,7 @@ pub fn new_record(
         checkpoints: vec![],
         total_usage: Usage::default(),
         context_tokens: 0,
+        context_breakdown: None,
         file_changes: Default::default(),
         subagents: Default::default(),
         notices: vec![],
@@ -255,6 +256,9 @@ pub(crate) struct Thread {
     last_usage: Usage,
     /// Number of messages already accounted for in `rec.context_tokens`.
     msgs_at_usage: usize,
+    /// The size of the latest request's prompt and tool definitions, for
+    /// `ContextPart`s. None before the first one.
+    fixed: Option<breakdown::Fixed>,
     /// The provider refused its hosted web search once; don't ask again.
     native_search_refused: bool,
     /// The server refused to continue a final assistant message (its chat
@@ -365,6 +369,7 @@ impl Thread {
             cost: None,
             last_usage,
             msgs_at_usage,
+            fixed: None,
             events,
             ops,
             ops_closed: false,
@@ -450,6 +455,7 @@ impl Thread {
             context_window: Some(self.context_window()),
             cost_usd: self.cost,
             reply,
+            breakdown: self.rec.context_breakdown.clone(),
         });
     }
 
@@ -578,6 +584,8 @@ impl Thread {
             });
         }
         if self.rec.context_tokens > 0 {
+            // (With the saved breakdown, from a real request: MCP servers may
+            // still be connecting.)
             self.emit_token_usage();
         }
 
@@ -806,8 +814,10 @@ impl Thread {
     /// The history was cut: count what is left (the last reported usage was
     /// for the longer one).
     fn recount(&mut self) {
-        self.rec.context_tokens = if self.rec.messages.is_empty() { 0 } else { self.full_request_estimate() };
-        self.msgs_at_usage = self.rec.messages.len();
+        self.recount_context();
+        if self.rec.messages.is_empty() {
+            self.set_context_tokens(0);
+        }
     }
 
     /// Rewrite a past user prompt: truncate history before it, then run a new

@@ -12,7 +12,7 @@ use prism_config::{
 };
 use prism_protocol::{
     FileChange, FileChangeKind,
-    AgentMode, ApprovalDecision, ApprovalKind, ApprovalPolicy, CheckpointInfo, ErrorCode, Event,
+    AgentMode, ApprovalDecision, ApprovalKind, ApprovalPolicy, CheckpointInfo, ContextItem, ContextPart, ErrorCode, Event,
     Message, ModelInfo, ModelRequest, Op, Part, PlanItem, PlanStatus, ProviderErrorInfo, ReplyStats, Role,
     SubagentRecord, SubagentRef, ThreadRecord, ThreadSummary, TurnEndReason, Usage,
 };
@@ -841,6 +841,7 @@ impl MockBridge {
             };
             t.record.total_usage.add(&last);
             t.record.context_tokens = input + output;
+            t.record.context_breakdown = Some(mock_breakdown(input + output));
             let total = t.record.total_usage;
             let cost =
                 (total.input_tokens as f64 * 1.2 + total.output_tokens as f64 * 6.0) / 1_000_000.0;
@@ -851,6 +852,7 @@ impl MockBridge {
                 context_window: Some(CONTEXT_WINDOW),
                 cost_usd: Some(cost),
                 reply,
+                breakdown: t.record.context_breakdown.clone(),
             }
         });
         if let Some(ev) = ev {
@@ -2042,7 +2044,7 @@ impl MockBridge {
         };
         let usage = |id: &str, input: u64, output: u64| {
             let u = Usage { input_tokens: input, output_tokens: output, cached_input_tokens: 0, reasoning_tokens: 0, cache_write_tokens: 0 };
-            self.sub(tid, id, Event::TokenUsage { last: u, total: u, context_tokens: input + output, context_window: Some(CONTEXT_WINDOW), cost_usd: None, reply: None });
+            self.sub(tid, id, Event::TokenUsage { last: u, total: u, context_tokens: input + output, context_window: Some(CONTEXT_WINDOW), cost_usd: None, reply: None, breakdown: Some(mock_breakdown(input + output)) });
             u
         };
 
@@ -2475,8 +2477,23 @@ impl MockBridge {
             }
             Op::Compact => {
                 let before = t.record.context_tokens;
-                t.record.context_tokens = before / 4;
+                // Only the conversation shrinks, not the prompt and tools.
+                let messages = t.record.context_breakdown.iter().flatten().find(|p| p.id == "messages").map(|p| p.tokens);
+                t.record.context_tokens = match messages {
+                    Some(m) => before - m * 3 / 4,
+                    None => before / 4,
+                };
                 let after = t.record.context_tokens;
+                t.record.context_breakdown = Some(mock_breakdown(after));
+                let usage = Event::TokenUsage {
+                    last: Usage::default(),
+                    total: t.record.total_usage,
+                    context_tokens: after,
+                    context_window: Some(CONTEXT_WINDOW),
+                    cost_usd: None,
+                    reply: None,
+                    breakdown: t.record.context_breakdown.clone(),
+                };
                 drop(threads);
                 self.emit(
                     tid,
@@ -2485,6 +2502,7 @@ impl MockBridge {
                         tokens_after: after,
                     },
                 );
+                self.emit(tid, usage);
             }
             Op::RestoreCheckpoint { checkpoint_id } => {
                 drop(threads);
@@ -3116,6 +3134,7 @@ impl Handler for MockBridge {
                     checkpoints: vec![],
                     total_usage: Usage::default(),
                     context_tokens: 0,
+                    context_breakdown: None,
                     file_changes: Default::default(),
                     subagents: Default::default(),
                     notices: vec![],
@@ -3272,6 +3291,34 @@ static MOCK_SKILLS: std::sync::Mutex<MockSkills> = std::sync::Mutex::new(MockSki
 
 /// Counts sign-ins started and cancelled: a wait whose number has passed was cancelled.
 static MCP_SIGN_IN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// What the mock's context is made of: fixed parts (scaled down to fit a
+/// small context), the rest is the conversation.
+pub(crate) fn mock_breakdown(context_tokens: u64) -> Vec<ContextPart> {
+    let fixed: [(&str, &[(&str, u64)]); 5] = [
+        ("system", &[("", 2_860)]),
+        ("memory", &[("AGENTS.md", 1_240)]),
+        ("skills", &[("", 620)]),
+        ("tools", &[("", 3_910)]),
+        ("mcp", &[("github", 1_480), ("linear", 890)]),
+    ];
+    let total: u64 = fixed.iter().flat_map(|p| p.1).map(|i| i.1).sum();
+    let fit = |n: u64| if total > context_tokens { n * context_tokens / total } else { n };
+    let mut out: Vec<ContextPart> = fixed
+        .iter()
+        .map(|(id, items)| {
+            let items: Vec<ContextItem> = items.iter().map(|(l, n)| ContextItem { label: l.to_string(), tokens: fit(*n) }).collect();
+            let tokens = items.iter().map(|i| i.tokens).sum();
+            ContextPart { id: id.to_string(), tokens, items: items.into_iter().filter(|i| !i.label.is_empty()).collect() }
+        })
+        .collect();
+    let used: u64 = out.iter().map(|p| p.tokens).sum();
+    out.push(ContextPart { id: "messages".into(), tokens: context_tokens - used, items: vec![] });
+    // The part auto-compact keeps free, at its default of 80%.
+    out.push(ContextPart { id: "reserved".into(), tokens: CONTEXT_WINDOW / 5, items: vec![] });
+    out.retain(|p| p.tokens > 0);
+    out
+}
 
 /// In-memory MCP servers for the devserver (Settings › MCP).
 fn mock_mcp(cmd: &str, args: &Value) -> Result<Value, String> {

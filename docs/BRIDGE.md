@@ -107,6 +107,15 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
     automatic continuations merged in). The same numbers are kept on the
     message (`Message.stats`) in `get_thread`. `session_configured` carries the
     conversation's `extra_prompt` pick (absent: the model's own).
+  - `token_usage` may carry `"breakdown":[{id, tokens, items?:[{label,
+    tokens}]}]`: what fills the context window. Ids, in this order, only those
+    above 0: `system` (Prism's instructions), `memory` (`AGENTS.md` and project
+    instructions, an item each), `skills` (the skills list), `tools` (built-in
+    tool definitions), `mcp` (MCP tool definitions, an item per server),
+    `messages` (the conversation), `reserved` (window − auto-compact threshold ×
+    window). All but `reserved` add up to `context_tokens`; they are estimates,
+    fitted to that number. The record from `get_thread` keeps the latest one as
+    `context_breakdown` (absent in conversations saved before this).
   - `approval_request` with `approval.kind == "command"` may carry
     `"sandbox_denied":"touch: /Users/me/x: Operation not permitted"`: the
     sandbox stopped the command (those are the output lines that show it), and
