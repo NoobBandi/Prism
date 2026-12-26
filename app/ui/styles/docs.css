@@ -12,7 +12,7 @@
 .dv-search { display: flex; align-items: center; gap: 8px; height: 32px; margin: 0 12px 6px; padding: 0 4px 0 10px; border-radius: 9px; color: var(--placeholder); box-shadow: inset 0 0 0 1px var(--border-etched); transition: box-shadow 140ms ease; }
 .dv-search:focus-within { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 24%, var(--border)); }
 .dv-search input { all: unset; flex: 1; min-width: 0; font: 12.5px/1.4 var(--ag-v2-font-sans); color: var(--foreground); }
-.dv-search input:focus-visible { outline: none; }
+.prism-app .dv-search input:focus-visible { outline: none; }
 .dv-search input::placeholder { color: var(--placeholder); }
 .dv-search svg { flex: none; }
 .dv-search .pr-icon-btn { width: 24px; height: 24px; }
@@ -24,7 +24,7 @@
 .dv-row:is(:hover, :has([aria-expanded="true"].dv-row-more)) { background: var(--hover-wash); }
 .dv-row[data-current="true"] { background: color-mix(in srgb, var(--foreground) 8%, transparent); }
 .dv-row-hit { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 7px; width: 100%; height: 29px; padding: 0 8px 0 calc(8px + var(--in, 0) * 16px); border-radius: 7px; cursor: pointer; font: 13px/1.4 var(--ag-v2-font-sans); color: var(--secondary-foreground); }
-.dv-row-hit:focus-visible, .dv-choice:focus-visible, .dv-dir:focus-visible, .dv-ver:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: -2px; }
+.prism-app .dv-row-hit:focus-visible, .prism-app .dv-choice:focus-visible, .prism-app .dv-dir:focus-visible, .prism-app .dv-ver:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: -2px; }
 .dv-row[data-current="true"] .dv-row-hit { color: var(--foreground); }
 .dv-row[data-kind="other"] .dv-row-name { color: var(--muted-foreground); }
 .dv-turn { flex: none; display: grid; place-items: center; width: 12px; margin-right: -3px; color: var(--placeholder); transition: transform 140ms var(--pr-ease-out); }
@@ -62,7 +62,7 @@
 .dv-tab:hover { background: var(--hover-wash); color: var(--foreground); }
 .dv-tab[data-on="true"] { background: color-mix(in srgb, var(--foreground) 8%, transparent); color: var(--foreground); }
 .dv-tab-hit { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 7px; min-width: 0; height: 100%; padding: 0 4px 0 9px; border-radius: 8px; cursor: pointer; font: 12.5px/1.4 var(--ag-v2-font-sans); }
-.dv-tab-hit:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: -2px; }
+.prism-app .dv-tab-hit:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: -2px; }
 .dv-tab-hit svg { flex: none; color: var(--placeholder); }
 .dv-tab-hit span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dv-tab-hit small { flex: 0 10 auto; min-width: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--placeholder); }
@@ -81,6 +81,8 @@
 .dv-page { flex: 1; min-height: 0; overflow-y: auto; cursor: text; }
 .dv-sheet { box-sizing: border-box; width: 100%; max-width: 780px; min-height: 100%; margin: 0 auto; padding: 22px 40px 28vh; }
 .dv-title { all: unset; box-sizing: border-box; display: block; width: 100%; margin: 0 0 16px; resize: none; overflow: hidden; overflow-wrap: anywhere; font-family: var(--ag-v2-display-font); font-weight: var(--ag-v2-display-weight); letter-spacing: var(--ag-v2-display-tracking); font-size: 32px; line-height: 1.3; color: var(--foreground); }
+/* The caret and the marked name show where one is. */
+.prism-app .dv-title:focus-visible { outline: none; }
 .dv-editor { font: 15.5px/1.8 var(--ag-v2-font-sans); color: var(--foreground); }
 .dv-words { position: absolute; right: 18px; bottom: 12px; padding: 3px 8px; border-radius: 7px; background: var(--background); font: 11.5px/1.4 var(--ag-v2-font-sans); color: var(--placeholder); pointer-events: none; }
 .dv-words:empty { display: none; }
@@ -105,7 +107,7 @@
 .dv-named { all: unset; display: flex; align-items: center; gap: 8px; padding: 4px 0; cursor: pointer; font-size: 12.5px; color: var(--muted-foreground); }
 .dv-named:hover { color: var(--foreground); }
 .dv-named[aria-expanded="true"] .dv-turn { transform: rotate(90deg); }
-.dv-links :is(.dv-back, .dv-named):focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: -2px; }
+.prism-app .dv-links :is(.dv-back, .dv-named):focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: -2px; }
 
 /* nothing open, no folder yet */
 .dv-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding-bottom: 60px; color: var(--placeholder); }
@@ -138,7 +140,7 @@
 /* ── Notes in conversations ─────────────────────────────────────────────── */
 .pr-note-link, .pr-md .pr-note-link { color: var(--link); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--link) 35%, transparent); cursor: pointer; }
 .pr-note-link:hover, .pr-md .pr-note-link:hover { border-bottom-color: var(--link); }
-.pr-note-link:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 55%, transparent); outline-offset: 2px; border-radius: 3px; }
+.prism-app .pr-note-link:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 55%, transparent); outline-offset: 2px; border-radius: 3px; }
 /* A note in a text box: a tag over `[[name]]`, exactly as wide (docs/chips.js). The brackets are its sides. */
 .ag-v2-stage .pr-editor { position: relative; }
 .pr-note-tags { position: absolute; inset: 0 0 auto; height: 0; pointer-events: none; }
@@ -159,7 +161,7 @@
 .pr-slash-item.is-note .pr-slash-name { font-family: var(--ag-v2-font-sans); max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }
 .pr-toast-act { all: unset; flex: none; pointer-events: auto; margin-left: 6px; padding: 3px 8px; border-radius: 6px; font-weight: 500; color: var(--link); cursor: pointer; }
 .pr-toast-act:hover { background: var(--hover-wash); }
-.pr-toast-act:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 55%, transparent); }
+.prism-app .pr-toast-act:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 55%, transparent); }
 
 /* ── The graph (docs/graph.js draws it) and the panel beside a note ─────── */
 .pr-view-docs { --dg1: #5c98f7; --dg2: #a582d6; --dg3: #e0717c; --dg4: #f2b84b; --dg5: #77777f; --dg6: #b4b4bc; }
@@ -168,7 +170,7 @@
 .dg-map { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .dg-box { flex: 1; min-height: 0; position: relative; overflow: hidden; }
 .dg-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; outline: none; }
-.dg-canvas:focus-visible { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--foreground) 24%, transparent); }
+.prism-app .dg-canvas:focus-visible { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--foreground) 24%, transparent); }
 .dg-map .dg-search { position: absolute; right: 14px; top: 12px; width: 210px; margin: 0; padding-right: 10px; background: var(--background); }
 .dg-search small { flex: none; font: 11.5px/1 var(--ag-v2-font-sans); font-variant-numeric: tabular-nums; color: var(--placeholder); }
 .dg-hint { position: absolute; left: 50%; top: 58px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 40px); margin: 0; text-align: center; pointer-events: none; font: 12.5px/1.6 var(--ag-v2-font-sans); color: var(--muted-foreground); }
@@ -206,6 +208,6 @@
 .ds-word { all: unset; padding: 6px 8px; border-radius: 7px; cursor: pointer; color: var(--muted-foreground); }
 .ds-word:hover { color: var(--foreground); }
 .ds-word[aria-pressed="true"] { color: var(--foreground); font-weight: 600; }
-:is(.dg-group, .ds-tab, .ds-head, .ds-word):focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: -2px; }
+.prism-app :is(.dg-group, .ds-tab, .ds-head, .ds-word):focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: -2px; }
 @media (max-width: 1180px) { .dv-side { width: 250px; } .dv:has(.dv-side) .dv-sheet { padding-left: 26px; padding-right: 26px; } }
 @media (max-width: 900px) { .dv-side, .dv-side-btn { display: none; } }
