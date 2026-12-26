@@ -188,7 +188,11 @@ fn call_in(home: &Path, cmd: &str, args: &Value) -> Option<Result<Value, String>
             let u: Undo = serde_json::from_value(args["undo"].clone()).map_err(|e| e.to_string())?;
             undo(&d, path()?, &u, args["force"] == true).map(|()| Value::Null)
         }),
-        "docs_tree" => docs(home).and_then(|d| d.tree()).map(|(entries, truncated)| json!({ "entries": entries, "truncated": truncated })),
+        "docs_tree" => docs(home).and_then(|d| d.tree().map(|(entries, truncated)| json!({ "entries": entries, "truncated": truncated, "order": d.order() }))),
+        "docs_arrange" => docs(home).and_then(|d| {
+            let names = serde_json::from_value(args["names"].clone()).map_err(|_| "names is required")?;
+            d.arrange(or_empty(args, "dir"), names).map(|()| Value::Null)
+        }),
         "docs_read" => docs(home).and_then(|d| out(d.read(path()?))),
         "docs_save" => docs(home).and_then(|d| {
             out(d.save(&Save {

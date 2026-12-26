@@ -8,6 +8,7 @@
 //!
 //! Errors are short codes the UI puts into words.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
@@ -31,6 +32,9 @@ const VERSIONS_KEPT: usize = 60;
 static CHANGING: Mutex<()> = Mutex::new(());
 
 pub type Res<T> = Result<T, String>;
+
+/// The names in a folder as somebody arranged them, by the folder's path.
+pub type Order = BTreeMap<String, Vec<String>>;
 
 /// A documents folder, and where the old versions of its notes are kept.
 #[derive(Debug, Clone)]
@@ -157,6 +161,32 @@ fn parts(rel: &str) -> Option<Vec<&str>> {
 
 fn join(dir: &str, name: &str) -> String {
     if dir.is_empty() { name.to_string() } else { format!("{dir}/{name}") }
+}
+
+/// What is arranged follows a new path; `false`: nothing was. A new name stays
+/// in its place, what comes from another folder has none yet.
+fn follow(order: &mut Order, from: &str, to: &str) -> bool {
+    let ((dir, old), (new_dir, new)) = (split(from), split(to));
+    let mut any = false;
+    if let Some(names) = order.get_mut(dir) {
+        if let Some(i) = names.iter().position(|n| n == old) {
+            any = true;
+            if dir == new_dir {
+                names[i] = new.to_string();
+            } else {
+                names.remove(i);
+            }
+        }
+    }
+    let inside = format!("{from}/");
+    let moved: Vec<String> = order.keys().filter(|k| *k == from || k.starts_with(&inside)).cloned().collect();
+    for k in moved {
+        any = true;
+        if let Some(names) = order.remove(&k) {
+            order.insert(format!("{to}{}", &k[from.len()..]), names);
+        }
+    }
+    any
 }
 
 fn split(path: &str) -> (&str, &str) {
@@ -438,7 +468,41 @@ impl Docs {
             let _ = vb.parent().map(std::fs::create_dir_all);
             let _ = std::fs::rename(va, vb);
         }
+        let mut order = self.order();
+        if follow(&mut order, from, to) {
+            let _ = self.write_order(&order);
+        }
         self.entry(to)
+    }
+
+    // ── The order of the list: `<versions>/.order.json`, a name no note has ──
+
+    /// Folders that somebody arranged by hand. A name that is not in it comes
+    /// after those that are.
+    pub fn order(&self) -> Order {
+        std::fs::read(self.versions.join(".order.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    /// Arranges `dir` (empty: the folder itself); no names: by name again.
+    pub fn arrange(&self, dir: &str, names: Vec<String>) -> Res<()> {
+        self.dir(dir)?;
+        if names.iter().any(|n| n.is_empty() || n.contains('/')) {
+            return Err("bad_name".into());
+        }
+        let _one = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+        let mut order = self.order();
+        if names.is_empty() {
+            order.remove(dir);
+        } else {
+            order.insert(dir.to_string(), names);
+        }
+        self.write_order(&order)
+    }
+
+    fn write_order(&self, order: &Order) -> Res<()> {
+        let tmp = self.versions.join(".order.json.tmp");
+        let text = serde_json::to_vec(order).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&self.versions).and_then(|()| std::fs::write(&tmp, text)).and_then(|()| std::fs::rename(&tmp, self.versions.join(".order.json"))).map_err(io)
     }
 
     /// Moves a note, file or folder to the system's Trash.
@@ -532,6 +596,31 @@ mod tests {
         }
         let long = clean_name(&"字".repeat(300));
         assert!(long.len() <= NAME_BYTES && long.chars().all(|c| c == '字'));
+    }
+
+    #[test]
+    fn the_order_by_hand_follows_what_is_moved() {
+        let (d, docs) = docs();
+        for p in ["甲/一.md", "甲/二.md", "甲/內/三.md", "乙/四.md"] {
+            let at = d.path().join("docs").join(p);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, "x").unwrap();
+        }
+        let names = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(docs.order().is_empty());
+        docs.arrange("甲", names(&["內", "二.md", "一.md"])).unwrap();
+        docs.arrange("甲/內", names(&["三.md"])).unwrap();
+        docs.rename("甲/二.md", "貳").unwrap();
+        assert_eq!(docs.order()["甲"], ["內", "貳.md", "一.md"], "a new name stays in its place");
+        docs.move_to("甲/一.md", "乙").unwrap();
+        assert_eq!(docs.order()["甲"], ["內", "貳.md"]);
+        docs.move_to("甲", "乙").unwrap();
+        assert_eq!(docs.order().keys().collect::<Vec<_>>(), ["乙/甲", "乙/甲/內"]);
+        docs.arrange("乙/甲", Vec::new()).unwrap();
+        assert_eq!(docs.order().len(), 1, "by name again");
+        assert_eq!(docs.arrange("沒有", names(&["a"])).unwrap_err(), "not_found");
+        assert_eq!(docs.arrange("乙", names(&["../a"])).unwrap_err(), "bad_name");
+        assert_eq!(docs.tree().unwrap().0.len(), 7, "nothing of it is in the folder");
     }
 
     #[test]

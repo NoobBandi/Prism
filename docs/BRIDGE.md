@@ -573,7 +573,8 @@ One folder of Markdown notes. Paths are relative to it, with `/`; names that sta
 | `docs_state` | – | `{ folder, exists, suggested, ai }` — the folder chosen (`null`: none yet; `exists: false`: not there now), one to offer, and whether conversations may use the notes |
 | `docs_use` | `{ on?, ai? }` | the new state. `on`: the page is switched on (Settings › Features; the UI tells the engine at start); `ai`: conversations may use the notes. Both true and a folder there: they get the `notes_*` tools |
 | `docs_open` | `{ path, create? }` | the new state. Errors: `not_found`, `bad_path`, `not_this_folder` (the home folder, a whole disk, Prism's own files) |
-| `docs_tree` | – | `{ entries: Entry[], truncated }`, folders included, sorted by path |
+| `docs_tree` | – | `{ entries: Entry[], truncated, order }`, folders included, sorted by path. `order`: `{ [dir]: names[] }`, the folders somebody arranged by hand; a name that is not in it comes after those that are |
+| `docs_arrange` | `{ dir?, names }` | `null` — the order of a folder in the list; no names: by name again. Kept outside the folder; renames and moves are followed |
 | `docs_read` | `{ path }` | `{ path, text, eol, size, mtime_ms, readonly }` (`text` has `\n` line ends) |
 | `docs_save` | `{ path, text, eol?, expected_mtime_ms?, keep? }` | `Entry`. `changed_on_disk` / `not_found`: somebody else changed or removed it since; without `expected_mtime_ms` it is written anyway. The text it replaces is kept (one per five minutes; `keep: true`: always) |
 | `docs_new` / `docs_new_folder` | `{ dir?, title, text? }` / `{ dir?, name }` | `Entry`; a taken name gets a number |
