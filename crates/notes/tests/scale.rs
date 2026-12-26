@@ -112,6 +112,10 @@ fn scale() {
         println!("  backlinks         {:?}", time(|| ix.backlinks(&some)));
         println!("  unlinked          {:?}", time(|| ix.unlinked(&some, 100)));
         println!("  graph             {:?}", time(|| ix.graph()));
+        let g = ix.graph();
+        let home = tempfile::tempdir().unwrap();
+        println!("  places            {:?}", time(|| prism_notes::layout::places(home.path(), d.path(), &g, &[], true)));
+        println!("  places, kept      {:?}", time(|| prism_notes::layout::places(home.path(), d.path(), &g, &[], false)));
         println!("  list, tags        {:?}, {:?}", time(|| ix.list()), time(|| ix.tags()));
         println!("  rename a note     {:?}", time(|| ix.rename_edits(&some, "x.md")));
         println!("  move a folder     {:?}, {} notes to change", time(|| ix.rename_edits("咖啡筆記", "二/咖啡")), ix.rename_edits("咖啡筆記", "二/咖啡").len());

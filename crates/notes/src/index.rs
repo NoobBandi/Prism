@@ -220,7 +220,7 @@ impl Index {
 
     /// An index of these notes, without a folder.
     #[cfg(test)]
-    fn of(texts: &[(String, String)]) -> Self {
+    pub(crate) fn of(texts: &[(String, String)]) -> Self {
         let mut texts: Vec<_> = texts.to_vec();
         texts.sort();
         let file = |(p, t): &(String, String)| File::new(&Entry { path: p.clone(), dir: false, size: t.len() as u64, mtime_ms: 1 }, if is_note(p) { t.clone() } else { String::new() });

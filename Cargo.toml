@@ -41,6 +41,10 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# So does working out where thousands of notes stand in the graph.
+[profile.dev.package.prism-notes]
+opt-level = 2
+
 # Reading a 4K picture takes seconds without optimisation.
 [profile.dev.package.image]
 opt-level = 3
