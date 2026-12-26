@@ -1,4 +1,5 @@
-// Dragging a note or a folder of the list into another folder. Where it may go
+// Dragging a note or a folder of the list to another place: into a folder, or
+// between two others of its kind. Where it may go
 // and what it looks like on the way; the move itself is up to the page
 // (docs-view.js). With pointer events: the WebView keeps the drag and drop of
 // the page to itself when files come from outside.
@@ -22,7 +23,10 @@ export function notAClick() {
 /** May `path` go into `dir`? Not where it is, nor a folder into itself. */
 export const mayGo = (path, dir) => dir !== dirOf(path) && dir !== path && !dir.startsWith(`${path}/`);
 
-/** `drop(path, dir)`: it was let go over a folder (''; the top). `unfold(dir)`: a closed one was stayed on. */
+/**
+ * `drop(path, dir, by)`: it was let go over a folder ('': the top); `by`: `{ path, after }`,
+ * the one it stands next to there. `unfold(dir)`: a closed one was stayed on.
+ */
 export function dragRows(root, { drop, unfold }) {
   root.addEventListener('pointerdown', (e) => {
     const row = e.button === 0 && e.pointerType !== 'touch' && !e.target.closest('.dv-row-more') && e.target.closest('.dv-row');
@@ -31,6 +35,7 @@ export function dragRows(root, { drop, unfold }) {
     const list = row.closest('.dv-rows');
     let ghost = null;
     let into = null; // the folder under the pointer, when it may go there
+    let by = null; // the row it would stand next to
     let at = { x: e.clientX, y: e.clientY };
     let stay = 0;
     let stayed = null;
@@ -45,18 +50,39 @@ export function dragRows(root, { drop, unfold }) {
       if (!over.dataset.key.startsWith('f-')) return null;
       return over.dataset.kind === 'dir' ? over.dataset.path : dirOf(over.dataset.path);
     };
+    /**
+     * Next to which row a point means: folders stand between folders, the others between
+     * the others. The middle of a folder is the way into it.
+     */
+    const besideAt = () => {
+      const over = document.elementFromPoint(at.x, at.y)?.closest('.dv-row');
+      if (!over || !list.contains(over) || !over.dataset.key.startsWith('f-')) return null;
+      const other = over.dataset.path;
+      const isDir = over.dataset.kind === 'dir';
+      if (isDir !== (row.dataset.kind === 'dir') || other === path || other.startsWith(`${path}/`)) return null;
+      const r = over.getBoundingClientRect();
+      const y = (at.y - r.top) / r.height;
+      if (isDir && y > 0.28 && y < 0.72) return null;
+      // Under an open folder come the things in it, not the next folder.
+      if (isDir && y > 0.5 && over.querySelector('[aria-expanded="true"]')) return null;
+      return { path: other, after: y > 0.5 };
+    };
     const show = () => {
-      const dir = folderAt();
-      into = dir != null && mayGo(path, dir) ? dir : null;
+      by = besideAt();
+      const dir = by ? dirOf(by.path) : folderAt();
+      into = dir != null && (by || mayGo(path, dir)) ? dir : null;
+      const away = into != null && into !== dirOf(path);
       ghost.style.transform = `translate(${at.x + 12}px, ${at.y + 10}px)`;
       ghost.dataset.on = String(into != null);
-      ghost.querySelector('small').textContent = into == null ? '' : t('dv.goTo', { dir: into ? nameOf(into) : t('dv.top') });
-      list.dataset.drop = into === '' ? 'top' : into == null ? '' : 'in';
+      ghost.querySelector('small').textContent = !away ? '' : t('dv.goTo', { dir: into ? nameOf(into) : t('dv.top') });
+      list.dataset.drop = !away ? '' : into === '' && !by ? 'top' : 'in';
       // Lit is the folder with all that is in it.
       for (const r of list.querySelectorAll('[data-key^="f-"]')) {
         const p = r.dataset.path;
         r.toggleAttribute('data-carried', p === path || p.startsWith(`${path}/`));
-        r.toggleAttribute('data-drop', !!into && (p === into || p.startsWith(`${into}/`)));
+        r.toggleAttribute('data-drop', away && !!into && (p === into || p.startsWith(`${into}/`)));
+        if (p === by?.path) r.dataset.side = by.after ? 'after' : 'before';
+        else delete r.dataset.side;
       }
       if (dir === stayed) return;
       stayed = dir;
@@ -101,9 +127,9 @@ export function dragRows(root, { drop, unfold }) {
       ghost = null;
       document.documentElement.classList.remove('dv-carrying');
       delete list.dataset.drop;
-      for (const r of list.querySelectorAll('.dv-row')) ['data-drop', 'data-carried'].forEach((x) => r.removeAttribute(x));
+      for (const r of list.querySelectorAll('.dv-row')) ['data-drop', 'data-carried', 'data-side'].forEach((x) => r.removeAttribute(x));
       if (how !== 'blur') notAClick();
-      if (how === 'drop' && into != null) drop(path, into);
+      if (how === 'drop' && into != null) drop(path, into, by);
     };
     const key = (k) => {
       if (!ghost || k.key !== 'Escape') return;

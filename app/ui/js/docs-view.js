@@ -34,6 +34,7 @@ let ask;
 let where = null; // docs_state: { folder, exists, suggested }
 let entries = [];
 let tree = group([]);
+let order = {}; // folders arranged by hand: path → names
 let truncated = false;
 let query = '';
 let hits = []; // what the notes themselves have of it
@@ -168,9 +169,9 @@ function look() {
       where = await call('docs_state');
       const had = entries;
       if (!where.exists) entries = [];
-      else ({ entries, truncated } = await call('docs_tree'));
+      else ({ entries, truncated, order = {} } = await call('docs_tree'));
       names = entries.length ? await call('docs_names') : [];
-      tree = group(entries);
+      tree = group(entries, order);
       if (before !== where.folder) await enter();
       else if (where.exists) prune();
       draw();
@@ -651,12 +652,43 @@ async function rename(path) {
 }
 
 /** Moves it into `dir`, and offers the way back. */
-async function carry(path, dir) {
+async function carry(path, dir, by = null) {
   const from = dirOf(path);
+  if (dir === from) {
+    if (by) await place(path, by);
+    return;
+  }
+  const was = order[from];
   const done = await relocate('docs_move', { path, dir });
   if (!done) return;
-  emit('toast', { level: 'success', text: t('dv.moved', { dir: dir || t('dv.top') }), action: { label: t('dv.undo'), run: () => relocate('docs_move', { path: done.path, dir: from }) } });
+  if (by) await place(done.path, by);
+  emit('toast', { level: 'success', text: t('dv.moved', { dir: dir || t('dv.top') }), action: { label: t('dv.undo'), run: async () => {
+    if ((await relocate('docs_move', { path: done.path, dir: from })) && was) await arrange(from, was);
+  } } });
 }
+
+/** Puts it next to another one of its folder. */
+async function place(path, { path: other, after }) {
+  const dir = dirOf(path);
+  const was = (tree.kids.get(dir) || []).map((e) => nameOf(e.path));
+  const names = was.filter((n) => n !== nameOf(path));
+  names.splice(names.indexOf(nameOf(other)) + after, 0, nameOf(path));
+  if (names.join('/') !== was.join('/')) await arrange(dir, names);
+}
+
+/** The order of a folder in the list; no names: by name again. */
+async function arrange(dir, names) {
+  // Seen at once; what the disk says comes after it. A row that is moved loses the focus.
+  const held = document.activeElement?.closest('.dv-row')?.dataset.key;
+  order = { ...order, [dir]: names };
+  tree = group(entries, order);
+  draw();
+  if (held) root.querySelector(`[data-key="${CSS.escape(held)}"] .dv-row-hit`)?.focus();
+  await call('docs_arrange', { dir, names }).catch(fail);
+  await looking;
+  await look();
+}
+const sortItem = (dir) => (order[dir]?.length ? [{ id: 'by-name', icon: 'list', label: t('dv.byName'), run: () => arrange(dir, []) }] : []);
 
 async function moveTo(path) {
   const dirs = ['', ...entries.filter((e) => e.dir).map((e) => e.path).sort(new Intl.Collator(getLang(), { numeric: true }).compare)].filter((d) => mayGo(path, d));
@@ -762,7 +794,7 @@ function menuOf(path) {
   const dir = !!e?.dir;
   return [
     ...(!dir && (isNote(path) || isPicture(path)) && !tabs.some((x) => x.path === path) ? [{ id: 'newtab', icon: 'plus', label: t('dv.openInTab'), run: () => open(path, { newTab: true }) }, 'sep'] : []),
-    ...(dir ? [...addItems(path), 'sep'] : []),
+    ...(dir ? [...addItems(path), ...sortItem(path), 'sep'] : []),
     { id: 'rename', icon: 'pencil', label: t('dv.rename'), run: () => rename(path) },
     { id: 'move', icon: 'folder', label: t('dv.moveTo'), run: () => moveTo(path) },
     ...(!dir && isNote(path) && where.ai ? [{ id: 'ask', icon: 'message', label: t('nt.ask'), run: () => askAbout(path) }] : []),
@@ -792,6 +824,7 @@ const tabMenu = (tab) => [
 
 const placeMenu = () => [
   { id: 'refresh', icon: 'refresh', label: t('dv.refresh'), run: look },
+  ...sortItem(''),
   'sep',
   ...fileItems('', true),
   'sep',
@@ -1017,7 +1050,7 @@ function onContext(e) {
   if (free) {
     e.preventDefault();
     e.stopPropagation();
-    openMenuAtPoint(e.clientX, e.clientY, addItems(''));
+    openMenuAtPoint(e.clientX, e.clientY, [...addItems(''), ...sortItem('')]);
     return;
   }
   const b = e.target.closest('.dv-row')?.querySelector('[data-dv="menu"]');
@@ -1089,6 +1122,15 @@ function onKey(e) {
   if (e.key === 'Backspace' && e.metaKey) {
     e.preventDefault();
     trash(row.dataset.path);
+    return;
+  }
+  // ⌥↑ and ⌥↓ move it among its kind, as dragging does.
+  if (e.altKey && !e.metaKey && !e.ctrlKey && /^Arrow(Up|Down)$/.test(e.key) && row.closest('[data-key^="f-"]')) {
+    e.preventDefault();
+    const { path } = row.dataset;
+    const like = (tree.kids.get(dirOf(path)) || []).filter((x) => !!x.dir === !!entryOf(path)?.dir);
+    const other = like[like.findIndex((x) => x.path === path) + (e.key === 'ArrowUp' ? -1 : 1)];
+    if (other) place(path, { path: other.path, after: e.key === 'ArrowDown' });
     return;
   }
   if (e.metaKey || e.ctrlKey || e.altKey) return;

@@ -21,8 +21,11 @@ function byName(a, b) {
   return sorter.by.compare(nameOf(a.path), nameOf(b.path));
 }
 
-/** Entries by the folder they are in, folders first; `notes`: how many are in and under each. */
-export function group(entries) {
+/**
+ * Entries by the folder they are in, folders first; `order`: folders arranged by hand
+ * (docs_tree); `notes`: how many are in and under each.
+ */
+export function group(entries, order = {}) {
   const kids = new Map([['', []]]);
   const notes = new Map();
   for (const e of entries) {
@@ -36,7 +39,11 @@ export function group(entries) {
       if (!up) break;
     }
   }
-  for (const list of kids.values()) list.sort((a, b) => !!b.dir - !!a.dir || byName(a, b));
+  for (const [dir, list] of kids) {
+    const at = new Map(order[dir]?.map((name, i) => [name, i]));
+    const place = (e) => at.get(nameOf(e.path)) ?? Infinity;
+    list.sort((a, b) => !!b.dir - !!a.dir || (at.size && place(a) !== place(b) ? place(a) - place(b) : byName(a, b)));
+  }
   return { kids, notes };
 }
 

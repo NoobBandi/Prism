@@ -50,6 +50,10 @@
 .dv-carrying .dv-row-more { opacity: 0 !important; }
 .dv-row[data-drop] { border-radius: 0; background: color-mix(in srgb, var(--primary) 20%, transparent); }
 .dv-row[data-carried] { opacity: .45; }
+/* Where it will stand between two others. */
+.dv-row[data-side]::after { content: ""; position: absolute; left: calc(8px + var(--in, 0) * 16px); right: 6px; height: 2px; border-radius: 1px; background: var(--primary); pointer-events: none; }
+.dv-row[data-side="before"]::after { top: -1px; }
+.dv-row[data-side="after"]::after { bottom: -1px; }
 .dv-row[data-drop]:not([data-drop] + [data-drop]) { border-radius: 7px 7px 0 0; }
 .dv-row[data-drop]:not(:has(+ [data-drop])) { border-radius: 0 0 7px 7px; }
 .dv-row[data-drop]:not([data-drop] + [data-drop], :has(+ [data-drop])) { border-radius: 7px; }
