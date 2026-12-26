@@ -582,6 +582,7 @@ One folder of Markdown notes. Paths are relative to it, with `/`; names that sta
 | `docs_names` | – | `{ path, title, aliases }[]` — what a `[[link]]` can lead to |
 | `docs_resolve` | `{ from?, target, markdown? }` | the path of the note a link means, or `null`; `markdown`: the target of a `[words](note.md)`, not of a `[[note]]` |
 | `docs_about` | `{ path }` | `{ headings, tags, aliases, backlinks, unlinked }`; `backlinks` / `unlinked`: `{ path, title, mentions: { line, snippet, range }[] }[]`, ranges in characters |
+| `docs_graph` | `{ places?, folders?, again? }` | `{ nodes: { path, title, degree, missing?, at?: [x, y] }[], links: [from, to][] }`, links by place in `nodes`; `missing`: linked to, not written yet. With `places: true` each has `at`, worked out once and kept in `$PRISM_HOME/docs-graph.json`, so that old notes stay where they are; `folders`: the top folders from left to right; `again`: forget the kept places |
 | `docs_search` | `{ query, limit? }` | `{ path, title, title_ranges, line, snippet, ranges }[]`, best first |
 | `docs_trash` | `{ path }` | `null`, moved to the system's Trash |
 | `docs_versions` / `docs_version_text` | `{ path }` / `{ path, at_ms }` | `{ at_ms, size }[]`, newest first / the text |

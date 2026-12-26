@@ -11,6 +11,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 use prism_config::prism_home;
 use prism_notes::index::{Index, LinkKind};
+use prism_notes::layout::places;
 use prism_notes::shared::{docs, move_with_links, undo, with_index, Settings, Undo};
 use prism_notes::store::{picture_kind, Docs, Save};
 use serde::Serialize;
@@ -48,6 +49,25 @@ fn relocate(d: &Docs, args: &Value) -> Result<Value, String> {
 fn about(i: &Index, path: &str) -> Result<Value, String> {
     let n = i.note(path).ok_or("not_found")?;
     Ok(json!({ "headings": n.headings, "tags": n.tags, "aliases": n.aliases, "backlinks": i.backlinks(path), "unlinked": i.unlinked(path, 50) }))
+}
+
+/// All notes and their links; with `places`, where each stands in the picture.
+fn graph(home: &Path, d: &Docs, args: &Value) -> Result<Value, String> {
+    let g = with_index(d, |i| i.graph());
+    let list = |k: &str| -> Vec<String> { args[k].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect() };
+    let at = if args["places"] == true { places(home, d.root(), &g, &list("folders"), args["again"] == true) } else { Vec::new() };
+    let nodes: Vec<Value> = g.nodes.iter().enumerate().map(|(i, n)| {
+        let mut v = json!({ "path": n.path, "title": n.title, "degree": n.degree });
+        if n.missing {
+            v["missing"] = json!(true);
+        }
+        if let Some(p) = at.get(i) {
+            v["at"] = json!(p);
+        }
+        v
+    }).collect();
+    let links: Vec<[usize; 2]> = g.edges.iter().map(|e| [e.from, e.to]).collect();
+    Ok(json!({ "nodes": nodes, "links": links }))
 }
 
 /// Pictures up to this size are taken in and shown (`files.rs` shows as much).
@@ -192,6 +212,7 @@ fn call_in(home: &Path, cmd: &str, args: &Value) -> Option<Result<Value, String>
         }),
         "docs_names" => docs(home).map(|d| with_index(&d, |i| i.list().into_iter().map(|n| json!({ "path": n.path, "title": n.title, "aliases": n.aliases })).collect())),
         "docs_about" => docs(home).and_then(|d| with_index(&d, |i| about(i, path()?))),
+        "docs_graph" => docs(home).and_then(|d| graph(home, &d, args)),
         "docs_resolve" => docs(home).and_then(|d| {
             let to = arg(args, "target")?;
             let kind = if args["markdown"] == true { LinkKind::Markdown } else { LinkKind::Wiki };
@@ -321,6 +342,11 @@ mod tests {
         assert_eq!(call("docs_resolve", json!({ "from": "計畫/成本.md", "target": "../菜單.md", "markdown": true })).unwrap(), "菜單.md");
         assert_eq!(call("docs_search", json!({ "query": "38" })).unwrap()[0]["path"], "計畫/成本.md");
         assert_eq!(call("docs_names", json!({})).unwrap().as_array().unwrap().len(), 3);
+        let g = call("docs_graph", json!({})).unwrap();
+        assert_eq!(g["links"], json!([[1, 2]]));
+        assert_eq!((&g["nodes"][2]["path"], &g["nodes"][2]["at"], home.join("docs-graph.json").exists()), (&json!("計畫/成本.md"), &Value::Null, false));
+        let g = call("docs_graph", json!({ "places": true, "folders": ["計畫"] })).unwrap();
+        assert!(g["nodes"][2]["at"][0].is_f64() && home.join("docs-graph.json").exists());
         let to = json!({ "path": "計畫/成本.md", "name": "試算", "links": true });
         assert_eq!(call("docs_touches", to.clone()).unwrap(), json!([{ "path": "菜單.md", "links": 1 }]));
         let e = call("docs_rename", to).unwrap();
