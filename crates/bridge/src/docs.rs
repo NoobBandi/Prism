@@ -11,7 +11,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 use prism_config::prism_home;
 use prism_notes::index::{Index, LinkKind};
-use prism_notes::layout::places;
+use prism_notes::layout::{moved, places};
 use prism_notes::shared::{docs, move_with_links, undo, with_index, Settings, Undo};
 use prism_notes::store::{picture_kind, Docs, Save};
 use serde::Serialize;
@@ -39,10 +39,12 @@ fn target(d: &Docs, args: &Value) -> Result<String, String> {
 }
 
 /// Renames or moves; with `links`, the links to it in other notes go along.
-fn relocate(d: &Docs, args: &Value) -> Result<Value, String> {
+fn relocate(home: &Path, d: &Docs, args: &Value) -> Result<Value, String> {
     let path = arg(args, "path")?;
     let to = target(d, args)?;
-    out(move_with_links(d, path, &to, args["links"].as_bool() == Some(true)))
+    let done = move_with_links(d, path, &to, args["links"].as_bool() == Some(true))?;
+    moved(home, d.root(), path, &to);
+    out(Ok(done))
 }
 
 /// What stands around a note: who links to it, who only names it, its parts.
@@ -199,11 +201,11 @@ fn call_in(home: &Path, cmd: &str, args: &Value) -> Option<Result<Value, String>
         }),
         "docs_new" => docs(home).and_then(|d| out(d.create(or_empty(args, "dir"), arg(args, "title")?, or_empty(args, "text")))),
         "docs_new_folder" => docs(home).and_then(|d| out(d.create_folder(or_empty(args, "dir"), arg(args, "name")?))),
-        "docs_rename" => arg(args, "name").and_then(|_| relocate(&docs(home)?, args)),
+        "docs_rename" => arg(args, "name").and_then(|_| relocate(home, &docs(home)?, args)),
         "docs_move" => docs(home).and_then(|d| {
             let mut args = args.clone();
             args.as_object_mut().map(|a| a.remove("name"));
-            relocate(&d, &args)
+            relocate(home, &d, &args)
         }),
         "docs_touches" => docs(home).and_then(|d| {
             let (path, to) = (path()?, target(&d, args)?);

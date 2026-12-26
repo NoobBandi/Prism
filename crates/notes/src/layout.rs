@@ -31,6 +31,21 @@ struct Kept {
     places: BTreeMap<String, Point>,
 }
 
+impl Kept {
+    fn load(home: &Path, root: &Path) -> Option<Kept> {
+        let text = std::fs::read(home.join("docs-graph.json")).ok()?;
+        serde_json::from_slice::<Kept>(&text).ok().filter(|k| k.folder == root)
+    }
+
+    /// Not kept is not lost: it is worked out again the next time.
+    fn save(&self, home: &Path) {
+        let tmp = home.join("docs-graph.json.tmp");
+        if let Ok(text) = serde_json::to_vec(self) {
+            let _ = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, home.join("docs-graph.json")));
+        }
+    }
+}
+
 /// The folder at the top that a note is in; none for one in no folder.
 fn top(folder: &str) -> &str {
     folder.split('/').next().unwrap_or("")
@@ -39,8 +54,7 @@ fn top(folder: &str) -> &str {
 /// The place of every node of `g`, the notes in `root`. `order`: the top
 /// folders from left to right; `again`: forget the places of before.
 pub fn places(home: &Path, root: &Path, g: &Graph, order: &[String], again: bool) -> Vec<Point> {
-    let file = home.join("docs-graph.json");
-    let kept = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok()).filter(|k| k.folder == root && !again).unwrap_or_default();
+    let kept = Kept::load(home, root).filter(|_| !again).unwrap_or_default();
     let known: Vec<Option<Point>> = g.nodes.iter().map(|n| kept.places.get(&n.path).copied().filter(|p| p[0].is_finite() && p[1].is_finite())).collect();
     let new = known.iter().filter(|k| k.is_none()).count();
     if new == 0 && known.len() == kept.places.len() {
@@ -49,13 +63,24 @@ pub fn places(home: &Path, root: &Path, g: &Graph, order: &[String], again: bool
     // Many new ones, as when a folder is filled: a picture made whole reads better.
     let all_new = new > 12 && new * 3 > known.len();
     let at = lay_out(g, order, if all_new { vec![None; known.len()] } else { known });
-    let kept = Kept { folder: root.to_path_buf(), places: g.nodes.iter().map(|n| n.path.clone()).zip(at.iter().copied()).collect() };
-    // Not kept is not lost: it is worked out again the next time.
-    let tmp = home.join("docs-graph.json.tmp");
-    if let Ok(text) = serde_json::to_vec(&kept) {
-        let _ = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &file));
-    }
+    Kept { folder: root.to_path_buf(), places: g.nodes.iter().map(|n| n.path.clone()).zip(at.iter().copied()).collect() }.save(home);
     at
+}
+
+/// A note or folder has another path now: it keeps its place in the picture.
+pub fn moved(home: &Path, root: &Path, from: &str, to: &str) {
+    let Some(mut kept) = Kept::load(home, root) else { return };
+    let inside = format!("{from}/");
+    let old: Vec<String> = kept.places.keys().filter(|p| *p == from || p.starts_with(&inside)).cloned().collect();
+    if old.is_empty() {
+        return;
+    }
+    for path in old {
+        if let Some(at) = kept.places.remove(&path) {
+            kept.places.insert(format!("{to}{}", &path[from.len()..]), at);
+        }
+    }
+    kept.save(home);
 }
 
 /// Two numbers from -1 to 1 that belong to a path.
@@ -299,6 +324,23 @@ mod tests {
         list.pop();
         assert_eq!(first, places(d.path(), root, &notes(&list), &order, false));
         assert_eq!(first, places(d.path(), Path::new("/other"), &notes(&list), &order, false), "nothing by chance");
+    }
+
+    #[test]
+    fn a_moved_folder_keeps_its_places() {
+        let d = tempfile::tempdir().unwrap();
+        let (root, order) = (Path::new("/notes"), ["左".to_string(), "右".to_string()]);
+        let list = two(12);
+        let first = places(d.path(), root, &notes(&list), &order, false);
+        moved(d.path(), Path::new("/other"), "左", "別的");
+        moved(d.path(), root, "左", "右/左");
+        let then: Vec<_> = list.iter().map(|(p, t)| (p.strip_prefix("左/").map_or(p.clone(), |x| format!("右/左/{x}")), t.clone())).collect();
+        let (old, new) = (notes(&list), notes(&then));
+        let at = places(d.path(), root, &new, &order, false);
+        for (i, n) in old.nodes.iter().enumerate() {
+            let j = new.nodes.iter().position(|m| m.title == n.title).unwrap();
+            assert_eq!(first[i], at[j], "{}", n.path);
+        }
     }
 
     #[test]
