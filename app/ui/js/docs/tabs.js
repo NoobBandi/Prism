@@ -4,6 +4,7 @@
 import { html } from '../util.js';
 import { icon } from '../icons.js';
 import { t } from '../i18n.js';
+import { notAClick } from './carry.js';
 import { titleOf, dirOf } from './tree.js';
 
 export const tabName = (tab) => (tab.kind === 'graph' ? t('dg.title') : tab.path ? titleOf(tab.path) : t('dv.newTab'));
@@ -67,12 +68,7 @@ export function dragTabs(root, move) {
       window.removeEventListener('pointerup', end);
       window.removeEventListener('pointercancel', end);
       delete root.querySelector('.dv-tabs')?.dataset.drag;
-      // Letting go of a dragged tab is not a click on it.
-      if (dragging) {
-        const stop = (c) => (c.stopPropagation(), c.preventDefault());
-        window.addEventListener('click', stop, { capture: true, once: true });
-        setTimeout(() => window.removeEventListener('click', stop, { capture: true }));
-      }
+      if (dragging) notAClick();
     };
     window.addEventListener('pointermove', over);
     window.addEventListener('pointerup', end);

@@ -19,6 +19,7 @@ import { webPage } from './docs/web.js';
 import { refreshNames, linkTo } from './docs/names.js';
 import { openUrl } from './providers/chatgpt.js';
 import { tabsHtml, tabName, tabIcon, settleRow, dragTabs } from './docs/tabs.js';
+import { dragRows, mayGo } from './docs/carry.js';
 import { createMap } from './docs/map.js';
 import { createSide } from './docs/side.js';
 import { shape } from './docs/graph-data.js';
@@ -112,6 +113,14 @@ export function initDocsView(el, fns) {
     tabs.splice(to, 0, tab);
     remember();
     draw();
+  });
+  dragRows(root, {
+    drop: carry,
+    unfold: (dir) => {
+      opened.add(dir);
+      remember();
+      draw();
+    },
   });
   document.addEventListener('keydown', onTabKey);
   window.addEventListener('resize', debounce(() => state.view === 'docs' && settleRow(root), 120));
@@ -641,8 +650,16 @@ async function rename(path) {
   if (e && name && name !== titleOf(path)) await relocate('docs_rename', { path, name });
 }
 
+/** Moves it into `dir`, and offers the way back. */
+async function carry(path, dir) {
+  const from = dirOf(path);
+  const done = await relocate('docs_move', { path, dir });
+  if (!done) return;
+  emit('toast', { level: 'success', text: t('dv.moved', { dir: dir || t('dv.top') }), action: { label: t('dv.undo'), run: () => relocate('docs_move', { path: done.path, dir: from }) } });
+}
+
 async function moveTo(path) {
-  const dirs = ['', ...entries.filter((e) => e.dir).map((e) => e.path).sort(new Intl.Collator(getLang(), { numeric: true }).compare)].filter((d) => d !== dirOf(path) && d !== path && !d.startsWith(`${path}/`));
+  const dirs = ['', ...entries.filter((e) => e.dir).map((e) => e.path).sort(new Intl.Collator(getLang(), { numeric: true }).compare)].filter((d) => mayGo(path, d));
   const { layer, close } = formModal(
     html`${formHead(t('dv.moveTo'))}
       <div class="pv-form-body ag-v2-scroll dv-dirs">${dirs.map((d) => html`<button type="button" class="dv-dir" data-dir="${d}">${icon('folder', 16)}<span>${d || t('dv.top')}</span></button>`)}</div>`,
@@ -652,8 +669,7 @@ async function moveTo(path) {
     const b = e.target.closest('[data-dir]');
     if (!b) return;
     close();
-    const done = await relocate('docs_move', { path, dir: b.dataset.dir });
-    if (done) emit('toast', { level: 'success', text: t('dv.moved', { dir: b.dataset.dir || t('dv.top') }) });
+    await carry(path, b.dataset.dir);
   });
   focusOnOpen(layer, () => $('.dv-dir', layer)?.focus());
 }

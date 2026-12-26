@@ -44,6 +44,22 @@
 .dv-morerows:hover { color: var(--foreground); }
 
 /* found in the notes: the title, and the line with the words */
+/* Dragged into another folder (docs/carry.js). */
+.dv-carrying, .dv-carrying * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+.dv-carrying .dv-row:hover:not([data-drop]) { background: none; }
+.dv-carrying .dv-row-more { opacity: 0 !important; }
+.dv-row[data-drop] { border-radius: 0; background: color-mix(in srgb, var(--primary) 20%, transparent); }
+.dv-row[data-carried] { opacity: .45; }
+.dv-row[data-drop]:not([data-drop] + [data-drop]) { border-radius: 7px 7px 0 0; }
+.dv-row[data-drop]:not(:has(+ [data-drop])) { border-radius: 0 0 7px 7px; }
+.dv-row[data-drop]:not([data-drop] + [data-drop], :has(+ [data-drop])) { border-radius: 7px; }
+.dv-rows[data-drop="top"] { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--primary) 55%, transparent); border-radius: 9px; }
+.dv-ghost { position: fixed; left: 0; top: 0; z-index: 90; display: flex; align-items: center; gap: 7px; max-width: 300px; height: 30px; padding: 0 11px 0 9px; border-radius: 8px; pointer-events: none; background: var(--background); color: var(--foreground); box-shadow: 0 0 0 1px var(--border-etched), 0 6px 18px rgb(0 0 0 / 22%); font: 13px/1.4 var(--ag-v2-font-sans); white-space: nowrap; }
+.dv-ghost svg { flex: none; color: var(--placeholder); }
+.dv-ghost span { overflow: hidden; text-overflow: ellipsis; }
+.dv-ghost small { flex: none; font-size: 11.5px; color: var(--muted-foreground); }
+.dv-ghost small:empty { display: none; }
+.dv-ghost[data-on="false"] { opacity: .65; }
 .dv-row.is-hit .dv-row-hit { flex-direction: column; align-items: stretch; justify-content: center; gap: 1px; height: auto; padding: 6px 8px; }
 .dv-hit-top { display: flex; align-items: baseline; gap: 8px; }
 .dv-hit-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
