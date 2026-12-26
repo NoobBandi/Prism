@@ -109,7 +109,8 @@ export function promptDialog({ title, body, value = '', placeholder = '', confir
       resolve(v);
     };
     input.addEventListener('keydown', (e) => {
-      if (e.isComposing) return;
+      // 229: the Enter that ends a composed word in WebKit, after isComposing is over.
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Enter') done(input.value.trim() || null);
       if (e.key === 'Escape') done(null);
     });
