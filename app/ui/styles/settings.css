@@ -173,6 +173,9 @@ html[data-shell="tauri"] .pr-set-drag { display: block; }
   .pr-set-layer .pr-set-inner { padding: 18px 22px 48px; }
 }
 
+/* A choice over the whole width: as much room to the title as to the line under it. */
+.pr-set-layer .pr-set-card > .pr-set-wide { padding: 4px 0 6px; }
+
 /* Rows that depend on another setting fold open and shut with it (revealRow). */
 .pr-set-reveal {
   display: grid; grid-template-rows: 1fr; opacity: 1;
