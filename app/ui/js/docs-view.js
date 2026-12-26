@@ -348,6 +348,7 @@ async function bring(tab, { quiet = false, title = false, beside = false, line =
       onFront: () => props.draw(),
       onFollow: followLink,
       onOpen: openAddress,
+      readNote: readNamed,
       onSave: () => keeper.save(),
       resolveImage: pictureIn,
       loadImage: (url) => call('docs_web_picture', { url }),
@@ -494,6 +495,13 @@ async function followLink(target, { newTab: beside = false } = {}) {
   }
   const dir = dirOf(name);
   await newNote(dir && entryOf(dir)?.dir ? dir : dirOf(shown?.path || ''), { title: nameOf(name), beside, write: true });
+}
+
+/** The text of the note a link of that name means. */
+async function readNamed(name) {
+  const path = await call('docs_resolve', { from: shown?.path || '', target: name });
+  if (!path || !isNote(path)) return null;
+  return path === shown?.path ? editor.view.state.doc.toString() : (await call('docs_read', { path })).text;
 }
 
 /** Opens what a `[words](address)` or a bare address leads to: a web page in the browser, else a file of this folder. */

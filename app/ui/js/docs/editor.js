@@ -10,8 +10,9 @@
 // - Text and settings from outside wait while a word is being composed.
 
 import {
-  Annotation, ChangeSet, Compartment, EditorState, EditorView, Transaction, autocompletion, completionKeymap, defaultKeymap,
-  drawSelection, highlightSpecialChars, history, historyKeymap, indentUnit, indentWithTab, keymap, markdown, markdownLanguage, redo, undo,
+  Annotation, ChangeSet, Compartment, EditorState, EditorView, Transaction, autocompletion, completionKeymap, completionStatus,
+  defaultKeymap, drawSelection, highlightSpecialChars, history, historyKeymap, indentUnit, indentWithTab, keymap, markdown, markdownLanguage, redo,
+  startCompletion, undo,
 } from '../../vendor/codemirror/codemirror.js';
 import { t } from '../i18n.js';
 import { icon } from '../icons.js';
@@ -19,6 +20,7 @@ import { setHtml } from '../util.js';
 import { asText, byForm, front, underFront } from './front.js';
 import { dropAt, intake, showDrop } from './intake.js';
 import { WebLink, WikiLink, isComposing, livePreview } from './live.js';
+import { headingsOf, lineOfPart, partsOf } from './parts.js';
 import { difference, docHost, drawnTables, insertTable, pickSize, rebuild } from './table.js';
 
 const fromOutside = Annotation.define(); // not the user's edit
@@ -72,45 +74,16 @@ function indexNotes(notes) {
 // ── Its parts ───────────────────────────────────────────────────────────────
 
 const clampLine = (n, doc) => Math.min(Math.max(1, n), doc.lines);
-/** As a heading is compared with the link to it: punctuation and case make no difference. */
-const sameWords = (s) => fold(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-/** The words of a heading without the signs that format them. */
-const plain = (s) => s
-  .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_, name, words) => words || name)
-  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-  .replace(/(\*\*|__|~~|==|`)(.+?)\1/g, '$2')
-  .replace(/(^|\W)([*_])(\S(?:.*?\S)?)\2(?=\W|$)/g, '$1$3')
-  .replace(/\s\^[\w-]+$/, '')
-  .trim();
-
-function headingsOf(doc) {
-  const out = [];
-  let fence = '';
-  let n = 0;
-  let front = false;
-  let before = '';
-  for (const text of doc.iterLines()) {
-    n++;
-    if (n === 1 && text.trimEnd() === '---') front = true;
-    else if (front) front = !/^(---|\.\.\.)\s*$/.test(text);
-    else {
-      const mark = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(text);
-      if (fence) {
-        if (mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim()) fence = '';
-      } else if (mark && !(mark[1][0] === '`' && mark[2].includes('`'))) [, fence] = mark;
-      else {
-        const m = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/.exec(text);
-        if (m) out.push({ level: m[1].length, text: plain(m[2] || ''), line: n });
-        // A line of === or --- under words makes them a heading, too.
-        else if (/^ {0,3}(=+|-{2,})\s*$/.test(text) && before.trim() && !/^\s*([>#|*+-]|\d+[.)])/.test(before)) out.push({ level: text.includes('=') ? 1 : 2, text: plain(before), line: n - 1 });
-      }
-    }
-    before = fence || front ? '' : text;
-  }
-  return out;
-}
 
 // ── What is offered while typing ────────────────────────────────────────────
+
+/** Where the `#Part` starts in what stands after `[[`; -1: it has none. A full-width ＃ counts after the name of a note. */
+function partStart(text, index) {
+  const at = text.indexOf('#');
+  if (at >= 0) return at;
+  const wide = text.indexOf('＃');
+  return wide >= 0 && index.has(text.slice(0, wide).trim()) ? wide : -1;
+}
 
 /** After `[[`: the notes whose title or alias has the typed words, and a new one of that name. */
 function noteList(cx) {
@@ -118,6 +91,7 @@ function noteList(cx) {
   const typed = cx.matchBefore(/\[\[[^\[\]\n|#]*/);
   if (!typed) return null;
   const index = cx.state.facet(docHost).index();
+  if (partStart(typed.text.slice(2), index) >= 0) return null;
   const words = typed.text.slice(2).trim();
   const key = fold(words);
   const apply = (link) => (view, _option, from, to) => {
@@ -140,6 +114,63 @@ function noteList(cx) {
   if (words && !index.has(words)) options.push({ label: t('de.create', { name: words }), apply: apply(words) });
   return { from: typed.from + 2, filter: false, options };
 }
+
+/** After `[[Note#`: its headings; after `[[Note#^`: its named blocks. */
+async function partList(cx) {
+  if (cx.view?.composing) return null;
+  const typed = cx.matchBefore(/\[\[[^\[\]\n|]+/);
+  if (!typed) return null;
+  const host = cx.state.facet(docHost);
+  const written = typed.text.slice(2);
+  const at = partStart(written, host.index());
+  const name = written.slice(0, at).trim();
+  if (at < 0 || (name && !host.index().has(name))) return null;
+  const lines = await host.lines(name);
+  if (!lines) return null;
+  const { headings, blocks } = partsOf(lines);
+  const apply = (link) => (view, _option, from, to) => {
+    const closed = view.state.sliceDoc(to, to + 2) === ']]';
+    view.dispatch({
+      changes: { from, to, insert: `#${link}` },
+      selection: { anchor: from + 1 + link.length + (closed ? 2 : 0) },
+      effects: rebuild.of(null),
+      userEvent: 'input.complete',
+    });
+  };
+  const offered = (from, text) => {
+    const words = text.slice(1).split('#').pop().trim();
+    const key = fold(words.replace(/^\^/, ''));
+    const options = words.startsWith('^')
+      ? blocks.filter((b) => fold(b.text).includes(key) || fold(b.id).includes(key)).map((b) => ({ label: b.text, detail: b.link, apply: apply(b.link) }))
+      : headings.filter((h) => fold(h.text).includes(key)).map((h) => ({ label: h.text, detail: h.under || undefined, depth: key ? 0 : h.depth, apply: apply(h.link) }));
+    return {
+      from,
+      filter: false,
+      options,
+      update(_now, start, end, { state }) {
+        const now = state.sliceDoc(start, end);
+        return /^[#＃][^\[\]\n|]*$/.test(now) ? offered(start, now) : null;
+      },
+    };
+  };
+  return offered(typed.from + 2 + at, written.slice(at));
+}
+
+/** "#" while the list of notes is open takes the note that is picked there, and goes on to its headings. */
+const acceptPicked = completionKeymap.find((k) => k.key === 'Enter').run;
+const onToHeadings = EditorView.inputHandler.of((view, from, to, text) => {
+  if (!/^[#＃]$/.test(text) || from !== to || view.composing || completionStatus(view.state) !== 'active') return false;
+  const { state } = view;
+  const name = /\[\[([^\[\]\n|#＃]+)$/.exec(state.sliceDoc(state.doc.lineAt(from).from, from))?.[1];
+  if (!name || state.facet(docHost).index().has(name.trim()) || !acceptPicked(view)) return false;
+  // Now `Note]]` or `Note|alias]]` stands there.
+  const start = from - name.length;
+  const link = view.state.sliceDoc(start, view.state.selection.main.head - 2);
+  const at = start + link.split('|')[0].length;
+  view.dispatch({ changes: { from: at, insert: '#' }, selection: { anchor: at + 1 }, userEvent: 'input.type' });
+  startCompletion(view);
+  return true;
+});
 
 // "/" at the start of a line: what can be put here.
 const BLOCKS = [
@@ -170,10 +201,16 @@ function blockList(cx) {
 // ── The state of a note, and of a cell in it ────────────────────────────────
 
 const markdownText = (addKeymap) => markdown({ base: markdownLanguage, extensions: [WikiLink, WebLink], addKeymap, completeHTMLTags: false });
-/** The picture before what "/" offers; notes after `[[` have none. */
+/** Before what is offered: the picture of what "/" can put here, the place of a deeper heading. */
 const optionIcon = {
   position: 20,
-  render({ ico }) {
+  render({ ico, depth }) {
+    if (depth) {
+      const el = document.createElement('span');
+      el.className = 'de-in';
+      el.style.width = `${depth * 14}px`;
+      return el;
+    }
     if (!ico) return null;
     const el = document.createElement('span');
     el.className = 'de-ico';
@@ -184,6 +221,7 @@ const optionIcon = {
 const offer = (...sources) => [
   autocompletion({ override: sources, icons: false, addToOptions: [optionIcon], activateOnTypingDelay: 40, tooltipClass: () => 'de-list' }),
   keymap.of(completionKeymap),
+  onToHeadings,
 ];
 /** No spell checking or automatic capitals: they rewrite Markdown and names. */
 const field = (label) => EditorView.contentAttributes.of(() => ({ spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off', 'aria-label': t(label) }));
@@ -197,7 +235,7 @@ const saveKey = keymap.of([{
   },
 }]);
 
-const cellSetup = (host) => [docHost.of(host), markdownText(false), offer(noteList), drawSelection(), field('de.cell'), livePreview({ inCell: true }), intake, saveKey];
+const cellSetup = (host) => [docHost.of(host), markdownText(false), offer(noteList, partList), drawSelection(), field('de.cell'), livePreview({ inCell: true }), intake, saveKey];
 
 const setup = [
   highlightSpecialChars(),
@@ -209,7 +247,7 @@ const setup = [
   markdownText(true),
   livePreview(),
   intake,
-  offer(noteList, blockList),
+  offer(noteList, partList, blockList),
   saveKey,
   keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
   EditorView.editorAttributes.of({ class: 'de-editor' }),
@@ -339,13 +377,15 @@ function goTo(view, { scrollTop, pos, past }) {
  *   before a `|`, with its `#Part`.
  * - `onOpen(address, { newTab })`: the same for a web page, or what a
  *   `[words](address)` leads to.
+ * - `readNote(name)` gives the text of the note a link of that name means, for
+ *   the headings `[[Name#` offers.
  * - `resolveImage(src)` gives an address to show an image from, or null.
  *   Without it images stay source.
  * - `loadImage(src)` does the same for one from the web, when its place was clicked.
  * - `onPictures(items)`: pictures were pasted or dropped, `[{ file } | { path }]`;
  *   it keeps them and gives what to write between `![[` and `]]` for each.
  */
-export function createDocEditor({ parent, text = '', readOnly = false, notes = () => [], onChange, onFollow, onOpen, onSave, onFront, resolveImage, loadImage, onPictures }) {
+export function createDocEditor({ parent, text = '', readOnly = false, notes = () => [], onChange, onFollow, onOpen, readNote, onSave, onFront, resolveImage, loadImage, onPictures }) {
   let index = null;
   const pictures = new Map(); // src → see pictureEl()
   const coming = new Set(); // pictures on their way into the note
@@ -357,6 +397,11 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
       return !name || host.index().has(name); // [[#Part]] is this note
     },
     follow: ({ target, address }, how) => (address ? onOpen?.(address, how) : onFollow?.(target, how)),
+    /** The lines of the note of that name; without a name, of this one. */
+    async lines(name) {
+      const text = name ? await Promise.resolve(readNote?.(name)).catch(() => null) : view.state.doc.toString();
+      return text == null ? null : text.split('\n');
+    },
     save: () => onSave?.(),
     cell: () => cellSetup(host),
     /** Has the pictures kept, then calls `write(names)` when no word is being composed. */
@@ -548,17 +593,9 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
     undo: () => undo(view),
     redo: () => redo(view),
     /** The headings, in the order of the text: { level, text, line }. */
-    headings: () => headingsOf(view.state.doc),
-    /** The line of a part of the note: `Heading`, `Heading#Deeper` or `^block`; 0: there is none. */
-    lineOf(part) {
-      const last = part.split('#').pop().trim();
-      if (last.startsWith('^')) {
-        const { doc } = view.state;
-        for (let n = 1; n <= doc.lines; n++) if (new RegExp(`(^|\\s)\\${last.replace(/[^\w^-]/g, '')}\\s*$`).test(doc.line(n).text)) return n;
-        return 0;
-      }
-      return headingsOf(view.state.doc).find((h) => sameWords(h.text) === sameWords(last))?.line || 0;
-    },
+    headings: () => headingsOf(view.state.doc.iterLines()),
+    /** The line of a part of the note, see parts.js; 0: there is none. */
+    lineOf: (part) => lineOfPart([...view.state.doc.iterLines()], part),
     /** The line that stands `down` pixels under the top of `page`. */
     lineAt(page, down) {
       const y = page.getBoundingClientRect().top + down - view.documentTop;
