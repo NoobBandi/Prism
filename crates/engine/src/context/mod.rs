@@ -176,6 +176,27 @@ pub fn load_agents_md(cwd: &Path) -> Option<String> {
     None
 }
 
+/// `[[Note]]` and `[[Note|words]]` as their words: a title has no brackets.
+/// What isn't written like a link (`[[ -f x ]]`) stays.
+fn plain_links(line: &str) -> String {
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some((before, after)) = rest.split_once("[[") {
+        out.push_str(before);
+        match after.split_once("]]") {
+            Some((link, tail)) if !link.is_empty() && link.trim() == link && !link.contains(['[', ']']) => {
+                out.push_str(link.split_once('|').map_or(link, |(note, words)| if words.trim().is_empty() { note } else { words.trim() }));
+                rest = tail;
+            }
+            _ => {
+                out.push_str("[[");
+                rest = after;
+            }
+        }
+    }
+    out + rest
+}
+
 /// Title derived from the first user message: first non-empty line, at most 60 chars.
 pub fn title_from_message(text: &str) -> String {
     // Skip code-fence markers so a message that opens with ```lang is titled
@@ -217,6 +238,7 @@ pub fn title_from_message(text: &str) -> String {
             line = &owned;
         }
     }
+    let line = plain_links(line);
     let mut title: String = line.chars().take(60).collect();
     if line.chars().count() > 60 {
         title = title.trim_end().to_string();
@@ -283,6 +305,8 @@ mod tests {
     #[test]
     fn title() {
         assert_eq!(title_from_message("\n  fix the bug\nmore"), "fix the bug");
+        assert_eq!(title_from_message("[[Costs]] and [[Shop/Menu|the menu]]: enough?"), "Costs and the menu: enough?");
+        assert_eq!(title_from_message("why does [[ -f x ]] fail, and [[this"), "why does [[ -f x ]] fail, and [[this");
         let long = "x".repeat(100);
         assert_eq!(title_from_message(&long).chars().count(), 61);
     }
