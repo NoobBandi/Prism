@@ -17,6 +17,7 @@ import { formModal, formHead, focusOnOpen } from './form-modal.js';
 import { noteKeeper } from './docs/note.js';
 import { webPage } from './docs/web.js';
 import { refreshNames, linkTo } from './docs/names.js';
+import { closePeek, peek } from './docs/peek.js';
 import { openUrl } from './providers/chatgpt.js';
 import { tabsHtml, tabName, tabIcon, settleRow, dragTabs } from './docs/tabs.js';
 import { dragRows, mayGo } from './docs/carry.js';
@@ -167,12 +168,12 @@ export function initDocsView(el, fns) {
   });
 }
 
-/** `path`: the note to open. */
-export async function showDocs(path) {
+/** `path`: the note to open, at that `part` of it. */
+export async function showDocs(path, part = '') {
   await looking;
   await look();
   if (!path) return;
-  if (entryOf(path)) await open(path, { newTab: true });
+  if (entryOf(path)) await open(path, { newTab: true, part });
   else fail('not_found');
 }
 
@@ -277,6 +278,7 @@ async function leaving() {
 
 /** Takes the editor away. */
 function drop() {
+  closePeek();
   editor?.destroy();
   editor = null;
   keeper.close();
@@ -314,6 +316,7 @@ async function bring(tab, { quiet = false, title = false, beside = false, line =
     return false;
   }
   // From here to the new editor nothing waits, so no key falls in between.
+  closePeek();
   const old = shown;
   if (editor && old) old.snap = editor.snapshot();
   editor?.destroy();
@@ -348,6 +351,7 @@ async function bring(tab, { quiet = false, title = false, beside = false, line =
       onFront: () => props.draw(),
       onFollow: followLink,
       onOpen: openAddress,
+      onHover: lookAt,
       readNote: readNamed,
       onSave: () => keeper.save(),
       resolveImage: pictureIn,
@@ -495,6 +499,13 @@ async function followLink(target, { newTab: beside = false } = {}) {
   }
   const dir = dirOf(name);
   await newNote(dir && entryOf(dir)?.dir ? dir : dirOf(shown?.path || ''), { title: nameOf(name), beside, write: true });
+}
+
+/** The pointer is on a link in the text: what it leads to is shown beside it. */
+function lookAt(link, e) {
+  const { path } = shown;
+  const text = () => editor?.view.state.doc.toString();
+  peek(e.target.closest('.lv-link'), e, { ...link, from: path, text }, (to, how) => (to === path && !how.newTab ? goToPart(how.part) : open(to, how)));
 }
 
 /** The text of the note a link of that name means. */

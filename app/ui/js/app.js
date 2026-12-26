@@ -145,7 +145,7 @@ on('open-docs', (at) => {
   emit('active');
   if (state.settingsOpen) closeSettingsModal();
   setView('docs');
-  showDocs(at?.path);
+  showDocs(at?.path, at?.part);
 });
 on('groups-title', () => renderTitlebar());
 on('open-settings', (tab) => openSettings(tab));

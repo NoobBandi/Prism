@@ -312,6 +312,10 @@ class Table {
       e.preventDefault();
       this.host.follow(link, { newTab: true });
     });
+    this.scroll.addEventListener('mouseover', (e) => {
+      const link = !e.buttons && linkUnder(e); // in an open cell the editor there says it
+      if (link) this.host.hover?.(link, e);
+    });
     this.scroll.addEventListener('contextmenu', (e) => {
       const cell = this.cellOf(e.target);
       if (!cell || this.locked) return;

@@ -377,6 +377,7 @@ function goTo(view, { scrollTop, pos, past }) {
  *   before a `|`, with its `#Part`.
  * - `onOpen(address, { newTab })`: the same for a web page, or what a
  *   `[words](address)` leads to.
+ * - `onHover(link, e)`: the pointer came over a link, `{ target }` or `{ address }` as above.
  * - `readNote(name)` gives the text of the note a link of that name means, for
  *   the headings `[[Name#` offers.
  * - `resolveImage(src)` gives an address to show an image from, or null.
@@ -385,7 +386,7 @@ function goTo(view, { scrollTop, pos, past }) {
  * - `onPictures(items)`: pictures were pasted or dropped, `[{ file } | { path }]`;
  *   it keeps them and gives what to write between `![[` and `]]` for each.
  */
-export function createDocEditor({ parent, text = '', readOnly = false, notes = () => [], onChange, onFollow, onOpen, readNote, onSave, onFront, resolveImage, loadImage, onPictures }) {
+export function createDocEditor({ parent, text = '', readOnly = false, notes = () => [], onChange, onFollow, onOpen, onHover, readNote, onSave, onFront, resolveImage, loadImage, onPictures }) {
   let index = null;
   const pictures = new Map(); // src → see pictureEl()
   const coming = new Set(); // pictures on their way into the note
@@ -397,6 +398,7 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
       return !name || host.index().has(name); // [[#Part]] is this note
     },
     follow: ({ target, address }, how) => (address ? onOpen?.(address, how) : onFollow?.(target, how)),
+    hover: onHover,
     /** The lines of the note of that name; without a name, of this one. */
     async lines(name) {
       const text = name ? await Promise.resolve(readNote?.(name)).catch(() => null) : view.state.doc.toString();

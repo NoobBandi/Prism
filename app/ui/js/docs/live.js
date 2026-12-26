@@ -506,6 +506,12 @@ function linkUnder(e, view) {
   return pos == null ? null : linkAt(view.state, pos);
 }
 
+/** The caret is in the link: it is being written. In front of it does not count: there it stands when a note is opened. */
+function beingWritten(view, link) {
+  const caret = view.state.selection.main;
+  return !view.state.readOnly && caret.from <= link.to && caret.to > link.from;
+}
+
 // The link under the button when it went down: `{ link, editing, x, y }`.
 // Letting go shows the link's marks, so the text may have moved by the click.
 let pressed = null;
@@ -518,20 +524,18 @@ function follow(e, view, newTab) {
   return true;
 }
 
-// A click follows a link, unless the caret was already in it: then it is being
-// edited. In front of it does not count: there it stands when a note is opened.
-// ⌘ or the middle button always follow, a note into a new tab.
+// A click follows a link, unless the caret was already in it. ⌘ or the middle
+// button always follow, a note into a new tab.
 const following = EditorView.domEventHandlers({
   mousedown(e, view) {
     const link = linkUnder(e, view);
-    const caret = view.state.selection.main;
-    pressed = link && {
-      link,
-      editing: !view.state.readOnly && caret.from <= link.to && caret.to > link.from,
-      x: e.clientX,
-      y: e.clientY,
-    };
+    pressed = link && { link, editing: beingWritten(view, link), x: e.clientX, y: e.clientY };
     return !!link && (e.button === 1 || modKey(e)); // no second caret, no autoscroll
+  },
+  mouseover(e, view) {
+    const { hover } = view.state.facet(docHost);
+    const link = hover && !e.buttons && !isComposing(view) && linkUnder(e, view);
+    if (link && !beingWritten(view, link)) hover(link, e);
   },
   click: (e, view) => follow(e, view, modKey(e)),
   auxclick: (e, view) => e.button === 1 && follow(e, view, true),

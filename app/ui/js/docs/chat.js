@@ -8,6 +8,7 @@ import { confirmDialog } from '../dialogs.js';
 import { featureOn } from '../features.js';
 import { restoredBackups, noteKey } from '../changes.js';
 import { refreshNames } from './names.js';
+import { peek } from './peek.js';
 import { titleOf } from './tree.js';
 
 export function initNotes() {
@@ -25,9 +26,13 @@ export function initNotes() {
   };
   document.addEventListener('click', click);
   document.addEventListener('auxclick', click);
+  document.addEventListener('mouseover', (e) => {
+    const a = !e.buttons && e.target.closest?.('a[data-note]');
+    if (a) peek(a, e, { path: a.dataset.note }, (path, { part }) => openNote(path, part));
+  });
 }
 
-export const openNote = (path) => emit('open-docs', { path });
+export const openNote = (path, part = '') => emit('open-docs', { path, part });
 
 const words = (e) => {
   const c = String(e?.message || e).replace(/^Error:\s*/, '');

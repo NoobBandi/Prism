@@ -130,3 +130,26 @@
 #stage .de-list .cm-completionDetail { margin-left: 8px; font-size: 11.5px; font-style: normal; color: var(--placeholder); }
 #stage .de-list .cm-completionMatchedText { text-decoration: none; }
 #stage .de-list .de-in { display: inline-block; }
+
+/* ── A look at the note a link leads to (peek.js) ─────────────────────────── */
+.pk-card {
+  position: fixed; z-index: 88; display: flex; flex-direction: column; box-sizing: border-box; width: min(400px, calc(100vw - 16px)); overflow: hidden;
+  border-radius: 12px; background: var(--surface-2); box-shadow: 0 14px 36px -10px rgba(0, 0, 0, .6), 0 0 0 1px var(--border); animation: pkIn .12s ease-out;
+}
+#stage[data-theme="light"] .pk-card { background: var(--card); box-shadow: 0 14px 36px -12px rgba(15, 23, 42, .25), 0 0 0 1px rgba(15, 23, 42, .08); }
+@keyframes pkIn { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pk-card { animation: none; } }
+#stage[data-motion="off"] .pk-card { animation: none; }
+.prism-app .pk-head { flex: none; display: flex; align-items: center; gap: 7px; width: 100%; padding: 10px 14px 8px; border: 0; background: none; text-align: left; font: 13px/18px var(--ag-v2-font-sans); color: var(--foreground); cursor: pointer; }
+.pk-head .pr-ico { flex: none; color: var(--placeholder); }
+.pk-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 620; }
+.pk-head:hover b { text-decoration: underline 1px; text-underline-offset: 3px; }
+.pk-head small { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--placeholder); }
+.pk-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 14px 12px; }
+.pk-body > p { margin: 0; font-size: 13px; color: var(--muted-foreground); }
+.prism-app .pk-card .de-editor.cm-editor { font-size: 13.5px; }
+.pk-card .de-editor.cm-editor .cm-scroller { line-height: 1.7 !important; }
+.pk-card .de-editor.cm-editor .lv-h1 { font-size: 18px; padding-top: 8px; }
+.pk-card .de-editor.cm-editor .lv-h2 { font-size: 16px; padding-top: 7px; }
+.pk-card .de-editor.cm-editor .lv-h3 { font-size: 14.5px; padding-top: 5px; }
+.pk-card .de-editor.cm-editor .cm-line:first-child { padding-top: 0; }

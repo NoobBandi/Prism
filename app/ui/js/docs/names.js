@@ -76,7 +76,7 @@ export function noteText(text, plain = (s) => s) {
     const path = noteOf(m[1]);
     if (!path) continue;
     if (m.index > at) out.push(plain(text.slice(at, m.index)));
-    out.push(html`<a href="#" class="pr-note-link" data-note="${path}" title="${bare(path)}">${icon('book', 13)}${(m[2] || m[1]).trim()}</a>`);
+    out.push(html`<a href="#" class="pr-note-link" data-note="${path}">${icon('book', 13)}${(m[2] || m[1]).trim()}</a>`);
     at = m.index + m[0].length;
   }
   if (!out.length) return plain(text);
@@ -102,7 +102,6 @@ export function markNotes(root) {
       a.href = '#';
       a.className = 'pr-note-link';
       a.dataset.note = path;
-      a.title = bare(path);
       a.textContent = (m[2] || m[1]).trim();
       frag.append(n.nodeValue.slice(at, m.index), a);
       at = m.index + m[0].length;

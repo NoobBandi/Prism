@@ -10,6 +10,7 @@ export const zhTW = {
   'de.web.ask': '載入圖片',
   'de.web.loading': '載入中…',
   'de.web.failed': '載入不了，再試一次',
+  'pk.empty': '這篇還是空的',
 
   // ── "/" at the start of a line ──
   'de.b.table': '表格',
@@ -59,6 +60,7 @@ export const en = {
   'de.web.ask': 'Load image',
   'de.web.loading': 'Loading…',
   'de.web.failed': 'Could not load. Try again',
+  'pk.empty': 'This note is still empty',
 
   // ── "/" at the start of a line ──
   'de.b.table': 'Table',
