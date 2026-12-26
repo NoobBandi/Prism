@@ -573,14 +573,18 @@ async function newNote(dir = shown ? dirOf(shown.path) : '', { title = t('dv.unt
 }
 
 async function newFolder(dir = '') {
-  const name = await promptDialog({ title: t('dv.newFolder'), confirm: t('pp.create') });
+  const name = await promptDialog({ title: t('dv.newFolder'), body: dir ? t('dv.goesIn', { name: dir }) : t('dv.goesTop'), confirm: t('pp.create') });
   if (!name) return;
   try {
     const e = await call('docs_new_folder', { dir, name });
     if (dir) opened.add(dir);
     opened.add(e.path);
+    query = '';
     remember();
     await look();
+    const row = root.querySelector(`[data-key="f-${CSS.escape(e.path)}"] .dv-row-hit`);
+    row?.scrollIntoView({ block: 'nearest' });
+    row?.focus({ preventScroll: true });
   } catch (e) {
     fail(e);
   }
@@ -731,12 +735,18 @@ const fileItems = (path, dir) => [
   { id: 'copy', icon: 'copy', label: t('dv.copyPath'), run: () => writeClipboard(abs(path)) },
 ];
 
+/** What can be made in a folder; '': at the top. */
+const addItems = (dir) => [
+  { id: 'new', icon: 'file-edit', label: t('dv.new'), run: () => newNote(dir) },
+  { id: 'newdir', icon: 'folder-plus', label: t('dv.newFolder'), run: () => newFolder(dir) },
+];
+
 function menuOf(path) {
   const e = entryOf(path);
   const dir = !!e?.dir;
   return [
     ...(!dir && (isNote(path) || isPicture(path)) && !tabs.some((x) => x.path === path) ? [{ id: 'newtab', icon: 'plus', label: t('dv.openInTab'), run: () => open(path, { newTab: true }) }, 'sep'] : []),
-    ...(dir ? [{ id: 'new', icon: 'file-edit', label: t('dv.new'), run: () => newNote(path) }, { id: 'newdir', icon: 'folder-plus', label: t('dv.newFolder'), run: () => newFolder(path) }, 'sep'] : []),
+    ...(dir ? [...addItems(path), 'sep'] : []),
     { id: 'rename', icon: 'pencil', label: t('dv.rename'), run: () => rename(path) },
     { id: 'move', icon: 'folder', label: t('dv.moveTo'), run: () => moveTo(path) },
     ...(!dir && isNote(path) && where.ai ? [{ id: 'ask', icon: 'message', label: t('nt.ask'), run: () => askAbout(path) }] : []),
@@ -765,7 +775,6 @@ const tabMenu = (tab) => [
 ];
 
 const placeMenu = () => [
-  { id: 'newdir', icon: 'folder-plus', label: t('dv.newFolder'), run: () => newFolder() },
   { id: 'refresh', icon: 'refresh', label: t('dv.refresh'), run: look },
   'sep',
   ...fileItems('', true),
@@ -800,7 +809,8 @@ function listHtml() {
   return html`<aside class="dv-list" aria-label="${t('dv.nav')}">
     <div class="dv-head"><b>${t('dv.nav')}</b>
       <button type="button" class="pr-icon-btn" data-dv="map" data-testid="docs-graph" aria-pressed="${shown?.kind === 'graph'}" aria-label="${t('dg.title')}" title="${t('dg.title')}">${icon('graph', 16)}</button>
-      <button type="button" class="pr-icon-btn" data-dv="new" data-testid="docs-new" aria-label="${t('dv.new')}" title="${t('dv.new')}">${icon('plus', 16)}</button>
+      <button type="button" class="pr-icon-btn" data-dv="new" data-testid="docs-new" aria-label="${t('dv.new')}" title="${t('dv.new')}">${icon('file-edit', 16)}</button>
+      <button type="button" class="pr-icon-btn" data-dv="new-folder" data-testid="docs-new-folder" aria-label="${t('dv.newFolder')}" title="${t('dv.newFolder')}">${icon('folder-plus', 16)}</button>
       <button type="button" class="pr-icon-btn" data-dv="place-menu" aria-haspopup="menu" aria-expanded="false" aria-label="${t('dv.more')}" title="${t('dv.more')}">${icon('more', 16)}</button></div>
     <div class="dv-search">${icon('search', 14)}<input type="text" data-dv-q value="${query}" placeholder="${t('dv.search')}" aria-label="${t('dv.search')}" spellcheck="false" />${query ? html`<button type="button" class="pr-icon-btn" data-dv="clear" aria-label="${t('dv.clear')}">${icon('x', 12)}</button>` : ''}</div>
     <div class="dv-rows ag-v2-scroll">
@@ -911,6 +921,8 @@ async function onClick(e) {
   const path = a.dataset.path;
   switch (a.dataset.dv) {
     case 'new': return newNote();
+    case 'new-folder': return newFolder();
+    case 'add': return openMenuAt(a, addItems(path), { focus: e.detail === 0 });
     case 'look': return look();
     case 'start-new': return useFolder(where.suggested, true);
     case 'change': return useFolder(await chooseFolder());
@@ -982,6 +994,14 @@ function onContext(e) {
     e.preventDefault();
     e.stopPropagation();
     openMenuAt(tab, tabMenu(tabs.find((x) => x.id === tab.dataset.tab)));
+    return;
+  }
+  // Beside the rows: something new at the top.
+  const free = !e.target.closest('.dv-row') && e.target.closest('.dv-rows');
+  if (free) {
+    e.preventDefault();
+    e.stopPropagation();
+    openMenuAtPoint(e.clientX, e.clientY, addItems(''));
     return;
   }
   const b = e.target.closest('.dv-row')?.querySelector('[data-dv="menu"]');

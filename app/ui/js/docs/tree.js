@@ -42,12 +42,15 @@ export function group(entries) {
 
 const moreBtn = (path) => html`<button type="button" class="pr-icon-btn dv-row-more" data-dv="menu" data-path="${path}" tabindex="-1" aria-haspopup="menu" aria-expanded="false" aria-label="${t('dv.more')}" title="${t('dv.more')}">${icon('more', 14)}</button>`;
 
+/** On a folder: a new note or folder in it. */
+const addBtn = (path) => html`<button type="button" class="pr-icon-btn dv-row-more dv-row-add" data-dv="add" data-path="${path}" tabindex="-1" aria-haspopup="menu" aria-expanded="false" aria-label="${t('dv.addIn', { name: nameOf(path) })}" title="${t('dv.addIn', { name: nameOf(path) })}">${icon('plus', 14)}</button>`;
+
 function rowHtml(e, { depth = 0, open = null, current = '', sub = '', count = 0, key = 'f' }) {
   const ico = e.dir ? 'folder' : isNote(e.path) ? 'file' : isPicture(e.path) ? 'image' : 'file-code';
   return html`<div class="dv-row" data-key="${key}-${e.path}" data-path="${e.path}" data-kind="${e.dir ? 'dir' : isNote(e.path) ? 'note' : 'other'}" data-current="${e.path === current}" style="--in:${depth}">
     <button type="button" class="dv-row-hit" data-dv="${e.dir ? 'toggle' : 'open'}" data-path="${e.path}" ${open == null ? '' : html`aria-expanded="${open}"`} ${e.path === current ? html`aria-current="page"` : ''} title="${sub ? e.path : titleOf(e.path)}">
       ${e.dir ? html`<span class="dv-turn">${icon('chevron-right', 12)}</span>` : ''}<span class="dv-row-ico">${icon(ico, 16)}</span><span class="dv-row-name">${titleOf(e.path)}</span>${sub ? html`<span class="dv-row-sub">${sub}</span>` : ''}${count ? html`<span class="dv-row-n">${count}</span>` : ''}
-    </button>${moreBtn(e.path)}
+    </button>${e.dir ? addBtn(e.path) : ''}${moreBtn(e.path)}
   </div>`;
 }
 

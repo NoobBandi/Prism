@@ -36,6 +36,8 @@
 .dv-row-sub { flex: 1 1 0; min-width: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-size: 11px; color: var(--placeholder); }
 .dv-row-n { margin-left: auto; font: 11px/1 var(--ag-v2-font-sans); font-variant-numeric: tabular-nums; color: var(--placeholder); }
 .dv-row-more { position: absolute; right: 3px; top: 2px; width: 25px; height: 25px; opacity: 0; }
+.dv-row-add { right: 29px; }
+.dv-row[data-kind="dir"]:is(:hover, :focus-within, :has([aria-expanded="true"].dv-row-more)) .dv-row-hit { padding-right: 58px; }
 .dv-row:is(:hover, :focus-within) .dv-row-more, .dv-row-more[aria-expanded="true"] { opacity: 1; }
 .dv-row:is(:hover, :focus-within, :has([aria-expanded="true"].dv-row-more)) :is(.dv-row-n, .dv-row-sub) { visibility: hidden; }
 .dv-morerows { all: unset; cursor: pointer; padding: 6px 8px 6px calc(24px + var(--in, 0) * 16px); font: 12px/1.4 var(--ag-v2-font-sans); color: var(--muted-foreground); }
