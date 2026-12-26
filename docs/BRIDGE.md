@@ -557,6 +557,26 @@ only); when support is unknown it also offers "send anyway".
 | `save_project` | `{ project }` (or the project itself; empty `id` = create) | `Project`. Errors: missing name/folder, folder does not exist, folder used by another project |
 | `delete_project` | `{ id }` | `null` |
 
+### Documents
+
+One folder of Markdown notes. Paths are relative to it, with `/`; names that start with a dot are neither listed nor touched. `Entry`: `{ path, dir?, size, mtime_ms }`.
+
+| cmd | args | result |
+| --- | --- | --- |
+| `docs_state` | – | `{ folder, exists, suggested }` — the folder chosen (`null`: none yet; `exists: false`: not there now) and one to offer |
+| `docs_open` | `{ path, create? }` | the new state. Errors: `not_found`, `bad_path`, `not_this_folder` (the home folder, a whole disk, Prism's own files) |
+| `docs_tree` | – | `{ entries: Entry[], truncated }`, folders included, sorted by path |
+| `docs_read` | `{ path }` | `{ path, text, eol, size, mtime_ms, readonly }` (`text` has `\n` line ends) |
+| `docs_save` | `{ path, text, eol?, expected_mtime_ms?, keep? }` | `Entry`. `changed_on_disk` / `not_found`: somebody else changed or removed it since; without `expected_mtime_ms` it is written anyway. The text it replaces is kept (one per five minutes; `keep: true`: always) |
+| `docs_new` / `docs_new_folder` | `{ dir?, title, text? }` / `{ dir?, name }` | `Entry`; a taken name gets a number |
+| `docs_rename` / `docs_move` | `{ path, name }` / `{ path, dir }` | `Entry`. `exists`: nothing is ever replaced |
+| `docs_trash` | `{ path }` | `null`, moved to the system's Trash |
+| `docs_versions` / `docs_version_text` | `{ path }` / `{ path, at_ms }` | `{ at_ms, size }[]`, newest first / the text |
+| `docs_keep` | `{ path, text }` | `null` — keeps a text as an old version without saving it (the side of a conflict that was not chosen) |
+| `docs_open_file` | `{ path }` | `null` — opens it in the system's app for it (desktop app only; notes, pictures, PDF, Office, sound and video) |
+
+Other errors: `no_folder`, `bad_path`, `bad_name`, `not_a_note`, `too_large`, `permission_denied`, `into_itself`, `no_version: …` (the old text could not be kept, so nothing was saved).
+
 ### Groups
 
 A group is stored in `$PRISM_HOME/groups.json`; a conversation bound to one

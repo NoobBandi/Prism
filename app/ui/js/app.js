@@ -41,6 +41,7 @@ import { initWorkbench, toggleWorkbench } from './workbench.js';
 import { initImages, openImageSession, newImageSession, openImageWorks, loadImageSessions, currentImageTitle } from './images.js';
 import { initProjectsView, showProjects, projectsTitle, leaveProjectPage } from './projects-view.js';
 import { initGroupsView, showGroups, groupsTitle, loadGroups, groupFolder } from './groups-view.js';
+import { initDocsView, showDocs } from './docs-view.js';
 import { groupStatusOf } from './state.js';
 import { openSearch } from './search.js';
 import { attachReplies, syncReplies } from './regen.js';
@@ -97,6 +98,7 @@ initSidebar($('#sidebar'), { newChat: newLooseChat, startChat: startChatIn, open
 initImages($('#view-images'));
 initProjectsView($('#view-projects'), { openThread, startChat: startChatIn, focusComposer });
 initGroupsView($('#view-groups'), { startGroup, openThread, send: (text, images, meta) => send(text, images, meta), stop: () => stop(), loadThread });
+initDocsView($('#view-docs'));
 initExport({ loadThread });
 initSettings($('#settings-layer'), { reloadConfig });
 initInspector($('#inspector'));
@@ -132,6 +134,12 @@ on('features', (id) => {
 });
 on('open-projects', (next) => openProjectsView(next));
 on('open-groups', (next) => openGroupsView(next));
+on('open-docs', () => {
+  state.activeId = null;
+  emit('active');
+  setView('docs');
+  showDocs();
+});
 on('groups-title', () => renderTitlebar());
 on('open-settings', (tab) => openSettings(tab));
 on('projects-title', () => renderTitlebar());
@@ -217,9 +225,9 @@ titlebar.addEventListener('click', (e) => {
   }
 });
 
-/** The groups place shows neither the inspector nor the workbench (nor opens them). */
+/** The groups and the documents show neither the inspector nor the workbench (nor open them). */
 function panelsOff() {
-  return state.view === 'groups';
+  return state.view === 'groups' || state.view === 'docs';
 }
 
 /** Running processes + subagents of the open conversation (see syncBgCount). */
@@ -229,7 +237,7 @@ let titlebarHtml = '';
 
 function renderTitlebar() {
   const v = activeView();
-  const title = state.view === 'images' ? currentImageTitle() : state.view === 'projects' ? projectsTitle() : state.view === 'groups' ? groupsTitle() : v ? v.title || state.threads.find((x) => x.id === v.id)?.title || t('sidebar.untitled') : t('sidebar.new');
+  const title = state.view === 'images' ? currentImageTitle() : state.view === 'projects' ? projectsTitle() : state.view === 'groups' ? groupsTitle() : state.view === 'docs' ? t('dv.nav') : v ? v.title || state.threads.find((x) => x.id === v.id)?.title || t('sidebar.untitled') : t('sidebar.new');
   const project = currentProject();
   const conn = transport.status;
   // A group's room has no inspector or workbench: its people and work are in the room.
@@ -791,7 +799,7 @@ document.addEventListener('keydown', (e) => {
 
 // ⌘A selects inside the focused field, or the content you are reading (the
 // conversation, the image thread, …) — never the whole app chrome.
-const SELECT_SCOPES = '#stream, #view-images, #view-settings, #view-projects, #view-groups, #inspector';
+const SELECT_SCOPES = '#stream, #view-images, #view-settings, #view-projects, #view-groups, #view-docs, #inspector';
 function selectAllScoped(e) {
   const el = document.activeElement;
   if (el?.matches?.('input, textarea, [contenteditable="true"], [contenteditable=""]')) return;

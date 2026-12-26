@@ -3692,6 +3692,7 @@ dependencies = [
  "pdf-extract",
  "prism-config",
  "prism-engine",
+ "prism-notes",
  "prism-protocol",
  "quick-xml",
  "regex",
@@ -3766,6 +3767,15 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "prism-notes"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "tempfile",
+ "trash",
 ]
 
 [[package]]

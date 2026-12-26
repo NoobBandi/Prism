@@ -1,0 +1,13 @@
+[package]
+name = "prism-notes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Prism's documents: a folder of Markdown notes, their files and the links between them."
+
+[dependencies]
+serde.workspace = true
+trash = "5"
+
+[dev-dependencies]
+tempfile = "3"
