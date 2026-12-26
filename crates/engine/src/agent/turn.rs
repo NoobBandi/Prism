@@ -412,14 +412,25 @@ impl Thread {
         self.rec.context_breakdown = self.fixed.as_ref().map(|f| f.parts(tokens, self.context_window(), threshold));
     }
 
+    /// The history changed without a request: count what a request would hold now.
+    pub(super) fn recount_context(&mut self) -> u64 {
+        let fixed = self.measured_request().1;
+        let tokens = fixed.total() + context::estimate_messages_tokens(&self.rec.messages);
+        self.fixed = Some(fixed);
+        self.set_context_tokens(tokens);
+        self.msgs_at_usage = self.rec.messages.len();
+        tokens
+    }
+
     pub(super) fn build_request(&self) -> ModelRequest {
         self.assemble_request().0
     }
 
     /// [`Self::build_request`], and the size of what is in it besides the messages.
-    fn measured_request(&self) -> (ModelRequest, breakdown::Fixed) {
+    pub(super) fn measured_request(&self) -> (ModelRequest, breakdown::Fixed) {
         let (req, memory, skills) = self.assemble_request();
-        let fixed = breakdown::Fixed::measure(req.system.as_deref().unwrap_or(""), &memory, &skills, &req.tools);
+        let server_of = |name: &str| self.tools.get(name).and_then(|t| t.mcp_server().map(str::to_string));
+        let fixed = breakdown::Fixed::measure(req.system.as_deref().unwrap_or(""), &memory, &skills, &req.tools, server_of);
         (req, fixed)
     }
 

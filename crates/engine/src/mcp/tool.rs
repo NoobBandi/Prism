@@ -124,6 +124,9 @@ impl Tool for McpTool {
     fn name(&self) -> &str {
         &self.name
     }
+    fn mcp_server(&self) -> Option<&str> {
+        Some(&self.server)
+    }
     fn description(&self) -> &str {
         &self.description
     }

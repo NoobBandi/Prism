@@ -584,8 +584,8 @@ impl Thread {
             });
         }
         if self.rec.context_tokens > 0 {
-            // Measured again: the prompt and tools may have changed since.
-            self.set_context_tokens(self.rec.context_tokens);
+            // (With the saved breakdown, from a real request: MCP servers may
+            // still be connecting.)
             self.emit_token_usage();
         }
 
@@ -814,9 +814,10 @@ impl Thread {
     /// The history was cut: count what is left (the last reported usage was
     /// for the longer one).
     fn recount(&mut self) {
-        let tokens = if self.rec.messages.is_empty() { 0 } else { self.full_request_estimate() };
-        self.set_context_tokens(tokens);
-        self.msgs_at_usage = self.rec.messages.len();
+        self.recount_context();
+        if self.rec.messages.is_empty() {
+            self.set_context_tokens(0);
+        }
     }
 
     /// Rewrite a past user prompt: truncate history before it, then run a new
