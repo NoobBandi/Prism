@@ -15,6 +15,7 @@ import { toolCardHtml, toolVerb, argsSummary } from './tools.js';
 import { featureOn } from './features.js';
 import { convTitle } from './save.js';
 import { noteText } from './docs/names.js';
+import { tagBox } from './docs/chips.js';
 import { openNote, undoNote, saveNote } from './docs/chat.js';
 import { aggregate, changesCardHtml, statHtml, totals, restoredBackups, noteKey } from './changes.js';
 import { restoreRemote, labelOf as hostLabel } from './hosts.js';
@@ -465,6 +466,7 @@ function onStreamClick(e) {
           ta.style.height = `${Math.min(320, ta.scrollHeight)}px`;
           ta.focus();
           ta.setSelectionRange(ta.value.length, ta.value.length);
+          tagBox(ta, ta.nextElementSibling);
         });
       }
       break;
@@ -858,7 +860,7 @@ function userHtml(b) {
       <div class="ag-v2-turn-user pr-user-editing" data-block="${b.id}">
         <div class="pr-edit-card">
           ${chips.length ? html`<div class="pr-att-row">${chips}</div>` : ''}
-          <textarea class="pr-edit-input" rows="1" spellcheck="false">${parsed.prompt}</textarea>
+          <div class="pr-edit-box"><textarea class="pr-edit-input" rows="1" spellcheck="false">${parsed.prompt}</textarea><div class="pr-note-mirror" data-morph="skip" aria-hidden="true"></div></div>
           <div class="pr-edit-foot">
             <span class="pr-edit-hint">${icon('info', 12)}<span>${t('msg.editHint2')}</span></span>
             <span class="pr-edit-btns">

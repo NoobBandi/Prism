@@ -150,6 +150,7 @@ export function initComposer(root, { onSend, onStop }) {
     const mine = v ? v.blocks.filter((b) => b.kind === 'user').map((b) => parseMessage(b.text).prompt).filter(Boolean) : [];
     return mine.length ? mine : sentLog;
   });
+  on('notes', () => editor.refreshNotes());
   if (drafts[draftKey]) editor.setValue(drafts[draftKey], { focus: false });
   // ⇧Tab toggles Build / Plan (inside a code block it dedents instead).
   els.input.closest('#composer-editor').addEventListener('keydown', (e) => {

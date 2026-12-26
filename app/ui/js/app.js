@@ -7,6 +7,7 @@ import { state, on, emit, getView, activeView, applyEvent, addUserBlock, loadRec
 import { html, raw, setHtml, morph, $, basename, fmtUsd, debounce, prefersReducedMotion } from './util.js';
 import { icon } from './icons.js';
 import { t, setLang, onLang } from './i18n.js';
+import { plainLinks } from './docs/names.js';
 import { applyTheme, applyMotion, applySerif } from './theme.js';
 import { initChat, scrollToBottom, renderPlanDock } from './chat.js';
 import { initComposer, focusComposer, setComposerText } from './composer.js';
@@ -733,7 +734,7 @@ async function send(text, images = [], meta = {}) {
       const id = res.thread_id;
       const view = getView(id);
       view.loaded = true;
-      view.title = (meta.title || text).slice(0, 48);
+      view.title = plainLinks(meta.title || text).slice(0, 48);
       state.activeId = id;
       stage.dataset.running = 'false';
       if (project) {

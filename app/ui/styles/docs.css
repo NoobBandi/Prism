@@ -137,6 +137,23 @@
 .pr-note-link, .pr-md .pr-note-link { color: var(--link); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--link) 35%, transparent); cursor: pointer; }
 .pr-note-link:hover, .pr-md .pr-note-link:hover { border-bottom-color: var(--link); }
 .pr-note-link:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 55%, transparent); outline-offset: 2px; border-radius: 3px; }
+/* A note in a text box: a tag over `[[name]]`, exactly as wide (docs/chips.js). The brackets are its sides. */
+.ag-v2-stage .pr-editor { position: relative; }
+.pr-note-tags { position: absolute; inset: 0 0 auto; height: 0; pointer-events: none; }
+.pr-note-mirror { position: absolute; box-sizing: border-box; pointer-events: none; white-space: pre-wrap; overflow-wrap: anywhere; color: transparent; }
+.pr-edit-box { position: relative; overflow: hidden; margin: 0 -4px; padding: 0 4px; --pc-fill: var(--surface-1); }
+.pr-note-tag { --tag: color-mix(in srgb, var(--link) 16%, var(--pc-fill, var(--background))); padding: 2px 0; border-radius: 6px; color: var(--link); background: var(--tag); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.pr-note-tag :is(i, b) { font: inherit; color: transparent; }
+/* The book: it stands where the brackets are, a little beyond them, and the name moves over for it. */
+.pr-note-tag i { position: relative; margin-left: -2.5px; padding: 2px 0 2px 2.5px; border-radius: 6px 0 0 6px; background: var(--tag); }
+.pr-note-tag i svg { position: absolute; left: 4.5px; top: 50%; margin-top: -6px; color: var(--link); }
+.pr-note-name { position: relative; left: 6px; }
+.pr-note-tag[data-wrap="true"] .pr-note-name { left: 0; }
+.pr-note-tag[data-wrap="true"] i svg { left: 1.5px; width: 10px; height: 10px; margin-top: -5px; }
+.pr-note-link .pr-ico { margin-right: 3px; vertical-align: -2px; }
+.pr-note-tag small { font: inherit; color: color-mix(in srgb, var(--link) 62%, var(--tag)); }
+.pr-note-tag[data-on="true"] { --tag: color-mix(in srgb, var(--link) 38%, var(--pc-fill, var(--background))); }
+.pr-note-tag[data-caret="true"] { clip-path: inset(0 0 0 2px); }
 .pr-slash-item.is-note .pr-slash-name { font-family: var(--ag-v2-font-sans); max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }
 .pr-toast-act { all: unset; flex: none; pointer-events: auto; margin-left: 6px; padding: 3px 8px; border-radius: 6px; font-weight: 500; color: var(--link); cursor: pointer; }
 .pr-toast-act:hover { background: var(--hover-wash); }

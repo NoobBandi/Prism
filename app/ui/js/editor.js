@@ -23,6 +23,7 @@
 import { html, setHtml, morph, reveal, still, $ } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
+import { paintNotes, markSelected, noteKey, snapNotes, keyDir } from './docs/chips.js';
 import { fileChipHtml, imageChipHtml, openLightbox } from './attachments.js';
 
 const LONG_CHARS = 2400;
@@ -108,7 +109,13 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
   let histDraft = null;
   let getHistory = () => [];
 
-  const segs = () => [...host.children];
+  // The tags over `[[note]]`s (docs/chips.js): one layer per text segment, first in the box.
+  const tags = document.createElement('div');
+  tags.className = 'pr-note-tags';
+  tags.setAttribute('aria-hidden', 'true');
+  host.prepend(tags);
+
+  const segs = () => [...host.children].filter((el) => el !== tags);
   const isCode = (el) => el?.classList?.contains('pr-code-seg');
   const areaOf = (seg) => (isCode(seg) ? $('.pr-code-input', seg) : seg);
 
@@ -116,7 +123,25 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
     ta.style.height = 'auto';
     ta.style.height = `${ta.scrollHeight}px`;
   }
-  const sizeAll = () => segs().forEach((s) => autosize(areaOf(s)));
+  const sizeAll = () => {
+    segs().forEach((s) => autosize(areaOf(s)));
+    paintTags();
+  };
+  const texts = () => segs().filter((s) => !isCode(s));
+  function paintTags() {
+    const list = texts();
+    while (tags.children.length > list.length) tags.lastChild.remove();
+    list.forEach((ta, i) => {
+      let m = tags.children[i];
+      if (!m) {
+        m = document.createElement('div');
+        m.className = 'pr-note-mirror';
+        tags.append(m);
+      }
+      paintNotes(ta, m);
+    });
+  }
+  const markTags = () => texts().forEach((ta, i) => tags.children[i] && markSelected(ta, tags.children[i]));
 
   function textSeg(value = '') {
     const ta = document.createElement('textarea');
@@ -351,6 +376,7 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
     const had = host.dataset.hasCode;
     host.dataset.hasCode = String(segs().some(isCode));
     if (had !== host.dataset.hasCode) sizeAll();
+    else paintTags();
     onChange?.();
   }
 
@@ -410,7 +436,7 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
       kind === 'member'
         ? html`${items.map(
             (c, i) => html`${i && !c.note === !items[i - 1].note ? '' : html`<div class="pr-slash-label">${t(c.note ? 'dv.nav' : 'grp.mention')}</div>`}<button type="button" role="option" class="pr-slash-item is-skill ${c.note ? 'is-note' : ''}" data-ed="slash" data-id="${c.id}" aria-selected="${i === slash.idx}">
-              <span class="pr-slash-ico">${icon(c.note ? 'file' : 'agents', 13)}</span><span class="pr-slash-name">${c.note ? c.name : `@${c.id}`}</span><span class="pr-slash-desc">${c.desc}</span>
+              <span class="pr-slash-ico">${icon(c.note ? 'book' : 'agents', 13)}</span><span class="pr-slash-name">${c.note ? c.name : `@${c.id}`}</span><span class="pr-slash-desc">${c.desc}</span>
               ${i === slash.idx ? html`<kbd>↵</kbd>` : ''}</button>`,
           )}`
         : kind === 'skill'
@@ -604,6 +630,7 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
 
     // Plain text segment.
     if (!ta.matches('textarea')) return;
+    if (noteKey(e, ta)) return markTags();
     const v = ta.value;
     const pos = ta.selectionStart;
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -648,6 +675,19 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
     }
     if (e.key === 'Escape') onEscape?.(e);
   });
+
+  // A caret never rests inside a tag, whichever way it came there.
+  host.addEventListener('keyup', (e) => {
+    if (!e.isComposing && e.target.matches?.('textarea.pr-seg-text')) snapNotes(e.target, keyDir(e));
+  });
+  document.addEventListener('mouseup', () => {
+    const ta = document.activeElement;
+    if (ta?.matches?.('textarea.pr-seg-text') && host.contains(ta)) requestAnimationFrame(() => snapNotes(ta));
+  });
+  document.addEventListener('selectionchange', markTags);
+  host.addEventListener('focusin', markTags);
+  host.addEventListener('focusout', () => requestAnimationFrame(markTags));
+  new ResizeObserver(() => paintTags()).observe(first);
 
   host.addEventListener('paste', (e) => {
     const ta = e.target;
@@ -779,6 +819,8 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
     /** Re-render the chips (e.g. the model changed: vision warnings). */
     refreshFiles: () => renderAttach(),
     hasCode: () => segs().some(isCode),
+    /** Re-draw the notes' tags (their names arrived, or changed). */
+    refreshNotes: () => paintTags(),
     /** Re-draw the / or $ menu (its items arrived later). */
     refreshSlash: () => renderSlash(),
     closeSlash: () => {

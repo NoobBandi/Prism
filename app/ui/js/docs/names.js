@@ -5,6 +5,7 @@
 import { emit } from '../state.js';
 import { transport } from '../transport.js';
 import { html } from '../util.js';
+import { icon } from '../icons.js';
 import { featureOn } from '../features.js';
 import { titleOf, dirOf } from './tree.js';
 
@@ -50,6 +51,22 @@ function noteOf(target) {
   return (name && (byName.get(fold(name)) || byName.get(fold(bare(name))))) || null;
 }
 
+/** The links in `text` that lead to a note, by place: { from, to, dir, name }
+ *  (those with words of their own, `[[Note|words]]`, are left out). */
+export function noteRanges(text) {
+  if (!byName.size || !text.includes('[[')) return [];
+  const out = [];
+  for (const m of text.matchAll(LINK)) {
+    if (m[2] !== undefined || !noteOf(m[1])) continue;
+    const cut = m[1].split('#')[0].lastIndexOf('/') + 1;
+    out.push({ from: m.index, to: m.index + m[0].length, dir: m[1].slice(0, cut), name: m[1].slice(cut) });
+  }
+  return out;
+}
+
+/** `text` with the names of notes in place of the links to them. */
+export const plainLinks = (text) => text.replace(LINK, (all, note, words) => (noteOf(note) ? (words || note).trim() : all));
+
 /** `text` in pieces: what stands between the links as `plain` gives it, and the links. */
 export function noteText(text, plain = (s) => s) {
   if (!byName.size || !text.includes('[[')) return plain(text);
@@ -59,7 +76,7 @@ export function noteText(text, plain = (s) => s) {
     const path = noteOf(m[1]);
     if (!path) continue;
     if (m.index > at) out.push(plain(text.slice(at, m.index)));
-    out.push(html`<a href="#" class="pr-note-link" data-note="${path}" title="${bare(path)}">${(m[2] || m[1]).trim()}</a>`);
+    out.push(html`<a href="#" class="pr-note-link" data-note="${path}" title="${bare(path)}">${icon('book', 13)}${(m[2] || m[1]).trim()}</a>`);
     at = m.index + m[0].length;
   }
   if (!out.length) return plain(text);
