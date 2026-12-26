@@ -1,6 +1,7 @@
 // Documents place: one folder of Markdown notes on this computer.
 //
-// Left the folders and notes, right the note that is open. What is on the disk
+// Left the folders and notes, then the note that is open, and beside it, when
+// wanted, its outline or the notes around it. What is on the disk
 // is looked at when the place is opened, when Prism comes to the front and
 // after every change made here; nothing asks for it in between.
 
@@ -10,17 +11,21 @@ import { html, setHtml, morph, $, debounce, fmtDateTime, lsGet, lsSet } from './
 import { icon } from './icons.js';
 import { t, onLang, getLang } from './i18n.js';
 import { bytesToBase64 } from './attachments.js';
-import { openMenuAt, writeClipboard } from './contextmenu.js';
+import { openMenuAt, openMenuAtPoint, writeClipboard } from './contextmenu.js';
 import { choiceDialog, confirmDialog, promptDialog } from './dialogs.js';
 import { formModal, formHead, focusOnOpen } from './form-modal.js';
 import { noteKeeper } from './docs/note.js';
 import { webPage } from './docs/web.js';
 import { refreshNames, linkTo } from './docs/names.js';
 import { openUrl } from './providers/chatgpt.js';
-import { tabsHtml, tabName, settleRow, dragTabs } from './docs/tabs.js';
+import { tabsHtml, tabName, tabIcon, settleRow, dragTabs } from './docs/tabs.js';
+import { createMap } from './docs/map.js';
+import { createSide } from './docs/side.js';
+import { shape } from './docs/graph-data.js';
 import { group, treeHtml, recentHtml, foundHtml, hitsHtml, linksHtml, isNote, isPicture, titleOf, nameOf, dirOf } from './docs/tree.js';
 
 const RECENT = 5;
+const GRAPH = ':graph'; // the graph's tab among the paths that are remembered; no file is called that
 const PICTURE_LIMIT = 25 * 1024 * 1024; // as docs.rs
 
 let root;
@@ -37,7 +42,7 @@ let openNames = false;
 let opened = new Set(); // folders that stand open
 let more = new Set(); // folders whose long list is shown whole
 let recent = [];
-let tabs = []; // { id, kind: 'note' | 'picture' | 'empty', path, snap?, src? }
+let tabs = []; // { id, kind: 'note' | 'picture' | 'graph' | 'empty', path, snap?, src? }
 let shown = null; // the tab in front
 let closed = []; // paths of closed tabs, the last one at the end
 let ids = 0;
@@ -45,6 +50,9 @@ let editor = null;
 let composing = 0; // when the last composition in the title ended
 let looking = null;
 let naming = null; // the title on its way to being the file's name
+let last = ''; // the note that was in front the last time: the light in the whole graph
+let map = null; // docs/map.js, made when its tab is first opened
+let side = null; // docs/side.js
 let queue = Promise.resolve(); // one tab after the other comes to the front
 
 // The editor is a big module; it is read when the first note is opened.
@@ -76,6 +84,7 @@ const keeper = noteKeeper({
   saved: (e) => {
     const was = entryOf(e.path);
     if (was) Object.assign(was, e);
+    drawnAgain();
   },
 });
 
@@ -86,6 +95,17 @@ export function initDocsView(el, fns) {
   root.addEventListener('click', onClick);
   root.addEventListener('auxclick', onAuxClick);
   root.addEventListener('mousedown', (e) => e.button === 1 && e.target.closest('.dv-row-hit, .dv-tab') && e.preventDefault());
+  side = createSide({
+    load: () => loadGraph(),
+    headings: () => editor?.headings() || [],
+    topLine: () => editor?.lineAt($('.dv-page', root), 90) || 0,
+    goTo: (line) => editor?.scrollTo(line),
+    onOpen: (n, e) => openNode(n, e.metaKey || e.ctrlKey),
+    onMenu: nodeMenu,
+    onMap: openMap,
+  });
+  // A scroll does not bubble.
+  root.addEventListener('scroll', (e) => e.target.matches?.('.dv-page') && side.scrolled(), true);
   dragTabs(root, (id, to) => {
     const tab = tabs.find((x) => x.id === id);
     tabs = tabs.filter((x) => x !== tab);
@@ -147,6 +167,7 @@ function look() {
       draw();
       if (editor && had.map((e) => e.path).join('\n') !== entries.map((e) => e.path).join('\n')) editor.refresh();
       lookAround();
+      drawnAgain();
       if (where.exists && keeper.note) await keeper.seen(entryOf(keeper.note.path));
     } catch (e) {
       fail(e);
@@ -163,12 +184,16 @@ async function enter() {
   closed = [];
   query = '';
   more = new Set();
+  last = '';
+  map?.forget();
+  side.forget();
   const kept = (lsGet('docs', {}) || {})[where.folder] || {};
   opened = new Set(kept.opened || []);
   recent = kept.recent || [];
   if (!where.exists) return;
-  tabs = (kept.tabs || []).filter(entryOf).map((path) => tabOf(path));
-  const tab = tabs.find((x) => x.path === kept.last) || tabs[0];
+  tabs = (kept.tabs || []).filter((p) => p === GRAPH || entryOf(p)).map((path) => tabOf(path));
+  last = entryOf(kept.last) && isNote(kept.last) ? kept.last : '';
+  const tab = tabs.find((x) => idOf(x) === kept.last) || tabs[0];
   if (tab) await show(tab, { quiet: true });
 }
 
@@ -180,7 +205,7 @@ function prune() {
 
 function remember() {
   if (!where?.folder) return;
-  lsSet('docs', { ...(lsGet('docs', {}) || {}), [where.folder]: { opened: [...opened], recent, tabs: tabs.map((x) => x.path).filter(Boolean), last: shown?.path || '' } });
+  lsSet('docs', { ...(lsGet('docs', {}) || {}), [where.folder]: { opened: [...opened], recent, tabs: tabs.map(idOf).filter(Boolean), last: shown ? idOf(shown) : '' } });
 }
 
 async function useFolder(path, create = false) {
@@ -201,7 +226,8 @@ const chooseFolder = () => (transport.pickFolder
 
 // ── The open notes ──────────────────────────────────────────────────────────
 
-const tabOf = (path = '') => ({ id: String(++ids), kind: !path ? 'empty' : isNote(path) ? 'note' : 'picture', path });
+const tabOf = (path = '') => ({ id: String(++ids), kind: !path ? 'empty' : path === GRAPH ? 'graph' : isNote(path) ? 'note' : 'picture', path: path === GRAPH ? '' : path });
+const idOf = (tab) => (tab.kind === 'graph' ? GRAPH : tab.path);
 
 /** Whether everything written is on the disk, so that the note may be left. */
 async function settled() {
@@ -273,6 +299,7 @@ async function bring(tab, { quiet = false, title = false, beside = false, line =
   about = null;
   openNames = false;
   if (n) {
+    last = tab.path;
     recent = [tab.path, ...recent.filter((p) => p !== tab.path)].slice(0, 30);
     for (let d = dirOf(tab.path); d; d = dirOf(d)) opened.add(d);
   }
@@ -302,9 +329,11 @@ async function bring(tab, { quiet = false, title = false, beside = false, line =
       editor.setReadOnly(n.readonly);
       editor.setText(n.text); // it may have been changed elsewhere meanwhile
     }
+    drawSide();
     lookAround();
     count();
     if (line) goToLine(line);
+    side.typed();
     if (title) {
       const f = $('.dv-title', root);
       f.focus();
@@ -320,6 +349,37 @@ function goToLine(n) {
   const { from } = doc.line(Math.min(Math.max(1, n), doc.lines));
   editor.view.dispatch({ selection: { anchor: from }, scrollIntoView: true });
 }
+
+// ── The graph ───────────────────────────────────────────────────────────────
+
+const topFolders = () => (tree.kids.get('') || []).filter((e) => e.dir).map((e) => e.path);
+const loadGraph = async (args = {}) => {
+  const folders = topFolders();
+  return shape(await call('docs_graph', { folders, ...args }), folders);
+};
+
+/** Notes or links may be others now: the graph that is on the screen is asked for again. */
+const drawnAgain = debounce(() => {
+  if (state.view !== 'docs' || !where?.exists) return;
+  if (shown?.kind === 'graph') map.refresh().catch(fail);
+  else side.refresh();
+}, 300);
+
+function openMap() {
+  const there = tabs.find((x) => x.kind === 'graph');
+  return there ? show(there) : show(tabOf(GRAPH), { beside: !!shown && shown.kind !== 'empty' });
+}
+
+/** A note in a graph was clicked. One that is not written yet is made, when that is meant. */
+async function openNode({ path, title, missing, from = '' }, beside = false) {
+  if (!missing) {
+    await open(path, { newTab: beside });
+    return;
+  }
+  if (!(await confirmDialog({ title: t('dg.makeTitle', { name: title }), body: t('dg.makeBody'), confirm: t('pp.create') }))) return;
+  await newNote(dirOf(from), { title, write: true });
+}
+const nodeMenu = (n, x, y) => openMenuAtPoint(x, y, n.missing ? [{ id: 'new', icon: 'file-edit', label: t('dv.new'), run: () => openNode(n) }] : [{ id: 'open', icon: 'file', label: t('dg.open'), run: () => openNode(n) }, ...menuOf(n.path)]);
 
 /** Asks who links to the note in front, and puts it under the text. */
 async function lookAround() {
@@ -339,7 +399,8 @@ function drawLinks() {
 function open(path, { newTab = false, ...how } = {}) {
   if (!isNote(path) && !isPicture(path)) return openOutside(path);
   const there = tabs.find((x) => x.path === path);
-  return there ? show(there, how) : show(tabOf(path), { ...how, beside: newTab && shown?.kind !== 'empty' });
+  // The graph stays where it is; what is opened from it stands beside it.
+  return there ? show(there, how) : show(tabOf(path), { ...how, beside: (newTab && shown?.kind !== 'empty') || shown?.kind === 'graph' });
 }
 
 const openOutside = (path) => call('docs_open_file', { path }).catch((e) => fail(/unknown command/.test(e?.message) ? 'unsupported' : e));
@@ -472,6 +533,7 @@ function listenForDrops() {
 
 function typed() {
   keeper.typed();
+  side.typed();
   count();
 }
 
@@ -545,6 +607,7 @@ async function relocate(cmd, args) {
     recent = recent.map(to);
     for (const tab of tabs) tab.path = to(tab.path);
     closed = closed.map(to);
+    last = to(last);
     if (inIt) keeper.moved(to(keeper.note.path), args.path === keeper.note.path ? e.mtime_ms : 0);
     remember();
     await look();
@@ -672,6 +735,10 @@ function menuOf(path) {
   ];
 }
 
+const graphItems = () => [
+  { id: 'again', icon: 'refresh', label: t('dg.again'), desc: t('dg.againDesc'), run: () => map.refresh({ again: true }).catch(fail) },
+];
+
 const tabMenu = (tab) => [
   { id: 'close', icon: 'x', label: t('dv.close'), run: () => closeTab(tab) },
   ...(tabs.length > 1 ? [{ id: 'others', icon: 'x', label: t('dv.closeOthers'), run: async () => {
@@ -681,7 +748,7 @@ const tabMenu = (tab) => [
     remember();
     draw();
   } }] : []),
-  ...(tab.path ? ['sep', ...menuOf(tab.path)] : []),
+  ...(tab.path ? ['sep', ...menuOf(tab.path)] : tab.kind === 'graph' && tab === shown ? ['sep', ...graphItems()] : []),
 ];
 
 const placeMenu = () => [
@@ -719,6 +786,7 @@ function listHtml() {
   const found = q ? [...hitsHtml(hits, here), ...foundHtml(entries, q, here, new Set(hits.map((h) => h.path)))] : null;
   return html`<aside class="dv-list" aria-label="${t('dv.nav')}">
     <div class="dv-head"><b>${t('dv.nav')}</b>
+      <button type="button" class="pr-icon-btn" data-dv="map" data-testid="docs-graph" aria-pressed="${shown?.kind === 'graph'}" aria-label="${t('dg.title')}" title="${t('dg.title')}">${icon('graph', 16)}</button>
       <button type="button" class="pr-icon-btn" data-dv="new" data-testid="docs-new" aria-label="${t('dv.new')}" title="${t('dv.new')}">${icon('plus', 16)}</button>
       <button type="button" class="pr-icon-btn" data-dv="place-menu" aria-haspopup="menu" aria-expanded="false" aria-label="${t('dv.more')}" title="${t('dv.more')}">${icon('more', 16)}</button></div>
     <div class="dv-search">${icon('search', 14)}<input type="text" data-dv-q value="${query}" placeholder="${t('dv.search')}" aria-label="${t('dv.search')}" spellcheck="false" />${query ? html`<button type="button" class="pr-icon-btn" data-dv="clear" aria-label="${t('dv.clear')}">${icon('x', 12)}</button>` : ''}</div>
@@ -740,7 +808,8 @@ function mainHtml() {
     ${tabs.length ? html`<div class="dv-bar">${tabsHtml(tabs, shown)}
       <span class="dv-state" role="status"></span>
       ${note && !keeper.note?.readonly ? html`<button type="button" class="pr-icon-btn" data-dv="table" data-testid="docs-table" aria-haspopup="dialog" aria-label="${t('dv.table')}" title="${t('dv.table')}">${icon('table', 16)}</button>` : ''}
-      ${shown?.path ? html`<button type="button" class="pr-icon-btn" data-dv="menu" data-path="${shown.path}" data-testid="docs-more" aria-haspopup="menu" aria-expanded="false" aria-label="${t('dv.more')}" title="${t('dv.more')}">${icon('more', 16)}</button>` : ''}</div>` : ''}
+      ${shown?.path || shown?.kind === 'graph' ? html`<button type="button" class="pr-icon-btn" data-dv="${shown.path ? 'menu' : 'graph-menu'}" data-path="${shown.path}" data-testid="docs-more" aria-haspopup="menu" aria-expanded="false" aria-label="${t('dv.more')}" title="${t('dv.more')}">${icon('more', 16)}</button>` : ''}
+      ${note ? html`<button type="button" class="pr-icon-btn dv-side-btn" data-dv="side" data-testid="docs-side" aria-pressed="${side.open}" aria-label="${t('ds.toggle')}" title="${t('ds.toggle')}">${icon('panel-right', 16)}</button>` : ''}</div>` : ''}
     <div class="dv-alert-slot" data-morph="skip"></div>
     ${note
       ? html`<div class="dv-page ag-v2-scroll" data-key="page"><div class="dv-sheet">
@@ -752,8 +821,10 @@ function mainHtml() {
         <span class="dv-words" data-morph="skip"></span>`
       : shown?.kind === 'picture'
         ? html`<div class="dv-picture" data-key="picture"><img src="${shown.src}" alt="${nameOf(shown.path)}" /></div>`
+        : shown?.kind === 'graph'
+          ? html`<div class="dv-graph" data-key="graph" data-morph="skip"></div>`
         : html`<div class="dv-empty" data-key="none">${icon('book', 28)}<p>${t('dv.pick')}</p><button type="button" class="pp-ink" data-dv="new">${icon('plus', 14)}${t('dv.new')}</button></div>`}
-  </section>`;
+  </section>${note && side.open ? html`<aside class="dv-side" data-key="side" data-morph="skip" aria-label="${t('ds.toggle')}"></aside>` : ''}`;
 }
 
 function draw() {
@@ -763,6 +834,20 @@ function draw() {
   if (f && f !== document.activeElement) setTitle(f);
   drawState();
   settleRow(root);
+  const slot = $('.dv-graph', root);
+  if (slot) {
+    map ??= createMap({ load: (args) => loadGraph({ places: true, ...args }), onOpen: (n, e) => openNode(n, e.metaKey || e.ctrlKey), onMenu: nodeMenu });
+    const fresh = map.el.parentElement !== slot;
+    map.mount(slot, last);
+    if (fresh) map.refresh().catch(fail);
+  }
+  drawSide();
+}
+
+/** The panel waits for the editor: it reads the outline from it. */
+function drawSide() {
+  const slot = $('.dv-side', root);
+  if (slot && editor) side.mount(slot, shown.path);
 }
 
 function setTitle(f) {
@@ -831,7 +916,12 @@ async function onClick(e) {
     case 'tab': return show(tabs.find((x) => x.id === a.dataset.tab));
     case 'tab-close': return closeTab(tabs.find((x) => x.id === a.dataset.tab));
     case 'tab-new': return newTab();
-    case 'tab-all': return openMenuAt(a, tabs.map((x) => ({ id: `tab-${x.id}`, icon: x === shown ? 'check' : 'file', label: tabName(x), run: () => show(x) })), { focus: e.detail === 0 });
+    case 'tab-all': return openMenuAt(a, tabs.map((x) => ({ id: `tab-${x.id}`, icon: x === shown ? 'check' : tabIcon(x), label: tabName(x), run: () => show(x) })), { focus: e.detail === 0 });
+    case 'map': return openMap();
+    case 'graph-menu': return openMenuAt(a, graphItems(), { focus: e.detail === 0 });
+    case 'side':
+      side.toggle();
+      return draw();
     case 'table': return editor?.openTableSize(a);
     case 'menu': return openMenuAt(a, menuOf(path), { focus: e.detail === 0 });
     case 'place-menu': return openMenuAt(a, placeMenu(), { focus: e.detail === 0 });

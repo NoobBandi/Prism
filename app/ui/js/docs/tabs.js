@@ -6,8 +6,8 @@ import { icon } from '../icons.js';
 import { t } from '../i18n.js';
 import { titleOf, dirOf } from './tree.js';
 
-export const tabName = (tab) => (tab.path ? titleOf(tab.path) : t('dv.newTab'));
-const tabIcon = (tab) => (tab.kind === 'picture' ? 'image' : 'file');
+export const tabName = (tab) => (tab.kind === 'graph' ? t('dg.title') : tab.path ? titleOf(tab.path) : t('dv.newTab'));
+export const tabIcon = (tab) => (tab.kind === 'graph' ? 'graph' : tab.kind === 'picture' ? 'image' : 'file');
 
 /** Two open notes with the same title say which folder they are in. */
 const twice = (tabs, tab) => tab.path && tabs.some((x) => x !== tab && x.path && titleOf(x.path) === titleOf(tab.path));

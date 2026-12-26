@@ -229,6 +229,11 @@ export function openMenuAt(btn, items, { focus = false } = {}) {
   if (focus) menu.querySelector('.pr-ctx-item:not([disabled])')?.focus();
 }
 
+/** The menu at a point, for what is drawn and has no element of its own. */
+export function openMenuAtPoint(x, y, items) {
+  open(x, y, items);
+}
+
 function open(x, y, items) {
   closeContextMenu();
   actions = items.filter((i) => i !== 'sep');

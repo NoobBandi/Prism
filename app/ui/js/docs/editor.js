@@ -68,6 +68,45 @@ function indexNotes(notes) {
   return { list, has };
 }
 
+// ── Its parts ───────────────────────────────────────────────────────────────
+
+const clampLine = (n, doc) => Math.min(Math.max(1, n), doc.lines);
+/** The words of a heading without the signs that format them. */
+const plain = (s) => s
+  .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_, name, words) => words || name)
+  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+  .replace(/(\*\*|__|~~|==|`)(.+?)\1/g, '$2')
+  .replace(/(^|\W)([*_])(\S(?:.*?\S)?)\2(?=\W|$)/g, '$1$3')
+  .replace(/\s\^[\w-]+$/, '')
+  .trim();
+
+function headingsOf(doc) {
+  const out = [];
+  let fence = '';
+  let n = 0;
+  let front = false;
+  let before = '';
+  for (const text of doc.iterLines()) {
+    n++;
+    if (n === 1 && text.trimEnd() === '---') front = true;
+    else if (front) front = !/^(---|\.\.\.)\s*$/.test(text);
+    else {
+      const mark = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(text);
+      if (fence) {
+        if (mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim()) fence = '';
+      } else if (mark && !(mark[1][0] === '`' && mark[2].includes('`'))) [, fence] = mark;
+      else {
+        const m = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/.exec(text);
+        if (m) out.push({ level: m[1].length, text: plain(m[2] || ''), line: n });
+        // A line of === or --- under words makes them a heading, too.
+        else if (/^ {0,3}(=+|-{2,})\s*$/.test(text) && before.trim() && !/^\s*([>#|*+-]|\d+[.)])/.test(before)) out.push({ level: text.includes('=') ? 1 : 2, text: plain(before), line: n - 1 });
+      }
+    }
+    before = fence || front ? '' : text;
+  }
+  return out;
+}
+
 // ── What is offered while typing ────────────────────────────────────────────
 
 /** After `[[`: the notes whose title or alias has the typed words, and a new one of that name. */
@@ -491,6 +530,18 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
         waiting.readOnly = on;
         later();
       } else setLock(on);
+    },
+    /** The headings, in the order of the text: { level, text, line }. */
+    headings: () => headingsOf(view.state.doc),
+    /** The line that stands `down` pixels under the top of `page`. */
+    lineAt(page, down) {
+      const y = page.getBoundingClientRect().top + down - view.documentTop;
+      return y < 0 ? 0 : view.state.doc.lineAt(view.lineBlockAtHeight(y).from).number;
+    },
+    /** Scrolls a line to the top. The caret stays where it is. */
+    scrollTo(n) {
+      const { doc } = view.state;
+      view.dispatch({ effects: EditorView.scrollIntoView(doc.line(clampLine(n, doc)).from, { y: 'start', yMargin: 24 }) });
     },
     focus() {
       (openCell()?.at.view || view).focus();

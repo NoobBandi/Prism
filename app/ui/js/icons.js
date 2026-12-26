@@ -94,6 +94,10 @@ const EXTRA = {
   x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
   maximize: '<path d="M14.5 4.5h5v5"/><path d="m19.5 4.5-6 6"/><path d="M9.5 19.5h-5v-5"/><path d="m4.5 19.5 6-6"/>',
   minimize: '<path d="M19.5 9.5h-5v-5"/><path d="m14.5 9.5 6-6"/><path d="M4.5 14.5h5v5"/><path d="m9.5 14.5-6 6"/>',
+  // The graph of the notes; the four corners of "show all of it".
+  graph: '<circle cx="6" cy="17" r="2.6"/><circle cx="18.2" cy="16.4" r="2.6"/><circle cx="12" cy="6" r="2.6"/><path d="m7.3 14.7 3.4-6.4M16.9 14.1l-3.5-5.9M8.6 16.9l7-.4"/>',
+  minus: '<path d="M5 12h14"/>',
+  fit: '<path d="M4.5 9V6.5a2 2 0 0 1 2-2H9M15 4.5h2.5a2 2 0 0 1 2 2V9M19.5 15v2.5a2 2 0 0 1-2 2H15M9 19.5H6.5a2 2 0 0 1-2-2V15"/>',
   'panel-split': '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12.5 4v16"/><path d="M15.5 9h2.5M15.5 12h2.5M15.5 15h2"/>',
   save: '<path d="M5 4.5h11l3 3V18a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 18Z"/><path d="M8.5 4.5v4h6v-4"/><path d="M8.5 19.5v-5.5h7v5.5"/>',
   'file-code': '<path d="M14 3.5H7.5A2 2 0 0 0 5.5 5.5v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8Z"/><path d="M14 3.5V8h4.5"/><path d="m10 12.5-2 2 2 2M14 12.5l2 2-2 2"/>',

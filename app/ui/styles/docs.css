@@ -158,3 +158,52 @@
 .pr-toast-act { all: unset; flex: none; pointer-events: auto; margin-left: 6px; padding: 3px 8px; border-radius: 6px; font-weight: 500; color: var(--link); cursor: pointer; }
 .pr-toast-act:hover { background: var(--hover-wash); }
 .pr-toast-act:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 55%, transparent); }
+
+/* ── The graph (docs/graph.js draws it) and the panel beside a note ─────── */
+.pr-view-docs { --dg1: #5c98f7; --dg2: #a582d6; --dg3: #e0717c; --dg4: #f2b84b; --dg5: #77777f; --dg6: #b4b4bc; }
+.ag-v2-stage[data-theme="light"] .pr-view-docs { --dg1: #2f6fe0; --dg2: #7c4fc0; --dg3: #c2475a; --dg4: #c98a14; --dg5: #a3a3ab; --dg6: #6c6c76; }
+.dv-graph { flex: 1; min-height: 0; display: flex; }
+.dg-map { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.dg-box { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+.dg-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; outline: none; }
+.dg-canvas:focus-visible { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--foreground) 24%, transparent); }
+.dg-map .dg-search { position: absolute; right: 14px; top: 12px; width: 210px; margin: 0; padding-right: 10px; background: var(--background); }
+.dg-search small { flex: none; font: 11.5px/1 var(--ag-v2-font-sans); font-variant-numeric: tabular-nums; color: var(--placeholder); }
+.dg-hint { position: absolute; left: 50%; top: 58px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 40px); margin: 0; text-align: center; pointer-events: none; font: 12.5px/1.6 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.dg-foot { flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 2px; min-height: 48px; padding: 0 12px 0 14px; border-top: 1px solid var(--border-etched); }
+/* The pets walk along the line above the folders, not over their names. */
+#stage[data-view="docs"]:has(.dv-graph) .pr-roam-stage.pr-roam2 { bottom: var(--dg-foot, 48px); }
+.dg-legend { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 2px; padding: 8px 0; }
+.dg-group { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 8px; border-radius: 7px; cursor: pointer; white-space: nowrap; font: 12.5px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); }
+.dg-group:hover { background: var(--hover-wash); color: var(--foreground); }
+.dg-group i { box-sizing: border-box; width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
+.dg-group i.is-ring { background: none; border: 1.4px solid var(--c); }
+.dg-group small { font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--placeholder); }
+.dg-group[aria-pressed="false"] { color: var(--placeholder); text-decoration: line-through; }
+.dg-group[aria-pressed="false"] i { opacity: .35; }
+.dg-count { flex: none; margin-right: 8px; font: 12px/1 var(--ag-v2-font-sans); color: var(--placeholder); }
+.dv :is(.dv-head, .dv-bar) .pr-icon-btn[aria-pressed="true"] { color: var(--foreground); }
+
+.dv-side { flex: none; box-sizing: border-box; width: 300px; min-height: 0; display: flex; border-left: 1px solid var(--border-etched); }
+.ds { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ds-tabs { flex: none; display: flex; align-items: center; gap: 4px; height: 46px; padding: 0 10px; border-bottom: 1px solid var(--border-etched); }
+.ds-tab { all: unset; padding: 5px 8px; border-radius: 7px; cursor: pointer; font: 13px/1.4 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.ds-tab:hover { color: var(--foreground); }
+.ds-tab[aria-selected="true"] { color: var(--foreground); font-weight: 550; }
+.ds:not([data-tab="outline"]) .ds-outline, .ds:not([data-tab="graph"]) .ds-graph { display: none; }
+.ds-outline { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 10px 24px; }
+.ds-outline ul { margin: 0; padding: 0; list-style: none; }
+.ds-head { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 5px 8px 5px calc(8px + var(--in) * 14px); border-radius: 7px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 13px/1.5 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.ds-head:hover { background: var(--hover-wash); color: var(--foreground); }
+.ds-head[aria-current="true"] { color: var(--foreground); font-weight: 550; }
+.ds-none { margin: 0; padding: 8px; font: 12.5px/1.7 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.ds-graph { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ds-graph .dg-hint { top: 14px; }
+.ds-foot { flex: none; display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 10px 0 18px; font: 12.5px/1 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.ds-far { display: inline-flex; align-items: center; gap: 2px; }
+.ds-word { all: unset; padding: 6px 8px; border-radius: 7px; cursor: pointer; color: var(--muted-foreground); }
+.ds-word:hover { color: var(--foreground); }
+.ds-word[aria-pressed="true"] { color: var(--foreground); font-weight: 600; }
+:is(.dg-group, .ds-tab, .ds-head, .ds-word):focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: -2px; }
+@media (max-width: 1180px) { .dv-side { width: 250px; } .dv:has(.dv-side) .dv-sheet { padding-left: 26px; padding-right: 26px; } }
+@media (max-width: 900px) { .dv-side, .dv-side-btn { display: none; } }
