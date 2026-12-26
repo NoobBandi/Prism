@@ -64,9 +64,7 @@ impl Thread {
             return Ok(());
         }
         self.rec.messages = msgs;
-        let after = self.full_request_estimate();
-        self.rec.context_tokens = after;
-        self.msgs_at_usage = self.rec.messages.len();
+        let after = self.recount_context();
         self.emit(Event::Compacted {
             tokens_before: before_est,
             tokens_after: after,
@@ -77,10 +75,7 @@ impl Thread {
     }
 
     fn request_estimate_for(&self, msgs: &[prism_protocol::Message]) -> u64 {
-        // System prompt + tool specs are roughly constant; estimate them once per call.
-        let sys = super::prompt::system_prompt(&self.cwd, self.mode(), None);
-        let tools = self.tools.specs(self.mode());
-        context::estimate_request_tokens(Some(&sys), &tools, msgs)
+        self.measured_request().1.total() + context::estimate_messages_tokens(msgs)
     }
 
     pub(super) fn full_request_estimate(&self) -> u64 {

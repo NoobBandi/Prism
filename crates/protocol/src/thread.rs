@@ -63,6 +63,9 @@ pub struct ThreadRecord {
     pub total_usage: Usage,
     #[serde(default)]
     pub context_tokens: u64,
+    /// What `context_tokens` is made of, as last measured (for the UI).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_breakdown: Option<Vec<crate::ContextPart>>,
     /// Files written by each tool call (by call id), for the UI's line counts.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub file_changes: std::collections::BTreeMap<String, Vec<FileChange>>,
@@ -455,13 +458,32 @@ mod tests {
             context_tokens: 10,
             context_window: Some(100),
             cost_usd: None,
+            breakdown: None,
             reply: Some(crate::ReplyStats { total_ms: 1_000, output_tokens: 50, tokens_per_sec: Some(50.0), ..Default::default() }),
         };
         let json = serde_json::to_string(&ev).unwrap();
         assert!(json.contains(r#""reply":{"total_ms":1000"#), "{json}");
         assert_eq!(serde_json::from_str::<crate::Event>(&json).unwrap(), ev);
         let old = r#"{"type":"token_usage","last":{"input_tokens":1,"output_tokens":2},"total":{"input_tokens":1,"output_tokens":2},"context_tokens":3,"context_window":null,"cost_usd":null}"#;
-        assert!(matches!(serde_json::from_str::<crate::Event>(old).unwrap(), crate::Event::TokenUsage { reply: None, .. }));
+        assert!(matches!(serde_json::from_str::<crate::Event>(old).unwrap(), crate::Event::TokenUsage { reply: None, breakdown: None, .. }));
+    }
+
+    /// The parts ride on the usage event; empty item lists are not written.
+    #[test]
+    fn token_usage_carries_the_breakdown() {
+        let part = crate::ContextPart { id: "system".into(), tokens: 10, items: vec![] };
+        let ev = crate::Event::TokenUsage {
+            last: crate::Usage::default(),
+            total: crate::Usage::default(),
+            context_tokens: 10,
+            context_window: Some(100),
+            cost_usd: None,
+            reply: None,
+            breakdown: Some(vec![part]),
+        };
+        let json = serde_json::to_string(&ev).unwrap();
+        assert!(json.contains(r#""breakdown":[{"id":"system","tokens":10}]"#), "{json}");
+        assert_eq!(serde_json::from_str::<crate::Event>(&json).unwrap(), ev);
     }
 
     /// Stored errors keep their place, cap their long texts, survive a

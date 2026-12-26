@@ -357,6 +357,8 @@ pub struct Opts {
     pub background: Option<std::sync::Arc<prism_engine::tools::Background>>,
     /// Notices already in the record (a reopened conversation).
     pub notices: Vec<ThreadNotice>,
+    /// How full the context was when it was saved (a reopened conversation).
+    pub context: Option<(u64, Vec<prism_protocol::ContextPart>)>,
     /// Offer the real `repo_map` tool (which also turns on the automatic map).
     pub repo_map: bool,
     /// Files written into the working folder before the thread starts.
@@ -370,7 +372,7 @@ pub struct Opts {
 
 impl Default for Opts {
     fn default() -> Self {
-        Self { policy: ApprovalPolicy::AlwaysAsk, mode: AgentMode::Build, window: 100_000, config: Config::default(), messages: vec![], live_config: None, extra_tools: None, background: None, notices: vec![], repo_map: false, files: vec![], ssh: None, ssh_hosts: vec![], prefill: false }
+        Self { policy: ApprovalPolicy::AlwaysAsk, mode: AgentMode::Build, window: 100_000, config: Config::default(), messages: vec![], live_config: None, extra_tools: None, background: None, notices: vec![], context: None, repo_map: false, files: vec![], ssh: None, ssh_hosts: vec![], prefill: false }
     }
 }
 
@@ -412,6 +414,10 @@ pub fn start(steps: Vec<Step>, o: Opts) -> Harness {
     };
     let mut rec = agent::new_record("t1".into(), dir.path(), "mock".into(), "mock-model".into(), Effort::Medium, o.mode, o.policy);
     rec.messages = o.messages;
+    if let Some((tokens, parts)) = o.context {
+        rec.context_tokens = tokens;
+        rec.context_breakdown = Some(parts);
+    }
     rec.notices = o.notices;
     rec.ssh_hosts = o.ssh_hosts;
     let handle = agent::spawn_thread(env, rec);

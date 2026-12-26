@@ -130,6 +130,55 @@ async fn forced_compact_op() {
     assert_history_valid(&rec.messages);
 }
 
+fn part(parts: &[prism_protocol::ContextPart], id: &str) -> u64 {
+    parts.iter().find(|p| p.id == id).map_or(0, |p| p.tokens)
+}
+
+/// What is left after a compaction is counted with the project's
+/// instructions, which every request carries.
+#[tokio::test]
+async fn compaction_counts_the_project_instructions_and_the_messages() {
+    let agents_md: &str = "Use tabs. ".repeat(2_000).leak();
+    let mut h = start(
+        vec![Step::Events(text("SUMMARY"))],
+        Opts {
+            messages: long_history(3, 100),
+            files: vec![("AGENTS.md", agents_md)],
+            ..Default::default()
+        },
+    );
+    h.next().await; // SessionConfigured
+    h.send(Op::Compact);
+    h.until(|e| matches!(e, Event::Compacted { .. })).await;
+    h.until(|e| matches!(e, Event::TokenUsage { .. })).await;
+    let rec = h.record();
+    let parts = rec.context_breakdown.clone().expect("breakdown");
+    assert!(part(&parts, "memory") > 4_000, "{parts:?}");
+    assert_eq!(part(&parts, "messages"), prism_engine::context::estimate_messages_tokens(&rec.messages));
+    assert_eq!(parts.iter().filter(|p| p.id != "reserved").map(|p| p.tokens).sum::<u64>(), rec.context_tokens);
+}
+
+/// Until the next request a reopened conversation keeps the breakdown it was
+/// saved with: its MCP servers may not have connected yet.
+#[tokio::test]
+async fn a_reopened_conversation_keeps_its_breakdown() {
+    let saved = vec![
+        prism_protocol::ContextPart { id: "mcp".into(), tokens: 900, items: vec![prism_protocol::ContextItem { label: "github".into(), tokens: 900 }] },
+        prism_protocol::ContextPart { id: "messages".into(), tokens: 100, items: vec![] },
+    ];
+    let mut h = start(
+        vec![],
+        Opts {
+            messages: long_history(1, 100),
+            context: Some((1_000, saved.clone())),
+            ..Default::default()
+        },
+    );
+    let evs = h.until(|e| matches!(e, Event::TokenUsage { .. })).await;
+    let Some(Event::TokenUsage { context_tokens, breakdown, .. }) = evs.last() else { panic!("{evs:?}") };
+    assert_eq!((*context_tokens, breakdown.as_ref()), (1_000, Some(&saved)));
+}
+
 /// Saved notices are not part of the summary transcript; those of the
 /// summarized turns go, the others keep pointing after the same turn.
 #[tokio::test]

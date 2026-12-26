@@ -8,6 +8,7 @@ use std::path::Path;
 
 use prism_protocol::{Message, ModelInfo, Part, Role, ToolSpec, Usage};
 
+pub mod breakdown;
 pub mod compact;
 
 /// Default context window when neither Models.dev nor config know the model.
@@ -60,15 +61,15 @@ pub fn estimate_messages_tokens(msgs: &[Message]) -> u64 {
 /// Estimate of a full request: system prompt + tools + messages.
 pub fn estimate_request_tokens(system: Option<&str>, tools: &[ToolSpec], msgs: &[Message]) -> u64 {
     let sys = system.map(estimate_text_tokens).unwrap_or(0);
-    let tools: u64 = tools
-        .iter()
-        .map(|t| {
-            10 + estimate_text_tokens(&t.name)
-                + estimate_text_tokens(&t.description)
-                + estimate_text_tokens(&t.parameters.to_string())
-        })
-        .sum();
+    let tools: u64 = tools.iter().map(estimate_tool_tokens).sum();
     sys + tools + estimate_messages_tokens(msgs)
+}
+
+/// Estimate of one tool's definition in a request.
+pub fn estimate_tool_tokens(t: &ToolSpec) -> u64 {
+    10 + estimate_text_tokens(&t.name)
+        + estimate_text_tokens(&t.description)
+        + estimate_text_tokens(&t.parameters.to_string())
 }
 
 /// Merge several `Usage` reports of one request. Adapters may report usage once

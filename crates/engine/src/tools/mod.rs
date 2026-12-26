@@ -95,6 +95,10 @@ pub trait Tool: Send + Sync {
     fn changes_files(&self) -> bool {
         !self.is_read_only()
     }
+    /// The MCP server the tool comes from, as named in the settings.
+    fn mcp_server(&self) -> Option<&str> {
+        None
+    }
     /// Whether a local checkpoint is worth taking before a call (the tools
     /// for SSH hosts change nothing locally: no snapshot for them).
     fn local_checkpoint(&self) -> bool {

@@ -1115,3 +1115,29 @@ async fn an_open_plan_at_the_end_is_brought_up_to_date() {
     h.until_turn_complete().await;
     assert_eq!(h.provider.requests().len(), 5);
 }
+
+#[tokio::test]
+async fn usage_says_what_fills_the_context() {
+    let usage = Usage { input_tokens: 20_000, output_tokens: 10, ..Default::default() };
+    let step = vec![
+        StreamEvent::TextDelta { text: "Hi".into() },
+        StreamEvent::Usage { usage },
+        StreamEvent::Done { stop_reason: StopReason::EndTurn },
+    ];
+    let files = vec![("AGENTS.md", "Use tabs.")];
+    let mut h = start(vec![Step::Events(step)], Opts { files, ..Default::default() });
+    h.say("hello");
+    let (evs, _) = h.until_turn_complete().await;
+    let parts = evs
+        .iter()
+        .find_map(|e| match e {
+            Event::TokenUsage { breakdown, .. } => breakdown.clone(),
+            _ => None,
+        })
+        .expect("breakdown");
+    let ids: Vec<&str> = parts.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["system", "memory", "tools", "messages", "reserved"]);
+    assert_eq!(parts.iter().filter(|p| p.id != "reserved").map(|p| p.tokens).sum::<u64>(), 20_010);
+    assert_eq!(parts[1].items[0].label, "AGENTS.md");
+    assert_eq!(h.record().context_breakdown, Some(parts));
+}

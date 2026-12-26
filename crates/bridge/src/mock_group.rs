@@ -252,7 +252,7 @@ impl MockBridge {
     fn mem_done(&self, tid: &str, call: &str, member: &str, input: u64, output: u64) -> Usage {
         let u = Usage { input_tokens: input, output_tokens: output, cached_input_tokens: 0, reasoning_tokens: 0, cache_write_tokens: 0 };
         let cost = (input as f64 * 1.2 + output as f64 * 6.0) / 1_000_000.0;
-        self.mem(tid, call, member, Event::TokenUsage { last: u, total: u, context_tokens: input + output, context_window: Some(CONTEXT_WINDOW), cost_usd: Some(cost), reply: Some(super::fake_stats(input, output, 0)) });
+        self.mem(tid, call, member, Event::TokenUsage { last: u, total: u, context_tokens: input + output, context_window: Some(CONTEXT_WINDOW), cost_usd: Some(cost), reply: Some(super::fake_stats(input, output, 0)), breakdown: Some(super::mock_breakdown(input + output)) });
         self.mem(tid, call, member, Event::TurnComplete { turn_id: String::new(), reason: TurnEndReason::Completed });
         self.group_update(tid, |g| {
             g.run.steps += 2;
