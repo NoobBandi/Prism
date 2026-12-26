@@ -12,6 +12,7 @@ import {
 } from '../../vendor/codemirror/codemirror.js';
 import { t } from '../i18n.js';
 import { PICTURE_FILE, pictureEl } from './picture.js';
+import { frontEnd, frontMatter } from './front.js';
 import { addressAt } from './web.js';
 import { besideTable, docHost, modKey, rebuild, tableEditing } from './table.js';
 
@@ -169,6 +170,7 @@ function draw(view, sel, inCell) {
   const deco = [];
   const hidden = []; // the caret steps over these
   const styledLines = new Set();
+  const top = frontEnd(state);
 
   // A note that cannot be edited never shows its marks.
   const touched = (from, to) => !state.readOnly && sel.ranges.some((r) => r.from <= to && r.to >= from);
@@ -252,6 +254,7 @@ function draw(view, sel, inCell) {
   function enter(node) {
     const { name, from, to } = node;
     if (inCell && BLOCK.test(name)) return undefined;
+    if (to <= top) return false;
     if (TEXT[name]) add(TEXT[name], from, to);
     else if (name.startsWith('ATXHeading')) styleLine(from, `lv-h${name.slice(-1)}`);
     else if (name === 'HeaderMark') {
@@ -535,4 +538,4 @@ const following = EditorView.domEventHandlers({
 });
 
 /** Everything for the text of a note, or for the text of one table cell. */
-export const livePreview = ({ inCell = false } = {}) => [inCell ? cellPreview : textPreview, typing, formatKeys, following, inCell ? [] : tableEditing];
+export const livePreview = ({ inCell = false } = {}) => [inCell ? cellPreview : textPreview, typing, formatKeys, following, inCell ? [] : [frontMatter, tableEditing]];

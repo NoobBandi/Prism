@@ -22,6 +22,7 @@ import { tabsHtml, tabName, tabIcon, settleRow, dragTabs } from './docs/tabs.js'
 import { dragRows, mayGo } from './docs/carry.js';
 import { createMap } from './docs/map.js';
 import { createSide } from './docs/side.js';
+import { createProps } from './docs/props.js';
 import { shape } from './docs/graph-data.js';
 import { group, treeHtml, recentHtml, foundHtml, hitsHtml, linksHtml, isNote, isPicture, titleOf, nameOf, dirOf } from './docs/tree.js';
 
@@ -55,6 +56,7 @@ let naming = null; // the title on its way to being the file's name
 let last = ''; // the note that was in front the last time: the light in the whole graph
 let map = null; // docs/map.js, made when its tab is first opened
 let side = null; // docs/side.js
+let props = null; // docs/props.js
 let queue = Promise.resolve(); // one tab after the other comes to the front
 
 // The editor is a big module; it is read when the first note is opened.
@@ -106,6 +108,17 @@ export function initDocsView(el, fns) {
     onMenu: nodeMenu,
     onMap: openMap,
   });
+  props = createProps({
+    editor: () => editor,
+    readOnly: () => !!keeper.note?.readonly,
+    tags: () => call('docs_tags'),
+    onTag(tag) {
+      query = `#${tag}`;
+      draw();
+      search();
+    },
+    composes,
+  });
   // A scroll does not bubble.
   root.addEventListener('scroll', (e) => e.target.matches?.('.dv-page') && side.scrolled(), true);
   dragTabs(root, (id, to) => {
@@ -141,10 +154,14 @@ export function initDocsView(el, fns) {
     await looking;
     look();
   });
-  window.addEventListener('blur', () => keeper.save());
+  window.addEventListener('blur', () => {
+    props.flush();
+    keeper.save();
+  });
   window.addEventListener('focus', () => state.view === 'docs' && look());
   onLang(() => {
     if (where) draw();
+    props.draw();
     editor?.refresh();
     drawLinks();
   });
@@ -252,6 +269,7 @@ async function settled() {
 async function leaving() {
   const f = $('.dv-title', root);
   if (f && f === document.activeElement) f.blur();
+  props.flush();
   await naming;
   await editor?.arrived();
   return settled();
@@ -327,6 +345,7 @@ async function bring(tab, { quiet = false, title = false, beside = false, line =
       readOnly: n.readonly,
       notes: noteNames,
       onChange: typed,
+      onFront: () => props.draw(),
       onFollow: followLink,
       onOpen: openAddress,
       onSave: () => keeper.save(),
@@ -340,6 +359,7 @@ async function bring(tab, { quiet = false, title = false, beside = false, line =
       editor.setReadOnly(n.readonly);
       editor.setText(n.text); // it may have been changed elsewhere meanwhile
     }
+    props.mount($('.dv-props', root));
     drawSide();
     lookAround();
     count();
@@ -564,7 +584,7 @@ const count = debounce(() => {
   const el = root && $('.dv-words', root);
   if (!el || !editor) return;
   // A Chinese character is a word, and so is a run of letters.
-  const n = (editor.text().match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[\p{L}\p{N}][\p{L}\p{N}'’_-]*/gu) || []).length;
+  const n = (editor.text().slice(editor.front().body || 0).match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[\p{L}\p{N}][\p{L}\p{N}'’_-]*/gu) || []).length;
   el.textContent = t('dv.words', { n: n.toLocaleString(getLang()) });
 }, 250);
 
@@ -887,6 +907,7 @@ function mainHtml() {
       ? html`<div class="dv-page ag-v2-scroll" data-key="page"><div class="dv-sheet">
           ${at}
           <textarea class="dv-title" rows="1" spellcheck="false" aria-label="${t('dv.titleLabel')}" data-morph="skip"></textarea>
+          <div class="dv-props" data-morph="skip"></div>
           <div class="dv-editor" data-morph="skip"></div>
           <div class="dv-links" data-morph="skip"></div>
         </div></div>
@@ -964,7 +985,7 @@ async function onClick(e) {
   const a = e.target.closest('[data-dv]');
   if (!a) {
     // The empty part of the sheet belongs to the text.
-    if (e.target.matches?.('.dv-page, .dv-sheet')) editor?.focus();
+    if (e.target.matches?.('.dv-page, .dv-sheet, .dv-props')) editor?.focus();
     return;
   }
   const path = a.dataset.path;
@@ -1084,6 +1105,7 @@ const composes = (e) => e.isComposing || e.keyCode === 229 || performance.now() 
 function onKey(e) {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && !e.defaultPrevented) {
     e.preventDefault();
+    props.flush();
     keeper.save();
     return;
   }

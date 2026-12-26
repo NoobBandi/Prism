@@ -11,11 +11,12 @@
 
 import {
   Annotation, ChangeSet, Compartment, EditorState, EditorView, Transaction, autocompletion, completionKeymap, defaultKeymap,
-  drawSelection, highlightSpecialChars, history, historyKeymap, indentUnit, indentWithTab, keymap, markdown, markdownLanguage,
+  drawSelection, highlightSpecialChars, history, historyKeymap, indentUnit, indentWithTab, keymap, markdown, markdownLanguage, redo, undo,
 } from '../../vendor/codemirror/codemirror.js';
 import { t } from '../i18n.js';
 import { icon } from '../icons.js';
 import { setHtml } from '../util.js';
+import { asText, byForm, front, underFront } from './front.js';
 import { dropAt, intake, showDrop } from './intake.js';
 import { WebLink, WikiLink, isComposing, livePreview } from './live.js';
 import { difference, docHost, drawnTables, insertTable, pickSize, rebuild } from './table.js';
@@ -344,7 +345,7 @@ function goTo(view, { scrollTop, pos, past }) {
  * - `onPictures(items)`: pictures were pasted or dropped, `[{ file } | { path }]`;
  *   it keeps them and gives what to write between `![[` and `]]` for each.
  */
-export function createDocEditor({ parent, text = '', readOnly = false, notes = () => [], onChange, onFollow, onOpen, onSave, resolveImage, loadImage, onPictures }) {
+export function createDocEditor({ parent, text = '', readOnly = false, notes = () => [], onChange, onFollow, onOpen, onSave, onFront, resolveImage, loadImage, onPictures }) {
   let index = null;
   const pictures = new Map(); // src → see pictureEl()
   const coming = new Set(); // pictures on their way into the note
@@ -400,7 +401,7 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
 
   const view = new EditorView({
     parent,
-    state: EditorState.create({ doc: text, extensions: [setup, hostSlot.of(provide()), lockSlot.of(lock(readOnly))] }),
+    state: underFront(EditorState.create({ doc: text, extensions: [setup, hostSlot.of(provide()), lockSlot.of(lock(readOnly))] })),
   });
 
   // ── Waiting for a composition ──
@@ -422,6 +423,7 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
   const busy = () => composing() || performance.now() - composedAt < 60;
 
   function updated(u) {
+    if (u.state.field(front) !== u.startState.field(front)) onFront?.();
     if (!u.docChanged) return;
     if (!busy() && waiting.text === null) given = [];
     if (given.length) given = given.map(({ doc, typed }) => ({ doc, typed: typed.compose(u.changes) }));
@@ -533,6 +535,18 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
         later();
       } else setLock(on);
     },
+    /** The front matter as front.js reads it, and how it is changed: with what its functions give. */
+    front: () => view.state.field(front),
+    changeFront(changes) {
+      if (!view.state.readOnly) view.dispatch({ changes, annotations: byForm.of(true), userEvent: 'input.props' });
+    },
+    /** The front matter as text in the note, or hidden again. */
+    frontAsText(on) {
+      view.dispatch({ effects: asText.of(on), ...(on ? { selection: { anchor: 0 }, scrollIntoView: true } : {}) });
+      if (on) view.focus();
+    },
+    undo: () => undo(view),
+    redo: () => redo(view),
     /** The headings, in the order of the text: { level, text, line }. */
     headings: () => headingsOf(view.state.doc),
     /** The line of a part of the note: `Heading`, `Heading#Deeper` or `^block`; 0: there is none. */
