@@ -217,6 +217,7 @@ fn call_in(home: &Path, cmd: &str, args: &Value) -> Option<Result<Value, String>
             Ok(plan.iter().map(|n| json!({ "path": n.path, "links": n.edits.len() })).collect())
         }),
         "docs_names" => docs(home).map(|d| with_index(&d, |i| i.list().into_iter().map(|n| json!({ "path": n.path, "title": n.title, "aliases": n.aliases })).collect())),
+        "docs_tags" => docs(home).and_then(|d| out(Ok(with_index(&d, |i| i.tags())))),
         "docs_about" => docs(home).and_then(|d| with_index(&d, |i| about(i, path()?))),
         "docs_graph" => docs(home).and_then(|d| graph(home, &d, args)),
         "docs_resolve" => docs(home).and_then(|d| {
@@ -348,6 +349,9 @@ mod tests {
         assert_eq!(call("docs_resolve", json!({ "from": "計畫/成本.md", "target": "../菜單.md", "markdown": true })).unwrap(), "菜單.md");
         assert_eq!(call("docs_search", json!({ "query": "38" })).unwrap()[0]["path"], "計畫/成本.md");
         assert_eq!(call("docs_names", json!({})).unwrap().as_array().unwrap().len(), 3);
+        assert_eq!(call("docs_tags", json!({})).unwrap(), json!([]));
+        call("docs_save", json!({ "path": "日記.md", "text": "---\ntags:\n  - 開店/日記\n---\n今天想了成本。\n" })).unwrap();
+        assert_eq!(call("docs_tags", json!({})).unwrap(), json!([{ "tag": "開店", "count": 0, "total": 1 }, { "tag": "開店/日記", "count": 1, "total": 1 }]));
         let g = call("docs_graph", json!({})).unwrap();
         assert_eq!(g["links"], json!([[1, 2]]));
         assert_eq!((&g["nodes"][2]["path"], &g["nodes"][2]["at"], home.join("docs-graph.json").exists()), (&json!("計畫/成本.md"), &Value::Null, false));
