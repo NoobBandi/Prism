@@ -71,6 +71,8 @@ function indexNotes(notes) {
 // ── Its parts ───────────────────────────────────────────────────────────────
 
 const clampLine = (n, doc) => Math.min(Math.max(1, n), doc.lines);
+/** As a heading is compared with the link to it: punctuation and case make no difference. */
+const sameWords = (s) => fold(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 /** The words of a heading without the signs that format them. */
 const plain = (s) => s
   .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_, name, words) => words || name)
@@ -533,6 +535,16 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
     },
     /** The headings, in the order of the text: { level, text, line }. */
     headings: () => headingsOf(view.state.doc),
+    /** The line of a part of the note: `Heading`, `Heading#Deeper` or `^block`; 0: there is none. */
+    lineOf(part) {
+      const last = part.split('#').pop().trim();
+      if (last.startsWith('^')) {
+        const { doc } = view.state;
+        for (let n = 1; n <= doc.lines; n++) if (new RegExp(`(^|\\s)\\${last.replace(/[^\w^-]/g, '')}\\s*$`).test(doc.line(n).text)) return n;
+        return 0;
+      }
+      return headingsOf(view.state.doc).find((h) => sameWords(h.text) === sameWords(last))?.line || 0;
+    },
     /** The line that stands `down` pixels under the top of `page`. */
     lineAt(page, down) {
       const y = page.getBoundingClientRect().top + down - view.documentTop;

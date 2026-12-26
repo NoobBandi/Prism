@@ -266,9 +266,10 @@ function show(tab, how = {}) {
   return run;
 }
 
-async function bring(tab, { quiet = false, title = false, beside = false, line = 0 } = {}) {
+async function bring(tab, { quiet = false, title = false, beside = false, line = 0, part = '' } = {}) {
   if (tab === shown) {
     if (line) goToLine(line);
+    if (part) goToPart(part);
     if (!quiet) editor?.focus();
     return true;
   }
@@ -333,6 +334,7 @@ async function bring(tab, { quiet = false, title = false, beside = false, line =
     lookAround();
     count();
     if (line) goToLine(line);
+    if (part) goToPart(part);
     side.typed();
     if (title) {
       const f = $('.dv-title', root);
@@ -348,6 +350,12 @@ function goToLine(n) {
   const { doc } = editor.view.state;
   const { from } = doc.line(Math.min(Math.max(1, n), doc.lines));
   editor.view.dispatch({ selection: { anchor: from }, scrollIntoView: true });
+}
+
+/** `[[Note#Heading]]`, `[[Note#^block]]`: to that part, when it is there. */
+function goToPart(part) {
+  const line = editor?.lineOf(part);
+  if (line) editor.scrollTo(line);
 }
 
 // ── The graph ───────────────────────────────────────────────────────────────
@@ -442,11 +450,16 @@ const noteNames = () => names;
 const fold = (s) => s.normalize('NFC').toLowerCase();
 /** A clicked link. To a note that is not there yet: it is made. */
 async function followLink(target, { newTab: beside = false } = {}) {
-  const name = target.split('#')[0].trim();
-  if (!name) return;
+  const [first, ...rest] = target.split('#');
+  const name = first.trim();
+  const part = rest.join('#');
+  if (!name) {
+    if (part) goToPart(part);
+    return;
+  }
   const path = await call('docs_resolve', { from: shown?.path || '', target: name }).catch(() => null);
   if (path) {
-    open(path, { newTab: beside });
+    open(path, { newTab: beside, part });
     return;
   }
   const dir = dirOf(name);
@@ -458,13 +471,13 @@ async function openAddress(address, { newTab: beside = false } = {}) {
   const page = webPage(address);
   if (page) return openUrl(page);
   if (/^[a-z][a-z0-9+.-]*:/i.test(address)) return fail('unsupported');
-  let [target] = address.split('#');
+  let [target, part = ''] = address.split('#');
   try {
-    target = decodeURIComponent(target);
+    [target, part] = [decodeURIComponent(target), decodeURIComponent(part)];
   } catch {}
-  if (!target) return undefined; // a part of this note
+  if (!target) return goToPart(part); // a part of this note
   const path = await call('docs_resolve', { from: shown?.path || '', target, markdown: true }).catch(() => null);
-  return path ? open(path, { newTab: beside }) : fail('not_found');
+  return path ? open(path, { newTab: beside, part }) : fail('not_found');
 }
 
 /** An address for a picture in the text: beside the note, from the top, or anywhere by its name. Only from this folder. */
