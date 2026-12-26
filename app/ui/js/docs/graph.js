@@ -108,12 +108,15 @@ export function createGraph({ whole = false, onOpen, onMenu, onSize }) {
   }
 
   /** All lines, by colour. They are made again only when they would look different. */
-  function lines() {
-    const key = [version, Math.round(Math.log2(view.k) * 4), [...hidden]].join();
+  function lines(lit) {
+    // What is drawn as light needs no line; among thousands that is not seen, and costs too much.
+    const skip = links.length < 2000 ? lit : -1;
+    const key = [version, skip, Math.round(Math.log2(view.k) * 4), [...hidden]].join();
     if (kept.key === key) return kept.paths;
     const px = zoom() / view.k;
     const paths = new Map();
     for (const { a, b, both } of links) {
+      if (a === skip || b === skip) continue;
       const p = nodes[a];
       const q = nodes[b];
       if (!shows(p) || !shows(q)) continue;
@@ -182,8 +185,9 @@ export function createGraph({ whole = false, onOpen, onMenu, onSize }) {
     const quiet = over >= 0 || found || group; // the others step back
     const bright = (i) => !quiet || (over >= 0 ? i === over || friends.has(i) : found ? found.has(i) : nodes[i].group === group);
 
+    const light = lit >= 0 && (!found || over >= 0) && !(group && over < 0);
     world();
-    for (const [hue, path] of lines()) {
+    for (const [hue, path] of lines(light ? lit : -1)) {
       cx.globalAlpha = (hue === 'far' ? 0.15 : 0.44) * (quiet ? 0.35 : 1);
       cx.fillStyle = hue === 'far' ? ink.text : ink.of(hue);
       cx.fill(path);
@@ -218,7 +222,7 @@ export function createGraph({ whole = false, onOpen, onMenu, onSize }) {
       path.arc(x, y, r, 0, 7);
     });
     for (const on of [false, true]) {
-      if (on && lit >= 0 && (!found || over >= 0) && !(group && over < 0)) {
+      if (on && light) {
         world();
         const { by, strands } = beams(lit);
         cx.globalAlpha = strands ? 0.9 : 0.8;
