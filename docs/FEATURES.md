@@ -80,6 +80,18 @@ A panel beside the conversation:
 - **Document viewers** for PDF, Word, spreadsheets (`.xlsx`, `.xls`, `.ods`, CSV/TSV) and slides (`.pptx`).
 - **Browser tabs** with an address bar, for docs or a local dev server.
 
+### Documents
+
+Linked notes in the way of Obsidian, on a page of their own. Off until you switch it on in **Settings › Features**.
+
+- **Plain files**: a folder of Markdown files that you choose, with subfolders. Nothing is converted, so any other editor can open them. A change made outside while you write is noticed, both versions are kept, and earlier versions of every note can be brought back.
+- **Writing**: the text is formatted where you write it; the marks show only where the caret is. A `/` menu, tables edited in place (rows and columns are added, moved and removed by hand), checklists, code and several tabs.
+- **Links**: `[[Note]]`, `[[Note#Heading]]` and a link to any paragraph, list item or table with `[[Note#^`. Resting on a link shows what it leads to. When a note or folder is renamed or moved, the links to it can go along, and links to a heading follow when it gets other words.
+- **Properties**: tags, aliases and other fields at the top of a note as a form, with links to click, a calendar for dates and the names your other notes use.
+- **Pictures**: paste or drop them and they are copied into the folder. Drag a corner to change the width (`![[picture.png|300]]`). One from the web loads only when you click it.
+- **Finding your way**: a list you can arrange by hand, search in all notes and by tag, an outline, the notes that link to this one or mention its name, and a graph of all of them or of those around this one.
+- **With the AI**: type `@` in a conversation or a group to name a note. The model can search and read your notes, and write, edit and move them; it asks first as for files, and each change can be taken back from its card. An answer can be kept as a note. Conversations can be kept away from the notes with a switch.
+
 ### Everything else
 
 - **Window layout**: one titlebar band with the macOS window controls, then a sidebar that collapses away entirely: new chat (⌘N) and the other places (images, projects, groups) at the top, the conversations, and Settings at the foot. Search (⌘K) opens from the title bar.
@@ -89,7 +101,7 @@ A panel beside the conversation:
 - **Settings → Providers**: cloud and self-hosted providers side by side with status and model count. Enable models, see and override their context and capabilities, and preview a model sync before applying it. Add providers from a ⌘K palette.
 - **Inspector panel**: plan history grouped by run, checkpoints and run details.
 - **Projects**: a project has a name, a line about what it is (the AI sees it too) and a work folder. Each is a card with these, git branch, latest conversations, last activity and whether one is running or waiting for you; **New project** at the top right asks for the name first, then the description and the folder; folders you used recently are offered. A project's own page has the full message box to start a conversation in it (files, model, Build / Plan, approvals; what you type stays there per project), what is in progress, its conversations, its instructions and its default SSH hosts. In its conversations the title bar shows the project's name before the title; click it to go back to the project. **New chat** (⌘N) starts outside any project, as does opening Prism; the pencil next to a project's name starts one in it. Pin the ones you use most.
-- **Features** (Settings → Features): switch off Images or Groups if you do not use them. They leave the sidebar and the search; nothing is deleted. Groups at work are paused first.
+- **Features** (Settings → Features): switch off Images or Groups if you do not use them, and Documents on. They leave the sidebar and the search; nothing is deleted. Groups at work are paused first.
 - **Groups**: a room with a lead and up to eleven more members, each on its own model. Ask the room or @ a member; the lead hands out work, writers work side by side in their own copies of the folder, and questions and approvals come to you in the room. The info panel holds the members, work folder, spending limit, who answers and approvals.
 - **Group icons**: the lead's face with two members behind it, or a picture of your own: upload one and drag it into place, or have an image model draw one in the room. Type `/icon`, with what you want after it or nothing at all, or ask in words and the lead has it drawn. Four pictures arrive as a message: tap one and it is the icon; the buttons under them draw again, in another style or with another model. The group's own image member's model is used first, else the one you last made pictures with. The picture is kept small in `groups.json`; everything drawn stays in Images, in one entry per group.
 - **Images and videos**: pictures and videos from DashScope (Wan, Qwen-Image), OpenRouter and Google Gemini, and pictures from OpenAI, in one library. The page shows only the choices the model has, what a video will cost where that is known, and what it did cost where the provider says. Videos start from text, a first picture or a first and a last one. Video jobs are kept on disk and picked up again after a restart.

@@ -580,6 +580,9 @@ One folder of Markdown notes. Paths are relative to it, with `/`; names that sta
 | `docs_new` / `docs_new_folder` | `{ dir?, title, text? }` / `{ dir?, name }` | `Entry`; a taken name gets a number |
 | `docs_rename` / `docs_move` | `{ path, name, links? }` / `{ path, dir, links? }` | `Entry` and `links: { changed, left }`. `exists`: nothing is ever replaced. With `links: true` the links to it in other notes are changed too; `left`: notes that could not be |
 | `docs_touches` | `{ path, name }` or `{ path, dir }` | `{ path, links }[]` — the notes such a rename would change |
+| `docs_headings_used` | `{ path, text }` | `string[]` — the headings of the note that links lead to, as the links write them (`Heading`, `Heading#Deeper`); `text`: what the note says now, saved or not |
+| `docs_relink` | `{ path, text, parts, only? }` | `{ own: { from, to, insert }[], changed, left }`. `parts`: `{ [old]: new }`, what links to a heading of the note say from now on. Other notes are changed (`only`: just these; `left`: could not be), the links of the note to itself come back as changes for `text`, in UTF-16 units |
+| `docs_props` | – | `{ name, count, holds }[]`, the properties in most notes first. `holds`: `text`, `list`, `check`, `date` or `nothing` |
 | `docs_names` | – | `{ path, title, aliases }[]` — what a `[[link]]` can lead to |
 | `docs_resolve` | `{ from?, target, markdown? }` | the path of the note a link means, or `null`; `markdown`: the target of a `[words](note.md)`, not of a `[[note]]` |
 | `docs_tags` | – | `{ tag, count, total }[]`, the ones on most notes first. `total` counts the tags inside it too (`a/b` for `a`), `count` only the tag itself |
