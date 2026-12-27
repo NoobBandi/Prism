@@ -5,12 +5,12 @@
 // that wait for the person, "while you were away", and the row above the
 // box with its menu. Clicks are `data-gp="kw-…"`: each view handles them.
 
-import { html, fmtTime, prefersReducedMotion } from './util.js';
+import { html, showHidden, fmtTime, prefersReducedMotion } from './util.js';
 import { icon } from './icons.js';
 import { t, getLang } from './i18n.js';
 import { money, when, whyWord, openPending, statusOf, isActive, span } from './persist.js';
 import { isStructured, askCardBody } from './ask-card.js';
-import { focusApproval } from './approval.js';
+import { focusApproval, askedHtml } from './approval.js';
 
 const clip = (s, n) => {
   const one = String(s || '').replace(/\s+/g, ' ').trim();
@@ -210,7 +210,7 @@ export function pendingHtml(view, nameOf) {
     if (p.kind === 'approval') {
       return html`<section class="pr-ask gp-kw-req" data-req="${p.id}" data-key="req-${p.id}" data-testid="kw-request">
         <div class="pr-ask-head">${icon('shield-alert', 15)}<span class="pr-ask-title">${t(/command$/.test(p.approval?.kind || '') ? 'kw.req.command' : 'kw.req.approval', { name: nameOf(p.from) })}</span></div>
-        <pre class="gp-kw-req-cmd pr-mono pr-selectable">${p.summary}</pre>
+        ${p.approval ? askedHtml(p.approval, p.tool) : html`<pre class="gp-kw-req-cmd pr-mono pr-selectable">${showHidden(p.summary)}</pre>`}
         <div class="pr-ap-opts" role="group" aria-label="${t('approval.choices')}">
           ${[['approve', 'approval.allow'], ['deny', 'approval.deny']].map(([d, label], i) => html`<button type="button" class="pr-ap-opt" data-gp="kw-${d}" data-req="${p.id}" data-thread="${view.id}" data-testid="kw-${d}"><span class="pr-ap-n" aria-hidden="true">${i + 1}</span><span class="pr-ap-lb">${t(label)}</span></button>`)}
         </div>

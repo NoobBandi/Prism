@@ -450,7 +450,11 @@ mod tests {
                 .stderr(Stdio::piped())
                 .spawn()
                 .unwrap();
-            c.stdin.take().unwrap().write_all(stdin).unwrap();
+            // A refused write ends before it reads what it was sent.
+            match c.stdin.take().unwrap().write_all(stdin) {
+                Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => panic!("{e}"),
+                _ => {}
+            }
             let o = c.wait_with_output().unwrap();
             (o.status.code().unwrap_or(-1), o.stdout, String::from_utf8_lossy(&o.stderr).into_owned())
         }

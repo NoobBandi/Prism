@@ -32,10 +32,11 @@
 
 import { state, activeView, emit, on, getView } from './state.js';
 import { transport } from './transport.js';
-import { html, setHtml, $, reveal, stopReveal, easeSize, settleIn } from './util.js';
+import { html, setHtml, showHidden, $, reveal, stopReveal, easeSize, settleIn } from './util.js';
 import { icon } from './icons.js';
 import { t, getLang } from './i18n.js';
 import { diffHtml } from './diff.js';
+import { moreBelow } from './more-below.js';
 import { titleOf as noteTitle } from './docs/tree.js';
 import { hostById } from './hosts.js';
 import { isActive } from './persist.js';
@@ -348,37 +349,38 @@ function prodPrefix(a) {
 const folderRow = (cwd) => html`<div class="pr-approve-where">${icon('folder', 12)}<span class="pr-mono" title="${cwd}">${tilde(cwd)}</span></div>`;
 
 /** A command in mono, where it runs under it. */
-const cmdInset = (cmd, where) => html`<div class="pr-ap-inset pr-ap-cmd"><pre class="pr-approve-cmd pr-selectable">${cmd}</pre>${where}</div>`;
+const cmdInset = (cmd, where) => html`<div class="pr-ap-inset pr-ap-cmd"><pre class="pr-approve-cmd pr-selectable">${cmd}</pre>${moreBelow()}${where}</div>`;
 
 /** A file: its name and counts on a row that folds its diff. */
-function fileInset(path, diff, lead = '') {
+function fileInset(path, diff, lead = '', folds = true) {
   const { html: dh, stats } = diffHtml(diff);
-  return html`<div class="pr-ap-inset pr-approve-file" data-open="${diffOpen}">
-    <button type="button" class="pr-approve-file-head" data-ap-toggle="diff" aria-expanded="${diffOpen}" title="${t(diffOpen ? 'approval.hideDiff' : 'approval.showDiff')}">
+  const open = diffOpen || !folds;
+  return html`<div class="pr-ap-inset pr-approve-file" data-open="${open}">
+    <button type="button" class="pr-approve-file-head" data-ap-toggle="diff" aria-expanded="${open}" title="${t(open ? 'approval.hideDiff' : 'approval.showDiff')}" ${folds ? '' : 'disabled'}>
       ${lead}<span class="pr-mono">${path}</span>
       <span class="pr-diff-stats"><b class="is-add">+${stats.add}</b><b class="is-del">−${stats.del}</b></span>
-      ${icon('chevron-down', 12, 'pr-ap-chev')}
+      ${folds ? icon('chevron-down', 12, 'pr-ap-chev') : ''}
     </button>
-    <div class="pr-ap-fold"><div class="pr-ap-fold-in"><div class="pr-approve-diff">${diff ? dh : html`<div class="pr-dim pr-pad">${t('approval.emptyDiff')}</div>`}</div></div></div>
+    <div class="pr-ap-fold"><div class="pr-ap-fold-in"><div class="pr-approve-diff">${diff ? dh : html`<div class="pr-dim pr-pad">${t('approval.emptyDiff')}</div>`}</div>${moreBelow()}</div></div>
   </div>`;
 }
 
 /** An MCP tool: its server and name, its arguments (long ones folded to a few lines). */
-function mcpInset(a) {
+function mcpInset(a, folds = true) {
   const args = String(a.arguments || '').trim();
   const has = args && args !== '{}';
   const lines = has ? args.split('\n').length : 0;
-  const long = lines > 7;
+  const long = folds && lines > 7;
   return html`<div class="pr-ap-inset pr-ap-mcp" data-long="${long}" data-open="${!long}">
     <div class="pr-ap-mcp-head">${icon('plug', 12)}<span class="pr-mono">${a.server}</span><span class="pr-approve-sep">·</span><span class="pr-mono pr-ap-mcp-tool">${a.tool}</span></div>
-    ${has ? html`<pre class="pr-approve-cmd is-json pr-selectable">${args}</pre>` : html`<div class="pr-approve-other">${t('approval.noArgs')}</div>`}
+    ${has ? html`<pre class="pr-approve-cmd is-json pr-selectable">${args}</pre>${moreBelow()}` : html`<div class="pr-approve-other">${t('approval.noArgs')}</div>`}
     ${long ? html`<button type="button" class="pr-ap-more" data-ap-toggle="args" data-lines="${lines}" aria-expanded="false"><span>${t('approval.moreArgs', { n: lines })}</span>${icon('chevron-down', 12, 'pr-ap-chev')}</button>` : ''}
   </div>`;
 }
 
 /** A change to a note: the text's, or where the note goes. */
-function noteBody(a) {
-  if (!a.to) return html`${fileInset(a.path, a.diff)}
+function noteBody(a, folds = true) {
+  if (!a.to) return html`${fileInset(a.path, a.diff, '', folds)}
     <p class="pr-approve-note is-remote">${icon('undo', 12)}<span>${t(a.created ? 'nt.newNote' : 'nt.editNote')}</span></p>`;
   return html`<div class="pr-ap-inset pr-ap-cmd">
       <div class="pr-approve-remote-read">${icon('file', 13)}<span class="pr-mono">${a.path}</span></div>
@@ -394,7 +396,7 @@ function webOf(a) {
   return { url, host };
 }
 
-function bodyHtml(req) {
+function bodyHtml(req, folds = true) {
   const a = req.approval || {};
   if (a.kind === 'command' && a.sandbox_denied) {
     // The sandbox stopped it: what it said, then the command to run outside.
@@ -422,12 +424,12 @@ function bodyHtml(req) {
       <p class="pr-approve-note is-warn">${icon('shield-alert', 12)}<span>${t('approval.sensitiveNote')}</span></p>`;
   }
   if (a.kind === 'remote_file_change') {
-    return html`${fileInset(a.path, a.diff, hostBadge(a))}
+    return html`${fileInset(a.path, a.diff, hostBadge(a), folds)}
       <p class="pr-approve-note is-remote">${icon('undo', 12)}<span>${prodPrefix(a)}${t('approval.remoteFileNote')}</span></p>`;
   }
-  if (a.kind === 'mcp_tool') return mcpInset(a);
-  if (a.kind === 'file_change') return fileInset(a.path, a.diff);
-  if (a.kind === 'note_change') return noteBody(a);
+  if (a.kind === 'mcp_tool') return mcpInset(a, folds);
+  if (a.kind === 'file_change') return fileInset(a.path, a.diff, '', folds);
+  if (a.kind === 'note_change') return noteBody(a, folds);
   if (req.tool === 'web_fetch') {
     const { url, host } = webOf(a);
     return html`<div class="pr-ap-inset pr-approve-web"><div class="pr-approve-web-host">${host || url}</div><div class="pr-approve-web-url pr-mono">${url}</div></div>`;
@@ -440,22 +442,36 @@ function titleOf(req) {
   const a = req.approval || {};
   const kind = a.kind;
   const base = String(a.path || '').split(/[\\/]/).pop();
-  const files = String(a.path || '').split(',');
-  const remoteFile = files.length > 1 ? `${files.length} files` : base || a.path;
+  // Several files come as `a, b`: how many, as the names are right below.
+  const files = String(a.path || '').split(', ');
+  const changed = files.length > 1 ? t('approval.nFiles', { n: files.length }) : base || a.path;
   const host = a.host_label || a.host;
   if (kind === 'command' && a.sandbox_denied) return t('sandbox.qRerun');
   if (kind === 'remote_command') return t('approval.qRemote', { host });
-  if (kind === 'remote_file_change') return t('approval.qRemoteFile', { f: remoteFile, host });
+  if (kind === 'remote_file_change') return t('approval.qRemoteFile', { f: changed, host });
   if (kind === 'remote_file_read') return t('approval.qRemoteRead', { f: base || a.path, host });
   if (kind === 'command') return t('approval.qCommand');
-  if (kind === 'file_change') return t('approval.qFile', { f: base || a.path });
+  if (kind === 'file_change') return t('approval.qFile', { f: changed });
   if (kind === 'note_change') return t(a.to ? 'nt.qMove' : a.created ? 'nt.qNew' : 'nt.qEdit', { f: noteTitle(a.path) });
   if (kind === 'mcp_tool') return t('approval.qMcp', { tool: a.tool, server: a.server });
   if (req.tool === 'web_fetch') return t('approval.qWeb', { host: webOf(a).host || t('approval.thisSite') });
   return t('approval.qOther', { tool: req.tool });
 }
 
-function boxHtml(view, req) {
+/** A request as it is shown: nothing in it can hide or change its order. */
+function readable(v) {
+  if (typeof v === 'string') return showHidden(v);
+  if (Array.isArray(v)) return v.map(readable);
+  return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, readable(x)])) : v;
+}
+
+/** What a request that waits as a card asks about, unfolded (persist-rows.js). */
+export function askedHtml(approval, tool) {
+  return html`<div class="pr-approve is-inline is-card">${bodyHtml({ tool, approval: readable(approval) }, false)}</div>`;
+}
+
+function boxHtml(view, asked) {
+  const req = { ...readable(asked), request_id: asked.request_id };
   const a = req.approval || {};
   const kind = a.kind;
   const web = req.tool === 'web_fetch';
@@ -474,7 +490,7 @@ function boxHtml(view, req) {
       </div>
       ${queueHtml(more)}
     </div>
-    <div class="pr-ap-body">${bodyHtml(req)}</div>
+    <div class="pr-ap-body">${bodyHtml(req)}</div>${moreBelow(false)}
     <div class="pr-ap-opts" role="group" aria-label="${t('approval.choices')}">
       ${choices.map(
         (o, i) => html`<button type="button" class="pr-ap-opt" data-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}" data-decision="${o.d}"${o.tell ? html` data-tell=""` : ''}${o.stop ? html` data-stop=""` : ''} data-n="${i + 1}" data-testid="approval-option">

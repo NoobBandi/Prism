@@ -52,13 +52,14 @@
 /* A file: its row folds the diff (the same expand curve as the plan's list). */
 .pr-approve.is-inline .pr-approve-file { overflow: hidden; }
 .pr-approve.is-inline .pr-approve-file-head {
-  all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 7px; height: 34px; padding: 0 10px 0 12px; cursor: pointer;
+  all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 7px; min-height: 34px; padding: 7px 10px 7px 12px; cursor: pointer;
   font-size: 12px; color: var(--muted-foreground); transition: background-color 120ms ease;
 }
 .pr-approve.is-inline .pr-approve-file-head:hover { background: var(--hover-wash); }
 .pr-approve.is-inline .pr-approve-file-head:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 22%, transparent); border-radius: 10px; }
 .pr-approve.is-inline .pr-approve-file-head > svg:first-child { flex: none; color: var(--placeholder); }
-.pr-approve.is-inline .pr-approve-file-head .pr-mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--foreground); }
+/* A long path, or the names of several files, wraps: none of it is cut off. */
+.pr-approve.is-inline .pr-approve-file-head .pr-mono { min-width: 0; overflow: visible; white-space: normal; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.45; color: var(--foreground); }
 .pr-approve.is-inline .pr-approve-file-head .pr-host-badge { flex: none; }
 .pr-ap-chev { flex: none; color: var(--placeholder); transition: transform 200ms var(--pr-ease-out, ease); }
 .pr-approve-file[data-open="true"] .pr-ap-chev, .pr-ap-mcp[data-open="true"] .pr-ap-chev { transform: rotate(180deg); }
@@ -66,7 +67,7 @@
 .pr-approve-file[data-open="true"] .pr-ap-fold { grid-template-rows: 1fr; }
 .pr-ap-fold-in { min-height: 0; overflow: hidden; }
 .pr-approve.is-inline .pr-approve-diff { max-height: min(26vh, 208px); overflow: auto; border-top: 1px solid var(--border-etched); }
-.pr-approve.is-inline .pr-diff td:first-child { padding-left: 8px; }
+.pr-approve.is-inline .pr-diff tr:not(.pr-diff-file) td:first-child { padding-left: 8px; }
 /* A site: its host, the address in mono under it. */
 .pr-approve.is-inline .pr-approve-web { display: flex; flex-direction: column; gap: 2px; padding: 9px 12px 10px; color: var(--muted-foreground); }
 .pr-approve.is-inline .pr-approve-web-host { font: 500 13.5px/1.4 var(--ag-v2-font-sans); color: var(--foreground); }
@@ -90,6 +91,18 @@
 }
 .pr-ap-more:hover { color: var(--foreground); background: var(--hover-wash); }
 .pr-ap-more:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 22%, transparent); }
+/* What scrolls says how much of it is still below (more-below.js). */
+pr-more-below { flex: none; display: block; }
+pr-more-below[hidden] { display: none; }
+.pr-ap-below {
+  all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 4px; padding: 3px 0; cursor: pointer;
+  font: 500 11.5px/1.3 var(--ag-v2-font-sans); color: var(--foreground); font-variant-numeric: tabular-nums;
+}
+.pr-ap-below[data-end="true"] { color: var(--placeholder); cursor: default; }
+.prism-app .pr-ap-below:focus-visible { outline: none; text-decoration: underline; text-underline-offset: 3px; }
+.pr-ap-fold-in > pr-more-below { border-top: 1px solid var(--border-etched); }
+.pr-ap-fold-in > pr-more-below > .pr-ap-below { width: 100%; padding: 6px 12px; }
+.pr-ap-body + pr-more-below { margin: -4px 0 0 6px; }
 /* Notes under the inset; the sandbox's own words above a command. */
 .pr-approve.is-inline .pr-approve-note { margin: 0 6px; font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
 .pr-approve.is-inline .pr-approve-denied { flex: none; margin: 0; border-radius: 10px; }
