@@ -97,9 +97,11 @@ export function snapNotes(ta, dir = 0) {
 /** The way a key moves the caret, for `snapNotes`. */
 export const keyDir = (e) => (['ArrowLeft', 'ArrowUp', 'Home'].includes(e.key) ? -1 : ['ArrowRight', 'ArrowDown', 'End'].includes(e.key) ? 1 : 0);
 
-/** A box of its own (a sent message being edited): `mirror` follows `ta` until both go. */
+/** A box of its own (a sent message being edited, a group's): `mirror` follows `ta` until both go.
+ *  Gives what paints it again, for when the text or the names changed from outside. */
 export function tagBox(ta, mirror) {
   const paint = () => {
+    mirror._text = ta.value;
     paintNotes(ta, mirror);
     mirror.style.transform = `translateY(${-ta.scrollTop}px)`;
   };
@@ -112,4 +114,5 @@ export function tagBox(ta, mirror) {
   document.addEventListener('selectionchange', mark);
   new ResizeObserver(paint).observe(ta);
   paint();
+  return paint;
 }

@@ -411,7 +411,9 @@
 /* @ in the room: members you call get a soft background, in the box and in
    your sent message; the menu rises above the box. */
 .gp-at-chip { padding: 0 3px; margin: 0 1px; border-radius: 5px; color: var(--foreground); background: color-mix(in srgb, var(--primary) 28%, transparent); }
-.gp-inwrap { position: relative; }
+.gp-inwrap { position: relative; overflow: hidden; }
+.gp-inwrap .pr-note-mirror { z-index: 2; }
+.gp-atmenu-item.is-note { min-height: 36px; }
 .gp-inwrap .pp-start-input { position: relative; z-index: 1; background: transparent; }
 .gp-mirror { position: absolute; inset: 0; overflow: hidden; pointer-events: none; white-space: pre-wrap; overflow-wrap: anywhere; color: transparent; } /* its type and padding: the composer's text (composer-box.css) */
 .gp-at { color: transparent; border-radius: 4px; background: color-mix(in srgb, var(--primary) 30%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 30%, transparent); }
