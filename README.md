@@ -55,6 +55,10 @@ The lead splits the request, two members work on it at the same time, and you ap
   <img src="docs/media/groups.gif" alt="A group in Prism: the lead hands one job to the engineer and one to the writer, both work at once, the engineer asks to run the tests, and the lead reports back" width="100%" />
 </picture>
 
+### Notes the AI can work on
+
+![The Documents page: a list of notes, a note with links, a table and a checklist, and a graph of the notes around it](docs/screenshots/documents.jpg)
+
 ### Any provider
 
 ![OpenRouter's models grouped by maker in Settings](docs/screenshots/providers.jpg)
