@@ -9,39 +9,65 @@ import { icon } from '../icons.js';
 import { emit } from '../state.js';
 import { openMenuAt } from '../contextmenu.js';
 import { promptDialog } from '../dialogs.js';
+import { closeCalendar, dayOf, openCalendar } from './calendar.js';
+import { linkTo } from './names.js';
+import { titleOf, dirOf } from './tree.js';
 import { addItem, addProp, cleanKey, cleanTag, isAliases, isNumber, isTags, removeItem, removeProp, renameProp, setCheck, setText, turnInto } from './front.js';
 
 const OFFERED = 7;
 const fold = (s) => s.normalize('NFC').toLowerCase();
 /** The names everybody knows are said in the language of the app. */
 const KNOWN = { tags: 'dp.tags', aliases: 'dp.aliases' };
+const LINK = /!?\[\[([^[\]|]+)(?:\|([^[\]]*))?\]\]|https?:\/\/[^\s<>"]+/g;
+const hasLink = (s) => s.search(LINK) >= 0;
 const labelOf = (p) => (isTags(p) ? t('dp.tags') : isAliases(p) ? t('dp.aliases') : p.key);
 
-/** `editor()`: the open editor; `tags()`: all tags in use (docs_tags); `composes(e)`: the key belongs to an input method. */
-export function createProps({ editor, readOnly, tags, onTag, composes }) {
+/** `editor()`: the open editor; `tags()`, `inUse()`: all tags and properties in use (docs_tags, docs_props);
+ *  `notes()`: the notes to link to; `known(target)`: there is such a note; `onFollow`, `onOpen`, `onHover`: as in
+ *  editor.js; `composes(e)`: the key belongs to an input method. */
+export function createProps({ editor, readOnly, tags, inUse, notes, known: there, onTag, onFollow, onOpen, onHover, composes }) {
   const el = document.createElement('div');
   el.className = 'dp';
   let open = !!lsGet('docsProps', false);
   let known = []; // tags in use
+  let props = []; // properties in use: { name, count, holds }
+  let editing = ''; // the text with links in it that is being written, not read
   let list = null; // what is offered: { el, input, options, at }
 
   const front = () => editor()?.front();
   const change = (changes) => editor().changeFront(changes);
   const tagsOf = (f) => f.props.find(isTags);
   const others = (f) => f.props.filter((p) => p !== tagsOf(f));
+  const useOf = (name) => props.find((x) => fold(x.name) === fold(name));
   const propOf = (node) => front().props[+node.closest('[data-p]').dataset.p];
 
   // ── What is shown ──
 
+  /** A text with its links to click. */
+  function read(s) {
+    const out = [];
+    let at = 0;
+    for (const m of s.matchAll(LINK)) {
+      out.push(s.slice(at, m.index));
+      const web = !m[1];
+      out.push(html`<button type="button" class="dp-word lv-link ${!web && !there(m[1]) ? 'lv-missing' : ''}" data-dp="follow" data-${web ? 'address' : 'target'}="${web ? m[0] : m[1].trim()}">${web ? m[0] : (m[2] || m[1]).trim()}</button>`);
+      at = m.index + m[0].length;
+    }
+    out.push(s.slice(at));
+    return html`${out}`;
+  }
   const chip = (value, i, tag, locked) => html`<span class="dp-chip" data-key="${i}-${value}">
-    ${tag ? html`<button type="button" class="dp-word" data-dp="tag" data-i="${i}" title="${t('dp.find', { tag: value })}">#${value}</button>` : html`<span class="dp-word" data-i="${i}" tabindex="-1">${value}</span>`}${locked ? '' : html`<button type="button" class="dp-x" data-dp="remove" data-i="${i}" tabindex="-1" aria-label="${t('dp.remove', { name: value })}" title="${t('dp.remove', { name: value })}">${icon('x', 12)}</button>`}</span>`;
+    ${tag ? html`<button type="button" class="dp-word" data-dp="tag" data-i="${i}" title="${t('dp.find', { tag: value })}">#${value}</button>` : hasLink(value) ? read(value) : html`<span class="dp-word" data-i="${i}" tabindex="-1">${value}</span>`}${locked ? '' : html`<button type="button" class="dp-x" data-dp="remove" data-i="${i}" tabindex="-1" aria-label="${t('dp.remove', { name: value })}" title="${t('dp.remove', { name: value })}">${icon('x', 12)}</button>`}</span>`;
   const input = (kind, words, value = '') => html`<input type="text" class="dp-in" data-key="in" data-in="${kind}" value="${value}" placeholder="${words}" aria-label="${words}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" ${kind === 'text' ? '' : html`role="combobox" aria-autocomplete="list" aria-expanded="false"`} />`;
 
   function valueOf(p, locked) {
     if (p.kind === 'list') return html`<span class="dp-chips">${p.items.map((x, i) => chip(x.value, i, false, locked))}${locked ? '' : input('item', t('dp.add'))}</span>`;
     if (p.kind === 'check') return html`<input type="checkbox" class="lv-check" data-dp="check" data-on="${p.value}" aria-label="${labelOf(p)}" ${locked ? 'disabled' : ''} />`;
-    if (p.kind === 'raw' || locked) return html`<span class="dp-raw" title="${p.source ?? p.value}">${p.source ?? p.value}</span>`;
-    return html`<input type="text" class="dp-in is-text" data-key="in" data-in="text" value="${p.value}" placeholder="${t('dp.empty')}" aria-label="${labelOf(p)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />`;
+    const words = p.source ?? p.value;
+    if (p.kind === 'raw' || locked) return html`<span class="dp-raw" title="${words}">${hasLink(words) ? read(words) : words}</span>`;
+    if (hasLink(words) && editing !== p.name) return html`<div class="dp-read" data-key="read" data-dp="edit" tabindex="0" role="group" aria-label="${labelOf(p)}">${read(words)}</div>`;
+    const day = dayOf(words) || (!words && useOf(p.name)?.holds === 'date');
+    return html`<input type="text" class="dp-in is-text" data-key="in" data-in="text" value="${p.value}" placeholder="${t('dp.empty')}" aria-label="${labelOf(p)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />${day ? html`<button type="button" class="dp-cal" data-key="cal" data-dp="day" aria-haspopup="dialog" aria-expanded="false" aria-label="${t('dc.pick')}" title="${t('dc.pick')}">${icon('calendar', 16)}</button>` : ''}`;
   }
 
   function view() {
@@ -94,7 +120,8 @@ export function createProps({ editor, readOnly, tags, onTag, composes }) {
   }
   function addNamed(words) {
     const said = Object.keys(KNOWN).find((k) => fold(t(KNOWN[k])) === fold(words.trim()));
-    const key = said || cleanKey(words);
+    const use = useOf(words.trim());
+    const key = said || use?.name || cleanKey(words); // written as it is elsewhere
     if (!key) return;
     const f = front();
     const there = f.props.find((p) => p.name === fold(key));
@@ -103,8 +130,10 @@ export function createProps({ editor, readOnly, tags, onTag, composes }) {
       p?.focus();
       return;
     }
-    change(addProp(f.found, key));
-    el.querySelector(`[data-p="${front().props.length - 1}"] input`)?.focus();
+    change(addProp(f.found, key, /^(list|check)$/.test(use?.holds) ? use.holds : 'text'));
+    const row = `[data-p="${front().props.length - 1}"]`;
+    el.querySelector(`${row} input`)?.focus();
+    if (use?.holds === 'date') pickDay(el.querySelector(`${row} .dp-cal`));
   }
 
   /** Writes what stands in a field. */
@@ -125,12 +154,33 @@ export function createProps({ editor, readOnly, tags, onTag, composes }) {
     }
   }
 
+  /** The calendar under `b`, for the property it stands in. */
+  function pickDay(b) {
+    const p = propOf(b);
+    close();
+    openCalendar(b, { value: p.kind === 'text' ? p.value : '', onPick(day) {
+      const now = front()?.props.find((x) => x.name === p.name);
+      if (now) change(now.kind === 'text' ? setText(now, day) : { from: now.at, to: now.to, insert: day && ` ${day}` });
+    } });
+  }
+
+  /** A text with links is written now: its words in a field. */
+  function write(node) {
+    const p = propOf(node);
+    editing = p.name;
+    draw();
+    const input = field('text', front().props.indexOf(p));
+    input?.focus();
+    input?.setSelectionRange(input.value.length, input.value.length);
+  }
+
   function nameMenu(b, focus) {
     const p = propOf(b);
+    const date = p.kind === 'text' && !!dayOf(p.value);
     const again = () => front().props.find((x) => x.name === p.name);
     const kind = (id) => ({ id, icon: { text: 'pencil', list: 'list', check: 'check-square' }[id], label: t(`dp.as.${id}`), checked: p.kind === id, run: () => again() && p.kind !== id && change(turnInto(again(), id)) });
     openMenuAt(b, [
-      ...(p.kind === 'raw' || isAliases(p) ? [] : [kind('text'), kind('list'), kind('check'), 'sep']),
+      ...(p.kind === 'raw' || isAliases(p) ? [] : [{ ...kind('text'), checked: p.kind === 'text' && !date }, kind('list'), kind('check'), { id: 'date', icon: 'calendar', label: t('dp.as.date'), checked: date, run: () => again() && pickDay(b) }, 'sep']),
       ...(isAliases(p) ? [] : [{ id: 'rename', icon: 'edit', label: t('dp.rename'), run: async () => {
         const key = cleanKey((await promptDialog({ title: t('dp.rename'), value: p.key, confirm: t('dp.rename') })) || '');
         const now = again();
@@ -159,8 +209,20 @@ export function createProps({ editor, readOnly, tags, onTag, composes }) {
       const fits = known.filter(({ tag }) => fold(tag).includes(words) && !has.has(fold(tag)) && fold(tag) !== words);
       const first = (k) => +!fold(k.tag).startsWith(words);
       options = fits.sort((a, b) => first(a) - first(b)).slice(0, OFFERED).map(({ tag, total }) => ({ label: `#${tag}`, detail: String(total), value: tag }));
-    } else if (input.dataset.in === 'name' && !front().props.some(isAliases)) {
-      options = [{ label: t('dp.aliases'), detail: t('dp.aliasesDesc'), value: 'aliases' }].filter((o) => fold(o.label).includes(words) || o.value.startsWith(words));
+    } else if (input.dataset.in === 'name') {
+      const has = (name) => front().props.some((x) => fold(x.name) === fold(name));
+      const first = (o) => +!fold(o.label).startsWith(words);
+      options = [
+        ...(front().props.some(isAliases) ? [] : [{ label: t('dp.aliases'), detail: t('dp.aliasesDesc'), value: 'aliases' }]),
+        ...props.filter((x) => !/^(tags?|alias(es)?)$/i.test(x.name) && !has(x.name)).map((x) => ({ label: x.name, detail: String(x.count), value: x.name })),
+      ].filter((o) => fold(o.label).includes(words) || o.value.startsWith(words)).sort((a, b) => first(a) - first(b)).slice(0, OFFERED);
+    } else {
+      // `[[` in a value: the notes.
+      const before = input.value.slice(0, input.selectionStart);
+      const m = /\[\[([^[\]|#]*)$/.exec(before);
+      const said = fold(m?.[1].trim() || '');
+      const rank = (n) => (fold(titleOf(n.path)).startsWith(said) ? 0 : fold(titleOf(n.path)).includes(said) ? 1 : (n.aliases || []).some((a) => fold(a).includes(said)) ? 2 : 3);
+      if (m) options = notes().map((n) => ({ n, r: rank(n) })).filter((x) => x.r < 3).sort((a, b) => a.r - b.r).slice(0, OFFERED).map(({ n }) => ({ label: titleOf(n.path), detail: dirOf(n.path), link: linkTo(n.path), from: m.index }));
     }
     if (!options.length) return close();
     if (list?.input !== input) {
@@ -195,8 +257,15 @@ export function createProps({ editor, readOnly, tags, onTag, composes }) {
   }
   function pick(i) {
     const { input, options } = list;
-    input.value = options[i].value;
+    const { value, link, from } = options[i];
     close();
+    if (link) {
+      const after = input.value.slice(input.selectionStart).replace(/^\]\]/, '');
+      input.value = input.value.slice(0, from) + link + after;
+      input.setSelectionRange(from + link.length, from + link.length);
+      return;
+    }
+    input.value = value;
     commit(input);
     if (document.activeElement === input) offer(input);
   }
@@ -209,6 +278,13 @@ export function createProps({ editor, readOnly, tags, onTag, composes }) {
     const i = +b.dataset.i;
     switch (b.dataset.dp) {
       case 'tag': return onTag(propOf(b).items[i].value.replace(/^#/, ''));
+      case 'follow': {
+        const { target, address } = b.dataset;
+        const how = { newTab: e.metaKey || e.ctrlKey };
+        return address ? onOpen(address, how) : onFollow(target, how);
+      }
+      case 'edit': return write(b);
+      case 'day': return pickDay(b);
       case 'remove': return remove(propOf(b), i);
       case 'check': return change(setCheck(propOf(b), b.checked));
       case 'name': return nameMenu(b, e.detail === 0);
@@ -229,13 +305,14 @@ export function createProps({ editor, readOnly, tags, onTag, composes }) {
     const f = e.target;
     if (e.isComposing || !f.dataset.in) return;
     if (f.dataset.in === 'tag' && /\S[\s,，、]$/.test(f.value)) commit(f);
-    if (f.dataset.in !== 'text') offer(f);
+    offer(f);
   });
-  el.addEventListener('compositionend', (e) => setTimeout(() => e.target.dataset.in && e.target.dataset.in !== 'text' && document.activeElement === e.target && offer(e.target)));
+  el.addEventListener('compositionend', (e) => setTimeout(() => e.target.dataset.in && document.activeElement === e.target && offer(e.target)));
   el.addEventListener('focusin', async (e) => {
     const f = e.target;
     if (!/^(tag|name)$/.test(f.dataset.in || '')) return;
     if (f.dataset.in === 'tag') known = await tags().catch(() => known);
+    else props = await inUse().catch(() => props);
     if (document.activeElement === f) offer(f);
   });
   el.addEventListener('focusout', (e) => {
@@ -245,6 +322,10 @@ export function createProps({ editor, readOnly, tags, onTag, composes }) {
     if (!editor() || !f.isConnected) return;
     if (f.dataset.in === 'name') f.value = '';
     else commit(f);
+    if (f.dataset.in === 'text' && editing) {
+      editing = '';
+      setTimeout(draw);
+    }
   });
   el.addEventListener('keydown', (e) => {
     const f = e.target;
@@ -259,8 +340,13 @@ export function createProps({ editor, readOnly, tags, onTag, composes }) {
       return;
     }
     if (mod || e.altKey) return;
+    if (e.key === 'Enter' && f.matches('.dp-read')) {
+      e.preventDefault();
+      write(f);
+      return;
+    }
     const chips = f.closest('.dp-chips');
-    const words = chips ? [...chips.querySelectorAll('.dp-word')] : [];
+    const words = chips ? [...chips.querySelectorAll('.dp-chip')].map((c) => $('.dp-word', c)) : [];
     const at = words.indexOf(f);
     if (at >= 0) {
       if (/^(Backspace|Delete)$/.test(e.key) && !readOnly()) {
@@ -298,14 +384,25 @@ export function createProps({ editor, readOnly, tags, onTag, composes }) {
     return undefined;
   });
   document.addEventListener('scroll', () => list && close(), true);
+  el.addEventListener('mouseover', (e) => {
+    const b = e.target.closest('.lv-link');
+    if (b) onHover(b.dataset.address ? { address: b.dataset.address } : { target: b.dataset.target }, e);
+  });
 
   return {
     /** Puts it into `slot`, for the note that was just opened. */
     mount(slot) {
       close();
+      closeCalendar();
+      editing = '';
       el.replaceChildren();
       slot.append(el);
       draw();
+      // Which ones are dates elsewhere: an empty one gets its calendar, too.
+      inUse().then((l) => {
+        props = l;
+        draw();
+      }, () => {});
     },
     draw,
     /** What stands in a field and is not written yet is written. */

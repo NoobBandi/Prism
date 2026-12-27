@@ -133,6 +133,32 @@ button.dp-word:hover { text-decoration: underline 1px; text-underline-offset: 3p
 .dp-name:not(:disabled):hover { color: var(--foreground); }
 .dp-name:disabled { cursor: default; }
 .dp-val { flex: 1; display: flex; align-items: center; min-width: 0; min-height: 28px; }
+.dp-read { flex: 1; min-width: 0; min-height: 26px; line-height: 26px; border-radius: 5px; cursor: text; color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dp-read .dp-word, .dp-raw .dp-word { display: inline; }
+.dp :is(.dp-read, .dp-raw, .dp-chip) .lv-link { color: var(--link); cursor: pointer; }
+.prism-app .dp-read:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 2px; }
+.dp-in.is-text:has(+ .dp-cal) { width: 136px; }
+.dp-cal { all: unset; flex: none; display: grid; place-items: center; width: 24px; height: 26px; border-radius: 5px; cursor: pointer; color: var(--placeholder); }
+.dp-cal:is(:hover, [aria-expanded="true"]) { color: var(--foreground); }
+.prism-app :is(.dp-cal, .dc button):focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: -1px; }
+/* The month a date is picked from. */
+.dc { position: fixed; z-index: 90; box-sizing: border-box; width: 244px; padding: 10px; border-radius: 12px; background: var(--surface-2); box-shadow: 0 14px 36px -10px rgba(0, 0, 0, .6), 0 0 0 1px var(--border); font: 12.5px/18px var(--ag-v2-font-sans); color: var(--foreground); user-select: none; -webkit-user-select: none; }
+#stage[data-theme="light"] .dc { background: var(--card); box-shadow: 0 14px 36px -12px rgba(15, 23, 42, .25), 0 0 0 1px rgba(15, 23, 42, .08); }
+.dc button { all: unset; box-sizing: border-box; cursor: pointer; border-radius: 7px; text-align: center; }
+.dc-head { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 6px; }
+.dc-head b { font-weight: 600; font-size: 13px; }
+.dc .dc-go { display: grid; place-items: center; width: 28px; height: 28px; color: var(--muted-foreground); }
+.dc .dc-go:hover { color: var(--foreground); }
+.dc-days { display: grid; grid-template-columns: repeat(7, 32px); }
+.dc-days span { height: 24px; line-height: 24px; text-align: center; font-size: 11.5px; color: var(--placeholder); }
+.dc .dc-day { height: 30px; line-height: 30px; font-variant-numeric: tabular-nums; }
+.dc .dc-day:hover { background: var(--hover-wash); }
+.dc .dc-day[data-out="true"] { color: var(--placeholder); }
+.dc .dc-day[data-today="true"] { color: var(--link); font-weight: 600; }
+.dc .dc-day[aria-pressed="true"] { background: var(--foreground); color: var(--background); font-weight: 600; }
+.dc-foot { display: flex; justify-content: space-between; padding: 6px 2px 0; }
+.dc .dc-word { height: 26px; line-height: 26px; padding: 0 6px; color: var(--muted-foreground); }
+.dc .dc-word:hover { color: var(--foreground); }
 .dp-val .lv-check { margin: 0; cursor: pointer; }
 .dp-raw { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/1.6 var(--ag-v2-font-mono); color: var(--muted-foreground); }
 .dp-note { flex: 1; line-height: 26px; color: var(--muted-foreground); }

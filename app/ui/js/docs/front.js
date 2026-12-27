@@ -206,7 +206,7 @@ export function turnInto(p, kind) {
 
 /** A new property at the end; a note without front matter gets one. */
 export function addProp(front, key, kind = 'text', values = []) {
-  const text = `${key}:${asWritten(kind, values)}\n`;
+  const text = `${key}:${kind === 'list' && !values.length ? ' []' : asWritten(kind, values)}\n`;
   return front ? { from: front.close, insert: text } : { from: 0, insert: `---\n${text}---\n` };
 }
 

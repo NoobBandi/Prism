@@ -641,6 +641,7 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
       view.dispatch({ effects: asText.of(on), ...(on ? { selection: { anchor: 0 }, scrollIntoView: true } : {}) });
       if (on) view.focus();
     },
+    known: host.known,
     undo: () => undo(view),
     redo: () => redo(view),
     /** The headings, in the order of the text: { level, text, line }. */

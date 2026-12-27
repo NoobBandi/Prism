@@ -28,6 +28,7 @@ const EXTRA = {
   folder: '<path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2.2h7.4a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/>',
   heading: '<path d="M6.5 5v14M17.5 5v14M6.5 12h11"/>',
   'list-numbered': '<path d="M10.5 6.5H20M10.5 12H20M10.5 17.5H20"/><path d="M4.3 5.4 5.6 4.8v4M4.2 15.9c.3-.8 2.2-.9 2.2.3 0 .9-2.2 1.6-2.2 3h2.3"/>',
+  calendar: '<rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>',
   'check-square': '<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="m8.3 12.2 2.6 2.6 4.9-5.3"/>',
   bulb: '<path d="M9.3 16.6c0-1.3-.6-2-1.4-2.9A5.7 5.7 0 0 1 12 4a5.7 5.7 0 0 1 4.1 9.7c-.8.9-1.4 1.6-1.4 2.9Z"/><path d="M9.8 19.8h4.4"/>',
   rule: '<path d="M3.5 12h17"/><path d="M6 6.5h12M6 17.5h12" opacity=".4"/>',

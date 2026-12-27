@@ -20,10 +20,37 @@ pub struct Note {
     pub links: Vec<Link>,
     /// Where the text after the front matter starts.
     pub body: usize,
+    /// The properties of the front matter by name, as written, and what each holds.
+    #[serde(skip)]
+    pub(super) props: Vec<(String, Holds)>,
     /// Links, tags, code, comments and web addresses: where a name is not a
     /// plain mention. Sorted.
     #[serde(skip)]
     pub(super) taken: Vec<(usize, usize)>,
+}
+
+/// What a property holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Holds {
+    Text,
+    List,
+    Check,
+    Date,
+    Nothing,
+}
+
+impl Holds {
+    fn of(value: &str) -> Self {
+        let day = |b: &[u8]| b.len() >= 10 && b[..10].iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == b'-' } else { c.is_ascii_digit() });
+        match value.trim() {
+            "" => Holds::Nothing,
+            v if v.starts_with('[') => Holds::List,
+            v if v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("false") => Holds::Check,
+            v if day(v.as_bytes()) && matches!(v.as_bytes().get(10), None | Some(b'T' | b' ')) => Holds::Date,
+            _ => Holds::Text,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -554,7 +581,9 @@ impl Parser<'_> {
                 flow_items(&f).0.into_iter().for_each(|v| self.property(&key, v, false));
             }
             if let Some((k, v)) = named {
-                key = k.trim_matches(['"', '\'']).to_lowercase();
+                let name = k.trim_matches(['"', '\'']);
+                self.note.props.push((name.to_string(), Holds::of(v)));
+                key = name.to_lowercase();
                 if v.starts_with('[') {
                     match flow_items(v) {
                         (items, true) => items.into_iter().for_each(|v| self.property(&key, v, false)),
@@ -565,6 +594,9 @@ impl Parser<'_> {
                     self.property(&key, scalar(v, false), !quoted);
                 }
             } else if let Some(v) = item.strip_prefix("- ") {
+                if let Some((_, holds @ Holds::Nothing)) = self.note.props.last_mut() {
+                    *holds = Holds::List;
+                }
                 self.property(&key, scalar(v, key.starts_with("tag")), false);
             }
         }

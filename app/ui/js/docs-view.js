@@ -113,6 +113,12 @@ export function initDocsView(el, fns) {
     editor: () => editor,
     readOnly: () => !!keeper.note?.readonly,
     tags: () => call('docs_tags'),
+    inUse: () => call('docs_props'),
+    notes: noteNames,
+    known: (target) => !editor || editor.known(target),
+    onFollow: (target, how) => followLink(target, how),
+    onOpen: (address, how) => openAddress(address, how),
+    onHover: (link, e) => lookAt(link, e),
     onTag(tag) {
       query = `#${tag}`;
       draw();

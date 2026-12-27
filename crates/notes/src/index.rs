@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-pub use parse::{parse, Heading, Link, LinkKind, Note};
+pub use parse::{parse, Heading, Holds, Link, LinkKind, Note};
 pub use rename::{apply_edits, Edit, NoteEdits};
 pub use search::SearchHit;
 
@@ -98,6 +98,16 @@ pub struct TagCount {
     pub count: usize,
     /// Notes with this tag or one inside it.
     pub total: usize,
+}
+
+/// A property some notes have.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PropCount {
+    /// As most of them write it.
+    pub name: String,
+    pub count: usize,
+    /// What it holds in most of them.
+    pub holds: Holds,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -326,6 +336,29 @@ impl Index {
         all
     }
 
+    /// Every property, the ones in most notes first; letters' case makes no difference.
+    pub fn props(&self) -> Vec<PropCount> {
+        let mut all: BTreeMap<String, (BTreeMap<&str, usize>, BTreeMap<Holds, usize>)> = BTreeMap::new();
+        for i in self.notes() {
+            for (name, holds) in &self.files[i].note.props {
+                let (names, kinds) = all.entry(fold(name)).or_default();
+                *names.entry(name).or_default() += 1;
+                *kinds.entry(*holds).or_default() += (*holds != Holds::Nothing) as usize;
+            }
+        }
+        let mut all: Vec<PropCount> = all
+            .into_values()
+            .filter_map(|(names, kinds)| {
+                let count = names.values().sum();
+                let name = names.into_iter().rev().max_by_key(|(_, n)| *n)?.0.to_string();
+                let holds = kinds.into_iter().filter(|(_, n)| *n > 0).rev().max_by_key(|(_, n)| *n).map_or(Holds::Nothing, |(k, _)| k);
+                Some(PropCount { name, count, holds })
+            })
+            .collect();
+        all.sort_by_key(|p| std::cmp::Reverse(p.count)); // stable: by name when even
+        all
+    }
+
     /// All notes and the links between them. Files that are no notes, and links
     /// of a note to itself, are left out.
     pub fn graph(&self) -> Graph {
@@ -494,6 +527,18 @@ mod tests {
         assert_eq!(t.iter().map(|t| (t.tag.as_str(), t.count, t.total)).collect::<Vec<_>>(), [("開店", 2, 2), ("開店/菜單", 2, 2), ("咖啡", 1, 1)]);
         let t = of(&[("a.md", "#A/b #a/c"), ("b.md", "#a/B")]).tags();
         assert_eq!(t.iter().map(|t| (t.tag.as_str(), t.count, t.total)).collect::<Vec<_>>(), [("A", 0, 2), ("A/b", 2, 2), ("a/c", 1, 1)]);
+    }
+
+    #[test]
+    fn properties_with_counts() {
+        let p = of(&[
+            ("a.md", "---\nDue: 2026-12-27\nstatus: 好\nup:\n  - \"[[b]]\"\ndone: true\nempty:\n---\n"),
+            ("b.md", "---\ndue: 2026-12-28T09:30\nup: [a, b]\nstatus: 2026-12-1\n---\n"),
+            ("c.md", "---\ndue:\nstatus: \"2026-12-27\"\n---\nnot: this\n"),
+        ])
+        .props();
+        let want = [("due", 3, Holds::Date), ("status", 3, Holds::Text), ("up", 2, Holds::List), ("done", 1, Holds::Check), ("empty", 1, Holds::Nothing)];
+        assert_eq!(p.iter().map(|p| (p.name.as_str(), p.count, p.holds)).collect::<Vec<_>>(), want);
     }
 
     #[test]

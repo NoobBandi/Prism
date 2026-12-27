@@ -233,6 +233,7 @@ fn call_in(home: &Path, cmd: &str, args: &Value) -> Option<Result<Value, String>
         }),
         "docs_names" => docs(home).map(|d| with_index(&d, |i| i.list().into_iter().map(|n| json!({ "path": n.path, "title": n.title, "aliases": n.aliases })).collect())),
         "docs_tags" => docs(home).and_then(|d| out(Ok(with_index(&d, |i| i.tags())))),
+        "docs_props" => docs(home).and_then(|d| out(Ok(with_index(&d, |i| i.props())))),
         "docs_about" => docs(home).and_then(|d| with_index(&d, |i| about(i, path()?))),
         "docs_graph" => docs(home).and_then(|d| graph(home, &d, args)),
         "docs_resolve" => docs(home).and_then(|d| {
