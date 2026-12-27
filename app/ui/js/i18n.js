@@ -315,6 +315,8 @@ const zhTW = {
   'approval.hideDiff': '收起差異',
   'approval.moreArgs': '顯示全部參數（{n} 行）',
   'approval.lessArgs': '收起參數',
+  'approval.goneFile': '刪除檔案',
+  'approval.nFiles': '{n} 個檔案',
 
   'turn.interrupted': '已停止',
   'turn.max_steps': '已達單次任務步數上限',
@@ -831,6 +833,8 @@ const en = {
   'approval.hideDiff': 'Hide the diff',
   'approval.moreArgs': 'Show all arguments ({n} lines)',
   'approval.lessArgs': 'Show fewer',
+  'approval.goneFile': 'deleted file',
+  'approval.nFiles': '{n} files',
 
   'turn.interrupted': 'Stopped',
   'turn.max_steps': 'Step limit reached for this task',

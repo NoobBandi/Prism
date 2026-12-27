@@ -428,15 +428,16 @@ function titleOf(req) {
   const a = req.approval || {};
   const kind = a.kind;
   const base = String(a.path || '').split(/[\\/]/).pop();
-  const files = String(a.path || '').split(',');
-  const remoteFile = files.length > 1 ? `${files.length} files` : base || a.path;
+  // Several files come as `a, b`: how many, as the names are right below.
+  const files = String(a.path || '').split(', ');
+  const changed = files.length > 1 ? t('approval.nFiles', { n: files.length }) : base || a.path;
   const host = a.host_label || a.host;
   if (kind === 'command' && a.sandbox_denied) return t('sandbox.qRerun');
   if (kind === 'remote_command') return t('approval.qRemote', { host });
-  if (kind === 'remote_file_change') return t('approval.qRemoteFile', { f: remoteFile, host });
+  if (kind === 'remote_file_change') return t('approval.qRemoteFile', { f: changed, host });
   if (kind === 'remote_file_read') return t('approval.qRemoteRead', { f: base || a.path, host });
   if (kind === 'command') return t('approval.qCommand');
-  if (kind === 'file_change') return t('approval.qFile', { f: base || a.path });
+  if (kind === 'file_change') return t('approval.qFile', { f: changed });
   if (kind === 'mcp_tool') return t('approval.qMcp', { tool: a.tool, server: a.server });
   if (req.tool === 'web_fetch') return t('approval.qWeb', { host: webOf(a).host || t('approval.thisSite') });
   return t('approval.qOther', { tool: req.tool });
