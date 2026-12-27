@@ -58,6 +58,10 @@
 /* Images */
 .lv-img { text-indent: 0; }
 .lv-img img { max-width: 100%; height: auto; border-radius: 6px; vertical-align: middle; }
+.lv-img:has(.lv-grip) { position: relative; display: inline-block; max-width: 100%; vertical-align: middle; }
+.lv-grip { position: absolute; right: 0; bottom: 0; width: 22px; height: 22px; cursor: nwse-resize; touch-action: none; opacity: 0; transition: opacity .12s; }
+.lv-grip::after { content: ""; position: absolute; right: 6px; bottom: 6px; width: 8px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; border-radius: 0 0 3px 0; filter: drop-shadow(0 0 1px rgba(0, 0, 0, .8)); }
+.lv-img:is(:hover, [data-sizing]) .lv-grip { opacity: 1; }
 .lv-img[data-missing] { font-size: 13px; color: var(--muted-foreground); }
 .tb .lv-img img { max-width: 220px; max-height: 160px; }
 /* One from the web, until it is asked for. */

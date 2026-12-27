@@ -9,7 +9,7 @@ import {
   completionStatus, defaultKeymap, ensureSyntaxTree, keymap, redo, selectAll, syntaxTree, tooltips, undo,
 } from '../../vendor/codemirror/codemirror.js';
 import { getLang, t } from '../i18n.js';
-import { PICTURE_FILE, pictureEl } from './picture.js';
+import { PICTURE_FILE, pictureEl, sizeIn } from './picture.js';
 import { addressesIn } from './web.js';
 
 /** What the page around the editor provides (editor.js fills it in). Read from
@@ -176,7 +176,7 @@ function popupButton(cls, text, run) {
 const PLUS = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>';
 const GRIP = `<svg width="14" height="10" viewBox="0 0 14 10" fill="currentColor" aria-hidden="true">${[3, 7].map((y) => [3, 7, 11].map((x) => `<circle cx="${x}" cy="${y}" r="1.1"/>`).join('')).join('')}</svg>`;
 
-const INLINE = /!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]|!\[([^\]]*)\]\(<?([^)>\s]+)>?\)|\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|\[([^\]\n]+)\]\(<?((?:[^()\s<>]|\([^()\s]*\))+)>?(?:\s+"[^"]*")?\)|<(https?:[^\s<>]+)>|\*\*([^*]+)\*\*|\*([^*]+)\*|~~([^~]+)~~|`([^`]+)`|\n/g;
+const INLINE = /!\[\[([^\]|]+)(?:\|([^\]]*))?\]\]|!\[([^\]]*)\]\(<?([^)>\s]+)>?\)|\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|\[([^\]\n]+)\]\(<?((?:[^()\s<>]|\([^()\s]*\))+)>?(?:\s+"[^"]*")?\)|<(https?:[^\s<>]+)>|\*\*([^*]+)\*\*|\*([^*]+)\*|~~([^~]+)~~|`([^`]+)`|\n/g;
 
 /** A drawn link; linkUnder() reads where it leads. */
 function linkEl(cls, words, to) {
@@ -206,9 +206,13 @@ function addWords(el, text) {
 function drawText(el, text, host, sized) {
   let last = 0;
   for (const m of text.matchAll(INLINE)) {
-    const [all, embed, alt, address, target, words, label, page, bare, bold, italic, strike, code] = m;
+    const [all, embed, about, alt, address, target, words, label, page, bare, bold, italic, strike, code] = m;
     addWords(el, text.slice(last, m.index));
-    if (host.picture && (address || PICTURE_FILE.test(embed))) el.append(pictureEl(address || embed.trim(), alt || '', host.picture(address || embed.trim()), sized));
+    const src = address || embed?.trim();
+    if (host.picture && (address || PICTURE_FILE.test(src))) {
+      const size = sizeIn((embed ? about : alt) || '', !!embed);
+      el.append(pictureEl(src, size.alt, host.picture(src), sized, size));
+    }
     else if (embed || address) el.append(all);
     else if (target) el.append(linkEl(host.known(target) ? '' : ' lv-missing', words || target, { target }));
     else if (page || bare) el.append(linkEl(' lv-web', label || bare, { address: page || bare }));

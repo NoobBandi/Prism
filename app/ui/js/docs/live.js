@@ -11,7 +11,7 @@ import {
   Decoration, EditorSelection, EditorView, Prec, ViewPlugin, WidgetType, keymap, startCompletion, syntaxTree,
 } from '../../vendor/codemirror/codemirror.js';
 import { t } from '../i18n.js';
-import { PICTURE_FILE, pictureEl } from './picture.js';
+import { PICTURE_FILE, pictureEl, sizeIn, widthChange } from './picture.js';
 import { frontEnd, frontMatter } from './front.js';
 import { addressAt } from './web.js';
 import { besideTable, docHost, modKey, rebuild, tableEditing } from './table.js';
@@ -132,19 +132,38 @@ class Checkbox extends WidgetType {
   }
 }
 
+const shownIn = new WeakMap(); // the element of a picture → what it shows
+
 class Picture extends WidgetType {
-  constructor(src, alt, picture) {
+  constructor(src, size, picture, fixed) {
     super();
-    Object.assign(this, { src, alt, picture });
+    Object.assign(this, { src, size, picture, fixed });
   }
-  eq(other) {
-    return other.picture === this.picture && other.alt === this.alt;
+  eq({ picture, fixed, size }) {
+    return picture === this.picture && fixed === this.fixed && ['alt', 'width', 'height'].every((k) => size[k] === this.size[k]);
   }
   toDOM(view) {
-    return pictureEl(this.src, this.alt, this.picture, () => view.requestMeasure()); // the line has another height now
+    const el = pictureEl(this.src, this.size.alt, this.picture, () => view.requestMeasure(), this.size, this.fixed ? null : (width) => {
+      const change = widthChange(view.state.doc, view.posAtDOM(el), width);
+      if (change) view.dispatch({ changes: change, userEvent: 'input.resize' });
+    }); // the line has another height now
+    shownIn.set(el, this);
+    return el;
+  }
+  /** Another size only: the picture stays, so nothing flickers. */
+  updateDOM(el, view) {
+    const img = el.querySelector('img');
+    const was = shownIn.get(el);
+    if (!img || was?.picture !== this.picture || was.fixed !== this.fixed) return false;
+    shownIn.set(el, this);
+    img.style.width = this.size.width ? `${this.size.width}px` : '';
+    img.style.height = this.size.height ? `${this.size.height}px` : '';
+    img.alt = this.size.alt;
+    view.requestMeasure();
+    return true;
   }
   ignoreEvent(e) {
-    return !!e.target.closest?.('button');
+    return !!e.target.closest?.('button, .lv-grip');
   }
 }
 
@@ -216,9 +235,9 @@ function draw(view, sel, inCell) {
     }
   }
   /** An image, unless the caret is in its source or the page shows none. False when it was drawn. */
-  function image(from, to, src, alt = '') {
+  function image(from, to, src, size) {
     if (!host.picture || !src || touched(from, to)) return undefined;
-    hide(from, to, Decoration.replace({ widget: new Picture(src, alt, host.picture(src)) }));
+    hide(from, to, Decoration.replace({ widget: new Picture(src, size, host.picture(src), state.readOnly || inCell) }));
     return false;
   }
 
@@ -289,11 +308,11 @@ function draw(view, sel, inCell) {
     } else if (name === 'Image') {
       const url = node.node.getChild('URL');
       if (!url) return undefined;
-      const alt = state.sliceDoc(from + 2, node.node.getChildren('LinkMark')[1].from);
-      return image(from, to, addressOf(state, url), alt);
+      const words = state.sliceDoc(from + 2, node.node.getChildren('LinkMark')[1].from);
+      return image(from, to, addressOf(state, url), sizeIn(words, false));
     } else if (name === 'WikiEmbed') {
-      const src = state.sliceDoc(from + 3, to - 2).split('|')[0].trim();
-      if (PICTURE_FILE.test(src)) image(from, to, src);
+      const [src, ...words] = state.sliceDoc(from + 3, to - 2).split('|');
+      if (PICTURE_FILE.test(src.trim())) image(from, to, src.trim(), sizeIn(words.join('|'), true));
     } else if (name === 'ListMark') listMark(from, to);
     else if (name === 'TaskMarker') taskMarker(from, to);
     else if (name === 'Blockquote') quote(from, to);
