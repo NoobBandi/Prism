@@ -207,8 +207,9 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
   - Changes to the person's notes (`notes_write`, `notes_edit`, `notes_move`)
     ask with `approval.kind == "note_change"` (`{path, diff, created, to?,
     links}`; paths in the documents folder; `to`: it is moved there, and the
-    links to it in `links` other notes change too). Their `file_changes`
-    entries have `note` (`{mtime_ms, version?, from?}`): give it to
+    links to it in `links` other notes change too; without `to`, those to
+    headings that get other words). Their `file_changes` entries have `note`
+    (`{mtime_ms, version?, from?, links?: {notes, parts}}`): give it to
     `docs_undo` to take the change back. They are not in the workspace, so
     there is no checkpoint for them.
   - `session_configured` has `ssh_hosts` (left out when empty): the hosts
@@ -591,7 +592,7 @@ One folder of Markdown notes. Paths are relative to it, with `/`; names that sta
 | `docs_search` | `{ query, limit? }` | `{ path, title, title_ranges, line, snippet, ranges }[]`, best first |
 | `docs_trash` | `{ path }` | `null`, moved to the system's Trash |
 | `docs_versions` / `docs_version_text` | `{ path }` / `{ path, at_ms }` | `{ at_ms, size }[]`, newest first / the text |
-| `docs_undo` | `{ path, undo, force? }` | `null` — takes a change by the AI back (`undo`: the change's `note`, see `file_changes`): the text before it, the place before a move (links go along), or the Trash for a note made new. What it says now is kept as an old version. `changed_since`: it was changed after that; `force` does it anyway |
+| `docs_undo` | `{ path, undo, force? }` | `null` — takes a change by the AI back (`undo`: the change's `note`, see `file_changes`): the text before it, the place before a move (links go along), links in other notes that went along with a heading, or the Trash for a note made new. What it says now is kept as an old version. `changed_since`: it was changed after that; `force` does it anyway |
 | `docs_keep` | `{ path, text }` | `null` — keeps a text as an old version without saving it (the side of a conflict that was not chosen) |
 | `docs_add_picture` | `{ dir, name, data }` or `{ dir, path }` | `Entry` — puts a picture (base64, or a file on this computer) into `dir`, made when missing; the same picture under the same name is used again, a taken name gets a number, and one from inside the folder is not copied. Errors: `not_a_picture`, `picture_too_large` (over 25 MB), `not_found` |
 | `docs_web_picture` | `{ url }` | a `data:` address of a picture on the web, for showing only; asked for with a click, and only from public addresses |

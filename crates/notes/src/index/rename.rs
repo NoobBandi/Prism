@@ -105,14 +105,22 @@ impl Index {
         })
     }
 
+    /// The headings that links of `path` to itself lead to, in `text`.
+    pub(super) fn own_links(&self, path: &str, text: &str) -> Vec<String> {
+        self.to_headings(path, &parse(text).links, path).map(|(_, h)| h.to_string()).collect()
+    }
+
+    /// The links in other notes to headings of `path`: the note, and what it says for the heading.
+    pub(super) fn links_into(&self, path: &str) -> Vec<(String, String)> {
+        let others = self.notes().filter(|&i| self.path(i) != path);
+        others.flat_map(|i| self.to_headings(self.path(i), &self.files[i].note.links, path).map(move |(_, h)| (self.path(i).to_string(), h.to_string()))).collect()
+    }
+
     /// The headings of `path` that links lead to, each once, as the links write
     /// them (`Heading`, `Heading#Deeper`). `text`: what the note itself says now.
     pub fn headings_used(&self, path: &str, text: &str) -> Vec<String> {
-        let own = parse(text).links;
-        let mut used: Vec<String> = self.to_headings(path, &own, path).map(|(_, h)| h.to_string()).collect();
-        for i in self.notes().filter(|&i| self.path(i) != path) {
-            used.extend(self.to_headings(self.path(i), &self.files[i].note.links, path).map(|(_, h)| h.to_string()));
-        }
+        let mut used = self.own_links(path, text);
+        used.extend(self.links_into(path).into_iter().map(|(_, h)| h));
         used.sort_unstable();
         used.dedup();
         used

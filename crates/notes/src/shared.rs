@@ -138,6 +138,18 @@ pub struct Undo {
     /// Where it was before it was moved.
     #[serde(default)]
     pub from: Option<String>,
+    /// Links in other notes that went along with its headings.
+    #[serde(default)]
+    pub links: Option<Relinked>,
+}
+
+/// Links that got other words with a heading.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Relinked {
+    /// The notes they are in.
+    pub notes: Vec<String>,
+    /// What they say now → what they said.
+    pub parts: HashMap<String, String>,
 }
 
 /// Takes a change to `path` back. `changed_since` when the note was changed
@@ -157,7 +169,11 @@ pub fn undo(d: &Docs, path: &str, u: &Undo, force: bool) -> Res<()> {
     };
     let Some(at) = u.version else { return if u.from.is_some() { Ok(()) } else { d.trash(path) } };
     let (text, now) = (d.version_text(path, at)?, d.read(path)?);
-    d.save(&Save { path, text: &text, crlf: now.eol == "crlf", expected_mtime_ms: Some(now.mtime_ms), keep: true }).map(|_| ())
+    d.save(&Save { path, text: &text, crlf: now.eol == "crlf", expected_mtime_ms: Some(now.mtime_ms), keep: true })?;
+    if let Some(l) = &u.links {
+        relink(d, path, &l.parts, Some(&l.notes));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -195,7 +211,7 @@ mod tests {
         let read = |p: &str| d.read(p).unwrap().text;
 
         let e = d.save(&Save { path: "a/Menu.md", text: "two\n", keep: true, ..Default::default() }).unwrap();
-        let u = Undo { mtime_ms: e.mtime_ms, version: Some(d.versions("a/Menu.md").unwrap()[0].at_ms), from: None };
+        let u = Undo { mtime_ms: e.mtime_ms, version: Some(d.versions("a/Menu.md").unwrap()[0].at_ms), from: None, links: None };
         undo(&d, "a/Menu.md", &u, false).unwrap();
         assert_eq!(read("a/Menu.md"), "one\n");
         assert_eq!(d.version_text("a/Menu.md", d.versions("a/Menu.md").unwrap()[0].at_ms).unwrap(), "two\n", "what it said is kept");
@@ -208,14 +224,14 @@ mod tests {
         let m = move_with_links(&d, "a/Menu.md", "Food.md", true).unwrap();
         assert_eq!((m.entry.path.as_str(), m.links.changed.as_slice()), ("Food.md", ["Plan.md".to_string()].as_slice()));
         assert_eq!(read("Plan.md"), "See [[Food]].\n");
-        undo(&d, "Food.md", &Undo { mtime_ms: m.entry.mtime_ms, version: None, from: Some("a/Menu.md".into()) }, false).unwrap();
+        undo(&d, "Food.md", &Undo { mtime_ms: m.entry.mtime_ms, version: None, from: Some("a/Menu.md".into()), links: None }, false).unwrap();
 
         // Changed and moved in one go: both.
         let before = read("a/Menu.md");
         d.save(&Save { path: "a/Menu.md", text: "three\n", keep: true, ..Default::default() }).unwrap();
         let version = Some(d.versions("a/Menu.md").unwrap()[0].at_ms);
         let m = move_with_links(&d, "a/Menu.md", "Food.md", true).unwrap();
-        undo(&d, "Food.md", &Undo { mtime_ms: m.entry.mtime_ms, version, from: Some("a/Menu.md".into()) }, false).unwrap();
+        undo(&d, "Food.md", &Undo { mtime_ms: m.entry.mtime_ms, version, from: Some("a/Menu.md".into()), links: None }, false).unwrap();
         assert_eq!(read("a/Menu.md"), before);
         assert_eq!((read("Plan.md"), read("a/Menu.md")), ("See [[Menu]].\n".into(), "one\n".into()));
         assert_eq!(undo(&d, "Gone.md", &Undo::default(), true).unwrap_err(), "not_found");

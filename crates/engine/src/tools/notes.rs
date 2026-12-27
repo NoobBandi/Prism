@@ -16,10 +16,10 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use prism_notes::index::{Index, LinkKind};
-use prism_notes::shared::{docs_for_ai, move_with_links, with_index};
+use prism_notes::shared::{docs_for_ai, move_with_links, relink, with_index};
 use prism_notes::store::{clean_name, Docs, Save};
 use prism_notes::{is_note, title_of};
-use prism_protocol::{ApprovalKind, FileChange, NoteUndo};
+use prism_protocol::{ApprovalKind, FileChange, NoteLinks, NoteUndo};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -116,6 +116,18 @@ struct Change {
     old: Option<(String, u64)>,
     new: String,
     crlf: bool,
+    /// Headings with other words: what links in other notes say → what they will say.
+    parts: HashMap<String, String>,
+    /// Headings that are gone, each with a note that links there.
+    gone: Vec<(String, String)>,
+}
+
+impl Change {
+    fn new(d: &Docs, path: String, crlf: bool, old: Option<(String, u64)>, new: String) -> Self {
+        let Some((text, _)) = &old else { return Change { path, old, new, crlf, parts: HashMap::new(), gone: Vec::new() } };
+        let f = with_index(d, |i| i.follow(&path, text, &new));
+        Change { path, old, new: f.text, crlf, parts: f.parts, gone: f.gone }
+    }
 }
 
 type Out<T> = Result<T, ToolError>;
@@ -350,9 +362,9 @@ impl Notes {
                 if self.known().read.get(&path) != Some(&n.mtime_ms) {
                     return Err(failed(format!("{path} already exists. Read it as it is now with notes_read before replacing its whole text; for a part of it use notes_edit.")));
                 }
-                Ok(Change { path, crlf: n.eol == "crlf", old: Some((n.text, n.mtime_ms)), new })
+                Ok(Change::new(d, path, n.eol == "crlf", Some((n.text, n.mtime_ms)), new))
             }
-            Err(e) if e == "not_found" => Ok(Change { path, old: None, new, crlf: false }),
+            Err(e) if e == "not_found" => Ok(Change::new(d, path, false, None, new)),
             Err(e) => Err(explain(e, &path)),
         }
     }
@@ -389,7 +401,7 @@ impl Notes {
         if new == n.text {
             return Err(failed(format!("These edits change nothing in {path}.")));
         }
-        Ok(Change { path, crlf: n.eol == "crlf", old: Some((n.text, n.mtime_ms)), new })
+        Ok(Change::new(d, path, n.eol == "crlf", Some((n.text, n.mtime_ms)), new))
     }
 
     fn plan_move(&self, d: &Docs, a: &MoveArgs) -> Out<(String, String)> {
@@ -427,10 +439,29 @@ impl Notes {
         let version = c.old.as_ref().and_then(|_| d.versions(&e.path).ok()?.first().map(|v| v.at_ms));
         self.known().read.insert(e.path.clone(), e.mtime_ms);
         let mut change = file_change(&e.path, c.old.as_ref().map(|o| o.0.as_str()), Some(&c.new));
-        change.note = Some(NoteUndo { mtime_ms: e.mtime_ms, version, from: None });
+        change.note = Some(NoteUndo { mtime_ms: e.mtime_ms, version, from: None, links: None });
+        let headings = self.headings_changed(d, &c, change.note.as_mut().expect("just set"));
         let missing: Vec<String> = with_index(d, |i| i.outgoing(&e.path).into_iter().filter(|l| l.path.is_none()).map(|l| l.link.target).collect::<BTreeSet<_>>().into_iter().take(LINKS).collect());
         let hint = if missing.is_empty() { String::new() } else { format!(" Links in it that lead to no note yet: {}.", missing.join(", ")) };
-        Ok(ToolOutput::ok(format!("{} {} (+{} −{} lines).{hint}", if c.old.is_some() { "Changed" } else { "Created" }, e.path, change.added, change.removed)).with_changes(vec![change]))
+        Ok(ToolOutput::ok(format!("{} {} (+{} −{} lines).{headings}{hint}", if c.old.is_some() { "Changed" } else { "Created" }, e.path, change.added, change.removed)).with_changes(vec![change]))
+    }
+
+    /// Lets the links in other notes follow the headings, and says what happened to them.
+    fn headings_changed(&self, d: &Docs, c: &Change, undo: &mut NoteUndo) -> String {
+        let mut said = String::new();
+        let done = if c.parts.is_empty() { Default::default() } else { relink(d, &c.path, &c.parts, None) };
+        if !done.changed.is_empty() {
+            said = format!(" Links to the headings that got other words were changed in {}.", done.changed.join(", "));
+            undo.links = Some(NoteLinks { notes: done.changed, parts: c.parts.iter().map(|(old, new)| (new.clone(), old.clone())).collect() });
+        }
+        if !done.left.is_empty() {
+            said.push_str(&format!(" Links to these headings in {} could not be changed.", done.left.join(", ")));
+        }
+        if !c.gone.is_empty() {
+            let rows: Vec<String> = c.gone.iter().take(LINKS).map(|(part, note)| format!("#{part} (in {note})")).collect();
+            said.push_str(&format!(" Links that lead to a heading that is gone now: {}. Tell the person, or offer to put them right.", rows.join(", ")));
+        }
+        said
     }
 
     fn run_move(&self, d: &Docs, from: &str, to: &str) -> Out<ToolOutput> {
@@ -449,7 +480,7 @@ impl Notes {
         let n = m.links.changed.iter().filter(|p| *p != to).count();
         let links = if n > 0 { format!(" The links to it in {n} other notes were changed.") } else { String::new() };
         let left = if m.links.left.is_empty() { String::new() } else { format!(" Links in these could not be changed: {}.", m.links.left.join(", ")) };
-        let change = FileChange { note: Some(NoteUndo { mtime_ms: m.entry.mtime_ms, version: None, from: Some(from.to_string()) }), ..file_change(to, Some(""), Some("")) };
+        let change = FileChange { note: Some(NoteUndo { mtime_ms: m.entry.mtime_ms, version: None, from: Some(from.to_string()), links: None }), ..file_change(to, Some(""), Some("")) };
         Ok(ToolOutput::ok(format!("Moved {from} to {to}.{links}{left}")).with_changes(vec![change]))
     }
 
@@ -465,12 +496,13 @@ impl Notes {
             Kind::Write => self.plan_write(&d, &parse_args(args)?)?,
             Kind::Edit => self.plan_edit(&d, &parse_args(args)?)?,
         };
+        let links = if c.parts.is_empty() { 0 } else { with_index(&d, |i| i.relink(&c.path, &c.parts)).len() as u32 };
         let mut k = self.known();
         if k.shown.len() > 100 {
             k.shown.clear(); // proposals nobody answered
         }
         k.shown.insert(args.to_string(), c.old.as_ref().map(|o| o.1));
-        Ok(ApprovalKind::NoteChange { diff: unified_diff(&c.path, c.old.as_ref().map(|o| o.0.as_str()), Some(&c.new)), created: c.old.is_none(), path: c.path, to: None, links: 0 })
+        Ok(ApprovalKind::NoteChange { diff: unified_diff(&c.path, c.old.as_ref().map(|o| o.0.as_str()), Some(&c.new)), created: c.old.is_none(), path: c.path, to: None, links })
     }
 
     fn run(&self, kind: Kind, args: &Value) -> Out<ToolOutput> {
@@ -523,7 +555,7 @@ impl Tool for NoteTool {
                  Search first, so that nothing is written twice; write in the language of their notes, link related notes as [[Title]], and don't repeat the title as a heading. \
                  To change a part of a note use notes_edit."
             }
-            Kind::Edit => "Change parts of a note, leaving the rest as it is. The person sees the change and decides. Change only what was asked for.",
+            Kind::Edit => "Change parts of a note, leaving the rest as it is. The person sees the change and decides. Change only what was asked for. When a heading gets other words, the links to it in this and other notes go along by themselves.",
             Kind::Move => "Rename a note or move it to another folder; the links to it in other notes go along. The person is asked first.",
         }
     }

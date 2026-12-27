@@ -11,6 +11,7 @@
 //! `[...text]` in JavaScript), ranges inside a note count bytes.
 
 mod fold;
+mod follow;
 mod parse;
 mod rename;
 mod resolve;
@@ -21,6 +22,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+pub use follow::Follow;
 pub use parse::{parse, Heading, Holds, Link, LinkKind, Note};
 pub use rename::{apply_edits, Edit, NoteEdits};
 pub use search::SearchHit;

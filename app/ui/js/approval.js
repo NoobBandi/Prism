@@ -381,6 +381,7 @@ function mcpInset(a, folds = true) {
 /** A change to a note: the text's, or where the note goes. */
 function noteBody(a, folds = true) {
   if (!a.to) return html`${fileInset(a.path, a.diff, '', folds)}
+    ${a.links ? html`<p class="pr-approve-note is-remote">${icon('link', 12)}<span>${t(a.links === 1 ? 'nt.headLinks1' : 'nt.headLinks', { n: a.links })}</span></p>` : ''}
     <p class="pr-approve-note is-remote">${icon('undo', 12)}<span>${t(a.created ? 'nt.newNote' : 'nt.editNote')}</span></p>`;
   return html`<div class="pr-ap-inset pr-ap-cmd">
       <div class="pr-approve-remote-read">${icon('file', 13)}<span class="pr-mono">${a.path}</span></div>

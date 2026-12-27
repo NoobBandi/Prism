@@ -1,5 +1,7 @@
 //! Events emitted by a thread to front-ends.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::errors::ProviderErrorInfo;
@@ -52,7 +54,8 @@ pub enum ApprovalKind {
         /// Where it goes, for a move.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<String>,
-        /// How many other notes have links that go along with the move.
+        /// How many other notes have links that go along with the move, or with
+    /// headings that get other words.
         #[serde(default)]
         links: u32,
     },
@@ -155,6 +158,17 @@ pub struct NoteUndo {
     /// Where it was before it was moved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// Links in other notes that went along with headings that got other words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub links: Option<NoteLinks>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteLinks {
+    /// The notes they are in.
+    pub notes: Vec<String>,
+    /// What they say now for the heading → what they said.
+    pub parts: BTreeMap<String, String>,
 }
 
 impl FileChange {

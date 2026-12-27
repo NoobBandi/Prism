@@ -86,7 +86,7 @@ Linked notes in the way of Obsidian, on a page of their own. Off until you switc
 
 - **Plain files**: a folder of Markdown files that you choose, with subfolders. Nothing is converted, so any other editor can open them. A change made outside while you write is noticed, both versions are kept, and earlier versions of every note can be brought back.
 - **Writing**: the text is formatted where you write it; the marks show only where the caret is. A `/` menu, tables edited in place (rows and columns are added, moved and removed by hand), checklists, code and several tabs.
-- **Links**: `[[Note]]`, `[[Note#Heading]]` and a link to any paragraph, list item or table with `[[Note#^`. Resting on a link shows what it leads to. When a note or folder is renamed or moved, the links to it can go along, and links to a heading follow when it gets other words.
+- **Links**: `[[Note]]`, `[[Note#Heading]]` and a link to any paragraph, list item or table with `[[Note#^`. Resting on a link shows what it leads to. When a note or folder is renamed or moved, the links to it can go along, and links to a heading follow when you or the AI give it other words.
 - **Properties**: tags, aliases and other fields at the top of a note as a form, with links to click, a calendar for dates and the names your other notes use.
 - **Pictures**: paste or drop them and they are copied into the folder. Drag a corner to change the width; the text behind a picture stays out of sight until you ask for it with a right click. One from the web loads only when you click it.
 - **Finding your way**: a list you can arrange by hand, search in all notes and by tag, an outline, the notes that link to this one or mention its name, and a graph of all of them or of those around this one.

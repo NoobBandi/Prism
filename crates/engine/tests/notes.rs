@@ -118,7 +118,7 @@ async fn a_change_is_shown_first_and_can_be_taken_back() {
     let c = &h.record().file_changes["c1"][0];
     assert_eq!((c.path.as_str(), c.added, c.removed), ("開店計畫/成本試算.md", 2, 1));
     let n = c.note.clone().unwrap();
-    undo(&docs(&f.home).unwrap(), &c.path, &Undo { mtime_ms: n.mtime_ms, version: n.version, from: n.from }, false).unwrap();
+    undo(&docs(&f.home).unwrap(), &c.path, &taken_back(&n), false).unwrap();
     assert_eq!(read(&p), FILES[1].1);
 }
 
@@ -190,6 +190,45 @@ async fn moving_takes_the_links_along() {
     assert!(!call(&f, "notes_move", json!({ "note": "開幕活動", "to": "開幕" })).await.1);
     assert!(f.notes.join("開店計畫/開幕.md").is_file());
     assert!(call(&f, "notes_move", json!({ "note": "開幕", "to": "菜單設計" })).await.1);
+}
+
+/// The page hands `docs_undo` the same JSON.
+fn taken_back(n: &NoteUndo) -> Undo {
+    serde_json::from_value(serde_json::to_value(n).unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn links_follow_a_heading_that_gets_other_words() {
+    let files = [
+        ("菜單.md", "# 菜單\n\n先看 [[#飲料]]。\n\n## 飲料\n\n拿鐵一百四。\n\n## 甜點\n\n肉桂捲每天二十個。\n"),
+        ("成本.md", "照 [[菜單#飲料|那幾杯]] 算，[豆子](菜單.md#飲料) 也是。\n"),
+        ("活動.md", "[[菜單#甜點]] 買一送一，[[菜單]] 上要寫。\n"),
+    ];
+    let f = folder(&files);
+    let at = |i: usize| read(&f.notes.join(files[i].0));
+    let edit = json!({ "note": "菜單", "edits": [{ "old": "## 飲料", "new": "## 喝的" }] });
+    let mut h = start(vec![one("notes_edit", edit), Step::Events(text("done"))], opts(&f, ApprovalPolicy::AlwaysAsk, AgentMode::Build));
+    h.say("go");
+    let evs = h.until(|e| matches!(e, Event::ApprovalRequest { .. })).await;
+    let Some(Event::ApprovalRequest { request_id, approval, .. }) = evs.last() else { panic!() };
+    let ApprovalKind::NoteChange { diff, links, to, .. } = approval else { panic!("{approval:?}") };
+    assert_eq!((*links, to), (1, &None));
+    assert!(diff.contains("+先看 [[#喝的]]。"), "its own link is shown: {diff}");
+    assert_eq!((at(0), at(1)), (files[0].1.into(), files[1].1.into()), "nothing before the answer");
+    h.send(Op::Approval { request_id: request_id.clone(), decision: ApprovalDecision::Approve });
+    let (evs, _) = h.until_turn_complete().await;
+    let said = answer(&evs).0;
+    assert!(said.contains("other words were changed in 成本.md.") && !said.contains("gone"), "{said}");
+    assert_eq!(at(1), "照 [[菜單#喝的|那幾杯]] 算，[豆子](菜單.md#喝的) 也是。\n");
+    assert_eq!(at(2), files[2].1);
+    let c = h.record().file_changes["c1"][0].clone();
+    undo(&docs(&f.home).unwrap(), &c.path, &taken_back(&c.note.unwrap()), false).unwrap();
+    assert_eq!((at(0), at(1)), (files[0].1.into(), files[1].1.into()), "one step back takes all of it back");
+
+    // A section that is taken out: its links stay, and the model hears of them.
+    let (s, bad) = call(&f, "notes_edit", json!({ "note": "菜單", "edits": [{ "old": "## 甜點\n\n肉桂捲每天二十個。\n", "new": "" }] })).await;
+    assert!(!bad && s.contains("gone now: #甜點 (in 活動.md)"), "{s}");
+    assert_eq!(at(2), files[2].1);
 }
 
 #[tokio::test]
