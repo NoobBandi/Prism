@@ -7,7 +7,7 @@ use serde::Serialize;
 use unicode_normalization::UnicodeNormalization;
 
 use super::fold::fold;
-use super::parse::{Link, LinkKind};
+use super::parse::{parse, Link, LinkKind};
 use super::resolve::{last, parent, How, Names};
 use super::Index;
 use crate::is_note;
@@ -94,6 +94,77 @@ impl Index {
     }
 }
 
+
+impl Index {
+    /// The links of `text`, the note at `from`, that lead to a heading of `path`.
+    fn to_headings<'a>(&'a self, from: &'a str, links: &'a [Link], path: &'a str) -> impl Iterator<Item = (&'a Link, &'a str)> {
+        links.iter().filter_map(move |l| {
+            let heading = l.heading.as_deref()?;
+            let to = if l.target.is_empty() { Some(from) } else { self.resolve(from, &l.target, l.kind) };
+            (to == Some(path)).then_some((l, heading))
+        })
+    }
+
+    /// The headings of `path` that links lead to, each once, as the links write
+    /// them (`Heading`, `Heading#Deeper`). `text`: what the note itself says now.
+    pub fn headings_used(&self, path: &str, text: &str) -> Vec<String> {
+        let own = parse(text).links;
+        let mut used: Vec<String> = self.to_headings(path, &own, path).map(|(_, h)| h.to_string()).collect();
+        for i in self.notes().filter(|&i| self.path(i) != path) {
+            used.extend(self.to_headings(self.path(i), &self.files[i].note.links, path).map(|(_, h)| h.to_string()));
+        }
+        used.sort_unstable();
+        used.dedup();
+        used
+    }
+
+    /// The edits that make links to the headings of `path` say what `parts` has
+    /// for them. The note itself is left out: see [`Index::relink_text`].
+    pub fn relink(&self, path: &str, parts: &HashMap<String, String>) -> Vec<NoteEdits> {
+        self.notes()
+            .filter(|&i| self.path(i) != path)
+            .filter_map(|i| {
+                let f = &self.files[i];
+                let edits = self.relink_in(&f.text, self.path(i), &f.note.links, path, parts);
+                (!edits.is_empty()).then(|| NoteEdits { path: self.path(i).to_string(), new_path: self.path(i).to_string(), mtime_ms: f.mtime_ms, size: f.size, edits })
+            })
+            .collect()
+    }
+
+    /// The same for the links of `path` to itself, in `text`, what it says now.
+    pub fn relink_text(&self, path: &str, text: &str, parts: &HashMap<String, String>) -> Vec<Edit> {
+        self.relink_in(text, path, &parse(text).links, path, parts)
+    }
+
+    fn relink_in(&self, text: &str, from: &str, links: &[Link], path: &str, parts: &HashMap<String, String>) -> Vec<Edit> {
+        self.to_headings(from, links, path)
+            .filter_map(|(l, heading)| {
+                let new = parts.get(heading).filter(|n| *n != heading)?;
+                let (start, end) = l.part;
+                let raw = text.get(start..end)?;
+                let text = if l.kind == LinkKind::Markdown {
+                    let (angle, all) = (text[..l.target_start].ends_with('<'), raw.is_ascii() && !heading.is_ascii());
+                    new.split('#').map(|h| address(h, angle, all)).collect::<Vec<_>>().join("#")
+                } else if new.contains(['[', ']', '|', '\n']) {
+                    return None;
+                } else {
+                    quoted(new, l.front.flatten())
+                };
+                Some(Edit { start, end, text })
+            })
+            .collect()
+    }
+}
+
+/// `s` inside the quote mark a property is written with.
+fn quoted(s: &str, quote: Option<u8>) -> String {
+    match quote {
+        Some(b'\'') => s.replace('\'', "''"),
+        Some(b'"') => s.replace('"', "\\\""),
+        _ => s.to_string(),
+    }
+}
+
 /// The same files (ids) before and after the rename.
 struct Plan<'a> {
     before: &'a Names,
@@ -172,11 +243,7 @@ fn write(text: &str, l: &Link, how: How, target: &str, beside: &str) -> Option<E
     }
     let safe = !target.contains(['#', '^', '[', ']', '|', '\\', '`', '\n']) && !target.contains("%%") && !target.contains("<!--") && target.trim() == target;
     if let Some(quote) = l.front {
-        let text = match quote {
-            Some(b'\'') => target.replace('\'', "''"),
-            Some(b'"') => target.replace('"', "\\\""),
-            _ => target.to_string(),
-        };
+        let text = quoted(target, quote);
         return safe.then_some(Edit { start: l.target_start, end: l.target_end, text });
     }
     let shown = l.text.clone().or_else(|| (how == How::Alias && !l.embed).then(|| l.target.clone()));
@@ -337,6 +404,30 @@ mod tests {
         for bad in [vec![e(1, 3)], vec![e(0, 7)], vec![e(0, 3), e(0, 6)], vec![e(3, 0)]] {
             assert_eq!(apply_edits("菜單", &bad), "菜單");
         }
+    }
+
+    #[test]
+    fn links_follow_a_heading() {
+        let own = "# 菜單\n## 飲料\n[[#飲料]] [[菜單#飲料|x]] `[[#飲料]]` [x](#飲料)";
+        let notes = texts(&[
+            ("a.md", "---\nup: \"[[菜單#飲料]]\"\n---\n[[菜單# 飲料 |喝]] ![[開店/菜單#飲料#冬]] [m](開店/菜單.md#%E9%A3%B2%E6%96%99) [n](<開店/菜單.md#飲料>) [[菜單#^飲料]] [[別的#飲料]]\n| [[菜單#飲料\\|字]] |"),
+            ("開店/菜單.md", own),
+            ("別的.md", "[[飲料]]"),
+        ]);
+        let ix = Index::of(&notes);
+        assert_eq!(ix.headings_used("開店/菜單.md", own), ["飲料", "飲料#冬"]);
+        let parts = HashMap::from([("飲料".to_string(), "喝 \"的\"".to_string()), ("飲料#冬".into(), "喝的#冬".into())]);
+        let plan = ix.relink("開店/菜單.md", &parts);
+        assert_eq!((plan.len(), plan[0].path.as_str()), (1, "a.md"));
+        assert_eq!(
+            apply_edits(&notes[0].1, &plan[0].edits),
+            "---\nup: \"[[菜單#喝 \\\"的\\\"]]\"\n---\n[[菜單# 喝 \"的\" |喝]] ![[開店/菜單#喝的#冬]] [m](開店/菜單.md#%E5%96%9D%20%22%E7%9A%84%22) [n](<開店/菜單.md#喝 \"的\">) [[菜單#^飲料]] [[別的#飲料]]\n| [[菜單#喝 \"的\"\\|字]] |"
+        );
+        // What the note itself says now, not what the file says; `[x](#…)` is a link of the web to the parser.
+        let now = format!("一\n{own}");
+        let edits = ix.relink_text("開店/菜單.md", &now, &HashMap::from([("飲料".to_string(), "茶".to_string())]));
+        assert_eq!(apply_edits(&now, &edits), now.replace("[[#飲料]] [[菜單#飲料|x]]", "[[#茶]] [[菜單#茶|x]]").replace("](#飲料)", "](#茶)"));
+        assert!(ix.relink("沒有.md", &parts).is_empty() && ix.relink("開店/菜單.md", &HashMap::new()).is_empty());
     }
 
     /// Folders made by chance, renamed by chance: every link that led to a file

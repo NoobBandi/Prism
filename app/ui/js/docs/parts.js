@@ -62,14 +62,47 @@ export function lineOfPart(lines, part) {
   const last = path.pop();
   if (!last) return 0;
   if (last.startsWith('^')) return lines.findIndex((s) => BLOCK.exec(s)?.[1] === last.slice(1)) + 1;
-  const headings = headingsOf(lines);
+  return headingAt(headingsOf(lines), [...path, last])?.line || 0;
+}
+
+/** The one of `headings` that a link's `['Heading', 'Deeper']` leads to. */
+function headingAt(headings, path) {
+  path = [...path];
+  const last = path.pop();
   const found = headings.filter((h) => sameWords(h.text) === sameWords(last));
   // Of several with these words, the one under the headings that are named before it.
   const under = (h) => {
     const over = above(headings, h).map((x) => sameWords(x.text));
     return path.every((s) => over.includes(sameWords(s)));
   };
-  return (found.find(under) || found[0])?.line || 0;
+  return found.find(under) || found[0];
+}
+
+/**
+ * Heading `i` of `was` is heading `j` of `now`, with other words. Of the parts
+ * that links use (`used`), those that have to change, each with its new words.
+ */
+export function renamedParts(was, now, i, j, used) {
+  const words = inLink(now[j].text);
+  const parts = {};
+  if (!words) return parts;
+  const links = linksOf(now);
+  for (const part of used) {
+    const path = part.split('#').map((s) => s.trim()).filter(Boolean);
+    const h = path.length ? headingAt(was, path) : null;
+    if (!h) continue;
+    const old = sameWords(was[i].text);
+    const mine = h === was[i];
+    const passes = !mine && above(was, h).includes(was[i]);
+    const next = path.map((s, k) => (sameWords(s) === old && (k === path.length - 1 ? mine : mine || passes) ? words : s));
+    const to = headingAt(now, next);
+    let link = next.join('#');
+    // The new words may be those of another heading, too.
+    if (mine && to !== now[j]) link = links[j];
+    else if (!mine && to === now[j]) link = links[now.findIndex((x, k) => k !== j && x.level === h.level && x.text === h.text)] || part;
+    if (link !== path.join('#')) parts[part] = link;
+  }
+  return parts;
 }
 
 const ITEM = /^\s*(?:[-*+]|\d+[.)])\s/;
@@ -166,24 +199,31 @@ export function newName(lines) {
 const LEAD = /^\s*(?:>\s?)*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)?(?:`{3,}|~{3,}|\$\$|\|)?\s*/;
 const inLink = (s) => s.replace(/[#|[\]^]+/g, ' ').replace(/\s+/g, ' ').trim();
 
+/** How a link names each of the headings; '' for one without words. */
+function linksOf(headings) {
+  const count = new Map(); // words → how many headings have them
+  const key = (h) => sameWords(inLink(h.text));
+  for (const h of headings) count.set(key(h), (count.get(key(h)) || 0) + 1);
+  const past = new Set();
+  return headings.map((h) => {
+    const link = inLink(h.text);
+    const under = link && underOf(headings, h, count.get(key(h)));
+    if (!under) return link;
+    // From the second one of the same words on, the link names the heading it stands under.
+    const first = !past.has(key(h));
+    past.add(key(h));
+    return first ? link : `${under}#${link}`;
+  });
+}
+const underOf = (headings, h, same = headings.filter((x) => sameWords(inLink(x.text)) === sameWords(inLink(h.text))).length) =>
+  (same > 1 ? inLink(above(headings, h)[0]?.text || '') : '');
+
 /** What can be written after `[[Note#`: the headings and the blocks, each with its `link`; a block without a name has none. */
 export function partsOf(lines) {
   const headings = headingsOf(lines);
   const top = Math.min(...headings.map((h) => h.level));
-  const seen = new Map(); // words → how many headings have them, and how many came by
-  for (const h of headings) {
-    const key = sameWords(inLink(h.text));
-    seen.set(key, { all: (seen.get(key)?.all || 0) + 1, past: 0 });
-  }
-  const out = [];
-  for (const h of headings) {
-    const link = inLink(h.text);
-    if (!link) continue;
-    const same = seen.get(sameWords(link));
-    const under = same.all > 1 ? inLink(above(headings, h)[0]?.text || '') : '';
-    // From the second one of the same words on, the link names the heading it stands under.
-    out.push({ text: h.text, depth: h.level - top, under, link: under && same.past++ ? `${under}#${link}` : link });
-  }
+  const links = linksOf(headings);
+  const out = headings.map((h, i) => ({ text: h.text, depth: h.level - top, under: links[i] && underOf(headings, h), link: links[i] })).filter((h) => h.link);
   const blocks = [];
   for (const block of blocksOf(lines)) {
     // The first line with words of its own: not a fence, nor `> [!tip]`.

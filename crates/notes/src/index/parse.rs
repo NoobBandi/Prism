@@ -64,6 +64,9 @@ pub struct Link {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     pub line: usize,
+    /// Where the heading or block stands in the text, without its `#`.
+    #[serde(skip)]
+    pub(super) part: (usize, usize),
     /// In the front matter; with the quote mark around the value, if any.
     #[serde(skip)]
     pub(super) front: Option<Option<u8>>,
@@ -404,7 +407,8 @@ impl Parser<'_> {
         let left = pipe.map_or(i, |p| if p > from && self.b[p - 1] == b'\\' { p - 1 } else { p });
         let left = left.max(hash.unwrap_or(from));
         let (a, b) = trimmed(self.t, from, hash.unwrap_or(left));
-        let sub = hash.map_or("", |h| self.t[(h + 1).min(left)..left].trim());
+        let part = hash.map_or((left, left), |h| trimmed(self.t, (h + 1).min(left), left));
+        let sub = &self.t[part.0..part.1];
         if a == b && sub.is_empty() {
             return None;
         }
@@ -424,6 +428,7 @@ impl Parser<'_> {
             target: clean(&self.t[a..b]),
             heading,
             block,
+            part,
             text: pipe.map(|p| clean(self.t[p + 1..i].trim())).filter(|s| !s.is_empty()),
             line: 0,
             front,
@@ -501,6 +506,7 @@ impl Parser<'_> {
             target: decode(&raw[..hash.unwrap_or(raw.len())]),
             heading,
             block,
+            part: (hash.map_or(b, |h| a + h + 1), b),
             text: Some(label.to_string()).filter(|s| !s.is_empty()),
             line: 0,
             front: None,

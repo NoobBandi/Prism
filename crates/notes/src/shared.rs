@@ -2,12 +2,13 @@
 //! AI alike: which folder it is (`$PRISM_HOME/docs.json`), one index of it,
 //! moving a note with the links to it, and taking a change back.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use crate::index::Index;
+use crate::index::{Index, NoteEdits};
 use crate::store::{Docs, Res, Save};
 use crate::{mtime_ms, Entry};
 
@@ -102,6 +103,11 @@ pub fn move_with_links(d: &Docs, from: &str, to: &str, links: bool) -> Res<Moved
     // Worked out before anything moves, for the texts as they are now.
     let plan = if links { with_index(d, |i| i.rename_edits(from, to)) } else { Vec::new() };
     d.relocate(from, to)?;
+    let links = edit_all(d, plan);
+    Ok(Moved { entry: d.entry(to)?, links })
+}
+
+fn edit_all(d: &Docs, plan: Vec<NoteEdits>) -> Links {
     let mut l = Links::default();
     for n in plan {
         match d.edit(&n) {
@@ -109,7 +115,15 @@ pub fn move_with_links(d: &Docs, from: &str, to: &str, links: bool) -> Res<Moved
             Err(_) => l.left.push(n.new_path),
         }
     }
-    Ok(Moved { entry: d.entry(to)?, links: l })
+    l
+}
+
+/// Headings of `path` have other words now: links in other notes that led to
+/// the ones in `parts` get what it has for them. `only`: just in these notes.
+pub fn relink(d: &Docs, path: &str, parts: &HashMap<String, String>, only: Option<&[String]>) -> Links {
+    let mut plan = with_index(d, |i| i.relink(path, parts));
+    plan.retain(|n| only.is_none_or(|o| o.contains(&n.path)));
+    edit_all(d, plan)
 }
 
 /// What it takes to take a change to a note back: neither `version` nor

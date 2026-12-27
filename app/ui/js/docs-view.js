@@ -259,6 +259,9 @@ const idOf = (tab) => (tab.kind === 'graph' ? GRAPH : tab.path);
 
 /** Whether everything written is on the disk, so that the note may be left. */
 async function settled() {
+  editor?.settle();
+  await null;
+  await relinking;
   if (await keeper.save()) return true;
   if (editor?.view.composing) return false;
   $('.dv-alert', root)?.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(5px)' }, { transform: 'translateX(-4px)' }, { transform: 'none' }], { duration: 220 });
@@ -354,6 +357,7 @@ async function bring(tab, { quiet = false, title = false, beside = false, line =
       onHover: lookAt,
       readNote: readNamed,
       onNameBlock: nameBlock,
+      onHeading: (h) => (relinking = relinking.then(() => headingRenamed(h)).catch(fail)),
       onSave: () => keeper.save(),
       resolveImage: pictureIn,
       loadImage: (url) => call('docs_web_picture', { url }),
@@ -537,6 +541,36 @@ async function nameBlock(name, { line, insert, was }) {
   } catch {
     emit('toast', { level: 'error', text: t('dv.err.noName', { name }) });
   }
+}
+
+// A heading of the note got other words, and the links to it get them as well.
+let relinking = Promise.resolve();
+async function headingRenamed({ was, now, i, j }) {
+  const path = keeper.note?.path;
+  const ed = editor;
+  if (!path || !ed) return;
+  const text = () => ed.view.state.doc.toString();
+  const used = await call('docs_headings_used', { path, text: text() });
+  const { renamedParts } = await import('./docs/parts.js');
+  const parts = renamedParts(was, now, i, j, used);
+  if (!Object.keys(parts).length) return;
+  const back = Object.fromEntries(Object.entries(parts).map(([a, b]) => [b, a]));
+  const relink = async (args) => {
+    const done = await call('docs_relink', { path, text: text(), ...args });
+    // The links of the note itself change where one writes: between two keys, never within a word.
+    for (let k = 0, at = text(), { own } = done; own.length && ed === editor && k < 50; k++) {
+      if (ed.change(at, own)) break;
+      await new Promise((r) => setTimeout(r, 120));
+      at = text();
+      ({ own } = await call('docs_relink', { path, text: at, parts: args.parts, only: [] }));
+    }
+    if (done.left.length) emit('toast', { level: 'error', text: t('dv.touchLeft', { names: done.left.map(titleOf).join(t('dv.comma')) }) });
+    if (done.changed.length) await look();
+    return done.changed;
+  };
+  const changed = await relink({ parts });
+  const n = changed.length;
+  if (n) emit('toast', { level: 'success', text: t(n === 1 ? 'dv.relinked1' : 'dv.relinked', { n, name: now[j].text }), action: { label: t('dv.undo'), run: () => relink({ parts: back, only: changed }).catch(fail) } });
 }
 
 /** Opens what a `[words](address)` or a bare address leads to: a web page in the browser, else a file of this folder. */

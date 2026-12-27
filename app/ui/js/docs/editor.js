@@ -21,6 +21,7 @@ import { asText, byForm, front, underFront } from './front.js';
 import { dropAt, intake, showDrop } from './intake.js';
 import { WebLink, WikiLink, isComposing, livePreview } from './live.js';
 import { headingsOf, lineOfPart, nameFor, newName, partsOf } from './parts.js';
+import { headingWatch } from './renamed.js';
 import { difference, docHost, drawnTables, insertTable, pickSize, rebuild } from './table.js';
 
 const fromOutside = Annotation.define(); // not the user's edit
@@ -400,13 +401,14 @@ function goTo(view, { scrollTop, pos, past }) {
  *   the headings `[[Name#` offers.
  * - `onNameBlock(name, { line, insert, was })`: a link to a block of that note was
  *   written which had no name: `insert` goes to the end of that line, which said `was`.
+ * - `onHeading({ was, now, i, j })`: a heading got other words, see renamed.js.
  * - `resolveImage(src)` gives an address to show an image from, or null.
  *   Without it images stay source.
  * - `loadImage(src)` does the same for one from the web, when its place was clicked.
  * - `onPictures(items)`: pictures were pasted or dropped, `[{ file } | { path }]`;
  *   it keeps them and gives what to write between `![[` and `]]` for each.
  */
-export function createDocEditor({ parent, text = '', readOnly = false, notes = () => [], onChange, onFollow, onOpen, onHover, readNote, onNameBlock, onSave, onFront, resolveImage, loadImage, onPictures }) {
+export function createDocEditor({ parent, text = '', readOnly = false, notes = () => [], onChange, onFollow, onOpen, onHover, readNote, onNameBlock, onHeading, onSave, onFront, resolveImage, loadImage, onPictures }) {
   let index = null;
   const pictures = new Map(); // src → see pictureEl()
   const coming = new Set(); // pictures on their way into the note
@@ -499,7 +501,15 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
   // Its last changes arrive a moment after a composition says it is over.
   const busy = () => composing() || performance.now() - composedAt < 60;
 
+  const heads = headingWatch((h) => queueMicrotask(() => onHeading?.(h)));
+
   function updated(u) {
+    if (u.docChanged) {
+      // What came from outside is no writing: the links to it are somebody else's.
+      if (u.transactions.some((tr) => tr.annotation(fromOutside))) heads.forget();
+      else heads.changed(u);
+    }
+    if (!composing()) heads.settle(u.state, !u.view.hasFocus && u.focusChanged);
     if (u.state.field(front) !== u.startState.field(front)) onFront?.();
     if (!u.docChanged) return;
     if (!busy() && waiting.text === null) given = [];
@@ -603,9 +613,18 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
     restore({ state, place }) {
       forget();
       given = [];
+      heads.forget();
       view.setState(state.update({ effects: hostSlot.reconfigure(provide()) }).state);
       goTo(view, place);
     },
+    /** Puts changes worked out for `text` in; false: it says something else now, or a word is being composed. */
+    change(text, changes) {
+      if (busy() || view.state.readOnly || view.state.doc.toString() !== text) return false;
+      view.dispatch({ changes, userEvent: 'input.links' });
+      return true;
+    },
+    /** The caret goes elsewhere: a heading it stands in has its words now. */
+    settle: () => heads.settle(view.state, true),
     setReadOnly(on) {
       if (mustWait()) {
         waiting.readOnly = on;

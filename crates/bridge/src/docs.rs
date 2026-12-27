@@ -12,7 +12,7 @@ use base64::Engine as _;
 use prism_config::prism_home;
 use prism_notes::index::{Index, LinkKind};
 use prism_notes::layout::{moved, places};
-use prism_notes::shared::{docs, move_with_links, undo, with_index, Settings, Undo};
+use prism_notes::shared::{docs, move_with_links, relink, undo, with_index, Settings, Undo};
 use prism_notes::store::{picture_kind, Docs, Save};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -216,6 +216,21 @@ fn call_in(home: &Path, cmd: &str, args: &Value) -> Option<Result<Value, String>
             let plan = with_index(&d, |i| i.rename_edits(path, &to));
             Ok(plan.iter().map(|n| json!({ "path": n.path, "links": n.edits.len() })).collect())
         }),
+        "docs_headings_used" => docs(home).and_then(|d| {
+            let (path, text) = (path()?, arg(args, "text")?);
+            Ok(json!(with_index(&d, |i| i.headings_used(path, text))))
+        }),
+        "docs_relink" => docs(home).and_then(|d| {
+            let (path, text) = (path()?, arg(args, "text")?);
+            let parts = serde_json::from_value(args["parts"].clone()).map_err(|_| "parts is required")?;
+            let only: Option<Vec<String>> = serde_json::from_value(args["only"].clone()).map_err(|e| e.to_string())?;
+            let own = with_index(&d, |i| i.relink_text(path, text, &parts));
+            // The page counts as JavaScript does.
+            let at = |byte: usize| text[..byte].encode_utf16().count();
+            let own: Vec<Value> = own.iter().map(|e| json!({ "from": at(e.start), "to": at(e.end), "insert": e.text })).collect();
+            let links = relink(&d, path, &parts, only.as_deref());
+            Ok(json!({ "own": own, "changed": links.changed, "left": links.left }))
+        }),
         "docs_names" => docs(home).map(|d| with_index(&d, |i| i.list().into_iter().map(|n| json!({ "path": n.path, "title": n.title, "aliases": n.aliases })).collect())),
         "docs_tags" => docs(home).and_then(|d| out(Ok(with_index(&d, |i| i.tags())))),
         "docs_about" => docs(home).and_then(|d| with_index(&d, |i| about(i, path()?))),
@@ -284,6 +299,25 @@ mod tests {
         let st = call("docs_state", json!({})).unwrap();
         assert_eq!((st["exists"].as_bool(), st["folder"].is_string()), (Some(false), true), "the choice stays while the disk is away");
         assert!(call_in(&home, "file_read", &json!({})).is_none());
+    }
+
+    #[test]
+    fn links_follow_a_heading_that_was_renamed() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().join("home");
+        let call = |cmd: &str, args: Value| call_in(&home, cmd, &args).unwrap();
+        call("docs_open", json!({ "path": d.path().join("Notes"), "create": true })).unwrap();
+        for (title, text) in [("A", "## 冬\n"), ("B", "[[A#冬]]\n"), ("C", "[[A#冬|x]]\n")] {
+            call("docs_new", json!({ "title": title, "text": text })).unwrap();
+        }
+        let text = "## 夏\n😀 [[#冬]]\n";
+        assert_eq!(call("docs_headings_used", json!({ "path": "A.md", "text": text })).unwrap(), json!(["冬"]));
+        let to = |a: &str, b: &str, only: Value| call("docs_relink", json!({ "path": "A.md", "text": text, "parts": { a: b }, "only": only })).unwrap();
+        assert_eq!(to("冬", "夏", Value::Null), json!({ "own": [{ "from": 11, "to": 12, "insert": "夏" }], "changed": ["B.md", "C.md"], "left": [] }));
+        assert_eq!(to("夏", "冬", json!(["C.md"]))["changed"], json!(["C.md"]));
+        let read = |p: &str| call("docs_read", json!({ "path": p })).unwrap()["text"].clone();
+        assert_eq!((read("A.md"), read("B.md"), read("C.md")), (json!("## 冬\n"), json!("[[A#夏]]\n"), json!("[[A#冬|x]]\n")));
+        assert_eq!(call("docs_versions", json!({ "path": "B.md" })).unwrap().as_array().unwrap().len(), 1);
     }
 
     #[test]
