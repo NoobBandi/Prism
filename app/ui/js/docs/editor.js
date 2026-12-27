@@ -20,7 +20,7 @@ import { setHtml } from '../util.js';
 import { asText, byForm, front, underFront } from './front.js';
 import { dropAt, intake, showDrop } from './intake.js';
 import { WebLink, WikiLink, isComposing, livePreview } from './live.js';
-import { headingsOf, lineOfPart, partsOf } from './parts.js';
+import { headingsOf, lineOfPart, nameFor, newName, partsOf } from './parts.js';
 import { difference, docHost, drawnTables, insertTable, pickSize, rebuild } from './table.js';
 
 const fromOutside = Annotation.define(); // not the user's edit
@@ -115,7 +115,14 @@ function noteList(cx) {
   return { from: typed.from + 2, filter: false, options };
 }
 
-/** After `[[Note#`: its headings; after `[[Note#^`: its named blocks. */
+/** The change that names a block of `lines`, which is `doc` or was it a moment ago; null: the block is not there any more. */
+function nameAt(doc, block, lines, id) {
+  const { line, insert } = nameFor(block, id);
+  if (line > doc.lines || doc.line(line).text !== lines[line - 1]) return null;
+  return { from: doc.line(line).to, insert };
+}
+
+/** After `[[Note#`: its headings; after `[[Note#^`: its blocks. One without a name gets one when it is picked. */
 async function partList(cx) {
   if (cx.view?.composing) return null;
   const typed = cx.matchBefore(/\[\[[^\[\]\n|]+/);
@@ -127,21 +134,32 @@ async function partList(cx) {
   if (at < 0 || (name && !host.index().has(name))) return null;
   const lines = await host.lines(name);
   if (!lines) return null;
-  const { headings, blocks } = partsOf(lines);
-  const apply = (link) => (view, _option, from, to) => {
+  const parts = partsOf(lines);
+  const { headings } = parts;
+  // The paragraph the link is written in is not one to lead to.
+  const here = !name && host.isMain(cx.view) ? cx.state.doc.lineAt(cx.pos).number : 0;
+  const blocks = parts.blocks.filter((b) => here < b.from || here > b.to);
+  const apply = (link, unnamed) => (view, _option, from, to) => {
     const closed = view.state.sliceDoc(to, to + 2) === ']]';
+    const id = unnamed && newName(lines);
+    const part = id ? `^${id}` : link;
+    const changes = [{ from, to, insert: `#${part}` }];
+    // In this note both are one step for ⌘Z.
+    const own = id && !name && host.isMain(view) && nameAt(view.state.doc, unnamed, lines, id);
+    if (own) changes.push(own);
     view.dispatch({
-      changes: { from, to, insert: `#${link}` },
-      selection: { anchor: from + 1 + link.length + (closed ? 2 : 0) },
+      changes,
+      selection: { anchor: from + 1 + part.length + (closed ? 2 : 0) + (own && own.from < from ? own.insert.length : 0) },
       effects: rebuild.of(null),
       userEvent: 'input.complete',
     });
+    if (id && !own) host.nameBlock(name, unnamed, lines, id);
   };
   const offered = (from, text) => {
     const words = text.slice(1).split('#').pop().trim();
     const key = fold(words.replace(/^\^/, ''));
     const options = words.startsWith('^')
-      ? blocks.filter((b) => fold(b.text).includes(key) || fold(b.id).includes(key)).map((b) => ({ label: b.text, detail: b.link, apply: apply(b.link) }))
+      ? blocks.filter((b) => fold(b.text).includes(key) || fold(b.id).includes(key)).map((b) => ({ label: b.text, detail: b.link || undefined, apply: apply(b.link, b.id ? null : b) }))
       : headings.filter((h) => fold(h.text).includes(key)).map((h) => ({ label: h.text, detail: h.under || undefined, depth: key ? 0 : h.depth, apply: apply(h.link) }));
     return {
       from,
@@ -380,13 +398,15 @@ function goTo(view, { scrollTop, pos, past }) {
  * - `onHover(link, e)`: the pointer came over a link, `{ target }` or `{ address }` as above.
  * - `readNote(name)` gives the text of the note a link of that name means, for
  *   the headings `[[Name#` offers.
+ * - `onNameBlock(name, { line, insert, was })`: a link to a block of that note was
+ *   written which had no name: `insert` goes to the end of that line, which said `was`.
  * - `resolveImage(src)` gives an address to show an image from, or null.
  *   Without it images stay source.
  * - `loadImage(src)` does the same for one from the web, when its place was clicked.
  * - `onPictures(items)`: pictures were pasted or dropped, `[{ file } | { path }]`;
  *   it keeps them and gives what to write between `![[` and `]]` for each.
  */
-export function createDocEditor({ parent, text = '', readOnly = false, notes = () => [], onChange, onFollow, onOpen, onHover, readNote, onSave, onFront, resolveImage, loadImage, onPictures }) {
+export function createDocEditor({ parent, text = '', readOnly = false, notes = () => [], onChange, onFollow, onOpen, onHover, readNote, onNameBlock, onSave, onFront, resolveImage, loadImage, onPictures }) {
   let index = null;
   const pictures = new Map(); // src → see pictureEl()
   const coming = new Set(); // pictures on their way into the note
@@ -403,6 +423,16 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
     async lines(name) {
       const text = name ? await Promise.resolve(readNote?.(name)).catch(() => null) : view.state.doc.toString();
       return text == null ? null : text.split('\n');
+    },
+    isMain: (v) => v === view,
+    /** Gives a block its name, in this note or in the one of that name. */
+    nameBlock(name, block, lines, id) {
+      if (name) {
+        onNameBlock?.(name, { ...nameFor(block, id), was: lines[block.to - 1] });
+        return;
+      }
+      const change = nameAt(view.state.doc, block, lines, id);
+      if (change) view.dispatch({ changes: change, userEvent: 'input.complete' });
     },
     save: () => onSave?.(),
     cell: () => cellSetup(host),

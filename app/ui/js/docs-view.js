@@ -353,6 +353,7 @@ async function bring(tab, { quiet = false, title = false, beside = false, line =
       onOpen: openAddress,
       onHover: lookAt,
       readNote: readNamed,
+      onNameBlock: nameBlock,
       onSave: () => keeper.save(),
       resolveImage: pictureIn,
       loadImage: (url) => call('docs_web_picture', { url }),
@@ -513,6 +514,29 @@ async function readNamed(name) {
   const path = await call('docs_resolve', { from: shown?.path || '', target: name });
   if (!path || !isNote(path)) return null;
   return path === shown?.path ? editor.view.state.doc.toString() : (await call('docs_read', { path })).text;
+}
+
+/** A block of the note of that name gets the name a link to it was just written with. */
+async function nameBlock(name, { line, insert, was }) {
+  try {
+    const path = await call('docs_resolve', { from: shown?.path || '', target: name });
+    if (path === shown?.path) {
+      const { doc } = editor.view.state;
+      const l = line <= doc.lines ? doc.line(line) : null;
+      if (l?.text !== was) throw new Error('changed_on_disk');
+      editor.view.dispatch({ changes: { from: l.to, insert }, userEvent: 'input.complete' });
+      return;
+    }
+    const n = await call('docs_read', { path });
+    const lines = n.text.split('\n');
+    if (n.readonly || lines[line - 1] !== was) throw new Error('changed_on_disk');
+    lines[line - 1] += insert;
+    await call('docs_save', { path, text: lines.join('\n'), eol: n.eol, expected_mtime_ms: n.mtime_ms, keep: false });
+    await looking;
+    await look();
+  } catch {
+    emit('toast', { level: 'error', text: t('dv.err.noName', { name }) });
+  }
 }
 
 /** Opens what a `[words](address)` or a bare address leads to: a web page in the browser, else a file of this folder. */

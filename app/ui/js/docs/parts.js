@@ -72,6 +72,68 @@ export function lineOfPart(lines, part) {
   return (found.find(under) || found[0])?.line || 0;
 }
 
+const ITEM = /^\s*(?:[-*+]|\d+[.)])\s/;
+const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+const TABLE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+
+/**
+ * What a `^block` can name, in the order of the text: paragraphs, list items,
+ * and tables, quotes, code and formulas, which have theirs on a line of its
+ * own (`apart`). `from` and `to` are the lines it takes, `at` the line of its name.
+ */
+export function blocksOf(lines) {
+  const heads = new Set();
+  for (const { line } of headingsOf(lines)) {
+    heads.add(line);
+    if (!/^ {0,3}#/.test(lines[line - 1])) heads.add(line + 1); // underlined
+  }
+  const text = (n) => lines[n - 1];
+  const blank = (n) => !text(n).trim();
+  const quote = (n) => /^ {0,3}>/.test(text(n));
+  const wall = (n) => /^ {0,3}(`{3,}|~{3,})/.exec(text(n))?.[1];
+  const table = (n) => n < lines.length && text(n).includes('|') && text(n + 1).includes('|') && TABLE.test(text(n + 1));
+  const alone = (n) => /^\s*\^[\w-]+\s*$/.test(text(n));
+  const starts = (n) => blank(n) || heads.has(n) || quote(n) || !!wall(n) || ITEM.test(text(n)) || alone(n) || RULE.test(text(n)) || /^\s*\$\$/.test(text(n));
+  const out = [];
+  let n = 1;
+  if (lines[0]?.trimEnd() === '---') {
+    const end = lines.findIndex((s, i) => i && /^(---|\.\.\.)\s*$/.test(s));
+    n = end < 0 ? lines.length + 1 : end + 2;
+  }
+  while (n <= lines.length) {
+    const from = n;
+    if (alone(n)) {
+      // It names what stands before it, when that has no name yet.
+      const before = out.at(-1);
+      if (before && !before.id && lines.slice(before.to, n - 1).every((s) => !s.trim())) Object.assign(before, { id: BLOCK.exec(text(n))[1], at: n });
+      n++;
+      continue;
+    }
+    if (blank(n) || heads.has(n) || RULE.test(text(n))) {
+      n++;
+      continue;
+    }
+    let apart = true;
+    const fence = wall(n);
+    if (fence) {
+      const close = new RegExp(`^ {0,3}\\${fence[0]}{${fence.length},}\\s*$`);
+      while (n < lines.length && !close.test(text(n + 1))) n++;
+      n++;
+    } else if (/^\s*\$\$/.test(text(n))) {
+      if (!/\$\$\s*$/.test(text(n).replace(/^\s*\$\$/, ''))) while (n < lines.length && !/\$\$\s*$/.test(text(++n)));
+    } else if (quote(n)) while (n < lines.length && quote(n + 1)) n++;
+    else if (table(n)) while (n < lines.length && !blank(n + 1) && !alone(n + 1) && text(n + 1).includes('|')) n++;
+    else {
+      apart = false;
+      while (n < lines.length && !starts(n + 1) && !table(n + 1)) n++;
+    }
+    n = Math.min(n, lines.length);
+    out.push({ from, to: n, apart, id: apart ? '' : BLOCK.exec(text(n))?.[1] || '', at: n });
+    n++;
+  }
+  return out;
+}
+
 /** Only that part of a text: a heading with what stands under it, or the paragraph of a `^block`; null: there is none. */
 export function sectionOf(text, part) {
   const lines = text.split('\n');
@@ -83,19 +145,28 @@ export function sectionOf(text, part) {
     const next = headings.slice(at + 1).find((h) => h.level <= headings[at].level);
     return lines.slice(n - 1, next ? next.line - 1 : undefined).join('\n').trimEnd();
   }
-  const own = lines[n - 1].replace(BLOCK, '');
-  let from = n - 1;
-  // `^block` on a line of its own names what stands before it, a table or a quote.
-  if (!own.trim()) while (from > 0 && !lines[from - 1].trim()) from--;
-  if (!/^\s*([-*+]|\d+[.)])\s|^#{1,6}\s/.test(own)) {
-    while (from > 0 && lines[from - 1].trim() && !/^#{1,6}\s/.test(lines[from - 1])) from--;
-  }
-  return [...lines.slice(from, n - 1), own].join('\n').trimEnd();
+  const { from, to } = blocksOf(lines).find((x) => x.id && x.at === n) || { from: n, to: n };
+  const own = lines.slice(from - 1, to);
+  if (to === n) own[own.length - 1] = own.at(-1).replace(BLOCK, '');
+  return own.join('\n').trimEnd();
 }
 
+/** The change that gives a block of `lines` the name `id`: what to put at the end of line `line`. */
+export const nameFor = ({ to, apart }, id) => ({ line: to, insert: apart ? `\n\n^${id}` : ` ^${id}` });
+/** A name no block of the note has yet. */
+export function newName(lines) {
+  const has = new Set(lines.map((s) => BLOCK.exec(s)?.[1]));
+  let id;
+  do id = Array.from(crypto.getRandomValues(new Uint8Array(6)), (x) => (x % 36).toString(36)).join('');
+  while (has.has(id));
+  return id;
+}
+
+/** What stands before the words of a line: quote marks, a bullet, a box to tick, a fence. */
+const LEAD = /^\s*(?:>\s?)*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)?(?:`{3,}|~{3,}|\$\$|\|)?\s*/;
 const inLink = (s) => s.replace(/[#|[\]^]+/g, ' ').replace(/\s+/g, ' ').trim();
 
-/** What can be written after `[[Note#`: the headings and the blocks that have a name, each with its `link`. */
+/** What can be written after `[[Note#`: the headings and the blocks, each with its `link`; a block without a name has none. */
 export function partsOf(lines) {
   const headings = headingsOf(lines);
   const top = Math.min(...headings.map((h) => h.level));
@@ -114,11 +185,13 @@ export function partsOf(lines) {
     out.push({ text: h.text, depth: h.level - top, under, link: under && same.past++ ? `${under}#${link}` : link });
   }
   const blocks = [];
-  for (const s of lines) {
-    const id = BLOCK.exec(s)?.[1];
-    if (!id) continue;
-    const words = plain(s.replace(BLOCK, '')).replace(/^\s*(?:[-*+]|\d+[.)]|>)\s+(?:\[[ xX]\]\s+)?/, '');
-    blocks.push({ text: words || id, id, link: `^${id}` });
+  for (const block of blocksOf(lines)) {
+    // The first line with words of its own: not a fence, nor `> [!tip]`.
+    const code = /^\s*(`{3,}|~{3,})/.test(lines[block.from - 1]);
+    const says = lines.slice(block.from - (code && block.to > block.from ? 0 : 1), block.to)
+      .map((s) => (code ? s.trim() : plain(s.replace(BLOCK, '').replace(LEAD, '').replace(/^\[![\w-]+\][+-]?/, '').replace(/\s*(\||\$\$)\s*$/, '').replace(/\s*\|\s*/g, block.apart ? ' · ' : '$&'))));
+    const words = says.find((s) => /[\p{L}\p{N}]/u.test(s)) || says.find(Boolean) || '';
+    if (words || block.id) blocks.push({ ...block, text: (words || block.id).slice(0, 120), link: block.id && `^${block.id}` });
   }
   return { headings: out, blocks };
 }
