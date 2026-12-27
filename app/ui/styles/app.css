@@ -568,6 +568,13 @@ body[data-theme="light"] { background: #f4f7fb; }
 .pr-diff-del .pr-diff-code { color: var(--foreground); }
 .pr-diff-del .pr-diff-sign, .pr-diff-del .pr-diff-no { color: var(--ag-cs-diff-del-bar, #ea4335); }
 .pr-diff-del td:first-child { box-shadow: inset 2px 0 0 var(--ag-cs-diff-del-bar, #ea4335); }
+/* Several files in one diff: each one's changes under its name. */
+.pr-diff-file td { padding: 0; border-top: 1px solid var(--border-etched); background: color-mix(in srgb, var(--foreground) 5%, transparent); }
+.pr-diff tr.pr-diff-file:first-child td { border-top: 0; }
+.pr-diff-file td > div { display: flex; align-items: center; gap: 8px; padding: 5px 10px 5px 12px; }
+.pr-diff-name { min-width: 0; overflow-wrap: anywhere; color: var(--foreground); }
+.pr-diff-note { flex: none; font: 11.5px var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.pr-diff-file .pr-diff-stats { flex: none; }
 .pr-diff-hunk { background: color-mix(in srgb, var(--primary) 8%, transparent); }
 .pr-diff-hunk .pr-diff-code { color: var(--primary); font-size: 11px; }
 .pr-diff-meta .pr-diff-code { color: var(--placeholder); font-style: italic; }

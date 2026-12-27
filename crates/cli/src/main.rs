@@ -509,7 +509,7 @@ impl Session {
                 if !self.json {
                     self.r.approval(&tool, &approval);
                     if let Some(s) = &subagent {
-                        self.r.line(&format!("  {DIM}asked by subagent: {}{RESET}", s.label));
+                        self.r.line(&format!("  {DIM}asked by subagent: {}{RESET}", show_hidden(&s.label)));
                     }
                 }
                 if self.auto_approve {
