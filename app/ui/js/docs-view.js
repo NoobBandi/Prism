@@ -368,6 +368,7 @@ async function bring(tab, { quiet = false, title = false, beside = false, line =
       resolveImage: pictureIn,
       loadImage: (url) => call('docs_web_picture', { url }),
       onPictures: takePictures,
+      onMenu: (e, items) => openMenuAtPoint(e.clientX, e.clientY, items),
     });
     if (tab.snap) {
       editor.restore(tab.snap);

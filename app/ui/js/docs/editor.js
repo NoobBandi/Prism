@@ -19,7 +19,7 @@ import { icon } from '../icons.js';
 import { setHtml } from '../util.js';
 import { asText, byForm, front, underFront } from './front.js';
 import { dropAt, intake, showDrop } from './intake.js';
-import { WebLink, WikiLink, isComposing, livePreview } from './live.js';
+import { WebLink, WikiLink, isComposing, livePreview, onPicture } from './live.js';
 import { headingsOf, lineOfPart, nameFor, newName, partsOf } from './parts.js';
 import { headingWatch } from './renamed.js';
 import { difference, docHost, drawnTables, insertTable, pickSize, rebuild } from './table.js';
@@ -407,8 +407,9 @@ function goTo(view, { scrollTop, pos, past }) {
  * - `loadImage(src)` does the same for one from the web, when its place was clicked.
  * - `onPictures(items)`: pictures were pasted or dropped, `[{ file } | { path }]`;
  *   it keeps them and gives what to write between `![[` and `]]` for each.
+ * - `onMenu(e, items)`: the menu of what was right-clicked, as openMenuAtPoint() takes it.
  */
-export function createDocEditor({ parent, text = '', readOnly = false, notes = () => [], onChange, onFollow, onOpen, onHover, readNote, onNameBlock, onHeading, onSave, onFront, resolveImage, loadImage, onPictures }) {
+export function createDocEditor({ parent, text = '', readOnly = false, notes = () => [], onChange, onFollow, onOpen, onHover, readNote, onNameBlock, onHeading, onSave, onFront, resolveImage, loadImage, onPictures, onMenu }) {
   let index = null;
   const pictures = new Map(); // src → see pictureEl()
   const coming = new Set(); // pictures on their way into the note
@@ -421,6 +422,8 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
     },
     follow: ({ target, address }, how) => (address ? onOpen?.(address, how) : onFollow?.(target, how)),
     hover: onHover,
+    menu: onMenu,
+    onPicture,
     /** The lines of the note of that name; without a name, of this one. */
     async lines(name) {
       const text = name ? await Promise.resolve(readNote?.(name)).catch(() => null) : view.state.doc.toString();

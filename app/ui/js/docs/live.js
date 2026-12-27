@@ -1,6 +1,8 @@
 // Live preview for the note editor (editor.js, GPL-3.0-only): the document
 // stays plain Markdown, its formatting is only drawn. The marks (**, [[, ##)
-// are hidden until the caret touches what they belong to.
+// are hidden until the caret touches what they belong to. A picture stays one:
+// a click picks it, its text shows when that is asked for (pictureMenu) or
+// while the caret is inside of it.
 //
 // The rule for input methods (注音, 拼音, かな…): while text is being composed
 // nothing is redrawn, what is drawn is only moved along. Redrawing would
@@ -8,7 +10,7 @@
 // out twice or not at all. Everything is drawn again once the word is confirmed.
 
 import {
-  Decoration, EditorSelection, EditorView, Prec, ViewPlugin, WidgetType, keymap, startCompletion, syntaxTree,
+  Decoration, EditorSelection, EditorView, Prec, StateEffect, StateField, ViewPlugin, WidgetType, keymap, startCompletion, syntaxTree,
 } from '../../vendor/codemirror/codemirror.js';
 import { t } from '../i18n.js';
 import { PICTURE_FILE, pictureEl, sizeIn, widthChange } from './picture.js';
@@ -134,28 +136,129 @@ class Checkbox extends WidgetType {
 
 const shownIn = new WeakMap(); // the element of a picture → what it shows
 
+/** Where the picture that was clicked starts, -1: none. The caret stands behind it, so that typing goes on there. */
+const pick = StateEffect.define();
+const picked = StateField.define({
+  create: () => -1,
+  update(at, tr) {
+    for (const e of tr.effects) if (e.is(pick)) return e.value;
+    if (at < 0 || tr.selection) return -1;
+    if (!tr.docChanged) return at;
+    return tr.isUserEvent('input.resize') ? tr.changes.mapPos(at, -1) : -1;
+  },
+});
+
+/** The source of the picture at `pos`: `{ from, to }`, or null. */
+function pictureAt(state, pos) {
+  let node = syntaxTree(state).resolveInner(pos, 1);
+  while (node && !/^(Image|WikiEmbed)$/.test(node.name)) node = node.parent;
+  return node && { from: node.from, to: node.to };
+}
+const pickedPicture = (state) => (state.field(picked) < 0 ? null : pictureAt(state, state.field(picked)));
+
+/** Shows the text of a picture, the caret in it. */
+function writePicture(view, { to }) {
+  const wiki = view.state.sliceDoc(to - 2, to) === ']]';
+  view.dispatch({ selection: { anchor: to - (wiki ? 2 : 1) }, scrollIntoView: true });
+  view.focus();
+}
+function removePicture(view, { from, to }) {
+  view.dispatch({ changes: { from, to }, selection: { anchor: from }, userEvent: 'delete' });
+  view.focus();
+}
+function resizePicture(view, pos, width) {
+  const change = widthChange(view.state.doc, pos, width);
+  if (change) view.dispatch({ changes: change, userEvent: 'input.resize' });
+}
+
+/** The picture under an event of the text: its element and place. */
+function pictureUnder(e, view) {
+  const el = !view.state.readOnly && e.target.closest?.('.lv-img');
+  const at = el && view.contentDOM.contains(el) && pictureAt(view.state, view.posAtDOM(el));
+  return at ? { ...at, el } : null;
+}
+function pickPicture(view, { from, to }) {
+  view.dispatch({ selection: { anchor: to }, effects: pick.of(from) });
+  view.focus();
+}
+
+/** The menu of the picture `at` in the text of `view`. */
+function pictureMenu(view, at, e) {
+  pickPicture(view, at);
+  const shows = shownIn.get(at.el);
+  view.state.facet(docHost).menu?.(e, [
+    { id: 'write', icon: 'file-edit', label: t('de.pictureText'), run: () => writePicture(view, at) },
+    ...(shows?.size.width ? [{ id: 'own-size', icon: 'image', label: t('de.pictureSize'), run: () => resizePicture(view, at.from, 0) }] : []),
+    'sep',
+    { id: 'remove', icon: 'trash', label: t('de.pictureDelete'), danger: true, run: () => removePicture(view, at) },
+  ]);
+}
+
+/** A press on a picture, or a right click. True when it was one; `n`: the picture of that place in the text, for a cell that just opened. */
+export function onPicture(view, e, n = -1) {
+  const own = e.target.closest?.('button, .lv-grip');
+  const menu = e.type === 'contextmenu';
+  if (!menu && (own || e.button || e.shiftKey || modKey(e))) return false;
+  const at = pictureUnder(n < 0 ? e : { target: view.contentDOM.querySelectorAll('.lv-img')[n] || view.dom }, view);
+  if (!at || (menu && !view.state.facet(docHost).menu)) return false;
+  if (menu) {
+    e.stopPropagation(); // not the menu of the table around it, or of the page, too
+    pictureMenu(view, at, e);
+    // WebKit selects what is under a right click, and says so a moment later.
+    setTimeout(() => view.dom.isConnected && view.state.field(picked) < 0 && pictureAt(view.state, at.from)?.to === at.to && pickPicture(view, at), 30);
+  } else if ('missing' in at.el.dataset) writePicture(view, at); // nothing to look at: the name has to be put right
+  else pickPicture(view, at);
+  return true;
+}
+
+const withPicked = (run) => (view) => {
+  const at = !view.state.readOnly && pickedPicture(view.state);
+  if (at) run(view, at);
+  return !!at;
+};
+const pictures = [
+  picked,
+  EditorView.editorAttributes.compute([picked], (state) => (state.field(picked) < 0 ? {} : { class: 'de-picked' })),
+  Prec.high(keymap.of([
+    { key: 'Backspace', run: withPicked(removePicture) },
+    { key: 'Delete', run: withPicked(removePicture) },
+  ])),
+  Prec.high(EditorView.domEventHandlers({
+    mousedown: (e, view) => onPicture(view, e),
+    contextmenu: (e, view) => onPicture(view, e),
+    copy: takePicked,
+    cut: takePicked,
+  })),
+];
+function takePicked(e, view) {
+  const at = pickedPicture(view.state);
+  if (!at || !e.clipboardData) return false;
+  e.clipboardData.setData('text/plain', view.state.sliceDoc(at.from, at.to));
+  if (e.type === 'cut' && !view.state.readOnly) removePicture(view, at);
+  return true;
+}
+
 class Picture extends WidgetType {
-  constructor(src, size, picture, fixed) {
+  constructor(src, size, picture, fixed, on) {
     super();
-    Object.assign(this, { src, size, picture, fixed });
+    Object.assign(this, { src, size, picture, fixed, on });
   }
-  eq({ picture, fixed, size }) {
-    return picture === this.picture && fixed === this.fixed && ['alt', 'width', 'height'].every((k) => size[k] === this.size[k]);
+  eq({ picture, fixed, size, on }) {
+    return picture === this.picture && fixed === this.fixed && on === this.on && ['alt', 'width', 'height'].every((k) => size[k] === this.size[k]);
   }
   toDOM(view) {
-    const el = pictureEl(this.src, this.size.alt, this.picture, () => view.requestMeasure(), this.size, this.fixed ? null : (width) => {
-      const change = widthChange(view.state.doc, view.posAtDOM(el), width);
-      if (change) view.dispatch({ changes: change, userEvent: 'input.resize' });
-    }); // the line has another height now
+    const el = pictureEl(this.src, this.size.alt, this.picture, () => view.requestMeasure(), this.size, this.fixed ? null : (width) => resizePicture(view, view.posAtDOM(el), width)); // the line has another height now
+    el.classList.toggle('lv-picked', this.on);
     shownIn.set(el, this);
     return el;
   }
-  /** Another size only: the picture stays, so nothing flickers. */
+  /** Another size, or picked: the picture stays, so nothing flickers. */
   updateDOM(el, view) {
     const img = el.querySelector('img');
     const was = shownIn.get(el);
     if (!img || was?.picture !== this.picture || was.fixed !== this.fixed) return false;
     shownIn.set(el, this);
+    el.classList.toggle('lv-picked', this.on);
     img.style.width = this.size.width ? `${this.size.width}px` : '';
     img.style.height = this.size.height ? `${this.size.height}px` : '';
     img.alt = this.size.alt;
@@ -179,7 +282,7 @@ const link = styled('lv-link');
 const missingLink = styled('lv-link lv-missing');
 const webLink = styled('lv-link lv-web');
 // A table cell only has text styles: its text is not lines of a document.
-const BLOCK = /^(ATXHeading\d|HeaderMark|ListMark|TaskMarker|Blockquote|QuoteMark|HorizontalRule|FencedCode|Table|Image|WikiEmbed)$/;
+const BLOCK = /^(ATXHeading\d|HeaderMark|ListMark|TaskMarker|Blockquote|QuoteMark|HorizontalRule|FencedCode|Table)$/;
 
 /** Draws what is on screen. `sel`: the selection that decides which marks show. */
 function draw(view, sel, inCell) {
@@ -234,10 +337,13 @@ function draw(view, sel, inCell) {
       hide(to - 2, to);
     }
   }
-  /** An image, unless the caret is in its source or the page shows none. False when it was drawn. */
+  // The caret beside a picture leaves it a picture. In front of its last bracket it is being written.
+  const within = (from, to) => !state.readOnly && sel.ranges.some((r) => [r.anchor, r.head].some((at) => at > from && at < to));
+  /** An image, unless its source is being written or the page shows none. False when it was drawn. */
   function image(from, to, src, size) {
-    if (!host.picture || !src || touched(from, to)) return undefined;
-    hide(from, to, Decoration.replace({ widget: new Picture(src, size, host.picture(src), state.readOnly || inCell) }));
+    if (!host.picture || !src || within(from, to)) return undefined;
+    const on = state.field(picked) === from || (!state.readOnly && sel.ranges.some((r) => !r.empty && r.from <= from && r.to >= to));
+    hide(from, to, Decoration.replace({ widget: new Picture(src, size, host.picture(src), state.readOnly || inCell, on) }));
     return false;
   }
 
@@ -561,4 +667,4 @@ const following = EditorView.domEventHandlers({
 });
 
 /** Everything for the text of a note, or for the text of one table cell. */
-export const livePreview = ({ inCell = false } = {}) => [inCell ? cellPreview : textPreview, typing, formatKeys, following, inCell ? [] : [frontMatter, tableEditing]];
+export const livePreview = ({ inCell = false } = {}) => [pictures, inCell ? cellPreview : textPreview, typing, formatKeys, following, inCell ? [] : [frontMatter, tableEditing]];

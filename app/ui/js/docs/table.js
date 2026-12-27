@@ -325,6 +325,7 @@ class Table {
       if (!cell || this.locked) return;
       e.preventDefault();
       e.stopPropagation(); // instead of the app's own right-click menu
+      if (this.openPicture(e, cell)) return;
       this.menu(e.clientX, e.clientY, cell[0], cell[1], 'both');
     });
     this.scroll.addEventListener('scroll', () => this.hideGrips());
@@ -645,6 +646,15 @@ class Table {
     ];
   }
 
+  /** A press or a right click on a picture in a closed cell: the cell opens with it picked. */
+  openPicture(e, cell) {
+    const td = this.td(...cell);
+    const n = [...td.querySelectorAll('.lv-img')].indexOf(e.target.closest('.lv-img'));
+    if (n < 0 || this.at?.td === td) return false;
+    this.open(...cell);
+    return this.host.onPicture(this.at.view, e, n);
+  }
+
   press(e) {
     if (e.button) return;
     const cell = this.cellOf(e.target);
@@ -661,6 +671,7 @@ class Table {
       e.preventDefault();
       this.select(null);
       if (!link && !this.locked) {
+        if (this.openPicture(e, cell)) return;
         this.open(...cell);
         const { view } = this.at;
         view.dispatch({ selection: { anchor: view.posAtCoords({ x: e.clientX, y: e.clientY }, false) } });
