@@ -1,14 +1,25 @@
 // File changes made by tool calls: `+12 −3` line counts on a tool row, and the
 // "Edited 4 files" card at the end of a turn (after Claude's desktop app).
 
-import { html, raw } from './util.js';
+import { html, raw, lsGet, lsSet } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
 import { labelOf } from './hosts.js';
 import { titleOf } from './docs/tree.js';
 
-/** Backups of remote files already put back (their Restore button turns into "restored"). */
-export const restoredBackups = new Set();
+const KEPT = 500;
+const restored = new Set(lsGet('restored', []));
+/** Changes already taken back: notes, and backups of remote files (their Restore button
+ *  turns into "restored"). The latest ones are remembered when the app is started again. */
+export const restoredBackups = {
+  has: (id) => restored.has(id),
+  add(id) {
+    restored.delete(id);
+    restored.add(id);
+    while (restored.size > KEPT) restored.delete(restored.values().next().value);
+    lsSet('restored', [...restored]);
+  },
+};
 
 /** The name of a change to a note in `restoredBackups`. */
 export const noteKey = (f) => `note:${f.path}:${f.note.mtime_ms}`;
