@@ -36,6 +36,7 @@ import { html, setHtml, showHidden, $, reveal, stopReveal, easeSize, settleIn } 
 import { icon } from './icons.js';
 import { t, getLang } from './i18n.js';
 import { diffHtml } from './diff.js';
+import { moreBelow } from './more-below.js';
 import { hostById } from './hosts.js';
 import { isActive } from './persist.js';
 
@@ -347,7 +348,7 @@ function prodPrefix(a) {
 const folderRow = (cwd) => html`<div class="pr-approve-where">${icon('folder', 12)}<span class="pr-mono" title="${cwd}">${tilde(cwd)}</span></div>`;
 
 /** A command in mono, where it runs under it. */
-const cmdInset = (cmd, where) => html`<div class="pr-ap-inset pr-ap-cmd"><pre class="pr-approve-cmd pr-selectable">${cmd}</pre>${where}</div>`;
+const cmdInset = (cmd, where) => html`<div class="pr-ap-inset pr-ap-cmd"><pre class="pr-approve-cmd pr-selectable">${cmd}</pre>${moreBelow()}${where}</div>`;
 
 /** A file: its name and counts on a row that folds its diff. */
 function fileInset(path, diff, lead = '', folds = true) {
@@ -359,7 +360,7 @@ function fileInset(path, diff, lead = '', folds = true) {
       <span class="pr-diff-stats"><b class="is-add">+${stats.add}</b><b class="is-del">−${stats.del}</b></span>
       ${folds ? icon('chevron-down', 12, 'pr-ap-chev') : ''}
     </button>
-    <div class="pr-ap-fold"><div class="pr-ap-fold-in"><div class="pr-approve-diff">${diff ? dh : html`<div class="pr-dim pr-pad">${t('approval.emptyDiff')}</div>`}</div></div></div>
+    <div class="pr-ap-fold"><div class="pr-ap-fold-in"><div class="pr-approve-diff">${diff ? dh : html`<div class="pr-dim pr-pad">${t('approval.emptyDiff')}</div>`}</div>${moreBelow()}</div></div>
   </div>`;
 }
 
@@ -371,7 +372,7 @@ function mcpInset(a, folds = true) {
   const long = folds && lines > 7;
   return html`<div class="pr-ap-inset pr-ap-mcp" data-long="${long}" data-open="${!long}">
     <div class="pr-ap-mcp-head">${icon('plug', 12)}<span class="pr-mono">${a.server}</span><span class="pr-approve-sep">·</span><span class="pr-mono pr-ap-mcp-tool">${a.tool}</span></div>
-    ${has ? html`<pre class="pr-approve-cmd is-json pr-selectable">${args}</pre>` : html`<div class="pr-approve-other">${t('approval.noArgs')}</div>`}
+    ${has ? html`<pre class="pr-approve-cmd is-json pr-selectable">${args}</pre>${moreBelow()}` : html`<div class="pr-approve-other">${t('approval.noArgs')}</div>`}
     ${long ? html`<button type="button" class="pr-ap-more" data-ap-toggle="args" data-lines="${lines}" aria-expanded="false"><span>${t('approval.moreArgs', { n: lines })}</span>${icon('chevron-down', 12, 'pr-ap-chev')}</button>` : ''}
   </div>`;
 }
@@ -450,7 +451,7 @@ function readable(v) {
   return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, readable(x)])) : v;
 }
 
-/** What a request that waits as a card asks about, whole and unfolded (persist-rows.js). */
+/** What a request that waits as a card asks about, unfolded (persist-rows.js). */
 export function askedHtml(approval, tool) {
   return html`<div class="pr-approve is-inline is-card">${bodyHtml({ tool, approval: readable(approval) }, false)}</div>`;
 }
@@ -475,7 +476,7 @@ function boxHtml(view, asked) {
       </div>
       ${queueHtml(more)}
     </div>
-    <div class="pr-ap-body">${bodyHtml(req)}</div>
+    <div class="pr-ap-body">${bodyHtml(req)}</div>${moreBelow(false)}
     <div class="pr-ap-opts" role="group" aria-label="${t('approval.choices')}">
       ${choices.map(
         (o, i) => html`<button type="button" class="pr-ap-opt" data-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}" data-decision="${o.d}"${o.tell ? html` data-tell=""` : ''}${o.stop ? html` data-stop=""` : ''} data-n="${i + 1}" data-testid="approval-option">

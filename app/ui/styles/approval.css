@@ -91,6 +91,18 @@
 }
 .pr-ap-more:hover { color: var(--foreground); background: var(--hover-wash); }
 .pr-ap-more:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 22%, transparent); }
+/* What scrolls says how much of it is still below (more-below.js). */
+pr-more-below { flex: none; display: block; }
+pr-more-below[hidden] { display: none; }
+.pr-ap-below {
+  all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 4px; padding: 3px 0; cursor: pointer;
+  font: 500 11.5px/1.3 var(--ag-v2-font-sans); color: var(--foreground); font-variant-numeric: tabular-nums;
+}
+.pr-ap-below[data-end="true"] { color: var(--placeholder); cursor: default; }
+.prism-app .pr-ap-below:focus-visible { outline: none; text-decoration: underline; text-underline-offset: 3px; }
+.pr-ap-fold-in > pr-more-below { border-top: 1px solid var(--border-etched); }
+.pr-ap-fold-in > pr-more-below > .pr-ap-below { width: 100%; padding: 6px 12px; }
+.pr-ap-body + pr-more-below { margin: -4px 0 0 6px; }
 /* Notes under the inset; the sandbox's own words above a command. */
 .pr-approve.is-inline .pr-approve-note { margin: 0 6px; font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
 .pr-approve.is-inline .pr-approve-denied { flex: none; margin: 0; border-radius: 10px; }

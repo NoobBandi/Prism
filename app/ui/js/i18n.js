@@ -317,6 +317,10 @@ const zhTW = {
   'approval.lessArgs': '收起參數',
   'approval.goneFile': '刪除檔案',
   'approval.nFiles': '{n} 個檔案',
+  'approval.below': '下面還有 {n} 行',
+  'approval.below1': '下面還有 1 行',
+  'approval.belowMore': '下面還有內容',
+  'approval.belowEnd': '已經到最後',
 
   'turn.interrupted': '已停止',
   'turn.max_steps': '已達單次任務步數上限',
@@ -835,6 +839,10 @@ const en = {
   'approval.lessArgs': 'Show fewer',
   'approval.goneFile': 'deleted file',
   'approval.nFiles': '{n} files',
+  'approval.below': '{n} more lines below',
+  'approval.below1': '1 more line below',
+  'approval.belowMore': 'More below',
+  'approval.belowEnd': 'End of the request',
 
   'turn.interrupted': 'Stopped',
   'turn.max_steps': 'Step limit reached for this task',
