@@ -255,9 +255,15 @@ fn build_tray(app: &AppHandle, keep: &Arc<Keep>) -> tauri::Result<TrayIcon> {
     .build(app)
 }
 
+/// The app's window. (Not `get_webview_window`: it knows none that has a
+/// second page in it, which a browser tab of the workbench is.)
+pub fn main_window(app: &AppHandle) -> Option<tauri::Window> {
+    app.get_window("main")
+}
+
 /// Bring the window back (the tray, a Dock click, a notification).
 pub fn show_window(app: &AppHandle, keep: &Arc<Keep>) {
-    if let Some(w) = app.get_webview_window("main") {
+    if let Some(w) = main_window(app) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
@@ -336,7 +342,7 @@ fn after_fullscreen(_: &tauri::Window, then: impl Fn() + 'static) {
 /// true when the exit should wait for the answer.
 pub fn on_exit_requested(app: &AppHandle, keep: &Arc<Keep>) -> bool {
     // The last window already closed (keep-running off): nothing to come back to, let it go.
-    if keep.quitting.load(Ordering::SeqCst) || !keep.working() || app.get_webview_window("main").is_none() {
+    if keep.quitting.load(Ordering::SeqCst) || !keep.working() || main_window(app).is_none() {
         return false;
     }
     if keep.asking.swap(true, Ordering::SeqCst) {
@@ -355,7 +361,7 @@ pub fn on_exit_requested(app: &AppHandle, keep: &Arc<Keep>) -> bool {
     // dialog on its own is the system's: it would outlive Prism).
     let was_hidden = keep.hidden.load(Ordering::SeqCst);
     show_window(app, keep);
-    if let Some(w) = app.get_webview_window("main") {
+    if let Some(w) = main_window(app) {
         ask = ask.parent(&w);
     }
     ask.show(move |yes| {
@@ -368,7 +374,7 @@ pub fn on_exit_requested(app: &AppHandle, keep: &Arc<Keep>) -> bool {
             let (a, k) = (app2.clone(), k.clone());
             let _ = app2.run_on_main_thread(move || {
                 k.hidden.store(true, Ordering::SeqCst);
-                if let Some(w) = a.get_webview_window("main") {
+                if let Some(w) = main_window(&a) {
                     let _ = w.hide();
                 }
                 sync(&a, &k);
@@ -380,7 +386,7 @@ pub fn on_exit_requested(app: &AppHandle, keep: &Arc<Keep>) -> bool {
 
 /// A run's notification, shown natively while the window is away.
 fn notify(app: &AppHandle, keep: &Arc<Keep>, payload: &Value) {
-    let window_here = app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
+    let window_here = main_window(app).is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
     if window_here {
         return; // the UI shows a toast
     }
