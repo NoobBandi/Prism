@@ -84,7 +84,7 @@ fn add_picture(d: &Docs, args: &Value) -> Result<Value, String> {
             return Err("picture_too_large".into());
         }
         let bytes = B64.decode(data).map_err(|_| "not_a_picture")?;
-        return out(d.add_picture(or_empty(args, "dir"), arg(args, "name")?, &bytes));
+        return out(d.add_picture(or_empty(args, "dir"), arg(args, "name")?, &bytes, None));
     };
     let path = match path.strip_prefix("~/") {
         Some(rest) => dirs::home_dir().ok_or("bad_path")?.join(rest),
@@ -99,7 +99,7 @@ fn add_picture(d: &Docs, args: &Value) -> Result<Value, String> {
         picture_kind(&bytes).ok_or("not_a_picture")?;
         return Ok(json!({ "path": rel, "size": meta.len() }));
     }
-    out(d.add_picture(or_empty(args, "dir"), &path.file_name().unwrap_or_default().to_string_lossy(), &bytes))
+    out(d.add_picture(or_empty(args, "dir"), &path.file_name().unwrap_or_default().to_string_lossy(), &bytes, Some(&path)))
 }
 
 /// A picture from the web, for the page to show: it may load none itself.
@@ -267,7 +267,10 @@ mod tests {
         assert_eq!(e["path"], "附件/image.png");
         let from = |p: &Path| call("docs_add_picture", json!({ "dir": "附件", "path": p }));
         assert_eq!(from(&away).unwrap()["path"], "附件/店 面.png");
-        assert!(away.is_file(), "it is a copy");
+        assert!(away.is_file(), "it stays where it was");
+        std::fs::write(&away, b"\x89PNG\r\n\x1a\n2").unwrap();
+        assert_eq!(std::fs::read(notes.join("附件/店 面.png")).unwrap(), png, "what happens to it later is not the note's");
+        std::fs::write(&away, png).unwrap();
         std::fs::write(notes.join("在這.png"), png).unwrap();
         assert_eq!(from(&notes.join("在這.png")).unwrap()["path"], "在這.png", "one of the folder is not copied");
         assert_eq!(from(&d.path().join("no.png")).unwrap_err(), "not_found");

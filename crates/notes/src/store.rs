@@ -376,7 +376,10 @@ impl Docs {
     /// Puts a picture into `dir`, which is made when it is not there. One with
     /// the same bytes under this name is used again; another of the name gives
     /// this one a number. What it is comes from the bytes, not from the name.
-    pub fn add_picture(&self, dir: &str, name: &str, bytes: &[u8]) -> Res<Entry> {
+    /// `from`: the file on this computer that has them. Both then share their
+    /// place on a disk that can do that (APFS), so it takes no room twice, and
+    /// the picture stays when that file is thrown away.
+    pub fn add_picture(&self, dir: &str, name: &str, bytes: &[u8], from: Option<&Path>) -> Res<Entry> {
         let kinds = picture_kind(bytes).ok_or("not_a_picture")?.1;
         let (stem, ext) = match name.rsplit_once('.') {
             Some((stem, ext)) if kinds.contains(&ext.to_ascii_lowercase().as_str()) => (stem, ext),
@@ -398,6 +401,13 @@ impl Docs {
             return self.entry(&same);
         }
         let (rel, abs) = self.free(dir, &stem, &ext)?;
+        // std's copy asks the disk to share the contents first.
+        if let Some(from) = from {
+            if std::fs::copy(from, &abs).is_ok_and(|n| n == bytes.len() as u64) {
+                return self.entry(&rel);
+            }
+            let _ = std::fs::remove_file(&abs);
+        }
         let done = std::fs::OpenOptions::new().write(true).create_new(true).open(&abs).and_then(|mut f| f.write_all(bytes));
         if let Err(e) = done {
             let _ = std::fs::remove_file(&abs); // half a picture is none
@@ -720,7 +730,7 @@ mod tests {
     fn pictures_go_into_the_folder_once() {
         let (t, d) = docs();
         let png = b"\x89PNG\r\n\x1a\n1".as_slice();
-        let add = |name: &str, b: &[u8]| d.add_picture("附件", name, b).map(|e| e.path);
+        let add = |name: &str, b: &[u8]| d.add_picture("附件", name, b, None).map(|e| e.path);
         assert_eq!(add("店面.png", png).unwrap(), "附件/店面.png", "the folder is made");
         assert_eq!(add("店面.png", png).unwrap(), "附件/店面.png", "the same picture again");
         assert_eq!(add("店面.png", b"\x89PNG\r\n\x1a\n2").unwrap(), "附件/店面 2.png", "another one never replaces it");
@@ -731,7 +741,7 @@ mod tests {
         assert_eq!(add("貼上的圖片 17.20.05", png).unwrap(), "附件/貼上的圖片 17.20.05.png");
         assert_eq!(add("../../x.png", png).unwrap(), "附件/x.png");
         assert_eq!(add("x.png", b"#!/bin/sh"), Err("not_a_picture".into()));
-        assert_eq!(d.add_picture("../外面", "x.png", png), Err("bad_path".into()));
+        assert_eq!(d.add_picture("../外面", "x.png", png, None), Err("bad_path".into()));
         assert_eq!(d.inside(&d.root().join("附件/a.JPEG")).as_deref(), Some("附件/a.JPEG"));
         let away = t.path().join("elsewhere.png");
         std::fs::write(&away, png).unwrap();

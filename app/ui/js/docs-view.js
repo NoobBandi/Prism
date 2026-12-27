@@ -616,12 +616,17 @@ async function takePictures(items) {
   const dir = ['附件', 'Attachments', 'attachments'].find((d) => entryOf(d)?.dir) || t('dv.attachments');
   const paths = [];
   let failed = null;
+  const copied = items.some((x) => x.file) ? await copiedFiles() : [];
+  const add = async (more) => paths.push((await call('docs_add_picture', { dir, ...more })).path);
   for (const { file, path, quiet } of items) {
     try {
+      const from = file && copied.find((x) => fold(x.split(/[\\/]/).pop()) === fold(file.name));
+      // The app may not be allowed to read it there; what was pasted it has.
+      if (from && (await add({ path: from }).catch(() => 0))) continue;
       if (file?.size > PICTURE_LIMIT) throw new Error('picture_too_large');
       // A picture that was copied, not a file, comes without a name of its own.
       const named = file && !/^image\.\w+$/i.test(file.name) ? file.name : `${t('dv.pasted')} ${stamp()}`;
-      paths.push((await call('docs_add_picture', path ? { dir, path } : { dir, name: named, data: bytesToBase64(await file.arrayBuffer()) })).path);
+      await add(path ? { path } : { name: named, data: bytesToBase64(await file.arrayBuffer()) });
     } catch (e) {
       if (!quiet || !/not_found|not_a_picture/.test(e?.message || e)) failed = e;
     }
@@ -633,6 +638,9 @@ async function takePictures(items) {
   if (where.folder !== folder) return [];
   return paths.map((path) => (entries.some((e) => !e.dir && e.path !== path && fold(nameOf(e.path)) === fold(nameOf(path))) ? path : nameOf(path)));
 }
+
+/** Where files copied in the Finder are. The page only gets their bytes; from the file itself they need no second place on the disk. */
+const copiedFiles = async () => (await window.__TAURI__?.core?.invoke('clipboard_files').catch(() => null)) || [];
 
 /** "2026-12-25 17.05.09": a time as a file name can have it. */
 function stamp() {
