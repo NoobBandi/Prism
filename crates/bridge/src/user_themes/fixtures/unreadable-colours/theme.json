@@ -1,0 +1,27 @@
+{
+  "id": "unreadable-colours",
+  "name": { "zh-TW": "看不清楚", "en": "Unreadable" },
+  "palettes": [
+    {
+      "id": "fog",
+      "dark": {
+        "colors": {
+          "background": "#101010",
+          "text": "#222222",
+          "surface": "#6a6a6a",
+          "textMuted": "#8a8a8a",
+          "accent": "#777777",
+          "link": "oklch(0.6 0.1 250)"
+        }
+      },
+      "light": {
+        "colors": {
+          "background": "#ffffff",
+          "accent": "#ffe066",
+          "onAccent": "#7a7a7a",
+          "textSecondary": "#999999"
+        }
+      }
+    }
+  ]
+}

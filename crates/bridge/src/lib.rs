@@ -26,6 +26,7 @@ pub mod mock_hosts;
 pub mod preview;
 pub mod scratch;
 pub mod skill_files;
+pub mod user_themes;
 
 #[cfg(feature = "engine")]
 use std::collections::HashMap;
@@ -1081,6 +1082,9 @@ impl Handler for Bridge {
 
     async fn call(&self, cmd: &str, args: Value) -> Result<Value, String> {
         if let Some(r) = hosts::call(&self.engine, &self.sink, cmd, &args).await {
+            return r;
+        }
+        if let Some(r) = user_themes::call(self.engine.home().join("themes"), cmd, &args).await {
             return r;
         }
         match cmd {

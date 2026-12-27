@@ -3,6 +3,9 @@
 //! tested in a normal browser.
 //!
 //! Usage: `prism-devserver [--mock] [--port 7878] [--ui <dir>]`
+//! or `prism-devserver --check-theme <folder|zip|theme.json> [--strict] [--json]
+//! [--lang en|zh-TW]`, which exits 1 when the theme has errors (with
+//! `--strict`, warnings too).
 //!
 //! Protocol (see docs/BRIDGE.md):
 //!   client -> `{"id":1,"cmd":"...","args":{...}}`
@@ -49,7 +52,7 @@ fn parse_args() -> Args {
             "--port" => port = it.next().and_then(|p| p.parse().ok()).unwrap_or(port),
             "--ui" => ui = it.next().map(PathBuf::from),
             "-h" | "--help" => {
-                println!("prism-devserver [--mock] [--port 7878] [--ui <dir>]");
+                println!("prism-devserver [--mock] [--port 7878] [--ui <dir>]\nprism-devserver --check-theme <folder|zip|theme.json> [--strict] [--json] [--lang en|zh-TW]");
                 std::process::exit(0);
             }
             other => eprintln!("ignoring unknown argument {other}"),
@@ -59,11 +62,41 @@ fn parse_args() -> Args {
     Args { mock, port, ui }
 }
 
+/// `--check-theme`: the report, then the exit code.
+fn check_theme(path: &std::path::Path, strict: bool, as_json: bool, lang: &str) -> i32 {
+    use prism_bridge::user_themes::check;
+    let report = check::check(path, false, &Default::default());
+    if as_json {
+        let mut out = json!(report);
+        for (i, f) in report.findings.iter().enumerate() {
+            let [what, see, fix] = check::words(f, lang);
+            out["findings"][i]["message"] = json!(what);
+            out["findings"][i]["see"] = json!(see);
+            out["findings"][i]["fix"] = json!(fix);
+        }
+        println!("{out:#}");
+    } else {
+        print!("{}", check::render(&report, lang));
+    }
+    i32::from(report.errors > 0 || strict && report.warnings > 0)
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // Started by ssh as its SSH_ASKPASS: answer through the running server.
     if let Some(code) = prism_bridge::askpass_helper() {
         std::process::exit(code);
+    }
+    let mut it = std::env::args().skip_while(|a| a != "--check-theme");
+    if it.next().is_some() {
+        let Some(path) = it.next() else {
+            eprintln!("--check-theme needs a theme's folder, a .zip or a theme.json");
+            std::process::exit(2);
+        };
+        let all: Vec<String> = std::env::args().collect();
+        let has = |flag: &str| all.iter().any(|a| a == flag);
+        let lang = all.iter().position(|a| a == "--lang").and_then(|i| all.get(i + 1)).map_or("en", String::as_str);
+        std::process::exit(check_theme(std::path::Path::new(&path), has("--strict"), has("--json"), lang));
     }
     // Warnings and errors to <PRISM_HOME>/logs/prism.log, everything at
     // `RUST_LOG` (default info) to stderr.

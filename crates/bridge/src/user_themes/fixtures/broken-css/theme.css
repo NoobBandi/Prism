@@ -1,0 +1,12 @@
+/* Each rule here has one thing wrong with it. */
+@import "other.css";
+~ .beside { color: red; }
+.outer { .inner { color: red; } }
+[data-ui="sidbar"] { color: var(--nope); }
+.pr-composer { color: inherit !important; }
+#titlebar .mine { --nobody-reads-this: 1; }
+:root[data-style="other"] [data-ui="home"] { opacity: 1; }
+@keyframes pulse { from { opacity: 0 } to { opacity: 1 } }
+[data-ui="home"] { animation: pulse 2s infinite; }
+[data-ui="nav-item"] { height: 20px; }
+[data-ui="card"] { background: url("gone.png"); }

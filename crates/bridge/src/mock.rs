@@ -2561,6 +2561,10 @@ impl Handler for MockBridge {
                 return r;
             }
         }
+        // Themes are files the mock can read for real.
+        if let Some(r) = crate::user_themes::call(prism_config::prism_home().join("themes"), cmd, &args).await {
+            return r;
+        }
         let s = |k: &str| {
             args.get(k)
                 .and_then(Value::as_str)

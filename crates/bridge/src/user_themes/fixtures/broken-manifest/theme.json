@@ -1,0 +1,23 @@
+{
+  "id": "broken-manifest",
+  "name": { "en": "Broken manifest" },
+  "author": "",
+  "homepage": "ftp://example.com",
+  "colour": "red",
+  "base": "titanium",
+  "styles": ["missing.css"],
+  "parts": "parts.js",
+  "palettes": [
+    {
+      "id": "one",
+      "dark": {
+        "colors": { "acent": "#000000", "text": "url(x.png)", "radius": "40px" },
+        "swatch": ["red"]
+      }
+    },
+    { "id": "one", "light": 3 },
+    { "id": "none" },
+    { "id": "Bad Id", "dark": {} },
+    5
+  ]
+}

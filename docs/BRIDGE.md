@@ -238,6 +238,19 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
   providers when `null`) and re-derive the composer's draft model if it became
   invalid.
 
+## Themes the person installed
+
+`$PRISM_HOME/themes/<id>/` (format and limits: `app/ui/themes/README.md`). Data
+and CSS only: no script is ever read from there. Real and mock bridge use the
+same code (`crates/bridge/src/user_themes.rs`).
+
+| cmd | args | result |
+| --- | --- | --- |
+| `list_themes` | — | `{themes: [{id, name, author?, version?, homepage?, scale?, css, notices: ["parts"\|"scripts"], palettes: [{id, name?, base, css, dark?: {colors, swatch?}, light?: {colors, swatch?}}]}], broken: [{folder, reason}], dir}`. Each `css` (the theme's, and a palette's own) is ready for a `<style>` element: every rule starts at `#stage[data-palette="user-<id>"]`, files are `data:` URLs. |
+| `import_theme` | `{path}`: a folder, `.zip` or `theme.json` | `{id, name, notices}`. An id already installed is refused. |
+| `remove_theme` | `{id}`: the theme's folder name (broken ones too) | `null`; the folder goes to the Trash |
+| `theme_folder` | — | `{path}`, created if missing |
+
 ## Config shape (`get_config`)
 
 `prism_config::Config` as JSON, plus UI helpers:

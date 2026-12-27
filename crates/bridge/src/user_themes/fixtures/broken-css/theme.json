@@ -1,0 +1,14 @@
+{
+  "id": "broken-css",
+  "name": "Broken CSS",
+  "styles": ["theme.css"],
+  "palettes": [
+    {
+      "id": "only",
+      "dark": {
+        "colors": { "background": "#101010", "accent": "#e0a458" },
+        "swatch": ["#ffffff", "#202020", "#e0a458"]
+      }
+    }
+  ]
+}
