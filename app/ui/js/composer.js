@@ -10,20 +10,19 @@
 // where it stands and holds its controls.
 // DOM structure and class names derived from Obsidian Prism workbench/app.js
 // (https://github.com/RMvdesi/obsidian-prism, Copyright (C) 2026 RMvdesi, GPL-3.0);
-// modified for the Prism desktop app, 2026-11-28 to 2026-12-28.
+// modified for the Prism desktop app, 2026-11-28 to 2026-12-29.
 
 import { state, activeView, emit, on } from './state.js';
-import { html, setHtml, morph, $, fmtUsd, modelBrand, lsGet, lsSet, easeSize, reveal, stopReveal, still } from './util.js';
-import { icon, modelGlyph, modelLogo } from './icons.js';
+import { html, setHtml, morph, $, fmtUsd, lsGet, lsSet, easeSize, reveal, stopReveal, still } from './util.js';
+import { icon } from './icons.js';
 import { t, onLang } from './i18n.js';
 import { current, setMode, setPolicy } from './session.js';
-import { togglePicker, closePicker, isPickerOpen, modelLabel, loadModels } from './picker.js';
+import { togglePicker, closePicker, isPickerOpen, modelChipHtml, modelLabel, loadModels } from './picker.js';
 import { ctxTriggerHtml, toggleVial, closeVial, isVialOpen, refreshVial } from './vial.js';
 import { loadJobs } from './background.js';
 import { folderLabel, folderMenuHtml, projectFor, currentProject, projectPage, draftFolder, composerShown, isScratch } from './projects.js';
 import { sweep } from './motion.js';
-import { levelsFor, nearest, GENERIC_LEVELS, modelInfo } from './reasoning.js';
-import { effortLabel } from './effort.js';
+import { modelInfo } from './reasoning.js';
 import { createEditor } from './editor.js';
 import { togglePlusMenu, closePlusMenu } from './plus-menu.js';
 import { transport } from './transport.js';
@@ -601,22 +600,6 @@ function closeMenu() {
   els.meta?.querySelector('.pr-policy-chip')?.setAttribute('aria-expanded', 'false');
   m.classList.add('is-closing');
   setTimeout(() => m.remove(), 150);
-}
-
-// Model + effort chip, in the row under the input box (left of the
-// permission chip, where Codex and Claude Desktop keep it).
-function modelChipHtml() {
-  const cur = current();
-  const brand = modelBrand(cur.provider, cur.model);
-  const levels = levelsFor(cur.provider, cur.model);
-  const effort = levels && levels.length ? nearest(cur.effort || 'medium', levels) : cur.effort || 'medium';
-  const noReasoning = Array.isArray(levels) && levels.length === 0;
-  return html`<button type="button" class="pr-folder-chip pr-model-pill" data-testid="model-selector-trigger" data-action="open-picker" data-brand="${brand}" aria-haspopup="menu" aria-expanded="${isPickerOpen()}" title="${t('composer.model')}">
-    <span class="pr-model-glyph" data-tier="${effort}">${modelLogo(cur.provider, cur.model, 14)}</span>
-    <span class="ag-v2-model-trigger-name">${cur.model ? modelLabel(cur.provider, cur.model) : t('composer.noModel')}</span>
-    ${noReasoning ? '' : html`<span class="ag-v2-effort-tag pr-effort-tag" data-tier="${effort}" data-high="${['high', 'xhigh', 'max'].includes(effort)}">${effortLabel(effort, levels || GENERIC_LEVELS)}</span>`}
-    ${icon('chevron-down', 12, 'pr-fc-chev')}
-  </button>`;
 }
 
 function renderLeft() {

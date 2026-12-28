@@ -384,7 +384,7 @@ transport.on((payload) => {
     ev = { ...ev, message: words.text, detail: words.more };
     // The error line already says the provider was deleted; just offer another model.
     if (ev.error.code === 'provider_deleted' && id === state.activeId) {
-      setTimeout(() => $('[data-action="open-picker"]')?.click(), 0);
+      setTimeout(() => $('#composer-wrap [data-action="open-picker"]')?.click(), 0);
     }
   }
   const view = getView(id);
