@@ -6,6 +6,7 @@
 // accent colours it offers.
 
 import heroui from './heroui/theme.js';
+import onceUi from './once-ui/theme.js';
 import shadcn from './shadcn/theme.js';
 
-export default [shadcn, heroui];
+export default [shadcn, heroui, onceUi];

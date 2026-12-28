@@ -1,0 +1,7 @@
+/* Once UI on what stays Prism's own markup. Its components' styles are in parts.js. */
+#stage[data-palette="once-ui"] .ag-v2-ripple-backdrop { display: none; }
+#stage[data-palette="once-ui"] > .ag-v2-main { margin: 0 8px 8px 0; border: 1px solid var(--border); border-radius: 16px; background: var(--surface-1, var(--background)); }
+#stage[data-palette="once-ui"] .pr-toasts.is-part { left: auto; right: 16px; top: 52px; bottom: auto; transform: none; }
+/* The lists of a Settings page stand in the same box as its groups. */
+#stage[data-palette="once-ui"] .pr-host-box { background: var(--surface-1); border: 1px solid var(--border); border-radius: 16px; padding: 4px 8px; }
+#stage[data-palette="once-ui"] .pr-host-box > * + * { border-top-color: var(--border); }

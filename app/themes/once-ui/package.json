@@ -1,0 +1,19 @@
+{
+  "name": "prism-theme-once-ui",
+  "private": true,
+  "description": "Builds app/ui/themes/once-ui from Once UI (https://once-ui.com, MIT).",
+  "type": "module",
+  "scripts": {
+    "build": "node ../kit/build.mjs .",
+    "check": "node ../kit/build.mjs . --check"
+  },
+  "devDependencies": {
+    "@once-ui-system/core": "^3.8.0",
+    "@tailwindcss/postcss": "^4.3.3",
+    "esbuild": "^0.28.2",
+    "postcss": "^8.5.35",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.3"
+  }
+}
