@@ -1119,5 +1119,7 @@ export function onLang(fn) {
 export function t(key, vars) {
   let s = (DICTS[lang] && DICTS[lang][key]) ?? zhTW[key] ?? key;
   if (vars) s = s.replace(/\{(\w+)\}/g, (_, k) => (vars[k] ?? `{${k}}`));
+  // "1 files" → "1 file": the texts above are written for several.
+  if (lang === 'en' && Number(vars?.n) === 1) s = s.replace(/\b1 (selected )?(tool call|second|minute|hour|tool|step|file|image|item|member|chat|conversation|connection|model|question|check|source|line)s\b/g, '1 $1$2');
   return s;
 }
