@@ -27,6 +27,8 @@ pub struct Ask {
     pub before: String,
     pub after: String,
     pub title: String,
+    /// How long the model thinks first; not at all when nothing is said.
+    pub effort: Option<Effort>,
     /// The language to translate into, by its name.
     pub language: String,
     pub wish: String,
@@ -125,7 +127,7 @@ pub fn request(model: &str, ask: &Ask) -> Result<ModelRequest, String> {
     if !ask.title.trim().is_empty() {
         system.push_str(&format!("\nThe note is called: {}", clip(&ask.title.split_whitespace().collect::<Vec<_>>().join(" "), 200)));
     }
-    Ok(ModelRequest { model: model.to_string(), system: Some(system), messages, effort: Some(Effort::Off), ..Default::default() })
+    Ok(ModelRequest { model: model.to_string(), system: Some(system), messages, effort: Some(ask.effort.unwrap_or(Effort::Off)), ..Default::default() })
 }
 
 /// The text in what a model has answered so far: without the thinking some
