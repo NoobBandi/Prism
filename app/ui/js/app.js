@@ -31,6 +31,7 @@ import { loadProjects, currentProject, draftFolder, projectFor } from './project
 import { loadHosts, draftHosts, onSshEvent } from './hosts.js';
 import { initGlide } from './motion.js';
 import { initUpdater } from './updater.js';
+import { onDictationEvent } from './dictation.js';
 import { initPower } from './power.js';
 import { initNotify } from './notify.js';
 import { initPersist, cameBackFrom, setAway } from './persist.js';
@@ -355,6 +356,10 @@ transport.on((payload) => {
   }
   if (payload && !payload.thread_id && String(payload.event?.type || '').startsWith('ssh_')) {
     onSshEvent(payload.event);
+    return;
+  }
+  if (payload && !payload.thread_id && payload.event?.type === 'dictation') {
+    onDictationEvent(payload.event);
     return;
   }
   if (payload && !payload.thread_id && payload.event?.type === 'update_progress') {

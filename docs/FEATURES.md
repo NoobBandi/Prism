@@ -69,6 +69,7 @@ The full feature list. For what changed in each version, see the [release notes]
 - A **+** menu to attach files (also ⌘U) and switch Skills and MCP servers on and off.
 - The working folder and its git branch are shown under the box.
 - The draft text is kept per conversation.
+- **Dictation** (Mac app, macOS 26 or later): the microphone beside the send key writes what you say into the box, at the caret, while you speak; ✓ or Enter finishes, Esc drops it, and nothing is sent until you send it. The Mac's own speech recognition does the work, in the language Prism is set to: the sound stays on the computer and isn't saved. The first time, macOS asks for the microphone and the voice model is downloaded from Apple.
 - **Attachments**: pick, drag or paste images, code and text files, PDF and Word (`.docx`). PDF and DOCX text is extracted in Rust, so any model can read it. Images are only sent to models that can see them, and Prism asks first when the current one cannot.
 
 ### Workbench
@@ -86,6 +87,7 @@ Linked notes in the way of Obsidian, on a page of their own. Off until you switc
 
 - **Plain files**: a folder of Markdown files that you choose, with subfolders. Nothing is converted, so any other editor can open them. A change made outside while you write is noticed, both versions are kept, and earlier versions of every note can be brought back.
 - **Writing**: the text is formatted where you write it; the marks show only where the caret is. A `/` menu, tables edited in place (rows and columns are added, moved and removed by hand), checklists, code and several tabs.
+- **Formatting and colours**: select words and a bar offers bold, italic, strikethrough, code, a link, and six colours for the letters or behind them, in tables too. ⌘B, ⌘I, ⌘E and ⇧⌘X do the same, ⇧⌘H gives the colour you used last. Highlights are written as Obsidian does (`==words==`, `==🟢words==`), coloured letters as `<span style="color:…">`, so both show there as well; highlights made in Obsidian show here.
 - **Links**: `[[Note]]`, `[[Note#Heading]]` and a link to any paragraph, list item or table with `[[Note#^`. Resting on a link shows what it leads to. When a note or folder is renamed or moved, the links to it can go along, and links to a heading follow when you or the AI give it other words.
 - **Properties**: tags, aliases and other fields at the top of a note as a form, with links to click, a calendar for dates and the names your other notes use.
 - **Pictures**: paste or drop them and they are kept in the folder, so they stay when the original is gone. On a Mac a file from the same disk takes no extra room. Drag a corner to change the width; the text behind a picture stays out of sight until you ask for it with a right click. One from the web loads only when you click it.

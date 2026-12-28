@@ -41,18 +41,6 @@ export function addressAt(text, before = '') {
   return '';
 }
 
-/** Every address in `text`: `[{ from, to }]`. */
-export function addressesIn(text) {
-  const found = [];
-  for (const word of text.matchAll(/[a-z0-9]+/gi)) {
-    const from = word.index;
-    if (from < (found.at(-1)?.to ?? 0)) continue;
-    const address = addressAt(text.slice(from, from + 2000), text[from - 1]);
-    if (address) found.push({ from, to: from + address.length });
-  }
-  return found;
-}
-
 /** Where the target of a link leads: a web page (or an e-mail address) as an address to open, or ''. */
 export function webPage(target) {
   if (/^(https?:\/\/|mailto:)\S/i.test(target)) return target;

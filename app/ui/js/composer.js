@@ -33,6 +33,7 @@ import { pending, readFile, readPath, compose, parseMessage, clipIcon, imageIcon
 import { attachedIds, hostById, statusOf, toneOf, stateText, labelOf, toggleAttached, connectHost, disconnectHost, hostState } from './hosts.js';
 import { isActive, kwAct } from './persist.js';
 import { keepRowHtml, rowRunOf, reviewPending } from './persist-rows.js';
+import { initDictation, canDictate, dictating, startDictation, finishDictation, cancelDictation, settleDictation } from './dictation.js';
 import { plusKeyHtml, sendKeyHtml } from './composer-parts.js';
 import { approvalHint } from './approval.js';
 import { keepChipHtml, openKeepPop, closeKeepPop, isKeepPopOpen, syncKeepPop, chatLimitDefaults, limitsChipText } from './keep-chip.js';
@@ -267,6 +268,15 @@ export function initComposer(root, { onSend, onStop }) {
       case 'send':
         send();
         break;
+      case 'dictate':
+        startDictation(editor.dictate());
+        break;
+      case 'dictate-done':
+        finishDictation();
+        break;
+      case 'dictate-cancel':
+        cancelDictation();
+        break;
       case 'attach':
         els.file.click();
         break;
@@ -416,10 +426,31 @@ export function initComposer(root, { onSend, onStop }) {
     }
   });
 
+  // While dictating: Enter finishes, Esc drops it (before Esc means anything else).
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (!dictating() || e.isComposing) return;
+      const at = document.activeElement;
+      const here = at === document.body || els.wrap.contains(at);
+      if (e.key === 'Escape' && here) cancelDictation();
+      else if (e.key === 'Enter' && here && !at.closest('[data-action="dictate-cancel"]')) finishDictation();
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+    true,
+  );
+  on('dictation', renderRight);
+  on('dictation-level', paintHeard);
+  on('view', () => composerShown() || settleDictation());
+  initDictation();
+
   // Swap drafts when the box goes to another conversation, or on or off a project's page.
   const swapDraft = () => {
     const key = draftOf();
     if (key === draftKey) return false;
+    settleDictation();
     drafts[draftKey] = editor.value();
     fileDrafts.set(draftKey, editor.files());
     // Read before the files go in: that reports a change, which saves the box as it is.
@@ -640,7 +671,36 @@ function watchThumb() {
 document.fonts?.ready.then(() => placeModeThumb(false));
 
 
+/** The loudness and the time, without a render of the bar. */
+function paintHeard() {
+  const d = dictating();
+  const wave = $('.pr-hear-wave', els.right);
+  if (!d || !wave) return;
+  d.levels.forEach((v, i) => (wave.children[i].style.height = `${3 + Math.round(v * 17)}px`));
+  $('.pr-hear-time', els.right).textContent = clock(d);
+}
+const clock = (d) => {
+  const s = d.since ? Math.floor((performance.now() - d.since) / 1000) : 0;
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
+/** The end of the bar while dictating: loudness, time, ✕ and ✓. */
+function renderHeard(d) {
+  morph(
+    els.right,
+    html`<div class="pr-hear" data-key="hear" data-testid="dictation" data-phase="${d.phase}">
+        ${d.phase === 'download'
+          ? html`<span class="pr-hear-note" data-key="note" role="status">${t('dict.download')}</span><span class="pr-hear-bar" data-key="bar"><b style="width:${Math.round(d.p * 100)}%"></b></span><span data-key="pct">${Math.round(d.p * 100)}%</span>`
+          : html`<span class="pr-hear-wave" data-key="wave" aria-hidden="true">${d.levels.map((v) => html`<i style="height:${3 + Math.round(v * 17)}px"></i>`)}</span><span class="pr-hear-time" data-key="time">${clock(d)}</span>`}
+        <button type="button" class="pr-icon-btn pr-mic" data-key="cancel" data-action="dictate-cancel" data-testid="dictate-cancel" aria-label="${t('dict.cancel')}" title="${t('dict.cancel')} · Esc">${icon('x', 16)}</button>
+      </div>
+      ${sendKeyHtml({ face: 'done', hook: 'data-action="dictate-done"', testid: 'dictate-done', label: t('dict.finish'), title: `${t('dict.finish')} · Enter`, disabled: d.phase !== 'listening' })}`,
+  );
+}
+
 function renderRight() {
+  const d = dictating();
+  if (d) return renderHeard(d);
   const view = activeView();
   const running = !!view?.running;
   const files = editor ? editor.files() : [];
@@ -667,6 +727,7 @@ function renderRight() {
       ${running && hasText
         ? html`<button type="button" class="pr-interject-btn" data-key="interject" data-reveal="x" data-action="send" title="${t('composer.interject')}">${icon('arrow-up-launch', 13)}<span>${t('composer.interject')}</span></button>`
         : ''}
+      ${canDictate() ? html`<button type="button" class="pr-icon-btn pr-mic" data-key="mic" data-action="dictate" data-testid="dictate" aria-label="${t('dict.start')}" title="${t('dict.start')}">${icon('mic', 16)}</button>` : ''}
       ${sendKeyHtml({
         face,
         hook: `data-action="${running ? 'stop' : 'send'}" data-mode="${planMode ? 'plan' : 'build'}" data-pauses="${pauses}"`,

@@ -3,4 +3,5 @@
 node_modules
 app/src-tauri/target
 app/src-tauri/gen
+app/src-tauri/binaries
 .DS_Store

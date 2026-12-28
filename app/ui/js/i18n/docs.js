@@ -1,7 +1,7 @@
 // UI strings of the Documents page (docs-view.js). Merged into the main
 // dictionaries by ../i18n.js.
 export const zhTW = {
-  'ft.docs': '文件（預覽）',
+  'ft.docs': '文件',
   'ft.docsDesc': '在這台電腦的一個資料夾裡寫筆記，存成一般的 Markdown 檔案',
   'dv.nav': '文件',
   'dv.new': '新筆記',
@@ -196,7 +196,7 @@ export const zhTW = {
 };
 
 export const en = {
-  'ft.docs': 'Documents (preview)',
+  'ft.docs': 'Documents',
   'ft.docsDesc': 'Write notes in a folder on this computer, kept as plain Markdown files',
   'dv.nav': 'Documents',
   'dv.new': 'New note',
