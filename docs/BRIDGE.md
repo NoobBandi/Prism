@@ -233,6 +233,10 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
   text so far, as recognised; the UI mends Chinese, `dictation-text.js`), and as
   the last one `done` or `error` (`code`: `mic_denied` | `no_mic` | `download` |
   `unsupported` | `failed`, `message`).
+- **Note AI events** (`thread_id: null`): `{"type":"note_ai","id":1,"t":…}` with `t`:
+  `text` (`text`: all of the answer so far), and as the last one `done` (`text`,
+  `cut`: the model stopped at its limit, `usage`) or `error` (`error`: as in the
+  `error` event). After `note_ai_stop` nothing more comes.
 - **Config events** (`thread_id: null`; older UI code ignores them):
 
   ```json
@@ -606,6 +610,8 @@ One folder of Markdown notes. Paths are relative to it, with `/`; names that sta
 | `docs_keep` | `{ path, text }` | `null` — keeps a text as an old version without saving it (the side of a conflict that was not chosen) |
 | `docs_add_picture` | `{ dir, name, data }` or `{ dir, path }` | `Entry` — puts a picture (base64, or a file on this computer) into `dir`, made when missing; the same picture under the same name is used again, a taken name gets a number, and one from inside the folder is not copied. A file and its picture share their place on a disk that can do that (APFS). Errors: `not_a_picture`, `picture_too_large` (over 25 MB), `not_found` |
 | `docs_web_picture` | `{ url }` | a `data:` address of a picture on the web, for showing only; asked for with a click, and only from public addresses |
+| `note_ai_start` | `{ provider, model, task, text, before?, after?, title?, language?, wish?, cell?, whole?, earlier? }` | `{ id }` — asks a model about a note or selected words of it; then `note_ai` events. One request, no tools, nothing is saved or written. `task`: `improve`, `fix`, `shorter`, `longer`, `list`, `summary`, `explain`, `translate` (into `language`, a name) or `ask` (`wish`). `whole`: `text` is all of the note. `earlier`: what was asked before, the same fields with an `answer`; as much as fits is sent. `text`: at most 24,000 characters; of `before` and `after` the closest 600 are sent |
+| `note_ai_stop` | `{ id }` | `null` — ends that request, at the provider too |
 | `docs_open_file` | `{ path }` | `null` — opens it in the system's app for it (desktop app only; notes, pictures, PDF, Office, sound and video) |
 
 Other errors: `no_folder`, `bad_path`, `bad_name`, `not_a_note`, `too_large`, `permission_denied`, `into_itself`, `no_version: …` (the old text could not be kept, so nothing was saved).

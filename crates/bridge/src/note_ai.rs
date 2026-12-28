@@ -1,0 +1,101 @@
+//! `note_ai_start` / `note_ai_stop`: "Ask AI" on selected words of a note
+//! (`prism_engine::note_ai`; the mock answers by itself). One at a time: a new
+//! one ends the one before. The answer comes in `note_ai` events, see
+//! `docs/BRIDGE.md`.
+
+use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{json, Value};
+
+use crate::EventSink;
+
+/// Sends one `note_ai` event of the request it was made for.
+pub type Send1 = Arc<dyn Fn(Value) + Send + Sync>;
+
+#[derive(Default)]
+pub struct NoteAi {
+    going: Mutex<Option<(u64, tokio::task::AbortHandle)>>,
+    count: AtomicU64,
+}
+
+impl NoteAi {
+    /// `make` gives the work; what it returns is the last event.
+    pub fn start<F: Future<Output = Value> + Send + 'static>(&self, sink: &EventSink, make: impl FnOnce(Send1) -> F) -> Value {
+        let id = self.count.fetch_add(1, Ordering::Relaxed) + 1;
+        let sink = sink.clone();
+        let send: Send1 = Arc::new(move |mut e: Value| {
+            e["type"] = "note_ai".into();
+            e["id"] = id.into();
+            sink(json!({ "thread_id": Value::Null, "event": e }));
+        });
+        let work = make(send.clone());
+        let task = tokio::spawn(async move { send(work.await) });
+        if let Some((_, before)) = self.going.lock().unwrap().replace((id, task.abort_handle())) {
+            before.abort();
+        }
+        json!({ "id": id })
+    }
+
+    /// Dropping the work ends the request at the provider, too.
+    pub fn stop(&self, args: &Value) -> Value {
+        let mut going = self.going.lock().unwrap();
+        if going.as_ref().is_some_and(|(id, _)| args.get("id").and_then(Value::as_u64) == Some(*id)) {
+            going.take().unwrap().1.abort();
+        }
+        Value::Null
+    }
+}
+
+/// The mock's answer, in pieces. A wish with "error" in it fails.
+pub async fn mock(args: Value, send: Send1) -> Value {
+    let s = |k: &str| args[k].as_str().unwrap_or("").to_string();
+    let (text, wish) = (s("text"), s("wish"));
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    if wish.contains("error") {
+        return json!({ "t": "error", "error": { "code": "rate_limited", "message": "rate limited", "provider": s("provider") } });
+    }
+    let answer = match s("task").as_str() {
+        "shorter" => text.chars().take(text.chars().count().div_ceil(2)).collect(),
+        "translate" => format!("({}) {text}", s("language")),
+        "ask" => format!("{text}（{wish}）"),
+        _ => format!("{text}（改過）"),
+    };
+    let all: Vec<char> = answer.chars().collect();
+    for n in (4..all.len()).step_by((all.len() / 80).max(4)) {
+        send(json!({ "t": "text", "text": all[..n].iter().collect::<String>() }));
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    json!({ "t": "done", "text": answer, "cut": false, "usage": { "input_tokens": 420, "output_tokens": all.len() } })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn one_at_a_time_and_only_the_one_that_is_meant_stops() {
+        let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let sink: EventSink = {
+            let seen = seen.clone();
+            Arc::new(move |e| seen.lock().unwrap().push(e["event"].clone()))
+        };
+        let ai = NoteAi::default();
+        let wait = |ms, word: &'static str| move |_: Send1| async move {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            json!({ "t": "done", "text": word })
+        };
+        ai.start(&sink, wait(30, "first"));
+        assert_eq!(ai.start(&sink, wait(30, "second"))["id"], 2);
+        ai.stop(&json!({ "id": 1 }));
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        ai.start(&sink, wait(30, "third"));
+        ai.stop(&json!({ "id": 3 }));
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1, "{seen:?}");
+        assert_eq!((&seen[0]["text"], &seen[0]["id"], &seen[0]["type"]), (&json!("second"), &json!(2), &json!("note_ai")));
+    }
+}
