@@ -372,6 +372,7 @@ button.dp-word:hover { text-decoration: underline 1px; text-underline-offset: 3p
 .da-first .da-tip { animation: prFade 260ms 160ms ease backwards; }
 @keyframes daRow { from { opacity: 0; transform: translateY(7px); } }
 .da-out[data-kind="wait"] { animation: prFade 220ms 120ms ease backwards; }
+.da-time { color: var(--placeholder); font-variant-numeric: tabular-nums; }
 .da-out .ag-v2-live-dot { animation: prCalm 2.4s ease-in-out infinite; }
 #stage:is([data-focus="false"], [data-power="saver"]) .da-out .ag-v2-live-dot { animation-play-state: paused; }
 .da-out .lv-new { animation: prFade 240ms ease-out backwards; }

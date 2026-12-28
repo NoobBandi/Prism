@@ -7,7 +7,7 @@ import { t, onLang } from '../i18n.js';
 import { icon } from '../icons.js';
 import { sweep } from '../motion.js';
 import { emit } from '../state.js';
-import { fmtTokens, morph, prefersReducedMotion, setHtml, settleIn } from '../util.js';
+import { fmtDuration, fmtTokens, morph, prefersReducedMotion, setHtml, settleIn } from '../util.js';
 import { wordChanges } from './difference.js';
 import { popup, popupButton } from './table.js';
 
@@ -71,6 +71,7 @@ export function createAsk({ ai, editor, preview }) {
   let stop = null;
   let composed = -Infinity;
   let edited = 0;
+  let clock = 0;
   let kindShown = ''; // of the suggestions on screen
 
   // ── What it is about ──
@@ -200,13 +201,16 @@ export function createAsk({ ai, editor, preview }) {
       emit('toast', { level: 'info', text: t('de.ai.tooLong', { n: LONGEST.toLocaleString() }) });
       return false;
     }
-    const turn = { path, args, says, about, answer: '', state: 'run', changes: args.task === 'fix' };
+    const turn = { path, args, says, about, answer: '', state: 'run', changes: args.task === 'fix', since: performance.now() };
     const earlier = (again ? turns.slice(0, turns.indexOf(again)) : turns).filter((x) => x.answer && x.state === 'done').slice(-EARLIER);
     if (again) turns.splice(turns.indexOf(again), 1, turn);
     else turns.push(turn);
     if (turns.length > TURNS) turns.shift().view?.destroy();
     kept.set(path, turns);
     running = turn;
+    // A model that thinks for long: how long already.
+    clearInterval(clock);
+    clock = setInterval(() => (running?.answer === '' ? drawClock(running) : clearInterval(clock)), 1000);
     again?.view?.destroy();
     const said = at?.isConnected ? at.getBoundingClientRect() : box.getBoundingClientRect();
     drawLog();
@@ -326,7 +330,8 @@ export function createAsk({ ai, editor, preview }) {
     else if (kind === 'wait') {
       const dot = make('span', 'ag-v2-live-dot');
       dot.dataset.tone = 'live';
-      out.append(dot, make('span', '', t('de.ai.thinking')));
+      out.append(dot, make('span', '', t('de.ai.thinking')), make('span', 'da-time'));
+      drawClock(turn);
     }
     else if (kind === 'changes') {
       const parts = compared(turn);
@@ -350,6 +355,12 @@ export function createAsk({ ai, editor, preview }) {
     }
     else turn.acts.replaceChildren();
     if (near) log.scrollTop = log.scrollHeight;
+  }
+
+  function drawClock({ out, since }) {
+    const past = performance.now() - since;
+    const at = out?.querySelector('.da-time');
+    if (at) at.textContent = past < 2900 ? '' : fmtDuration(Math.round(past / 1000) * 1000);
   }
 
   function drawActs(turn) {
