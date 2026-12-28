@@ -179,7 +179,7 @@ function linkUnder(e) {
   return target || address ? { target, address } : null;
 }
 
-const FORMATS = { b: 'lv-b', i: 'lv-i', s: 'lv-s', code: 'lv-code' };
+const FORMATS = { b: 'lv-b', i: 'lv-i', s: 'lv-s', code: 'lv-code', u: 'lv-u' };
 
 /** Draws a cell's text with its links and text styles, as live.js does while it is open. */
 function drawText(el, text, host, sized) {

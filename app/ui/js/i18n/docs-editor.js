@@ -18,17 +18,15 @@ export const zhTW = {
 
   // ── "/" at the start of a line ──
   'de.b.table': '表格',
-  'de.b.heading': '標題',
-  'de.b.list': '清單',
-  'de.b.task': '待辦',
-  'de.b.numbered': '編號',
-  'de.b.callout': '提示框',
+  'de.b.picture': '圖片',
+  'de.b.link': '連到筆記',
   'de.b.rule': '分隔線',
 
   // ── The bar over selected words ──
   'de.f.bar': '文字格式',
   'de.f.b': '粗體',
   'de.f.i': '斜體',
+  'de.f.u': '底線',
   'de.f.s': '刪除線',
   'de.f.code': '程式碼',
   'de.f.link': '連結',
@@ -38,6 +36,7 @@ export const zhTW = {
   'de.f.behind': '底色',
   'de.f.noLetters': '原本的顏色',
   'de.f.noBehind': '沒有底色',
+  'de.f.clear': '清除格式',
   'de.f.cannot': '這段文字沒辦法加上這個格式',
   'de.c.red': '紅色',
   'de.c.orange': '橘色',
@@ -45,6 +44,23 @@ export const zhTW = {
   'de.c.green': '綠色',
   'de.c.blue': '藍色',
   'de.c.purple': '紫色',
+
+  // ── What kind of lines ──
+  'de.k': '段落類型',
+  'de.k.mixed': '多種',
+  'de.k.text': '內文',
+  'de.k.h1': '大標題',
+  'de.k.h2': '中標題',
+  'de.k.h3': '小標題',
+  'de.k.h4': '標題 4',
+  'de.k.h5': '標題 5',
+  'de.k.h6': '標題 6',
+  'de.k.ul': '清單',
+  'de.k.ol': '編號',
+  'de.k.todo': '待辦',
+  'de.k.quote': '引用',
+  'de.k.callout': '提示框',
+  'de.k.code': '程式碼區塊',
 
   // ── Tables ──
   'de.cell': '表格格子',
@@ -93,17 +109,15 @@ export const en = {
 
   // ── "/" at the start of a line ──
   'de.b.table': 'Table',
-  'de.b.heading': 'Heading',
-  'de.b.list': 'List',
-  'de.b.task': 'To-do',
-  'de.b.numbered': 'Numbered list',
-  'de.b.callout': 'Callout',
+  'de.b.picture': 'Picture',
+  'de.b.link': 'Link to a note',
   'de.b.rule': 'Divider',
 
   // ── The bar over selected words ──
   'de.f.bar': 'Text formatting',
   'de.f.b': 'Bold',
   'de.f.i': 'Italic',
+  'de.f.u': 'Underline',
   'de.f.s': 'Strikethrough',
   'de.f.code': 'Code',
   'de.f.link': 'Link',
@@ -113,6 +127,7 @@ export const en = {
   'de.f.behind': 'Highlight',
   'de.f.noLetters': 'Default',
   'de.f.noBehind': 'None',
+  'de.f.clear': 'Clear formatting',
   'de.f.cannot': 'This text can’t have that formatting',
   'de.c.red': 'Red',
   'de.c.orange': 'Orange',
@@ -120,6 +135,23 @@ export const en = {
   'de.c.green': 'Green',
   'de.c.blue': 'Blue',
   'de.c.purple': 'Purple',
+
+  // ── What kind of lines ──
+  'de.k': 'Turn into',
+  'de.k.mixed': 'Mixed',
+  'de.k.text': 'Text',
+  'de.k.h1': 'Heading 1',
+  'de.k.h2': 'Heading 2',
+  'de.k.h3': 'Heading 3',
+  'de.k.h4': 'Heading 4',
+  'de.k.h5': 'Heading 5',
+  'de.k.h6': 'Heading 6',
+  'de.k.ul': 'List',
+  'de.k.ol': 'Numbered list',
+  'de.k.todo': 'To-do',
+  'de.k.quote': 'Quote',
+  'de.k.callout': 'Callout',
+  'de.k.code': 'Code block',
 
   // ── Tables ──
   'de.cell': 'Table cell',

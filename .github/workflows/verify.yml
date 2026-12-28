@@ -72,4 +72,4 @@ jobs:
           done < <(find app/ui/js -name '*.js')
           exit $status
       - name: UI unit tests
-        run: node app/tests/note-marks.mjs && node app/tests/dictation-text.mjs
+        run: node app/tests/note-marks.mjs && node app/tests/note-blocks.mjs && node app/tests/dictation-text.mjs

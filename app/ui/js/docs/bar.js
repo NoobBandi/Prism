@@ -7,7 +7,8 @@ import { getLang, t } from '../i18n.js';
 import { icon } from '../icons.js';
 import { emit } from '../state.js';
 import { setHtml } from '../util.js';
-import { dropLink, formatsNow, setFormat, setLink } from './marks.js';
+import { KINDS, kindNow, turnInto } from './blocks.js';
+import { clearFormat, dropLink, formatsNow, setFormat, setLink } from './marks.js';
 import { COLOURS } from './syntax.js';
 import { docHost, layer, popup, popupButton } from './table.js';
 import { webPage } from './web.js';
@@ -50,6 +51,16 @@ export function lastColour(view) {
   if (now) run(view, setFormat(view.state, k, now[k] === v ? null : v));
 }
 
+/** The lines of the selection, or of the caret, become `kind`; with a key they go back when they are it. */
+export function become(view, kind, back = true) {
+  const { state } = view;
+  const now = state.readOnly ? null : kindNow(state);
+  if (now === null) return true;
+  const spec = turnInto(state, back && now === kind ? 'text' : kind);
+  if (spec) view.dispatch({ ...spec, userEvent: EVENT });
+  return true;
+}
+
 /** A key that is for selected words. It is taken either way: Prism has others on the same keys. */
 export const onSelection = (does) => (view) => {
   if (!view.state.readOnly && !view.state.selection.main.empty) does(view);
@@ -63,14 +74,20 @@ const key = (letter, shift) => (mac ? `${shift ? '⇧' : ''}⌘${letter}` : `Ctr
 const BUTTONS = [
   ['b', 'bold', () => key('B')],
   ['i', 'italic', () => key('I')],
+  ['u', 'underline', () => key('U')],
   ['s', 'strike', () => key('X', true)],
   ['code', 'code', () => key('E')],
 ];
 
+/** What stands before a kind of lines in the menu: letters, else an icon. */
+const SIGN = { text: 'T', h1: 'H1', h2: 'H2', h3: 'H3' };
+const KIND_ICON = { ul: 'list', ol: 'list-numbered', todo: 'check-square', quote: 'quote', callout: 'bulb', code: 'code' };
+
 class Bar {
-  constructor(view, isComposing) {
+  constructor(view, isComposing, inCell) {
     this.view = view;
     this.isComposing = isComposing;
+    this.inCell = inCell;
     this.el = null;
     this.panel = null; // the colours or the link, while open
     this.timer = 0;
@@ -163,7 +180,7 @@ class Bar {
       b.setAttribute('aria-label', name);
       return b;
     };
-    for (const [k, ico, keys] of BUTTONS) el.append(button(k, `${t(`de.f.${k}`)} ${keys()}`, icon(ico, 16), () => toggleFormat(this.view, k)));
+    const formats = () => BUTTONS.map(([k, ico, keys]) => button(k, `${t(`de.f.${k}`)} ${keys()}`, icon(ico, 16), () => toggleFormat(this.view, k)));
     const opens = (id, name, html, make) => {
       const b = button(id, name, html, () => {
         if (!b.wasOpen) make.call(this, b);
@@ -178,7 +195,15 @@ class Bar {
     this.link = opens('link', t('de.f.link'), icon('link', 16), this.links);
     this.letter = opens('colour', t('de.f.colour'), '', this.colours);
     this.letter.append(Object.assign(document.createElement('span'), { className: 'de-a', textContent: 'A' }));
-    el.append(this.link, document.createElement('hr'), this.letter);
+    this.clear = button('clear', t('de.f.clear'), icon('clear-format', 16), () => run(this.view, clearFormat(this.view.state)));
+    const line = () => document.createElement('hr');
+    if (!this.inCell) {
+      this.kind = opens('kind', t('de.k'), '', this.kinds);
+      this.kind.className = 'de-words';
+      this.kindLine = line();
+      el.append(this.kind, this.kindLine);
+    }
+    el.append(...formats(), this.link, line(), this.letter, this.clear);
     layer().append(el);
     this.el = el;
     window.addEventListener('scroll', this.move, true);
@@ -193,6 +218,15 @@ class Bar {
     }
     this.link.disabled = !now.link && !now.canLink;
     this.link.setAttribute('aria-pressed', String(now.link));
+    this.clear.disabled = !now.any;
+    if (this.kind) {
+      const kind = kindNow(this.view.state);
+      this.kind.hidden = kind === null;
+      this.kindLine.hidden = kind === null;
+      setHtml(this.kind, icon('chevron-down', 12));
+      this.kind.prepend(t(`de.k.${kind || 'mixed'}`));
+      this.kind.dataset.kind = kind || '';
+    }
     const a = this.letter.firstChild;
     a.className = `de-a${now.color ? ` lv-c-${now.color}` : ''}${now.hl ? ` lv-hl-${now.hl}` : ''}`;
   }
@@ -240,6 +274,43 @@ class Bar {
       beside ? Math.min(bar.top, window.innerHeight - box.height - 8) : bar.top - box.height - 6 > 8 ? bar.top - box.height - 6 : bar.bottom + 40,
     );
     return p;
+  }
+
+  /** The kinds of lines, under the selection and not on it. */
+  kinds() {
+    const { view } = this;
+    const now = kindNow(view.state);
+    const p = this.open('de-kinds', t('de.k'), 'kind', ({ el }) => {
+      el.setAttribute('role', 'menu');
+      for (const kind of KINDS) {
+        if (!kind) {
+          el.append(document.createElement('hr'));
+          continue;
+        }
+        const b = popupButton('', '', () => {
+          this.panel?.close();
+          become(view, kind, false);
+        });
+        if (SIGN[kind]) b.append(Object.assign(document.createElement('b'), { textContent: SIGN[kind] }));
+        else setHtml(b, icon(KIND_ICON[kind], 16));
+        b.append(t(`de.k.${kind}`));
+        b.dataset.kind = kind;
+        b.setAttribute('role', 'menuitemradio');
+        b.setAttribute('aria-checked', String(kind === now));
+        if (kind === now) {
+          const tick = Object.assign(document.createElement('span'), { className: 'de-tick' });
+          setHtml(tick, icon('check', 14));
+          b.append(tick);
+        }
+        el.append(b);
+      }
+    });
+    const bar = this.el.getBoundingClientRect();
+    const { height } = p.el.getBoundingClientRect();
+    const end = Math.max(bar.bottom, view.coordsAtPos(view.state.selection.main.to, -1)?.bottom ?? 0) + 6;
+    if (end + height < window.innerHeight - 8) p.show(bar.left, end);
+    else if (bar.top - 6 - height > 8) p.show(bar.left, bar.top - 6 - height);
+    else p.show(bar.left - 6 - p.el.offsetWidth > 8 ? bar.left - 6 - p.el.offsetWidth : bar.right + 6, end);
   }
 
   colours() {
@@ -330,8 +401,8 @@ class Bar {
 }
 
 /** `isComposing(view)`: a word is being written with an input method. */
-export const selectionBar = (isComposing) => {
-  const plugin = ViewPlugin.define((view) => new Bar(view, isComposing), {
+export const selectionBar = (isComposing, inCell = false) => {
+  const plugin = ViewPlugin.define((view) => new Bar(view, isComposing, inCell), {
     eventHandlers: {
       mousedown(e) {
         this.pressed = e.button === 0;

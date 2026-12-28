@@ -19,8 +19,8 @@ import { icon } from '../icons.js';
 import { setHtml } from '../util.js';
 import { difference } from './difference.js';
 import { asText, byForm, front, underFront } from './front.js';
-import { dropAt, intake, showDrop } from './intake.js';
-import { isComposing, livePreview, onPicture } from './live.js';
+import { choosePictures, dropAt, intake, showDrop } from './intake.js';
+import { isComposing, livePreview, onPicture, openLink } from './live.js';
 import { headingsOf, lineOfPart, nameFor, newName, partsOf } from './parts.js';
 import { headingWatch } from './renamed.js';
 import { noteSyntax } from './syntax.js';
@@ -195,12 +195,18 @@ const onToHeadings = EditorView.inputHandler.of((view, from, to, text) => {
 
 // "/" at the start of a line: what can be put here.
 const BLOCKS = [
-  ['de.b.table', null, 'table'],
-  ['de.b.heading', '## ', 'heading'],
-  ['de.b.list', '- ', 'list'],
-  ['de.b.task', '- [ ] ', 'check-square'],
-  ['de.b.numbered', '1. ', 'list-numbered'],
-  ['de.b.callout', '> [!tip] ', 'bulb'],
+  ['de.b.table', insertTable, 'table'],
+  ['de.k.h1', '# ', 'H1'],
+  ['de.k.h2', '## ', 'H2'],
+  ['de.k.h3', '### ', 'H3'],
+  ['de.k.ul', '- ', 'list'],
+  ['de.k.ol', '1. ', 'list-numbered'],
+  ['de.k.todo', '- [ ] ', 'check-square'],
+  ['de.k.quote', '> ', 'quote'],
+  ['de.k.callout', '> [!tip] ', 'bulb'],
+  ['de.k.code', '```\n‸\n```', 'code'], // the caret goes to ‸
+  ['de.b.picture', choosePictures, 'image'],
+  ['de.b.link', (view) => openLink(view, view.state.selection.main.head, view.state.selection.main.head), 'link'],
   ['de.b.rule', '---\n', 'rule'],
 ];
 function blockList(cx) {
@@ -212,8 +218,10 @@ function blockList(cx) {
     label: t(name),
     ico,
     apply(view, _option, from, to) {
-      view.dispatch({ changes: { from, to, insert: insert || '' }, selection: { anchor: from + (insert || '').length }, userEvent: 'input.complete' });
-      if (!insert) insertTable(view);
+      const text = typeof insert === 'string' ? insert : '';
+      const caret = text.includes('‸') ? text.indexOf('‸') : text.length;
+      view.dispatch({ changes: { from, to, insert: text.replace('‸', '') }, selection: { anchor: from + caret }, userEvent: 'input.complete' });
+      if (!text) insert(view);
     },
   }));
   return { from: typed.from, filter: false, options: options.filter((o) => fold(o.label).includes(key)) };
@@ -235,7 +243,8 @@ const optionIcon = {
     if (!ico) return null;
     const el = document.createElement('span');
     el.className = 'de-ico';
-    setHtml(el, icon(ico, 16));
+    if (/^H\d$/.test(ico)) el.append(Object.assign(document.createElement('b'), { textContent: ico }));
+    else setHtml(el, icon(ico, 16));
     return el;
   },
 };
