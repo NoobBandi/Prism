@@ -409,3 +409,29 @@ async fn ollama_cloud_upsert() {
         .unwrap()
         .contains("ollama.com/settings/keys"));
 }
+
+/// A provider that isn't marked as self-hosted: the levels its list gives are
+/// the ones requests use, and one it doesn't have becomes the nearest.
+#[tokio::test]
+async fn listed_levels_reach_the_request() {
+    use prism_engine::protocol::Effort;
+    setup();
+    let srv = serve(|r: &Req| match r.path.as_str() {
+        "/v1/models" => Resp::json(json!({"data": [{"id": "always-thinks", "reasoning": {"supported_efforts": ["low", "high", "max"], "mandatory": true}}]})),
+        "/v1/chat/completions" => Resp::Sse(sse_text("好")),
+        _ => Resp::not_found(),
+    })
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    let cfg: Config = serde_json::from_value(json!({"providers": {"plain": {"kind": "openai_compat", "base_url": format!("http://127.0.0.1:{}/v1", srv.port)}}})).unwrap();
+    let eng = Engine::with_home_and_keys(cfg, home.path().to_path_buf(), Arc::new(MemKeys::default()));
+    eng.list_models_info("plain", false).await.unwrap();
+    let caps = eng.model_info("plain", "always-thinks").await.unwrap().reasoning.unwrap();
+    assert_eq!(caps.levels, [Effort::Low, Effort::High, Effort::Max]);
+    for (chosen, sent) in [(Effort::Off, "low"), (Effort::Max, "max")] {
+        let ask = prism_engine::note_ai::Ask { task: "improve".into(), text: "豆子".into(), effort: Some(chosen), ..Default::default() };
+        eng.note_ai("plain", "always-thinks", &ask, |_| {}).await.unwrap();
+        let log = srv.requests();
+        assert_eq!(log.last().unwrap().json()["reasoning_effort"], sent);
+    }
+}

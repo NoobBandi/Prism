@@ -608,6 +608,11 @@ impl Services for Inner {
                 ..Default::default()
             },
         );
+        // The levels the endpoint lists for the model, as the model menu shows them.
+        if let Some(m) = self.cached_model(provider_id, model).filter(|m| m.reasoning.is_some()) {
+            info.reasoning = m.reasoning;
+            info.supports_reasoning = m.supports_reasoning;
+        }
         if info.context_window.is_none() {
             info.context_window = Some(if self_hosted {
                 SELF_HOSTED_FALLBACK_CONTEXT
