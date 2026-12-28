@@ -18,7 +18,8 @@ import { initGroupIcons, withIcons, iconCommand, drawIcon, redraw, takeIcon, kee
 import { faceHtml, facesHtml, clusterHtml, COLORS, memberColor, initial } from './faces.js';
 import { confirmDialog } from './dialogs.js';
 import { enabledOf, providerLabel } from './providers/core.js';
-import { modelLabel } from './picker.js';
+import { modelLabel, seesHtml } from './picker.js';
+import { modelInfo } from './reasoning.js';
 import { folderLabel, projectFor, recentFolders, shortPath, isScratch } from './projects.js';
 import { roomRows, roomFeedHtml, fillRoom, WINDOW, toggleOpen } from './group-room.js';
 
@@ -1229,10 +1230,11 @@ function popHtml(which, label, items, foot = '') {
   </div>`;
 }
 
-function choiceHtml(which, v, on, ico, name, sub = '') {
+function choiceHtml(which, v, on, ico, name, sub = '', end = '') {
   return html`<button type="button" class="pr-fm-item${sub ? '' : ' is-action'}" role="menuitemradio" aria-checked="${on}" data-current="${on}" data-pp="pick" data-which="${which}" data-v="${v}">
     ${ico ? html`<span class="pr-fm-ico">${icon(ico, 14)}</span>` : ''}
     <span class="pr-fm-text"><span class="pr-fm-name">${name}</span>${sub ? html`<span class="gp-pop-sub">${sub}</span>` : ''}</span>
+    ${end}
     <span class="pr-fm-check">${on ? icon('check', 13) : ''}</span>
   </button>`;
 }
@@ -1294,7 +1296,7 @@ function modelMenuHtml(g, i) {
   const known = list.some(([pid, id]) => pid === m.provider && id === m.model);
   return popHtml(which, t('grp.p.changeModel'), html`
     ${!known && m.model ? choiceHtml(which, JSON.stringify([m.provider, m.model]), true, '', `${providerLabel(m.provider)} · ${m.model}`) : ''}
-    ${[...byProvider].map(([pid, ids]) => html`<div class="pr-fm-label">${providerLabel(pid)}</div>${ids.map(([id, name]) => choiceHtml(which, JSON.stringify([pid, id]), pid === m.provider && id === m.model, '', name || modelLabel(pid, id)))}`)}`);
+    ${[...byProvider].map(([pid, ids]) => html`<div class="pr-fm-label">${providerLabel(pid)}</div>${ids.map(([id, name]) => choiceHtml(which, JSON.stringify([pid, id]), pid === m.provider && id === m.model, '', name || modelLabel(pid, id), '', m.kind === 'image' ? '' : seesHtml(modelInfo(pid, id))))}`)}`);
 }
 
 // ── panel behaviour ──
@@ -1597,7 +1599,7 @@ function modelOptions(m) {
     ${!known && m.model ? html`<option value="${cur}" selected>${providerLabel(m.provider)} · ${m.model}</option>` : ''}
     ${!m.model ? html`<option value="" selected disabled>${t('grp.pickModel')}</option>` : ''}
     ${[...groups].map(([pid, ids]) => html`<optgroup label="${providerLabel(pid)}">${ids.map(
-      ([id, name]) => html`<option value="${JSON.stringify([pid, id])}" ${pid === m.provider && id === m.model ? 'selected' : ''}>${name || modelLabel(pid, id)}</option>`,
+      ([id, name]) => html`<option value="${JSON.stringify([pid, id])}" ${pid === m.provider && id === m.model ? 'selected' : ''}>${name || modelLabel(pid, id)}${m.kind !== 'image' && modelInfo(pid, id)?.supports_images ? ` · ${t('pk.vision')}` : ''}</option>`,
     )}</optgroup>`)}`;
 }
 

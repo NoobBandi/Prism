@@ -65,7 +65,7 @@ The full feature list. For what changed in each version, see the [release notes]
 ### Composer
 
 - Typing <code>```</code> turns into a code block on the spot; language detection, paste support and IME-safe Enter.
-- A slash menu, a model picker with favourites and recent models, and a reasoning-effort slider.
+- A slash menu, a model picker with favourites and recent models, and a reasoning-effort slider. An eye marks the models that can see images, and a tab lists just those; a model nobody says anything about reads “Vision unknown” and can be marked by hand in its provider’s settings.
 - A **+** menu to attach files (also ⌘U) and switch Skills and MCP servers on and off.
 - The working folder and its git branch are shown under the box.
 - The draft text is kept per conversation.

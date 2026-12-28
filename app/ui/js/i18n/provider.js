@@ -228,7 +228,7 @@ export const zhTW = {
   'pv.col.ctxSelf': 'context 實際 / 上限',
   'pv.col.caps': '能力',
   'pv.cap.tools': '工具',
-  'pv.cap.vision': '視覺',
+  'pv.cap.vision': '看圖',
   'pv.cap.reasoning': '推理',
   'pv.unverified': '未驗證',
   'pv.unverifiedTip': '能力是推測的，尚未驗證。按「完整測試」可以確認工具呼叫。',

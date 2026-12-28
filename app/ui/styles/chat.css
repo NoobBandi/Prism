@@ -527,6 +527,8 @@ html[data-shell="tauri"] .pr-sb-brand { display: none; }
 .pr-mtag { font: 500 10.5px/1 var(--ag-v2-font-sans); color: var(--muted-foreground); padding: 3px 6px; border-radius: 5px; background: color-mix(in srgb, var(--foreground) 5%, transparent); }
 .pr-mtag.is-free { color: var(--success); background: var(--success-soft); }
 .pr-mrow-ctx { font: 11px/1 var(--ag-v2-font-mono); color: var(--placeholder); min-width: 34px; text-align: right; }
+.pr-sees { flex: none; display: inline-flex; color: var(--muted-foreground); }
+.pr-mrow-see { width: 13px; flex: none; display: inline-flex; }
 .pr-mrow-check { width: 14px; flex: none; display: inline-flex; color: var(--primary); }
 .ag-v2-stage .pr-picker-detail { height: 56px; padding: 8px 12px; gap: 5px; }
 .pr-pd-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font: 12px/1.2 var(--ag-v2-font-mono); color: var(--secondary-foreground); }
@@ -723,7 +725,8 @@ html[data-shell="tauri"] .pr-sb-brand { display: none; }
 .pr-mini-val { flex: none; font-size: 12px; color: var(--muted-foreground); }
 .pr-mini-chev { flex: none; width: 13px; display: grid; place-items: center; color: var(--placeholder); }
 .pr-mini-check { flex: none; width: 14px; margin-left: auto; display: grid; place-items: center; color: var(--foreground); }
-.pr-mini-row[data-mini="model"] .pr-mini-cap + .pr-mini-check { margin-left: 0; }
+.pr-mini-row[data-mini="model"] :is(.pr-mini-cap, .pr-sees) + .pr-mini-check { margin-left: 0; }
+.pr-mini-name + .pr-sees { margin-left: auto; }
 .pr-mini-empty { display: flex; align-items: center; gap: 8px; padding: 14px 10px; font-size: 12px; color: var(--placeholder); }
 .pr-mini-plan { display: flex; align-items: center; gap: 8px; margin: 4px 1px 1px; padding: 8px 9px; border-radius: 8px; font-size: 12px; color: var(--secondary-foreground); background: color-mix(in srgb, var(--foreground) 4%, transparent); }
 .pr-mini-plan a { margin-left: auto; color: var(--link); text-decoration: none; }
