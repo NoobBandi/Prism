@@ -1,0 +1,9 @@
+/* HeroUI on what stays Prism's own markup. Its components' styles are in parts.js. */
+#stage[data-palette="heroui"] .ag-v2-ripple-backdrop { display: none; }
+/* The page is the ground itself: only what stands on it is a surface. */
+#stage[data-palette="heroui"] :is(.ag-v2-main, #sidebar, #inspector, #workbench, .pr-insp-head) { border-color: transparent; }
+#stage[data-palette="heroui"] .pr-set-dialog { background: var(--background); border: 1px solid var(--border); border-radius: 32px; }
+#stage[data-palette="heroui"] .pr-toasts.is-part { left: auto; right: 16px; top: 52px; bottom: auto; transform: none; }
+/* The lists of a Settings page stand in the same box as its groups. */
+#stage[data-palette="heroui"] .pr-host-box { background: var(--surface-1); border: 0; border-radius: 24px; box-shadow: 0 2px 4px rgb(0 0 0 / 0.04), 0 1px 2px rgb(0 0 0 / 0.06); padding: 4px 8px; }
+#stage[data-palette="heroui"] .pr-host-box > * + * { border-top-color: var(--border); }

@@ -5,6 +5,7 @@
 // Prism"): its id and name, style sheets and parts, and the colour styles and
 // accent colours it offers.
 
+import heroui from './heroui/theme.js';
 import shadcn from './shadcn/theme.js';
 
-export default [shadcn];
+export default [shadcn, heroui];

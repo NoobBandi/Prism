@@ -1,0 +1,24 @@
+{
+  "name": "prism-theme-heroui",
+  "private": true,
+  "description": "Builds app/ui/themes/heroui from HeroUI (https://heroui.com, Apache-2.0).",
+  "type": "module",
+  "scripts": {
+    "build": "node ../kit/build.mjs .",
+    "check": "node ../kit/build.mjs . --check"
+  },
+  "devDependencies": {
+    "@gravity-ui/icons": "^2.25.0",
+    "@heroui/react": "^3.2.9",
+    "@heroui/styles": "^3.2.9",
+    "@internationalized/date": "^3.12.4",
+    "@tailwindcss/postcss": "^4.3.3",
+    "esbuild": "^0.28.2",
+    "postcss": "^8.5.35",
+    "react": "^19.3.1",
+    "react-aria": "^3.54.0",
+    "react-aria-components": "^1.23.0",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.3"
+  }
+}
