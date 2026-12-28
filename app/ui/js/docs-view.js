@@ -7,7 +7,7 @@
 
 import { state, emit, on } from './state.js';
 import { transport } from './transport.js';
-import { html, setHtml, morph, $, debounce, fmtDateTime, lsGet, lsSet } from './util.js';
+import { html, setHtml, morph, $, debounce, fmtDateTime, lsGet, lsSet, prefersReducedMotion } from './util.js';
 import { icon } from './icons.js';
 import { t, onLang, getLang } from './i18n.js';
 import { bytesToBase64 } from './attachments.js';
@@ -111,6 +111,7 @@ export function initDocsView(el, fns) {
   });
   side = createSide({
     ask: asks,
+    beforeTab: () => (laidOut = layoutNow()),
     onTab: () => draw(),
     load: () => loadGraph(),
     headings: () => editor?.headings() || [],
@@ -1028,8 +1029,38 @@ function mainHtml() {
   </section>${note && side.open ? html`<aside class="dv-side" data-key="side" data-morph="skip" aria-label="${t('ds.toggle')}"></aside>` : ''}`;
 }
 
+/** The panel beside the note comes and goes at its edge, and the text makes room: both slide, nothing jumps. */
+function slideSide(was, now) {
+  if (was.path !== now.path || !now.sheet || prefersReducedMotion() || $('#stage')?.dataset.motion === 'off') return;
+  const low = getComputedStyle(now.side || was.side || now.sheet).position === 'absolute' || !!was.low;
+  const away = low ? 'translateY(24px)' : 'translateX(24px)';
+  const inn = 'cubic-bezier(.23, 1, .32, 1)';
+  if (now.side && !was.side) now.side.animate([{ opacity: 0, transform: away }, { opacity: 1, transform: 'none' }], { duration: 300, easing: inn });
+  else if (was.side && !now.side) {
+    // What was there leaves over the text, out of the page's way.
+    const { left, top, width, height } = was.at;
+    was.side.className = 'dv-side-gone';
+    was.side.setAttribute('aria-hidden', 'true');
+    was.side.inert = true;
+    Object.assign(was.side.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
+    $('#stage').append(was.side);
+    const gone = () => was.side.remove();
+    was.side.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: away }], { duration: 160, easing: 'ease-in', fill: 'forwards' }).finished.then(gone, gone);
+  }
+  const by = was.x - now.x;
+  if (Math.abs(by) > 1) now.sheet.animate([{ transform: `translateX(${by}px)` }, { transform: 'none' }], { duration: 300, easing: inn });
+}
+function layoutNow() {
+  const sheet = $('.dv-sheet', root);
+  const side = $('.dv-side', root);
+  return { path: shown?.path, sheet, x: sheet?.getBoundingClientRect().left, side, at: side?.getBoundingClientRect(), low: side && getComputedStyle(side).position === 'absolute' };
+}
+let laidOut = null; // before the panel was opened, closed or turned
+
 function draw() {
   if (!root) return;
+  const was = laidOut;
+  laidOut = null;
   morph(root, where.exists ? html`<div class="dv" data-key="dv">${listHtml()}${mainHtml()}</div>` : startHtml());
   const f = $('.dv-title', root);
   if (f && f !== document.activeElement) setTitle(f);
@@ -1043,6 +1074,13 @@ function draw() {
     if (fresh) map.refresh().catch(fail);
   }
   drawSide();
+  if (was) slideSide(was, layoutNow());
+}
+
+function toggleSide() {
+  laidOut = layoutNow();
+  side.toggle();
+  draw();
 }
 
 /** Asks an AI beside the note, about what is selected in it. */
@@ -1130,10 +1168,8 @@ async function onClick(e) {
     case 'tab-all': return openMenuAt(a, tabs.map((x) => ({ id: `tab-${x.id}`, icon: x === shown ? 'check' : tabIcon(x), label: tabName(x), run: () => show(x) })), { focus: e.detail === 0 });
     case 'map': return openMap();
     case 'graph-menu': return openMenuAt(a, graphItems(), { focus: e.detail === 0 });
-    case 'side':
-      side.toggle();
-      return draw();
-    case 'ask': return side.open && side.tab === 'ask' ? (side.toggle(), draw()) : askAi();
+    case 'side': return toggleSide();
+    case 'ask': return side.open && side.tab === 'ask' ? toggleSide() : askAi();
     case 'table': return editor?.openTableSize(a);
     case 'menu': return openMenuAt(a, menuOf(path), { focus: e.detail === 0 });
     case 'place-menu': return openMenuAt(a, placeMenu(), { focus: e.detail === 0 });

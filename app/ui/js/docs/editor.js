@@ -24,6 +24,7 @@ import { isComposing, livePreview, onPicture, openLink } from './live.js';
 import { headingsOf, lineOfPart, nameFor, newName, partsOf } from './parts.js';
 import { headingWatch } from './renamed.js';
 import { noteSyntax } from './syntax.js';
+import { glowing, light, unlight } from './glow.js';
 import { over, passageAt, placeIn, under } from './passage.js';
 import { docHost, drawnTables, inTable, insertTable, pickSize, rebuild } from './table.js';
 
@@ -295,6 +296,7 @@ const setup = [
   offer(noteList, partList, blockList),
   saveKey,
   askKey,
+  glowing,
   picking(false),
   keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
   EditorView.editorAttributes.of({ class: 'de-editor' }),
@@ -535,6 +537,18 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
 
   let touched = false; // the caret was put somewhere
   let inOpenCell = null; // see host.selected()
+  let freshFor = 0;
+  /** The cell at `pos` was written by an AI. */
+  function freshCell(pos) {
+    for (const table of drawnTables(view)) {
+      table.read()?.rows.forEach((row, r) => row.cells.forEach((cell, c) => {
+        const td = cell.from <= pos && pos <= cell.to && table.td(r, c);
+        if (!td) return;
+        td.classList.add('is-fresh');
+        td.addEventListener('animationend', () => td.classList.remove('is-fresh'), { once: true });
+      }));
+    }
+  }
   const openCell = () => drawnTables(view).find((table) => table.at);
   const composing = () => {
     const cell = openCell();
@@ -658,7 +672,7 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
       forget();
       given = [];
       heads.forget();
-      view.setState(state.update({ effects: hostSlot.reconfigure(provide()) }).state);
+      view.setState(state.update({ effects: [hostSlot.reconfigure(provide()), unlight('asked'), unlight('fresh')] }).state);
       goTo(view, place);
     },
     /** Puts changes worked out for `text` in; false: it says something else now, or a word is being composed. */
@@ -706,8 +720,28 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
       const { selection, ...spec } = how === 'over' ? over({ from, to }, passage.cell ? inTable(text.trim()) : text) : under(view.state, { to }, text);
       openCell()?.close(false);
       view.dispatch({ ...spec, ...(how === 'over' && passage.cell ? {} : { selection }), userEvent: 'input.ai' });
+      const at = spec.changes.from;
+      if (how === 'over' && passage.cell) freshCell(at);
+      else {
+        view.dispatch({ effects: light('fresh', at, at + spec.changes.insert.length) });
+        clearTimeout(freshFor);
+        freshFor = setTimeout(() => view.dispatch({ effects: unlight('fresh') }), 1600);
+      }
       view.focus();
       return true;
+    },
+    /** Marks the words an AI is working on; null: none any more. */
+    working(passage) {
+      const from = passage && !passage.cell ? placeIn(view.state.doc.toString(), passage) : -1;
+      view.dispatch({ effects: [unlight('asked'), ...(from < 0 ? [] : [light('asked', from, from + passage.text.length)])] });
+    },
+    /** As setText(), for an answer that is being written: what is new fades in. */
+    grow(next) {
+      const { changes } = outsideEdit(view.state, next);
+      if (changes.empty) return;
+      const parts = [];
+      changes.iterChanges((a, b, from, to) => parts.push(light('new', from, to)));
+      view.dispatch({ changes, annotations: fromOutside.of(true), effects: [unlight('new', 8), ...parts] });
     },
     known: host.known,
     undo: () => undo(view),

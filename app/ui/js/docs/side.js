@@ -1,7 +1,7 @@
 // The panel beside a note: its outline, and the notes around it. It is one
 // piece of page that is kept; closed, it works out nothing.
 
-import { html, setHtml, $, debounce, lsGet, lsSet } from '../util.js';
+import { html, setHtml, $, debounce, lsGet, lsSet, settleIn } from '../util.js';
 import { t, onLang } from '../i18n.js';
 import { createGraph } from './graph.js';
 import { around } from './graph-data.js';
@@ -10,10 +10,10 @@ const TABS = ['outline', 'graph', 'ask'];
 
 /**
  * `load()`: the shaped graph; `headings()`: `[{ level, text, line }]` of the note;
- * `ask`: see ask.js; `onTab()`: another tab is in front.
+ * `ask`: see ask.js; `beforeTab()`, `onTab()`: around another tab coming to the front.
  * `topLine()`: the line at the top of what is read; `goTo(line)`.
  */
-export function createSide({ load, headings, topLine, goTo, onOpen, onMenu, onMap, ask, onTab }) {
+export function createSide({ load, headings, topLine, goTo, onOpen, onMenu, onMap, ask, beforeTab, onTab }) {
   const el = document.createElement('div');
   el.className = 'ds';
   const kept = lsGet('docsSide', null) || {};
@@ -101,7 +101,16 @@ export function createSide({ load, headings, topLine, goTo, onOpen, onMenu, onMa
     if (drawn() && tab === 'graph') settle(stay);
   }
 
+  /** The line under the tab in front slides to it. */
+  function underline(tabs = $('.ds-tabs', el)) {
+    const on = $('[aria-selected="true"]', tabs);
+    if (!on?.offsetWidth) return;
+    tabs.style.setProperty('--x', `${on.offsetLeft + 8}px`);
+    tabs.style.setProperty('--w', String(on.offsetWidth - 16));
+    if (!tabs.dataset.placed) requestAnimationFrame(() => (tabs.dataset.placed = '1'));
+  }
   function show() {
+    underline();
     if (tab === 'outline') outline();
     else if (tab === 'ask') ask.show(path);
     else {
@@ -111,10 +120,14 @@ export function createSide({ load, headings, topLine, goTo, onOpen, onMenu, onMa
   }
 
   function turnTo(next) {
+    beforeTab();
     tab = next;
     remember();
     words();
-    if (el.isConnected) show();
+    if (el.isConnected) {
+      show();
+      settleIn($(tab === 'ask' ? '.da' : `.ds-${tab}`, el), { y: 6 });
+    }
     onTab();
   }
 

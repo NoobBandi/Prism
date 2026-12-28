@@ -231,3 +231,10 @@
 .pk-card .de-editor.cm-editor .lv-h2 { font-size: 16px; padding-top: 7px; }
 .pk-card .de-editor.cm-editor .lv-h3 { font-size: 14.5px; padding-top: 5px; }
 .pk-card .de-editor.cm-editor .cm-line:first-child { padding-top: 0; }
+
+/* Words an AI is working on, and the ones it has just written (docs/glow.js) */
+.lv-asked { border-radius: 3px; background: color-mix(in srgb, var(--link) 13%, transparent); animation: lvAsked 260ms ease backwards; }
+@keyframes lvAsked { from { background-color: transparent; } }
+.lv-fresh { border-radius: 3px; animation: lvFresh 1500ms var(--pr-ease-soft); }
+@keyframes lvFresh { from { opacity: .15; background-color: color-mix(in srgb, var(--link) 26%, transparent); } 25% { opacity: 1; background-color: color-mix(in srgb, var(--link) 26%, transparent); } }
+.tb td.is-fresh, .tb th.is-fresh { animation: lvFresh 1500ms var(--pr-ease-soft); }

@@ -276,9 +276,12 @@ button.dp-word:hover { text-decoration: underline 1px; text-underline-offset: 3p
 .dg-count { flex: none; margin-right: 8px; font: 12px/1 var(--ag-v2-font-sans); color: var(--placeholder); }
 .dv :is(.dv-head, .dv-bar) .pr-icon-btn[aria-pressed="true"] { color: var(--foreground); }
 
-.dv-side { flex: none; box-sizing: border-box; width: 300px; min-height: 0; display: flex; border-left: 1px solid var(--border-etched); }
+.dv-side { position: relative; z-index: 2; flex: none; box-sizing: border-box; width: 300px; min-height: 0; display: flex; border-left: 1px solid var(--border-etched); }
 .ds { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ds-tabs { flex: none; display: flex; align-items: center; gap: 4px; height: 46px; padding: 0 10px; border-bottom: 1px solid var(--border-etched); }
+.ds-tabs { position: relative; }
+.ds-tabs::after { content: ""; position: absolute; left: 0; bottom: -1px; width: 1px; height: 1.5px; background: var(--foreground); transform-origin: left; transform: translateX(var(--x, 0)) scaleX(var(--w, 0)); }
+.ds-tabs[data-placed]::after { transition: transform 260ms var(--pr-ease-out); }
 .ds-tab { all: unset; padding: 5px 8px; border-radius: 7px; cursor: pointer; font: 13px/1.4 var(--ag-v2-font-sans); color: var(--muted-foreground); }
 .ds-tab:hover { color: var(--foreground); }
 .ds-tab[aria-selected="true"] { color: var(--foreground); font-weight: 550; }
@@ -301,8 +304,9 @@ button.dp-word:hover { text-decoration: underline 1px; text-underline-offset: 3p
 /* Ask AI, beside the note */
 .dv-side:has(.ds[data-tab="ask"]) { width: 350px; }
 .da { flex: 1; min-height: 0; display: flex; flex-direction: column; font: 13px/1.6 var(--ag-v2-font-sans); color: var(--secondary-foreground); }
-.da button { border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
-.da button:disabled { opacity: .4; cursor: default; }
+/* (weak: the model picker opens in here and looks as it does in a conversation) */
+:where(.da) button { border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+:where(.da) button:disabled { opacity: .4; cursor: default; }
 .da-log { flex: 1; min-height: 0; padding: 10px 14px 14px; overflow-y: auto; }
 .da-first p { margin: 6px 2px 8px; font-size: 12.5px; color: var(--muted-foreground); }
 .da-first button { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 8px; border-radius: 7px; text-align: left; }
@@ -321,7 +325,8 @@ button.dp-word:hover { text-decoration: underline 1px; text-underline-offset: 3p
 .da-out[data-kind="wait"] { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted-foreground); }
 .da-out[data-kind="error"] { font-size: 13px; color: var(--muted-foreground); }
 .da-out del { color: var(--muted-foreground); text-decoration-color: color-mix(in srgb, #e03e3e 70%, transparent); background: color-mix(in srgb, #e03e3e 12%, transparent); border-radius: 3px; }
-.da-out ins { text-decoration: none; background: color-mix(in srgb, #2a9455 24%, transparent); border-radius: 3px; }
+/* a flat colour, as an image so that it can be drawn from the left */
+.da-out ins { --c: color-mix(in srgb, #2a9455 24%, transparent); text-decoration: none; background: linear-gradient(var(--c), var(--c)) no-repeat; border-radius: 3px; }
 .da-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 8px 0 0; }
 .da-acts:empty { display: none; }
 .da-acts .da-word { height: 28px; padding: 0 9px; border-radius: 7px; white-space: nowrap; }
@@ -332,9 +337,9 @@ button.dp-word:hover { text-decoration: underline 1px; text-underline-offset: 3p
 .da .da-ico:not(:disabled):hover { color: var(--foreground); }
 .da .da-ico[aria-pressed="true"] { color: var(--link); }
 .da-gap { flex: 1; }
-.da-done { padding: 0 2px; font-size: 12.5px; color: var(--muted-foreground); }
+.da-done { display: inline-flex; align-items: center; gap: 6px; padding: 0 2px; font-size: 12.5px; color: var(--muted-foreground); }
 .da-acts small { flex: 1 0 100%; margin-top: 2px; font-size: 11.5px; color: var(--placeholder); font-variant-numeric: tabular-nums; }
-.da-box { flex: none; margin: 0 12px 12px; border-radius: 12px; background: var(--surface-2); box-shadow: 0 0 0 1px var(--border); }
+.da-box { position: relative; z-index: 3; flex: none; margin: 0 12px 12px; border-radius: 12px; background: var(--surface-2); box-shadow: 0 0 0 1px var(--border); }
 #stage[data-theme="light"] .da-box { background: var(--card); }
 .da-box:focus-within { box-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 28%, transparent); }
 .da-about { display: flex; align-items: center; gap: 7px; padding: 9px 12px 0; font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
@@ -343,25 +348,46 @@ button.dp-word:hover { text-decoration: underline 1px; text-underline-offset: 3p
 .prism-app .da-box textarea { display: block; box-sizing: border-box; width: 100%; padding: 7px 12px 4px; border: 0; background: none; outline: none; resize: none; font: 13.5px/1.6 var(--ag-v2-font-sans); color: var(--foreground); }
 .da-box textarea::placeholder { color: var(--placeholder); }
 .da-foot { display: flex; align-items: center; gap: 2px; padding: 0 6px 6px; }
-.da-model { display: flex; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 7px; border-radius: 7px; font-size: 12px; color: var(--muted-foreground); }
-.da .da-model:hover { background: var(--hover-wash); color: var(--foreground); }
-.da-model svg { flex: none; width: 14px; height: 14px; }
-.da-model span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.da .da-send { margin-left: auto; color: var(--foreground); }
-#stage .da-menu { z-index: 201; min-width: 170px; max-width: 320px; max-height: min(340px, calc(100vh - 40px)); overflow-y: auto; }
+.da-model { display: flex; min-width: 0; }
+.da-model .pr-model-pill { max-width: 100%; font-weight: 500; }
+/* Not reasoning is the usual thing here: the logo keeps its colours. */
+.da-model .pr-model-glyph[data-tier="off"] { filter: none; }
+/* The picker stands over the note and the answers: wider than its place, and nothing shows through. */
+.da-box .ag-v2-popover-docked { max-width: none; }
+.ag-v2-stage .da-box .ag-v2-popover-docked { transform-origin: right bottom; }
+.ag-v2-stage .da-box .ag-v2-popover { font-size: 14px; line-height: 1.5; color: var(--foreground); background: linear-gradient(var(--popover-bg), var(--popover-bg)), var(--surface-1); }
+.da .da-send { position: relative; margin-left: auto; color: var(--foreground); }
+.da-send b { position: absolute; inset: 0; display: grid; place-items: center; transition: opacity 200ms var(--pr-ease-out), transform 260ms var(--pr-ease-out); }
+.da-send:not(.is-running) b:last-child { opacity: 0; transform: scale(.5); }
+.da-send.is-running b:first-child { opacity: 0; transform: translateY(-8px) scale(.6); }
+#stage .da-menu { animation: prPopUp 160ms var(--pr-ease-out); z-index: 201; min-width: 170px; max-width: 320px; max-height: min(340px, calc(100vh - 40px)); overflow-y: auto; }
 #stage .da-menu button { display: flex; align-items: center; gap: 9px; }
 .da-menu button > svg { flex: none; color: var(--placeholder); }
-.da-menu :is(span, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.da-menu small { margin-left: auto; padding-left: 14px; font-size: 11.5px; color: var(--placeholder); }
-.da-menu i { display: grid; margin-left: auto; }
-.da-menu small + i { margin-left: 0; }
-.prism-app .da button:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: -2px; }
+.da-menu span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prism-app .da button:not(.pr-picker button):focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: -2px; }
 
+/* Its motion (motion.css has the curves). Each moves once, when something
+   happens; only the dot goes on, while the model works. */
+.da-first button { animation: daRow 260ms calc(var(--i) * 26ms) var(--pr-ease-out) backwards; }
+.da-first .da-tip { animation: prFade 260ms 160ms ease backwards; }
+@keyframes daRow { from { opacity: 0; transform: translateY(7px); } }
+.da-out[data-kind="wait"] { animation: prFade 220ms 120ms ease backwards; }
+.da-out .ag-v2-live-dot { animation: prCalm 2.4s ease-in-out infinite; }
+#stage:is([data-focus="false"], [data-power="saver"]) .da-out .ag-v2-live-dot { animation-play-state: paused; }
+.da-out .lv-new { animation: prFade 240ms ease-out backwards; }
+.da-acts.is-in > * { animation: daRow 260ms var(--pr-ease-out) backwards; }
+.da-acts.is-in > :nth-child(2) { animation-delay: 40ms; }
+.da-acts.is-in > :nth-child(n + 3) { animation-delay: 80ms; }
+.da-out ins { background-size: 100% 100%; animation: daWipe 340ms calc(90ms + var(--i) * 45ms) var(--pr-ease-out) backwards; }
+.da-out del { animation: prFade 260ms calc(var(--i) * 45ms) ease backwards; }
+@keyframes daWipe { from { background-size: 0 100%; } }
+.da .da-ico:not(:disabled):active, .da-acts .da-word:not(:disabled):active { transform: scale(.96); }
+.dv-side-gone { position: fixed; z-index: 5; display: flex; box-sizing: border-box; overflow: hidden; pointer-events: none; background: var(--background); border-left: 1px solid var(--border-etched); }
 @media (max-width: 1180px) { .dv-side:has(.ds[data-tab="ask"]) { width: 300px; } }
 @media (max-width: 1180px) { .dv-side:not(:has(.ds[data-tab="ask"])) { width: 250px; } .dv:has(.dv-side) .dv-sheet { padding-left: 26px; padding-right: 26px; } }
 @media (max-width: 900px) {
   .dv-side, .dv-side-btn { display: none; }
-  .dv-side .ds-tab:not([data-ds="ask"]) { display: none; }
+  .dv-side .ds-tab:not([data-ds="ask"]), .dv-side .ds-tabs::after { display: none; }
 }
 /* No room beside the note: "Ask AI" goes under it. */
 @media (max-width: 1080px) {

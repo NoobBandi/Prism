@@ -5,8 +5,9 @@
 
 import { t, onLang } from '../i18n.js';
 import { icon } from '../icons.js';
+import { sweep } from '../motion.js';
 import { emit } from '../state.js';
-import { fmtTokens, setHtml } from '../util.js';
+import { fmtTokens, morph, prefersReducedMotion, setHtml, settleIn } from '../util.js';
 import { wordChanges } from './difference.js';
 import { popup, popupButton } from './table.js';
 
@@ -42,12 +43,14 @@ const iconButton = (name, ico, run) => {
   b.setAttribute('aria-label', name);
   return b;
 };
+const still = () => prefersReducedMotion() || document.getElementById('stage')?.dataset.motion === 'off';
+const middle = (r) => r.top + r.height / 2;
 const short = (s, n) => (s.length > n ? `${s.slice(0, n).trimEnd()}…` : s);
 /** On one line, without the marks of Markdown. */
 const oneLine = (s) => s.replace(/\*\*|~~|==[\p{S}]?|`|<\/?\w[^<>]*>|!?\[\[(?:[^\]|]*\|)?|\]\]/gu, '').replace(/\s+/g, ' ').trim();
 
 /**
- * `ai`: see noteAi() in ../docs-ask.js. `editor()`: the note's editor, or null;
+ * `ai`: see noteAi in ../docs-ask.js. `editor()`: the note's editor, or null;
  * `preview(el, text)`: an answer drawn as notes are.
  */
 export function createAsk({ ai, editor, preview }) {
@@ -68,19 +71,22 @@ export function createAsk({ ai, editor, preview }) {
   let stop = null;
   let composed = -Infinity;
   let edited = 0;
+  let kindShown = ''; // of the suggestions on screen
 
   // ── What it is about ──
 
   function drawAbout() {
     const all = !picked;
     const words = all ? t('de.ai.whole') : short(oneLine(picked.text), 80);
+    const other = about.dataset.whole !== String(all);
     setHtml(about, icon(all ? 'file' : 'quote', 14));
     about.append(make('span', '', words));
+    if (other) settleIn(about, { y: 6 });
     about.title = all ? '' : short(picked.text, 400);
     about.dataset.whole = String(all);
     input.placeholder = t(all ? 'de.ai.askNote' : 'de.ai.askWords');
     input.setAttribute('aria-label', t('de.ai'));
-    if (!turns.length) drawLog();
+    if (!turns.length && kindShown !== String(all)) drawLog();
   }
   /** The selection in the note is another one. */
   function pick() {
@@ -91,23 +97,17 @@ export function createAsk({ ai, editor, preview }) {
   }
 
   const suggestions = () => (picked
-    ? TASKS.map(([id, ico]) => ({ label: t(`de.ai.${id}`) + (id === 'translate' ? '…' : ''), ico, run: id === 'translate' ? (at) => languages(at) : () => ask({ task: id }, t(`de.ai.${id}`)) }))
-    : WHOLE.map(([id, ico]) => ({ label: t(`de.ai.${id}`), ico, run: () => ask(id === 'summary' ? { task: id } : { task: 'ask', wish: t(`de.ai.${id}Wish`) }, t(`de.ai.${id}`)) })));
+    ? TASKS.map(([id, ico]) => ({ label: t(`de.ai.${id}`) + (id === 'translate' ? '…' : ''), ico, run: id === 'translate' ? (at) => languages(at) : (at) => ask({ task: id }, t(`de.ai.${id}`), { at }) }))
+    : WHOLE.map(([id, ico]) => ({ label: t(`de.ai.${id}`), ico, run: (at) => ask(id === 'summary' ? { task: id } : { task: 'ask', wish: t(`de.ai.${id}Wish`) }, t(`de.ai.${id}`), { at }) })));
   function menu(at, label, list) {
     const p = popup('da-menu', label, () => input.focus());
-    for (const { label: name, ico, art, detail, picked: on, run } of list) {
+    for (const { label: name, ico, run } of list) {
       const b = popupButton('', '', () => {
         p.close();
         run(at);
       });
-      if (art || ico) setHtml(b, art || icon(ico, 16));
+      if (ico) setHtml(b, icon(ico, 16));
       b.append(make('span', '', name));
-      if (detail) b.append(make('small', '', detail));
-      if (on) {
-        const tick = make('i');
-        setHtml(tick, icon('check', 14));
-        b.append(tick);
-      }
       b.setAttribute('role', 'menuitem');
       p.el.append(b);
     }
@@ -115,40 +115,45 @@ export function createAsk({ ai, editor, preview }) {
     const [r, size] = [at.getBoundingClientRect(), p.el.getBoundingClientRect()];
     p.show(Math.min(r.left, window.innerWidth - size.width - 8), r.top - size.height - 6 > 8 ? r.top - size.height - 6 : r.bottom + 6);
   }
-  const languages = (at) => menu(at.isConnected ? at : input, t('de.ai.toLanguage'), LANGUAGES.map(([label, language]) => ({ label, run: () => ask({ task: 'translate', language }, `${t('de.ai.translate')}${/^\w/.test(label) ? ' ' : ''}${label}`) })));
+  const languages = (at) => menu(at.isConnected ? at : input, t('de.ai.toLanguage'), LANGUAGES.map(([label, language]) => ({ label, run: () => ask({ task: 'translate', language }, `${t('de.ai.translate')}${/^\w/.test(label) ? ' ' : ''}${label}`, { at }) })));
 
   // ── The field ──
 
+  const tasks = iconButton('', 'wand', () => menu(tasks, t('de.ai.tasks'), suggestions()));
+  const model = make('span', 'da-model');
+  const send = popupButton('da-ico da-send', '', () => (running ? halt() : sendWords()));
+  for (const x of ['arrow-up', 'stop']) {
+    const b = make('b');
+    setHtml(b, icon(x, 16));
+    send.append(b);
+  }
+  foot.append(tasks, model, send);
+  model.onclick = (e) => {
+    if (!e.target.closest('button')) return;
+    if (ai.chosen()) ai.pick(box);
+    else ai.setUp();
+  };
+  ai.onChange(() => el.isConnected && drawFoot(), () => sweep(box));
+  const name = (b, words) => {
+    b.title = words;
+    b.setAttribute('aria-label', words);
+  };
   function drawFoot() {
-    const now = ai.chosen();
-    const model = popupButton('da-model', '', () => (now
-      ? menu(model, t('de.ai.model'), ai.models().map((m) => ({ label: m.name, detail: m.from, art: m.logo, picked: m.provider === now.provider && m.model === now.model, run: () => {
-        ai.choose(m);
-        drawFoot();
-        input.focus();
-      } })))
-      : ai.setUp()));
-    if (now) {
-      setHtml(model, now.logo);
-      model.append(make('span', '', now.name));
-      model.title = t('de.ai.model');
-    } else model.textContent = t('de.ai.noModel');
-    const tasks = iconButton(t('de.ai.tasks'), 'wand', () => menu(tasks, t('de.ai.tasks'), suggestions()));
-    const send = running ? iconButton(t('de.ai.stop'), 'stop', halt) : iconButton(t('de.ai.send'), 'arrow-up', sendWords);
-    send.classList.add('da-send');
+    morph(model, ai.chip());
+    name(tasks, t('de.ai.tasks'));
+    name(send, t(running ? 'de.ai.stop' : 'de.ai.send'));
+    send.classList.toggle('is-running', !!running);
     send.disabled = !running && !input.value.trim();
-    foot.replaceChildren(tasks, model, send);
   }
   function fit() {
     input.style.height = 'auto';
     input.style.height = `${Math.min(150, input.scrollHeight)}px`;
-    const send = foot.querySelector('.da-send');
-    if (send && !running) send.disabled = !input.value.trim();
+    if (!running) send.disabled = !input.value.trim();
   }
   function sendWords() {
     const words = input.value.trim();
     if (!words || running) return;
-    if (ask({ task: 'ask', wish: words }, words)) {
+    if (ask({ task: 'ask', wish: words }, words, { at: input })) {
       input.value = '';
       fit();
     }
@@ -162,7 +167,10 @@ export function createAsk({ ai, editor, preview }) {
     if (e.isComposing || e.keyCode === 229 || performance.now() - composed < 100) return;
     if (e.key === 'Enter' && !e.shiftKey && e.target === input) sendWords();
     else if (e.key === 'Escape') {
-      if (running) halt();
+      if (ai.picking()) {
+        ai.pickEnd();
+        input.focus();
+      } else if (running) halt();
       else editor()?.focus();
     } else return;
     e.preventDefault();
@@ -171,8 +179,8 @@ export function createAsk({ ai, editor, preview }) {
 
   // ── Asking ──
 
-  /** `args`: the task; `says`: how it stands in the conversation; `again`: the turn it takes the place of. */
-  function ask(args, says, again = null) {
+  /** `args`: the task; `says`: how it stands in the conversation; `again`: the turn it takes the place of; `at`: where it was said. */
+  function ask(args, says, { again = null, at = null } = {}) {
     if (!ai.chosen()) {
       ai.setUp();
       return false;
@@ -200,9 +208,12 @@ export function createAsk({ ai, editor, preview }) {
     kept.set(path, turns);
     running = turn;
     again?.view?.destroy();
+    const said = at?.isConnected ? at.getBoundingClientRect() : box.getBoundingClientRect();
     drawLog();
     drawFoot();
     log.scrollTop = log.scrollHeight;
+    if (!again) rise(turn, said);
+    if (!about.whole) editor()?.working(about);
     const passage = (x) => ({ ...x.args, text: x.about.text, whole: !!x.about.whole, cell: !!x.about.cell });
     stop = ai.ask({ ...passage(turn), title: path.split('/').pop().replace(/\.(md|markdown)$/i, ''), before: about.before || '', after: about.after || '', earlier: earlier.map((x) => ({ ...passage(x), answer: x.answer })) }, (ev) => {
       if (ev.t === 'text') turn.answer = ev.text;
@@ -218,8 +229,16 @@ export function createAsk({ ai, editor, preview }) {
     });
     return true;
   }
+  /** The question goes from where it was said to its place in the conversation. */
+  function rise(turn, from) {
+    const p = turn.el?.querySelector('.da-ask');
+    if (!p || still()) return;
+    const by = Math.max(-220, Math.min(220, middle(from) - middle(p.getBoundingClientRect())));
+    p.animate([{ opacity: 0.2, transform: `translateY(${by}px)` }, { opacity: 1, offset: 0.55 }, { opacity: 1, transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.16, 1, .3, 1)' });
+  }
   function end(turn, error) {
-    Object.assign(turn, { state: error ? 'error' : 'done', error });
+    Object.assign(turn, { state: error ? 'error' : 'done', error, ended: true });
+    if (turn.path === path) editor()?.working(null);
     if (running === turn) {
       running = null;
       stop = null;
@@ -238,6 +257,7 @@ export function createAsk({ ai, editor, preview }) {
       kept.set(turn.path, turn.path === path ? turns : (kept.get(turn.path) || []).filter((x) => x !== turn));
       running = null;
       stop = null;
+      if (turn.path === path) editor()?.working(null);
       if (turn.args.task === 'ask' && !input.value) input.value = turn.args.wish;
       drawLog();
       drawFoot();
@@ -248,6 +268,7 @@ export function createAsk({ ai, editor, preview }) {
   // ── The conversation ──
 
   function drawLog() {
+    kindShown = turns.length ? '' : String(!picked);
     if (turns.length) {
       const clear = make('button', 'da-clear', t('de.ai.clear'));
       clear.type = 'button';
@@ -265,8 +286,9 @@ export function createAsk({ ai, editor, preview }) {
     }
     const list = make('div', 'da-first');
     list.append(make('p', '', t(picked ? 'de.ai.forWords' : 'de.ai.forNote')));
-    for (const { label, ico, run } of suggestions()) {
+    for (const [i, { label, ico, run }] of suggestions().entries()) {
       const b = popupButton('', '', () => run(b));
+      b.style.setProperty('--i', i);
       setHtml(b, icon(ico, 16));
       b.append(make('span', '', label));
       list.append(b);
@@ -301,16 +323,31 @@ export function createAsk({ ai, editor, preview }) {
       out.dataset.kind = kind;
     }
     if (kind === 'error') out.append(make('p', '', turn.error));
-    else if (kind === 'wait') out.append(make('span', 'pr-spin is-sm'), make('span', '', t('de.ai.thinking')));
+    else if (kind === 'wait') {
+      const dot = make('span', 'ag-v2-live-dot');
+      dot.dataset.tone = 'live';
+      out.append(dot, make('span', '', t('de.ai.thinking')));
+    }
     else if (kind === 'changes') {
       const parts = compared(turn);
       const p = make('p');
       if (parts.every((x) => !x.how)) p.append(t('de.ai.nothing'));
-      else for (const { how, text } of parts) p.append(how ? make(how < 0 ? 'del' : 'ins', '', text) : text);
+      else {
+        let n = 0;
+        for (const { how, text } of parts) {
+          const x = how ? make(how < 0 ? 'del' : 'ins', '', text) : text;
+          if (how) x.style.setProperty('--i', Math.min(n++, 12));
+          p.append(x);
+        }
+      }
       out.append(p);
-    } else if (turn.view) turn.view.setText(turn.answer);
+    } else if (turn.view) turn.view.grow(turn.answer);
     else turn.view = preview(out, turn.answer);
-    if (turn.state !== 'run') drawActs(turn);
+    if (turn.state !== 'run') {
+      drawActs(turn);
+      turn.acts.classList.toggle('is-in', !!turn.ended);
+      turn.ended = false;
+    }
     else turn.acts.replaceChildren();
     if (near) log.scrollTop = log.scrollHeight;
   }
@@ -335,9 +372,15 @@ export function createAsk({ ai, editor, preview }) {
       if (editor()?.put(about, turn.answer, how)) turn.put = how;
       else emit('toast', { level: 'info', text: t('de.ai.gone') });
       drawActs(turn);
+      settleIn(acts.querySelector('.da-done'), { y: 6 });
     };
     if (turn.state === 'done') {
-      if (can && turn.put) acts.append(make('span', 'da-done', t(turn.put === 'over' ? 'de.ai.isOver' : 'de.ai.isIn')));
+      if (can && turn.put) {
+        const done = make('span', 'da-done');
+        setHtml(done, icon('check', 14));
+        done.append(t(turn.put === 'over' ? 'de.ai.isOver' : 'de.ai.isIn'));
+        acts.append(done);
+      }
       else if (can) {
         const over = () => {
           const b = word('over', t('de.ai.over'), put('over'));
@@ -363,11 +406,18 @@ export function createAsk({ ai, editor, preview }) {
           drawTurn(turn);
         }).setAttribute('aria-pressed', String(turn.changes));
       }
-      ico('copy', t('de.ai.copy'), 'copy', () => {
-        navigator.clipboard.writeText(turn.answer).then(() => emit('toast', { level: 'info', text: t('de.ai.copied') }), () => {});
+      const copy = ico('copy', t('de.ai.copy'), 'copy', () => {
+        navigator.clipboard.writeText(turn.answer).then(() => {
+          setHtml(copy, icon('check', 16));
+          settleIn(copy.firstElementChild, { y: 5 });
+          setTimeout(() => {
+            setHtml(copy, icon('copy', 16));
+            settleIn(copy.firstElementChild, { y: -5 });
+          }, 1400);
+        }, () => {});
       });
     }
-    ico('retry', t('de.ai.retry'), 'refresh', () => ask(turn.args, turn.says, turn));
+    ico('retry', t('de.ai.retry'), 'refresh', () => ask(turn.args, turn.says, { again: turn }));
     if (turn.state === 'done') {
       const note = [turn.cut && t('de.ai.cut'), about.cut && t('de.ai.cutNote', { n: LONGEST.toLocaleString() }), turn.usage && t('de.ai.took', { i: fmtTokens(turn.usage.input_tokens), o: fmtTokens(turn.usage.output_tokens) })].filter(Boolean);
       for (const x of note) acts.append(make('small', '', x));
@@ -380,6 +430,7 @@ export function createAsk({ ai, editor, preview }) {
 
   /** The note in front; its conversation comes back with it. */
   function show(next, anew = false) {
+    kindShown = '';
     if (next !== path || anew) {
       path = next;
       turns = kept.get(path) || [];
@@ -391,6 +442,7 @@ export function createAsk({ ai, editor, preview }) {
     drawFoot();
     fit();
     log.scrollTop = log.scrollHeight;
+    if (running?.path === path && !running.about.whole) editor()?.working(running.about);
   }
 
   return {
