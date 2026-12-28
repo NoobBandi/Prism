@@ -1049,6 +1049,23 @@ pub fn parse_sse(body: &str) -> Result<Vec<StreamEvent>, ProviderError> {
     common::parse_sse_body(body, OpenAiCompatParser::new())
 }
 
+/// `reasoning` of a model as OpenRouter and servers like it list it:
+/// `{ supported_efforts, mandatory, default_effort }`. `None`: it says nothing
+/// about levels.
+fn listed_reasoning(r: &Value) -> Option<ReasoningCaps> {
+    let level = |v: &Value| v.as_str().and_then(Effort::from_api_str);
+    let mut levels: Vec<Effort> = r.get("supported_efforts")?.as_array()?.iter().filter_map(level).collect();
+    if levels.is_empty() {
+        return None;
+    }
+    if r.get("mandatory").and_then(Value::as_bool) == Some(false) {
+        levels.push(Effort::Off);
+    }
+    levels.sort();
+    levels.dedup();
+    Some(ReasoningCaps { levels, default: r.get("default_effort").and_then(level), ..Default::default() })
+}
+
 /// Parse a `GET /models` response.
 pub fn parse_models(provider_id: &str, v: &Value) -> Vec<ModelInfo> {
     let list = v
@@ -1074,8 +1091,11 @@ pub fn parse_models(provider_id: &str, v: &Value) -> Vec<ModelInfo> {
                     })
                     .map(|p| p * 1_000_000.0)
             };
+            let reasoning = m.get("reasoning").and_then(listed_reasoning);
             Some(ModelInfo {
                 id,
+                supports_reasoning: reasoning.is_some().then_some(true),
+                reasoning,
                 name: m
                     .get("name")
                     .and_then(|x| x.as_str())

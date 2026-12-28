@@ -520,3 +520,20 @@ fn reasoning_params_from_v2_capabilities() {
     let b = openai_compat::build_request_body(&req, &CompatOptions::new());
     assert!(b.get("reasoning_effort").is_none());
 }
+
+/// Levels a server lists for a model itself (OpenRouter's `reasoning`).
+#[test]
+fn reasoning_levels_from_the_model_list() {
+    let v = serde_json::json!({ "data": [
+        { "id": "always", "reasoning": { "supported_efforts": ["max", "low", "high"], "mandatory": true, "default_effort": "high" } },
+        { "id": "optional", "reasoning": { "supported_efforts": ["high", "medium"], "mandatory": false } },
+        { "id": "untold", "reasoning": { "supported_efforts": null, "mandatory": false } },
+        { "id": "plain" }
+    ] });
+    let m = openai_compat::parse_models("p", &v);
+    let caps = m[0].reasoning.clone().unwrap();
+    assert_eq!((caps.levels.as_slice(), caps.default), (&[Effort::Low, Effort::High, Effort::Max][..], Some(Effort::High)));
+    assert_eq!(m[0].supports_reasoning, Some(true));
+    assert_eq!(m[1].reasoning.as_ref().unwrap().levels, [Effort::Off, Effort::Medium, Effort::High]);
+    assert!(m[2].reasoning.is_none() && m[3].reasoning.is_none() && m[3].supports_reasoning.is_none());
+}
