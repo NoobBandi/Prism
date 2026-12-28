@@ -7,6 +7,7 @@ import { state, on, emit, getView, activeView, applyEvent, addUserBlock, loadRec
 import { html, raw, setHtml, morph, $, basename, fmtUsd, debounce, prefersReducedMotion } from './util.js';
 import { icon } from './icons.js';
 import { t, setLang, onLang } from './i18n.js';
+import { plainLinks } from './docs/names.js';
 import { applyTheme, applyMotion, applySerif } from './theme.js';
 import { initChat, scrollToBottom, renderPlanDock } from './chat.js';
 import { initComposer, focusComposer, setComposerText } from './composer.js';
@@ -41,6 +42,8 @@ import { initWorkbench, toggleWorkbench } from './workbench.js';
 import { initImages, openImageSession, newImageSession, openImageWorks, loadImageSessions, currentImageTitle } from './images.js';
 import { initProjectsView, showProjects, projectsTitle, leaveProjectPage } from './projects-view.js';
 import { initGroupsView, showGroups, groupsTitle, loadGroups, groupFolder } from './groups-view.js';
+import { initDocsView, showDocs } from './docs-view.js';
+import { initNotes } from './docs/chat.js';
 import { groupStatusOf } from './state.js';
 import { openSearch } from './search.js';
 import { attachReplies, syncReplies } from './regen.js';
@@ -97,7 +100,12 @@ initSidebar($('#sidebar'), { newChat: newLooseChat, startChat: startChatIn, open
 initImages($('#view-images'));
 initProjectsView($('#view-projects'), { openThread, startChat: startChatIn, focusComposer });
 initGroupsView($('#view-groups'), { startGroup, openThread, send: (text, images, meta) => send(text, images, meta), stop: () => stop(), loadThread });
+initDocsView($('#view-docs'), { ask: (text) => {
+  newLooseChat();
+  setComposerText(text);
+} });
 initExport({ loadThread });
+initNotes();
 initSettings($('#settings-layer'), { reloadConfig });
 initInspector($('#inspector'));
 initApproval();
@@ -132,6 +140,13 @@ on('features', (id) => {
 });
 on('open-projects', (next) => openProjectsView(next));
 on('open-groups', (next) => openGroupsView(next));
+on('open-docs', (at) => {
+  state.activeId = null;
+  emit('active');
+  if (state.settingsOpen) closeSettingsModal();
+  setView('docs');
+  showDocs(at?.path, at?.part);
+});
 on('groups-title', () => renderTitlebar());
 on('open-settings', (tab) => openSettings(tab));
 on('projects-title', () => renderTitlebar());
@@ -217,9 +232,9 @@ titlebar.addEventListener('click', (e) => {
   }
 });
 
-/** The groups place shows neither the inspector nor the workbench (nor opens them). */
+/** The groups and the documents show neither the inspector nor the workbench (nor open them). */
 function panelsOff() {
-  return state.view === 'groups';
+  return state.view === 'groups' || state.view === 'docs';
 }
 
 /** Running processes + subagents of the open conversation (see syncBgCount). */
@@ -229,7 +244,7 @@ let titlebarHtml = '';
 
 function renderTitlebar() {
   const v = activeView();
-  const title = state.view === 'images' ? currentImageTitle() : state.view === 'projects' ? projectsTitle() : state.view === 'groups' ? groupsTitle() : v ? v.title || state.threads.find((x) => x.id === v.id)?.title || t('sidebar.untitled') : t('sidebar.new');
+  const title = state.view === 'images' ? currentImageTitle() : state.view === 'projects' ? projectsTitle() : state.view === 'groups' ? groupsTitle() : state.view === 'docs' ? t('dv.nav') : v ? v.title || state.threads.find((x) => x.id === v.id)?.title || t('sidebar.untitled') : t('sidebar.new');
   const project = currentProject();
   const conn = transport.status;
   // A group's room has no inspector or workbench: its people and work are in the room.
@@ -386,12 +401,15 @@ transport.on((payload) => {
     // An answer made again: its prompt's kept answers, as the engine numbered them.
     if (view.regenFor) syncReplies(view, { errorText });
   }
+  // A note was changed, by whoever in whichever conversation.
+  const inner = ev.type === 'subagent' || ev.type === 'group_member' ? ev.event : ev;
+  if (inner?.type === 'file_changes' && inner.changes?.some((c) => c.note)) emit('notes-changed');
   if (ev.type === 'tool_call_end' && !ev.is_error && isActive) {
     const b = view.blocks.find((x) => x.kind === 'tool' && x.call_id === ev.call_id);
-    if (b && (/write|patch|edit/.test(b.name) || b.changes?.length)) emit('files-changed', { cwd: view.session?.cwd || '', paths: (b.changes || []).map((c) => c.path) });
+    if (b && !b.name.startsWith('notes_') && (/write|patch|edit/.test(b.name) || b.changes?.length)) emit('files-changed', { cwd: view.session?.cwd || '', paths: (b.changes || []).map((c) => c.path) });
   }
   // A subagent wrote files: refresh the workbench like for the main agent.
-  if ((ev.type === 'subagent' || ev.type === 'group_member') && ev.event?.type === 'file_changes' && isActive) {
+  if (inner !== ev && inner?.type === 'file_changes' && !inner.changes?.every((c) => c.note) && isActive) {
     emit('files-changed', { cwd: view.session?.cwd || '', paths: (ev.event.changes || []).map((c) => c.path) });
   }
   if (ev.type === 'session_configured' && !ev.context_window) fillContextWindow(view);
@@ -716,7 +734,7 @@ async function send(text, images = [], meta = {}) {
       const id = res.thread_id;
       const view = getView(id);
       view.loaded = true;
-      view.title = (meta.title || text).slice(0, 48);
+      view.title = plainLinks(meta.title || text).slice(0, 48);
       state.activeId = id;
       stage.dataset.running = 'false';
       if (project) {
@@ -791,7 +809,7 @@ document.addEventListener('keydown', (e) => {
 
 // ⌘A selects inside the focused field, or the content you are reading (the
 // conversation, the image thread, …) — never the whole app chrome.
-const SELECT_SCOPES = '#stream, #view-images, #view-settings, #view-projects, #view-groups, #inspector';
+const SELECT_SCOPES = '#stream, #view-images, #view-settings, #view-projects, #view-groups, #view-docs, #inspector';
 function selectAllScoped(e) {
   const el = document.activeElement;
   if (el?.matches?.('input, textarea, [contenteditable="true"], [contenteditable=""]')) return;

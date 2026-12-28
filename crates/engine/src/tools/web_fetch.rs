@@ -15,7 +15,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::StreamExt;
 use prism_protocol::ApprovalKind;
-use reqwest::header::{HeaderMap, HeaderValue, ACCEPT};
+use reqwest::header::ACCEPT;
 use reqwest::{Client, Url};
 use serde::Deserialize;
 use serde_json::json;
@@ -306,16 +306,13 @@ async fn checked_client(url: &Url, resolver: &dyn HostResolver) -> Result<Client
     if addrs.iter().any(|a| is_forbidden_ip(*a)) {
         return Err(ssrf_error(&host));
     }
-    let mut headers = HeaderMap::new();
-    headers.insert(ACCEPT, HeaderValue::from_static(ACCEPT_VALUE));
     let mut b = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         // A proxy would resolve the host itself and bypass the pinned address.
         .no_proxy()
         .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
         .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
-        .user_agent(user_agent())
-        .default_headers(headers);
+        .user_agent(user_agent());
     if literal.is_none() {
         // Pin the connection to the address we vetted (no DNS rebinding).
         if let Some(ip) = addrs.first() {
@@ -435,11 +432,13 @@ fn http_error_message(status: u16, reason: &str, url: &Url, text: &str) -> Strin
     }
 }
 
-async fn fetch_raw(
+/// Follows `url` to where it leads, every hop checked. The answer's body is not read yet.
+async fn reach(
     mut url: Url,
+    accept: &'static str,
     resolver: &dyn HostResolver,
     cancel: &CancellationToken,
-) -> Result<Fetched, FetchError> {
+) -> Result<(Url, reqwest::Response), FetchError> {
     for hop in 0..=MAX_REDIRECTS {
         if cancel.is_cancelled() {
             return Err(FetchError::Error(ToolError::Cancelled));
@@ -447,18 +446,18 @@ async fn fetch_raw(
         let client = checked_client(&url, resolver).await?;
         let resp = client
             .get(url.clone())
+            .header(ACCEPT, accept)
             .send()
             .await
             .map_err(|e| FetchError::Message(describe_request_error(&url, &e)))?;
-        let status = resp.status();
         let location = resp
             .headers()
             .get(reqwest::header::LOCATION)
             .and_then(|v| v.to_str().ok())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-        if status.is_redirection() {
-            if let Some(loc) = location {
+        match location {
+            Some(loc) if resp.status().is_redirection() => {
                 let next = redirect_target(&url, &loc).map_err(FetchError::Message)?;
                 if hop == MAX_REDIRECTS {
                     return Err(FetchError::Message(format!(
@@ -467,36 +466,68 @@ async fn fetch_raw(
                     )));
                 }
                 url = next;
-                continue;
             }
+            _ => return Ok((url, resp)),
         }
-        let ctype = resp
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or_default()
-            .to_string();
-        let (bytes, body_truncated) = read_body(resp, cancel).await?;
-        let kind = page_kind(&ctype);
-        if let PageKind::NotText(mime) = kind {
-            return Err(FetchError::Message(format!(
-                "{mime} is not a text page; web_fetch reads web pages only."
-            )));
-        }
-        let text = decode_body(&bytes, charset_of(&ctype).as_deref());
-        return Ok(Fetched {
-            url,
-            status: status.as_u16(),
-            reason: status.canonical_reason().unwrap_or("").to_string(),
-            is_html: kind == PageKind::Html,
-            text,
-            body_truncated,
-        });
     }
     Err(FetchError::Message(format!(
         "web_fetch followed more than {} redirects.",
         MAX_REDIRECTS
     )))
+}
+
+/// GET a picture somebody asked to see, under web_fetch's own rules (http(s)
+/// only, no private or local addresses on any hop). At most `max` bytes.
+pub async fn fetch_picture(url: &str, max: usize) -> Result<Vec<u8>, String> {
+    picture_from(url, max, &SystemResolver).await
+}
+
+async fn picture_from(url: &str, max: usize, resolver: &dyn HostResolver) -> Result<Vec<u8>, String> {
+    let words = |e: FetchError| match e {
+        FetchError::Message(m) => m,
+        FetchError::Error(e) => e.to_string(),
+    };
+    let cancel = CancellationToken::new();
+    let url = parse_url(url).map_err(|e| e.to_string())?;
+    let (url, resp) = reach(url, "image/*,*/*;q=0.5", resolver, &cancel).await.map_err(words)?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {} from {url}", resp.status().as_u16()));
+    }
+    match read_body(resp, max, &cancel).await.map_err(words)? {
+        (_, true) => Err("picture_too_large".into()),
+        (bytes, false) => Ok(bytes),
+    }
+}
+
+async fn fetch_raw(
+    url: Url,
+    resolver: &dyn HostResolver,
+    cancel: &CancellationToken,
+) -> Result<Fetched, FetchError> {
+    let (url, resp) = reach(url, ACCEPT_VALUE, resolver, cancel).await?;
+    let status = resp.status();
+    let ctype = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    let (bytes, body_truncated) = read_body(resp, MAX_BODY_BYTES, cancel).await?;
+    let kind = page_kind(&ctype);
+    if let PageKind::NotText(mime) = kind {
+        return Err(FetchError::Message(format!(
+            "{mime} is not a text page; web_fetch reads web pages only."
+        )));
+    }
+    let text = decode_body(&bytes, charset_of(&ctype).as_deref());
+    Ok(Fetched {
+        url,
+        status: status.as_u16(),
+        reason: status.canonical_reason().unwrap_or("").to_string(),
+        is_html: kind == PageKind::Html,
+        text,
+        body_truncated,
+    })
 }
 
 /// Resolve a `Location` header against the current URL; non-http(s) targets are
@@ -513,9 +544,10 @@ fn redirect_target(base: &Url, location: &str) -> Result<Url, String> {
     Ok(next)
 }
 
-/// Stream the body, stopping at [`MAX_BODY_BYTES`].
+/// Stream the body, stopping at `max` bytes.
 async fn read_body(
     resp: reqwest::Response,
+    max: usize,
     cancel: &CancellationToken,
 ) -> Result<(Vec<u8>, bool), FetchError> {
     let mut stream = resp.bytes_stream();
@@ -537,7 +569,7 @@ async fn read_body(
             }
             Some(Ok(c)) => c,
         };
-        let room = MAX_BODY_BYTES.saturating_sub(buf.len());
+        let room = max.saturating_sub(buf.len());
         if chunk.len() > room {
             buf.extend_from_slice(&chunk[..room]);
             truncated = true;
@@ -1959,6 +1991,13 @@ mod tests {
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_picture_is_only_asked_for_from_public_addresses() {
+        for u in ["http://127.0.0.1/a.png", "http://[::1]/a.png", "http://nas.local/a.png", "file:///etc/hosts", "http://a:b@example.com/a.png"] {
+            assert!(picture_from(u, 1024, &NoLookupResolver).await.is_err(), "{u}");
+        }
     }
 
     #[test]

@@ -1,10 +1,10 @@
 [workspace]
 resolver = "2"
-members = ["crates/protocol", "crates/config", "crates/engine", "crates/cli", "crates/bridge", "app/src-tauri"]
+members = ["crates/protocol", "crates/config", "crates/notes", "crates/engine", "crates/cli", "crates/bridge", "app/src-tauri"]
 
 
 [workspace.package]
-version = "0.3.1"
+version = "0.3.2"
 edition = "2021"
 license = "GPL-3.0-only"
 rust-version = "1.80"
@@ -13,6 +13,7 @@ rust-version = "1.80"
 base64 = "0.22"
 prism-protocol = { path = "crates/protocol" }
 prism-config = { path = "crates/config" }
+prism-notes = { path = "crates/notes" }
 prism-engine = { path = "crates/engine" }
 tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["rt"] }
@@ -39,6 +40,10 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# So does working out where thousands of notes stand in the graph.
+[profile.dev.package.prism-notes]
+opt-level = 2
 
 # Reading a 4K picture takes seconds without optimisation.
 [profile.dev.package.image]

@@ -109,7 +109,8 @@ export function promptDialog({ title, body, value = '', placeholder = '', confir
       resolve(v);
     };
     input.addEventListener('keydown', (e) => {
-      if (e.isComposing) return;
+      // 229: the Enter that ends a composed word in WebKit, after isComposing is over.
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Enter') done(input.value.trim() || null);
       if (e.key === 'Escape') done(null);
     });
@@ -134,14 +135,19 @@ function toasts() {
   return toastRoot;
 }
 
-export function toast({ level = 'info', text }) {
+/** `action`: { label, run }, a button at its end. */
+export function toast({ level = 'info', text, action = null }) {
   const toastRoot = toasts();
   const el = document.createElement('div');
   el.className = 'pr-toast';
   el.dataset.level = level;
-  const life = level === 'error' ? 6000 : 2600;
+  const life = level === 'error' || action ? 6000 : 2600;
   el.style.setProperty('--toast-life', `${life}ms`);
-  setHtml(el, html`${icon(level === 'error' ? 'x-circle' : level === 'success' ? 'check-circle' : 'info', 14)}<span>${text}</span>`);
+  setHtml(el, html`${icon(level === 'error' ? 'x-circle' : level === 'success' ? 'check-circle' : 'info', 14)}<span>${text}</span>${action ? html`<button type="button" class="pr-toast-act">${action.label}</button>` : ''}`);
+  el.querySelector('.pr-toast-act')?.addEventListener('click', () => {
+    el.remove();
+    action.run();
+  });
   toastRoot.appendChild(el);
   setTimeout(() => {
     el.dataset.closing = '1';

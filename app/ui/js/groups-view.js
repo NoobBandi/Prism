@@ -29,7 +29,7 @@ import { runOf, isActive, statusOf, pauseAll, openPending, awaySummary, dismissA
 import { pending, readFile, readPath, compose, fileChipHtml, imageChipHtml, openLightbox, clipIcon, MAX_FILES } from './attachments.js';
 import { togglePlusMenu, ATTACH_KEYS } from './plus-menu.js';
 import { keepChipHtml, openKeepPop, closeKeepPop, isKeepPopOpen, syncKeepPop, hoursLabel } from './keep-chip.js';
-import { syncMirror, updateMenu, closeMenu, menuKey, callable } from './group-mention.js';
+import { syncMirror, syncNotes, updateMenu, closeMenu, menuKey, callable } from './group-mention.js';
 import { bindQuestions } from './groups.js';
 import { syncApproval, approvalHint } from './approval.js';
 import { isFocused } from './power.js';
@@ -154,6 +154,8 @@ export function initGroupsView(el, actions) {
   initGroupIcons({ onChange: () => state.view === 'groups' && !form && schedule(), isShown: (id) => state.view === 'groups' && page.id === id && isFocused() });
   const rerender = () => state.view === 'groups' && !form && render();
   on('groups', rerender);
+  // The notes' names came, or are others now.
+  on('notes', () => state.view === 'groups' && syncNotes($('.gp-composer .pp-start-input', root), true));
   on('cwd', rerender);
   on('projects', rerender);
   on('threads', rerender);
@@ -483,7 +485,10 @@ function render() {
     if (sc) noteTyping(room, sc);
     watchEarlier(room);
     const ta = $('.gp-composer .pp-start-input', root);
-    if (ta) syncMirror(ta, room);
+    if (ta) {
+      syncMirror(ta, room);
+      syncNotes(ta);
+    }
     // A property, not an attribute: the morph drops attributes its markup
     // lacks, which scrolled a reader back to the bottom on every render.
     if (sc && (sc._room !== room.id || stick)) {
@@ -737,6 +742,7 @@ function composerHtml(g, view, tl, stick) {
     <div class="gp-inwrap">
       <div class="gp-mirror" data-morph="skip" aria-hidden="true"></div>
       <textarea class="pp-start-input pr-composer__input pr-selectable" rows="1" placeholder="${ph}" spellcheck="false" data-keep-style data-testid="group-start-input">${drafts[g.id] || ''}</textarea>
+      <div class="pr-note-mirror" data-morph="skip" aria-hidden="true"></div>
     </div>
     <div class="gp-composer-foot pr-composer__bar">
       ${plusKeyHtml({ hook: 'data-gp="plus"', testid: 'group-plus', label: t('plus.label'), title: `${t('plus.label')} · ${ATTACH_KEYS}`, cls: 'gp-plus' })}
@@ -1976,6 +1982,7 @@ function clearBox(g, ta) {
   drafts[g.id] = '';
   closeMenu();
   syncMirror(ta, g);
+  syncNotes(ta);
 }
 
 /** Sending brings the view back to the newest message, at the next paint. */

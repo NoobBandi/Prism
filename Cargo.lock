@@ -3658,7 +3658,7 @@ checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
 
 [[package]]
 name = "prism-app"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "block2",
@@ -3679,7 +3679,7 @@ dependencies = [
 
 [[package]]
 name = "prism-bridge"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3692,6 +3692,7 @@ dependencies = [
  "pdf-extract",
  "prism-config",
  "prism-engine",
+ "prism-notes",
  "prism-protocol",
  "quick-xml",
  "regex",
@@ -3709,7 +3710,7 @@ dependencies = [
 
 [[package]]
 name = "prism-cli"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -3724,7 +3725,7 @@ dependencies = [
 
 [[package]]
 name = "prism-config"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "dirs 5.0.1",
  "keyring",
@@ -3738,7 +3739,7 @@ dependencies = [
 
 [[package]]
 name = "prism-engine"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3751,6 +3752,7 @@ dependencies = [
  "image",
  "libc",
  "prism-config",
+ "prism-notes",
  "prism-protocol",
  "regex",
  "reqwest 0.12.28",
@@ -3769,8 +3771,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "prism-notes"
+version = "0.3.2"
+dependencies = [
+ "memchr",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "trash",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "prism-protocol"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "serde",
  "serde_json",

@@ -3,13 +3,16 @@
 // Typing "@" offers them, picking one writes "@Name ", and every @Name gets a
 // soft background — in the box (a mirror drawn behind the textarea) and in
 // the messages — so you can see who is being called. The engine reads the
-// same mentions (crates/engine/src/group/mod.rs `addressed`).
+// same mentions (crates/engine/src/group/mod.rs `addressed`). After the members
+// come the notes, as in a conversation's box: a link to one, shown as a tag.
 
 import { html, raw, setHtml, $ } from './util.js';
 import { t } from './i18n.js';
 import { icon } from './icons.js';
 import { faceHtml } from './faces.js';
 import { modelLabel } from './picker.js';
+import { noteMentions } from './docs/names.js';
+import { tagBox } from './docs/chips.js';
 
 /** Words after @ that call the whole group (the engine's `EVERYONE`). */
 const EVERYONE = ['所有人', '全部人', '大家', '全體', 'everyone', 'all'];
@@ -112,6 +115,14 @@ export function syncMirror(ta, g, scrolled = false) {
   mirror.scrollTop = ta.scrollTop;
 }
 
+/** Paints the notes' tags over the room's textarea; `again`: other names or another text size. */
+export function syncNotes(ta, again = false) {
+  const layer = ta?.parentElement?.querySelector('.pr-note-mirror');
+  if (!layer) return;
+  if (!ta._paintNotes) ta._paintNotes = tagBox(ta, layer);
+  else if (again || layer._text !== ta.value) ta._paintNotes();
+}
+
 // ── the @ menu ──────────────────────────────────────────────────────────────
 
 let menu = null; // { ta, g, from, items, idx, el }
@@ -151,7 +162,7 @@ export function updateMenu(ta, g) {
   const all = { id: ALL_ID, name: t('grp.at.all'), title: t('grp.at.allSub'), all: true };
   const pool = callable(g).length > 1 ? [all, ...callable(g)] : callable(g);
   const fits = (m) => [m.name, m.title || '', ...(m.all ? EVERYONE : [])].some((k) => k.toLowerCase().includes(at.q));
-  const items = !at ? [] : at.cmd ? COMMANDS.filter((c) => c.name !== `/${at.q}` && c.keys.some((k) => k.startsWith(at.q))) : pool.filter(fits);
+  const items = !at ? [] : at.cmd ? COMMANDS.filter((c) => c.name !== `/${at.q}` && c.keys.some((k) => k.startsWith(at.q))) : [...pool.filter(fits), ...noteMentions(at.q)];
   if (!at || !items.length) return closeMenu();
   const form = ta.closest('form');
   let el = menu?.el;
@@ -185,28 +196,36 @@ function draw() {
     </button>`)}`);
     return;
   }
-  setHtml(el, html`<div class="gp-atmenu-head">${t('grp.mention')}</div>${items.map((m, i) => html`<button type="button" class="gp-atmenu-item" role="option" aria-selected="${i === idx}" data-at="${m.id}" data-all="${!!m.all}" tabindex="-1">
+  setHtml(el, html`<div class="gp-atmenu-head">${t(items[0].note ? 'dv.nav' : 'grp.mention')}</div>${items.map((m, i) => (m.note ? noteRow(m, i === idx, !items[i - 1]?.note && i > 0) : html`<button type="button" class="gp-atmenu-item" role="option" aria-selected="${i === idx}" data-at="${m.id}" data-all="${!!m.all}" tabindex="-1">
     ${m.all ? html`<span class="gp-atmenu-all" aria-hidden="true">${icon('agents', 16)}</span>` : faceHtml(m, { size: 22, lead: m.id === g.lead })}
     <span class="gp-atmenu-text"><b>${m.name}${m.id === g.lead ? html`<em>${t('grp.lead')}</em>` : ''}</b><small>${m.title || (m.kind === 'image' ? t('grp.kind.image') : m.permission ? t(`grp.perm.${m.permission}`) : '')}</small></span>
     ${m.all ? '' : html`<span class="gp-atmenu-model pr-mono">${modelLabel(m.provider, m.model)}</span>`}
     ${i === idx ? raw('<kbd>↵</kbd>') : ''}
-  </button>`)}`);
+  </button>`))}`);
 }
 
-/** Writes "@Name " in place of the "@que" being typed. */
+const noteRow = (n, on, first) => html`${first ? html`<div class="gp-atmenu-head">${t('dv.nav')}</div>` : ''}<button type="button" class="gp-atmenu-item is-note" role="option" aria-selected="${on}" data-at="${n.id}" tabindex="-1">
+    <span class="gp-atmenu-all" aria-hidden="true">${icon('book', 16)}</span>
+    <span class="gp-atmenu-text"><b>${n.name}</b><small>${n.desc}</small></span>
+    ${on ? raw('<kbd>↵</kbd>') : ''}
+  </button>`;
+
+/** Writes "@Name ", or the link to a note, in place of the "@que" being typed. */
 function pick(id) {
   if (!menu) return;
-  const { ta, g, from } = menu;
+  const { ta, g, from, items } = menu;
   const cmd = COMMANDS.find((c) => c.id === id);
-  const m = cmd || (id === ALL_ID ? { name: t('grp.at.all') } : g.members.find((x) => x.id === id));
+  const note = items.find((x) => x.note && x.id === id);
+  const m = cmd || note || (id === ALL_ID ? { name: t('grp.at.all') } : g.members.find((x) => x.id === id));
   closeMenu();
   if (!m) return;
   const end = ta.selectionStart;
-  const ins = cmd ? `${cmd.name} ` : `@${m.name} `;
-  ta.value = ta.value.slice(0, from) + ins + ta.value.slice(end);
-  const caret = from + ins.length;
-  ta.setSelectionRange(caret, caret);
+  const ins = cmd ? `${cmd.name} ` : note ? `${note.id} ` : `@${m.name} `;
   ta.focus();
+  ta.setSelectionRange(from, end);
+  // As if typed, so that ⌘Z still knows its way; it says 'input' itself.
+  if (document.execCommand('insertText', false, ins)) return;
+  ta.setRangeText(ins, from, end, 'end');
   ta.dispatchEvent(new Event('input', { bubbles: true }));
 }
 

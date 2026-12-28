@@ -5,7 +5,7 @@
 // composer.
 // DOM structure and class names derived from Obsidian Prism workbench/app.js
 // (https://github.com/RMvdesi/obsidian-prism, Copyright (C) 2026 RMvdesi, GPL-3.0);
-// modified for the Prism desktop app, 2026-11-28 to 2026-12-05.
+// modified for the Prism desktop app, 2026-11-28 to 2026-12-26.
 
 import { state, emit, on } from './state.js';
 import { html, morph, $, lsGet, lsSet } from './util.js';
@@ -53,6 +53,7 @@ function threadAction(act, id) {
   if (act === 'open') actions.openThread(id);
   else if (act === 'copy-id') writeClipboard(id, t('sidebar.copiedId'));
   else if (act === 'copy-path') writeClipboard(transcriptPath(id), t('sidebar.copiedPath'));
+  else if (act === 'save-note') emit('note-conversation', { id });
   else if (act === 'export-md') emit('export-conversation', { id });
   else if (act === 'export-json') emit('export-conversation-json', { id });
   else if (act === 'pin' || act === 'unpin') setPinned(id, act === 'pin');
@@ -154,6 +155,9 @@ export function initSidebar(el, acts) {
         break;
       case 'groups-page':
         emit('open-groups', { mode: 'list' });
+        break;
+      case 'docs-page':
+        emit('open-docs');
         break;
       case 'image-works':
         actions.openWorks();
@@ -352,6 +356,7 @@ const NAV = [
   { id: 'images', feature: true, action: 'new-image', icon: 'image', label: 'ig.nav', testid: 'new-image-button' },
   { id: 'projects', action: 'proj-page', icon: 'folder', label: 'proj.nav', testid: 'projects-button' },
   { id: 'groups', feature: true, action: 'groups-page', icon: 'agents', label: 'grp.nav', testid: 'groups-button' },
+  { id: 'docs', feature: true, action: 'docs-page', icon: 'book', label: 'dv.nav', testid: 'docs-button' },
 ];
 
 /** The places shown: a feature that is switched off has none. */

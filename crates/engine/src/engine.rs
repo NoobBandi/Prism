@@ -870,7 +870,14 @@ impl Engine {
                 // MCP tools are looked up on every step: servers that finish
                 // starting mid-conversation are usable right away.
                 let mcp = self.inner.mcp.clone();
-                t.set_dynamic(Arc::new(move || mcp.tools()));
+                // The notes too: the documents folder can be chosen or
+                // switched off meanwhile.
+                let notes = crate::tools::notes::source(self.inner.home.clone());
+                t.set_dynamic(Arc::new(move || {
+                    let mut all = mcp.tools();
+                    all.extend(notes());
+                    all
+                }));
                 (t, Some(self.inner.home.clone()))
             }
         };

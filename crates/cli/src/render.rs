@@ -206,6 +206,19 @@ fn approval_lines(tool: &str, kind: &ApprovalKind) -> Vec<String> {
             out.push(format!("  {BOLD}{}{RESET}", v(path)));
             push_lines(&mut out, &v(diff), 120, diff_style);
         }
+        ApprovalKind::NoteChange { path, to: Some(to), links, .. } => {
+            out.push(format!("  {BOLD}{} → {}{RESET}", v(path), v(to)));
+            if *links > 0 {
+                out.push(format!("  {DIM}links in {links} other note(s) go along{RESET}"));
+            }
+        }
+        ApprovalKind::NoteChange { path, diff, links, .. } => {
+            out.push(format!("  {BOLD}note {}{RESET}", v(path)));
+            push_lines(&mut out, &v(diff), 120, diff_style);
+            if *links > 0 {
+                out.push(format!("  {DIM}links to the renamed headings in {links} other note(s) go along{RESET}"));
+            }
+        }
         ApprovalKind::Other { description } => out.push(format!("  {}", v(description))),
         ApprovalKind::McpTool { server, tool, arguments } => {
             out.push(format!("  {BOLD}{} › {}{RESET}", v(server), v(tool)));

@@ -3,6 +3,7 @@
 // File…), so it is always suppressed and replaced by a short, context-aware
 // menu — or by nothing when there is nothing useful to do.
 
+import { featureOn } from './features.js';
 import { html, setHtml } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
@@ -59,6 +60,7 @@ function buildItems(target) {
     items.push('sep');
     items.push({ id: 'thcopyid', label: t('sidebar.copyId'), icon: 'copy', run: go('copy-id') });
     items.push({ id: 'thcopypath', label: t('sidebar.copyPath'), icon: 'file', run: go('copy-path') });
+    if (featureOn('docs')) items.push({ id: 'thnote', label: t('nt.saveChat'), icon: 'book', run: go('save-note') });
     items.push({ id: 'thexport', label: t('exp.conversation'), icon: 'download', run: go('export-md') });
     items.push({ id: 'thexportjson', label: t('exp.json'), icon: 'code', run: go('export-json') });
     items.push('sep');
@@ -225,6 +227,11 @@ export function openMenuAt(btn, items, { focus = false } = {}) {
   menu.style.left = `${left}px`;
   menu.style.transformOrigin = `right ${parseFloat(menu.style.top) < r.top ? 'bottom' : 'top'}`;
   if (focus) menu.querySelector('.pr-ctx-item:not([disabled])')?.focus();
+}
+
+/** The menu at a point, for what is drawn and has no element of its own. */
+export function openMenuAtPoint(x, y, items) {
+  open(x, y, items);
 }
 
 function open(x, y, items) {

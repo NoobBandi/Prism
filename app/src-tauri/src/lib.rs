@@ -79,6 +79,12 @@ async fn prism_call(
         }
         return app.opener().open_path(path.to_string_lossy(), None::<&str>).map(|()| Value::Null).map_err(|e| e.to_string());
     }
+    // A note, picture or PDF of the documents folder, in the system's own app for it.
+    if cmd == "docs_open_file" {
+        let path = args.as_ref().and_then(|a| a.get("path")).and_then(Value::as_str).unwrap_or_default();
+        let path = prism_bridge::docs::file_to_open(path)?;
+        return app.opener().open_path(path.to_string_lossy(), None::<&str>).map(|()| Value::Null).map_err(|e| e.to_string());
+    }
     let handler = state.0.clone();
     let _awake = LONG_CALLS.contains(&cmd.as_str()).then(|| work.hold());
     let out = handler.call(&cmd, args.unwrap_or(Value::Null)).await;
@@ -122,6 +128,53 @@ async fn save_text_file(app: tauri::AppHandle, name: String, text: String, ext: 
     let path = picked.into_path().map_err(|e| e.to_string())?;
     std::fs::write(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+/// Where the files on the clipboard are (copied in the Finder); empty when it
+/// holds something else.
+#[tauri::command]
+fn clipboard_files() -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    return files_on(&objc2_app_kit::NSPasteboard::generalPasteboard());
+    #[cfg(not(target_os = "macos"))]
+    Vec::new()
+}
+
+#[cfg(target_os = "macos")]
+fn files_on(board: &objc2_app_kit::NSPasteboard) -> Vec<String> {
+    // The Finder gives addresses by number (`file:///.file/id=…`): ask for the path.
+    let path = |url: &objc2_foundation::NSString| Some(objc2_foundation::NSURL::URLWithString(url)?.filePathURL()?.path()?.to_string());
+    // SAFETY: a constant of AppKit.
+    let kind = unsafe { objc2_app_kit::NSPasteboardTypeFileURL };
+    board.pasteboardItems().iter().flat_map(|l| l.iter()).filter_map(|i| path(&*i.stringForType(kind)?)).collect()
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod clipboard_tests {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardTypeString};
+    use objc2_foundation::{NSString, NSURL};
+
+    /// On a clipboard of its own: the person's stays as it is.
+    #[test]
+    fn a_file_copied_in_the_finder_has_a_path() {
+        let file = std::env::temp_dir().canonicalize().unwrap().join(format!("prism 店 {}.png", std::process::id()));
+        std::fs::write(&file, "x").unwrap();
+        let url = NSURL::fileURLWithPath(&NSString::from_str(file.to_str().unwrap()));
+        let by_number = url.fileReferenceURL().and_then(|u| u.absoluteString()).unwrap();
+        assert!(by_number.to_string().contains("/.file/id="), "{by_number}");
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        for address in [url.absoluteString().unwrap(), by_number] {
+            board.clearContents();
+            // SAFETY: a constant of AppKit.
+            assert!(board.setString_forType(&address, unsafe { NSPasteboardTypeFileURL }));
+            assert_eq!(super::files_on(&board).iter().map(|p| std::fs::canonicalize(p).unwrap()).collect::<Vec<_>>(), [file.clone()]);
+        }
+        board.clearContents();
+        // SAFETY: as above.
+        board.setString_forType(&NSString::from_str("/words.png"), unsafe { NSPasteboardTypeString });
+        assert!(super::files_on(&board).is_empty());
+        std::fs::remove_file(file).unwrap();
+    }
 }
 
 /// Answers `prism-media:` for Prism's own window. The built-in browser's pages
@@ -314,6 +367,7 @@ pub fn run() {
             pick_folder,
             pick_file,
             save_text_file,
+            clipboard_files,
             browser::browser_open,
             browser::browser_bounds,
             browser::browser_nav,

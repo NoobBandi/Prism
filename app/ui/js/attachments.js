@@ -113,7 +113,7 @@ function capText(text) {
   return { text: [...text].slice(0, TEXT_CAP).join(''), chars, truncated: true };
 }
 
-function bytesToBase64(buf) {
+export function bytesToBase64(buf) {
   const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
   let s = '';
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));

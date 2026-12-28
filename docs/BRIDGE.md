@@ -204,6 +204,14 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
     is false (production hosts, `sudo`, commands that reach another host).
     `approval.kind == "command"` with `"ssh": true` is a local `ssh`/`scp`/
     `rsync` to a host: always asked, never remembered.
+  - Changes to the person's notes (`notes_write`, `notes_edit`, `notes_move`)
+    ask with `approval.kind == "note_change"` (`{path, diff, created, to?,
+    links}`; paths in the documents folder; `to`: it is moved there, and the
+    links to it in `links` other notes change too; without `to`, those to
+    headings that get other words). Their `file_changes` entries have `note`
+    (`{mtime_ms, version?, from?, links?: {notes, parts}}`): give it to
+    `docs_undo` to take the change back. They are not in the workspace, so
+    there is no checkpoint for them.
   - `session_configured` has `ssh_hosts` (left out when empty): the hosts
     attached to the conversation (`Op::SetHosts {hosts}` changes them).
     `file_changes` entries of remote files have `host` and `backup` (restore
@@ -556,6 +564,41 @@ only); when support is unknown it also offers "send anyway".
 | `list_projects` | – | `Project[]` (`{id, name, cwd, instructions, created_at, ssh_hosts?}`; `ssh_hosts`: attached to new conversations in the project) |
 | `save_project` | `{ project }` (or the project itself; empty `id` = create) | `Project`. Errors: missing name/folder, folder does not exist, folder used by another project |
 | `delete_project` | `{ id }` | `null` |
+
+### Documents
+
+One folder of Markdown notes. Paths are relative to it, with `/`; names that start with a dot are neither listed nor touched. `Entry`: `{ path, dir?, size, mtime_ms }`.
+
+| cmd | args | result |
+| --- | --- | --- |
+| `docs_state` | – | `{ folder, exists, suggested, ai }` — the folder chosen (`null`: none yet; `exists: false`: not there now), one to offer, and whether conversations may use the notes |
+| `docs_use` | `{ on?, ai? }` | the new state. `on`: the page is switched on (Settings › Features; the UI tells the engine at start); `ai`: conversations may use the notes. Both true and a folder there: they get the `notes_*` tools |
+| `docs_open` | `{ path, create? }` | the new state. Errors: `not_found`, `bad_path`, `not_this_folder` (the home folder, a whole disk, Prism's own files) |
+| `docs_tree` | – | `{ entries: Entry[], truncated, order }`, folders included, sorted by path. `order`: `{ [dir]: names[] }`, the folders somebody arranged by hand; a name that is not in it comes after those that are |
+| `docs_arrange` | `{ dir?, names }` | `null` — the order of a folder in the list; no names: by name again. Kept outside the folder; renames and moves are followed |
+| `docs_read` | `{ path }` | `{ path, text, eol, size, mtime_ms, readonly }` (`text` has `\n` line ends) |
+| `docs_save` | `{ path, text, eol?, expected_mtime_ms?, keep? }` | `Entry`. `changed_on_disk` / `not_found`: somebody else changed or removed it since; without `expected_mtime_ms` it is written anyway. The text it replaces is kept (one per five minutes; `keep: true`: always) |
+| `docs_new` / `docs_new_folder` | `{ dir?, title, text? }` / `{ dir?, name }` | `Entry`; a taken name gets a number |
+| `docs_rename` / `docs_move` | `{ path, name, links? }` / `{ path, dir, links? }` | `Entry` and `links: { changed, left }`. `exists`: nothing is ever replaced. With `links: true` the links to it in other notes are changed too; `left`: notes that could not be |
+| `docs_touches` | `{ path, name }` or `{ path, dir }` | `{ path, links }[]` — the notes such a rename would change |
+| `docs_headings_used` | `{ path, text }` | `string[]` — the headings of the note that links lead to, as the links write them (`Heading`, `Heading#Deeper`); `text`: what the note says now, saved or not |
+| `docs_relink` | `{ path, text, parts, only? }` | `{ own: { from, to, insert }[], changed, left }`. `parts`: `{ [old]: new }`, what links to a heading of the note say from now on. Other notes are changed (`only`: just these; `left`: could not be), the links of the note to itself come back as changes for `text`, in UTF-16 units |
+| `docs_props` | – | `{ name, count, holds }[]`, the properties in most notes first. `holds`: `text`, `list`, `check`, `date` or `nothing` |
+| `docs_names` | – | `{ path, title, aliases }[]` — what a `[[link]]` can lead to |
+| `docs_resolve` | `{ from?, target, markdown? }` | the path of the note a link means, or `null`; `markdown`: the target of a `[words](note.md)`, not of a `[[note]]` |
+| `docs_tags` | – | `{ tag, count, total }[]`, the ones on most notes first. `total` counts the tags inside it too (`a/b` for `a`), `count` only the tag itself |
+| `docs_about` | `{ path }` | `{ headings, tags, aliases, backlinks, unlinked }`; `backlinks` / `unlinked`: `{ path, title, mentions: { line, snippet, range }[] }[]`, ranges in characters |
+| `docs_graph` | `{ places?, folders?, again? }` | `{ nodes: { path, title, degree, missing?, at?: [x, y] }[], links: [from, to][] }`, links by place in `nodes`; `missing`: linked to, not written yet. With `places: true` each has `at`, worked out once and kept in `$PRISM_HOME/docs-graph.json`, so that old notes stay where they are; `folders`: the top folders from left to right; `again`: forget the kept places |
+| `docs_search` | `{ query, limit? }` | `{ path, title, title_ranges, line, snippet, ranges }[]`, best first |
+| `docs_trash` | `{ path }` | `null`, moved to the system's Trash |
+| `docs_versions` / `docs_version_text` | `{ path }` / `{ path, at_ms }` | `{ at_ms, size }[]`, newest first / the text |
+| `docs_undo` | `{ path, undo, force? }` | `null` — takes a change by the AI back (`undo`: the change's `note`, see `file_changes`): the text before it, the place before a move (links go along), links in other notes that went along with a heading, or the Trash for a note made new. What it says now is kept as an old version. `changed_since`: it was changed after that; `force` does it anyway |
+| `docs_keep` | `{ path, text }` | `null` — keeps a text as an old version without saving it (the side of a conflict that was not chosen) |
+| `docs_add_picture` | `{ dir, name, data }` or `{ dir, path }` | `Entry` — puts a picture (base64, or a file on this computer) into `dir`, made when missing; the same picture under the same name is used again, a taken name gets a number, and one from inside the folder is not copied. A file and its picture share their place on a disk that can do that (APFS). Errors: `not_a_picture`, `picture_too_large` (over 25 MB), `not_found` |
+| `docs_web_picture` | `{ url }` | a `data:` address of a picture on the web, for showing only; asked for with a click, and only from public addresses |
+| `docs_open_file` | `{ path }` | `null` — opens it in the system's app for it (desktop app only; notes, pictures, PDF, Office, sound and video) |
+
+Other errors: `no_folder`, `bad_path`, `bad_name`, `not_a_note`, `too_large`, `permission_denied`, `into_itself`, `no_version: …` (the old text could not be kept, so nothing was saved).
 
 ### Groups
 

@@ -1,5 +1,7 @@
 //! Events emitted by a thread to front-ends.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::errors::ProviderErrorInfo;
@@ -38,6 +40,25 @@ pub enum ApprovalKind {
     },
     /// File creation / modification. `diff` is a unified diff (may be empty for binary).
     FileChange { path: String, diff: String },
+    /// A change to a note in the documents folder (`notes_write`,
+    /// `notes_edit`, `notes_move`). A separate kind: these are the person's
+    /// own words, outside the workspace, so more than "dangerous only" asks.
+    NoteChange {
+        /// Relative to the documents folder; before a move.
+        path: String,
+        /// Unified diff (empty for a move).
+        diff: String,
+        /// The note is made new.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        created: bool,
+        /// Where it goes, for a move.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+        /// How many other notes have links that go along with the move, or with
+    /// headings that get other words.
+        #[serde(default)]
+        links: u32,
+    },
     /// A command on an attached SSH host (`ssh_exec`). A separate kind so
     /// an older renderer can't show it as a local command.
     RemoteCommand {
@@ -120,6 +141,34 @@ pub struct FileChange {
     /// A remote file's previous content kept by Prism (`ssh_restore` puts it back).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup: Option<String>,
+    /// Set for a note in the documents folder (`path` is relative to it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<NoteUndo>,
+}
+
+/// What `docs_undo` needs to take a change to a note back. Neither `version`
+/// nor `from`: the note was made new.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteUndo {
+    /// The note's time right after the change.
+    pub mtime_ms: u64,
+    /// The old version with the text before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<u64>,
+    /// Where it was before it was moved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// Links in other notes that went along with headings that got other words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub links: Option<NoteLinks>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteLinks {
+    /// The notes they are in.
+    pub notes: Vec<String>,
+    /// What they say now for the heading → what they said.
+    pub parts: BTreeMap<String, String>,
 }
 
 impl FileChange {

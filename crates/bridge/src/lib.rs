@@ -14,6 +14,7 @@
 // `as_chunks` needs Rust 1.88; `chunks_exact` stays for the 1.80 MSRV.
 #![allow(clippy::chunks_exact_to_as_chunks)]
 
+pub mod docs;
 pub mod documents;
 pub mod files;
 pub mod hosts;
@@ -1672,6 +1673,17 @@ impl Handler for Bridge {
             "file_read" | "file_write" | "file_stat" | "file_list" | "file_preview" => {
                 let (cmd, args) = (cmd.to_string(), args.clone());
                 tokio::task::spawn_blocking(move || files::call(&cmd, &args).unwrap_or(Ok(Value::Null)))
+                    .await
+                    .map_err(|e| e.to_string())?
+            }
+            // Asked for with a click on the picture's place; the page itself reaches no other site.
+            "docs_web_picture" => {
+                let bytes = prism_engine::tools::web_fetch::fetch_picture(str_arg(&args, "url")?, docs::PICTURE_LIMIT).await?;
+                docs::picture_url(&bytes)
+            }
+            c if c.starts_with("docs_") => {
+                let (cmd, args) = (cmd.to_string(), args.clone());
+                tokio::task::spawn_blocking(move || docs::call(&cmd, &args).unwrap_or_else(|| Err(format!("unknown command '{cmd}'"))))
                     .await
                     .map_err(|e| e.to_string())?
             }

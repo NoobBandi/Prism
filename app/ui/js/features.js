@@ -13,12 +13,14 @@ import { t } from './i18n.js';
 import { confirmDialog } from './dialogs.js';
 import { runStatusOf, control } from './persist.js';
 
+// `off`: a feature still being built, left out until somebody switches it on.
 export const FEATURES = [
   { id: 'images', icon: 'image' },
   { id: 'groups', icon: 'agents' },
+  { id: 'docs', icon: 'book', off: true },
 ];
 
-export const featureOn = (id) => state.prefs.features?.[id] !== false;
+export const featureOn = (id) => state.prefs.features?.[id] ?? !FEATURES.find((f) => f.id === id)?.off;
 
 function set(id, on) {
   state.prefs.features = { ...(state.prefs.features || {}), [id]: on };

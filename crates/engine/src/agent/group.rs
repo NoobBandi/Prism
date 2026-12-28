@@ -1180,7 +1180,8 @@ impl Thread {
                 let (text, there, files) = Self::copy_ended(&ctx, &id, end, &out.changes);
                 merged_files.extend(files);
                 if !there {
-                    out.changes.clear();
+                    // (Notes are in no copy: what it wrote there is there.)
+                    out.changes.retain(|c| c.note.is_some());
                 }
                 note = Some((text, there));
             }
