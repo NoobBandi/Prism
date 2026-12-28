@@ -8,6 +8,7 @@ import { transport } from '../transport.js';
 import { html, raw, fmtTokens } from '../util.js';
 import { icon } from '../icons.js';
 import { LOGOS } from '../logos.js';
+import { makerLogo } from '../maker-logos.js';
 import { t } from '../i18n.js';
 
 // ── Errors ──────────────────────────────────────────────────────────────────
@@ -354,7 +355,7 @@ export function picon(name, size = 13, cls = '') {
 export function logoHtml(src, size = 16) {
   const preset = src?.logo !== undefined || src?.group ? src : presetFor(src);
   const server = src?.server || preset?.server;
-  // Self-hosted servers other than Ollama use the neutral server glyph (the
+  // A self-hosted server has its own picture or the neutral server glyph (the
   // mockup's look); a model-family logo (llama.cpp → Meta) would mislead.
   const key = server === 'ollama' ? 'ollama' : server ? null : preset?.logo || null;
   const l = key && LOGOS[key];
@@ -363,6 +364,9 @@ export function logoHtml(src, size = 16) {
   }
   const self = src?.server || preset?.server || preset?.group === 'self_hosted';
   const custom = preset?.custom || (!preset && !self);
+  // (A custom endpoint is only known by its name.)
+  const logo = server ? makerLogo('server', [server], size) : makerLogo('service', custom ? [src?.name] : [preset?.id, preset?.name], size);
+  if (logo) return raw(`<span class="pv-logo">${logo}</span>`);
   return html`<span class="pv-logo is-glyph">${picon(self ? 'server' : custom ? 'code' : 'cube', size)}</span>`;
 }
 
