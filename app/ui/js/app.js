@@ -8,7 +8,7 @@ import { html, raw, setHtml, morph, $, basename, fmtUsd, debounce, prefersReduce
 import { icon } from './icons.js';
 import { t, setLang, onLang } from './i18n.js';
 import { plainLinks, noteTitle } from './docs/names.js';
-import { applyTheme, applyMotion, applySerif } from './theme.js';
+import { applyLook, applyMotion, applySerif } from './theme.js';
 import { initChat, scrollToBottom, renderPlanDock } from './chat.js';
 import { initComposer, focusComposer, setComposerText } from './composer.js';
 import { initSidebar } from './sidebar.js';
@@ -61,7 +61,7 @@ initContextMenu();
 initScrollBar();
 initTooltips();
 initTables();
-applyTheme();
+applyLook();
 applyMotion();
 initPower();
 applySerif();

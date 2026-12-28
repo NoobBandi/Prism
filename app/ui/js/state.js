@@ -68,7 +68,11 @@ export const state = {
   /** Settings for the next new thread. */
   draft: { provider: null, model: null, effort: 'medium', mode: 'build', approval_policy: 'always_ask' },
   prefs: {
-    theme: lsGet('theme', 'obsidian-dark'),
+    /** Settings › Appearance: colour style, light/dark/system, accent colour (theme.js). `theme`: how 0.3.2 kept the first two. */
+    look: lsGet('look', null),
+    mode: lsGet('mode', 'dark'),
+    accent: lsGet('accent', null),
+    theme: lsGet('theme', null),
     motion: lsGet('motion', 'ultra'),
     mascot: lsGet('mascot', true),
     petPresence: lsGet('petPresence', 'roam'),

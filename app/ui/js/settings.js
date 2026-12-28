@@ -2,7 +2,7 @@
 // search box on the left, the section on the right. Sections: general
 // (default model, approvals, checkpoints, effort, mode, web, subagents,
 // language, translator), providers (two-column page in providers/page.js), MCP,
-// hosts (SSH, hosts-page.js), skills, appearance (themes, motion, mascot) and
+// hosts (SSH, hosts-page.js), skills, appearance (look-page.js, motion, mascot) and
 // about (attribution).
 
 import { state, emit, on } from './state.js';
@@ -11,7 +11,8 @@ import { html, setHtml, morph, $, debounce, lsSet, settleIn } from './util.js';
 import { icon } from './icons.js';
 import { brandMark } from './brand.js';
 import { t, onLang, LANGUAGES, setLang, getLang } from './i18n.js';
-import { THEMES, MOTION_TIERS, applyTheme, applyMotion, applySerif } from './theme.js';
+import { MOTION_TIERS, applyMotion, applySerif } from './theme.js';
+import { lookHtml, onLookClick, onLookInput, onLookKey } from './look-page.js';
 import { EFFORTS } from './effort.js';
 import { toggleFeature, featuresPageHtml } from './features.js';
 import { setEnabled as setMascot, setPresence } from './mascot.js';
@@ -113,6 +114,7 @@ export function initSettings(el, { reloadConfig }) {
     if (tab === 'connectors' && (await onConnectorsClick(e))) return;
     if (tab === 'mcp' && (await onMcpClick(e))) return;
     if (tab === 'hosts' && (await onHostsClick(e, cfg()))) return;
+    if (tab === 'appearance' && onLookClick(e)) return;
     const up = e.target.closest('[data-action^="about-update"]');
     if (up) {
       if (up.dataset.action === 'about-update-install') installUpdate();
@@ -123,7 +125,7 @@ export function initSettings(el, { reloadConfig }) {
     if (e.target.closest('[data-action="about-logs"]')) return revealData(state.paths?.logs);
     onClick(e, reloadConfig);
   });
-  root.addEventListener('input', (e) => tab === 'providers' && onProvidersInput(e));
+  root.addEventListener('input', (e) => (tab === 'providers' ? onProvidersInput(e) : tab === 'appearance' && onLookInput(e)));
   root.addEventListener('change', (e) => {
     if (tab === 'providers') {
       onProvidersChange(e);
@@ -132,12 +134,16 @@ export function initSettings(el, { reloadConfig }) {
     if (tab === 'hosts' && onHostsChange(e, cfg())) return;
     onChange(e, reloadConfig);
   });
-  root.addEventListener('keydown', (e) => tab === 'providers' && onProvidersKey(e));
+  root.addEventListener('keydown', (e) => (tab === 'providers' ? onProvidersKey(e) : tab === 'appearance' && onLookKey(e)));
   initProvidersPage(() => render());
   initSkillsPage(() => render());
   initMcpPage(() => render());
   initHostsPage(() => render());
   on('config', render);
+  on('theme', () => {
+    rippleInvalidate();
+    render();
+  });
   on('models', render);
   on('update', () => tab === 'about' && render());
   onLang(() => {
@@ -529,11 +535,6 @@ async function onClick(e, reloadConfig) {
       saveConfig(next, reloadConfig, { quiet: true });
       break;
     }
-    case 'theme':
-      applyTheme(a.dataset.value);
-      rippleInvalidate();
-      render();
-      break;
     case 'motion':
       applyMotion(a.dataset.value);
       render();
@@ -895,19 +896,7 @@ function appearanceHtml() {
   const p = state.prefs;
   const toggle = (action, on) => html`<button type="button" class="ag-v2-switch pr-switch" data-action="${action}" data-on="${!!on}" aria-pressed="${!!on}"></button>`;
   return html`
-    <section class="pr-set-card">
-      <div class="pr-set-card-title">${icon('palette', 14)}<span>${t('app.theme')}</span></div>
-      <div class="pr-theme-grid">
-        ${THEMES.map(
-          (th) => html`<button type="button" class="pr-theme-card" data-action="theme" data-value="${th.id}" data-selected="${p.theme === th.id}">
-            <span class="pr-theme-preview" style="background:${th.swatch[0]}">
-              <i style="background:${th.swatch[1]}"></i><i style="background:${th.swatch[1]}"></i><b style="background:${th.swatch[2]}"></b>
-            </span>
-            <span class="pr-theme-name">${t(`theme.${th.id}`)}</span>
-          </button>`,
-        )}
-      </div>
-    </section>
+    ${lookHtml()}
     <section class="pr-set-card">
       <div class="pr-set-card-title">${icon('sparkle', 14)}<span>${t('app.motion')}</span><span class="pr-set-card-sub">${t('app.motionDesc')}</span></div>
       <div class="pr-seg is-wide">${MOTION_TIERS.map((m) => html`<button type="button" data-action="motion" data-value="${m}" data-active="${p.motion === m}">${t(`motion.${m}`)}</button>`)}</div>

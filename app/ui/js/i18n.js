@@ -491,17 +491,12 @@ const zhTW = {
   'kind.gemini': 'Gemini',
   'kind.openai_responses': 'OpenAI Responses',
 
-  'app.theme': '主題',
   'app.motion': '動效',
   'app.motionDesc': '關閉可減少動畫與 GPU 使用',
   'app.mascot': '像素小夥伴',
   'app.mascotDesc': '兩隻小動物陪你工作，會對對話開始與結束有反應',
   'app.ripple': '首頁字符水波',
   'app.serif': '首頁襯線標題',
-  'theme.obsidian-dark': 'Obsidian 深空',
-  'theme.warm-dark': 'Warm 暖炭',
-  'theme.daylight-crystal': '白晝冷晶',
-  'theme.warm-alabaster': '暖白畫冊',
   'motion.off': '關閉',
   'motion.subtle': '輕微',
   'motion.standard': '標準',
@@ -1020,17 +1015,12 @@ const en = {
   'kind.gemini': 'Gemini',
   'kind.openai_responses': 'OpenAI Responses',
 
-  'app.theme': 'Theme',
   'app.motion': 'Motion',
   'app.motionDesc': 'Turn down to reduce animation and GPU use',
   'app.mascot': 'Pixel companions',
   'app.mascotDesc': 'Two little animals keep you company and react when turns start and finish',
   'app.ripple': 'Home glyph ripple',
   'app.serif': 'Serif home greeting',
-  'theme.obsidian-dark': 'Obsidian',
-  'theme.warm-dark': 'Warm charcoal',
-  'theme.daylight-crystal': 'Daylight crystal',
-  'theme.warm-alabaster': 'Warm alabaster',
   'motion.off': 'Off',
   'motion.subtle': 'Subtle',
   'motion.standard': 'Standard',
@@ -1080,8 +1070,9 @@ import * as extend from './i18n/extend.js';
 import * as features from './i18n/features.js';
 import * as docs from './i18n/docs.js';
 import * as docsEditor from './i18n/docs-editor.js';
+import * as look from './i18n/look.js';
 
-for (const extra of [provider, chat, power, v02x, v028, v029, agents, bg, cps, sandbox, repomap, groups, hostsI18n, persist, exportI18n, tuning, replies, images, extend, features, docs, docsEditor]) {
+for (const extra of [provider, chat, power, v02x, v028, v029, agents, bg, cps, sandbox, repomap, groups, hostsI18n, persist, exportI18n, tuning, replies, images, extend, features, docs, docsEditor, look]) {
   Object.assign(zhTW, extra.zhTW);
   Object.assign(en, extra.en);
 }
