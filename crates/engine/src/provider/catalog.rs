@@ -468,6 +468,7 @@ impl ModelCatalog {
                         } else {
                             c.context_source.clone()
                         },
+                        kind: m.kind.or(c.kind),
                         context_window: m.context_window.or(c.context_window),
                         context_max: m.context_max.or(c.context_max),
                         max_output_tokens: m.max_output_tokens.or(c.max_output_tokens),
@@ -496,6 +497,9 @@ impl ModelCatalog {
                 // User overrides beat endpoint data too.
                 if let Some(o) = cfg.model_override(&out.id) {
                     apply_override(&mut out, &o);
+                }
+                if out.kind.is_none() {
+                    out.kind = super::kinds::by_name(&out.id);
                 }
                 if out.verified.is_none() {
                     out.verified = Some(out.supports_tools.is_some());
@@ -689,13 +693,13 @@ fn strip_suffixes(id: &str) -> String {
 fn parse_model(provider_id: &str, model_id: &str, m: &Value) -> ModelInfo {
     let limit = m.get("limit");
     let cost = m.get("cost");
-    let images = m
-        .get("modalities")
-        .and_then(|x| x.get("input"))
-        .and_then(|x| x.as_array())
-        .map(|a| a.iter().any(|v| v.as_str() == Some("image")));
+    let list = |way: &str| -> Option<Vec<&str>> { Some(m.get("modalities")?.get(way)?.as_array()?.iter().filter_map(|v| v.as_str()).collect()) };
+    let (input, output) = (list("input"), list("output"));
+    let tools = m.get("tool_call").and_then(|x| x.as_bool());
+    let images = input.as_ref().map(|a| a.contains(&"image"));
     ModelInfo {
         id: model_id.to_string(),
+        kind: super::kinds::by_modalities(model_id, input.as_deref().unwrap_or_default(), output.as_deref().unwrap_or_default(), tools),
         name: m
             .get("name")
             .and_then(|x| x.as_str())
@@ -709,7 +713,7 @@ fn parse_model(provider_id: &str, model_id: &str, m: &Value) -> ModelInfo {
             .and_then(|l| l.get("output"))
             .and_then(|x| x.as_u64())
             .filter(|c| *c > 0),
-        supports_tools: m.get("tool_call").and_then(|x| x.as_bool()),
+        supports_tools: tools,
         supports_reasoning: m.get("reasoning").and_then(|x| x.as_bool()),
         supports_images: images.or_else(|| m.get("attachment").and_then(|x| x.as_bool())),
         input_price_per_mtok: cost.and_then(|c| c.get("input")).and_then(|x| x.as_f64()),
@@ -717,11 +721,7 @@ fn parse_model(provider_id: &str, model_id: &str, m: &Value) -> ModelInfo {
         cache_read_price_per_mtok: cost.and_then(|c| c.get("cache_read")).and_then(|x| x.as_f64()),
         cache_write_price_per_mtok: cost.and_then(|c| c.get("cache_write")).and_then(|x| x.as_f64()),
         reasoning: parse_reasoning(m),
-        outputs_image: m
-            .get("modalities")
-            .and_then(|x| x.get("output"))
-            .and_then(|x| x.as_array())
-            .map(|a| a.iter().any(|v| v.as_str() == Some("image"))),
+        outputs_image: output.map(|a| a.contains(&"image")),
         ..Default::default()
     }
 }
@@ -903,6 +903,9 @@ pub fn apply_override(info: &mut ModelInfo, o: &prism_config::ModelOverride) {
     if let Some(n) = &o.name {
         info.name = Some(n.clone());
     }
+    if o.kind.is_some() {
+        info.kind = o.kind;
+    }
     if let Some(t) = o.tools {
         info.supports_tools = Some(t);
         info.verified = Some(true);
@@ -986,6 +989,7 @@ pub struct V2Model {
     pub input_price: Option<f64>,
     pub output_price: Option<f64>,
     pub outputs_image: Option<bool>,
+    pub kind: Option<prism_protocol::ModelKind>,
 }
 
 impl V2Model {
@@ -1023,6 +1027,9 @@ impl V2Model {
         }
         if self.outputs_image.is_some() {
             i.outputs_image = self.outputs_image;
+        }
+        if self.kind.is_some() {
+            i.kind = self.kind;
         }
     }
 }
@@ -1123,6 +1130,7 @@ pub fn parse_v2_shard(text: &str) -> Result<HashMap<String, V2Model>, serde_json
                     .map(str::to_string),
             })
             .filter(|c| !c.is_empty());
+        let tools = caps.and_then(|c| c.pointer("/tools/supported")).and_then(|x| x.as_bool());
         let reasoning = caps
             .and_then(|c| c.get("reasoning"))
             .and_then(parse_v2_reasoning);
@@ -1138,9 +1146,8 @@ pub fn parse_v2_shard(text: &str) -> Result<HashMap<String, V2Model>, serde_json
                     .pointer("/limit/output")
                     .and_then(|x| x.as_u64())
                     .filter(|c| *c > 0),
-                tools: caps
-                    .and_then(|c| c.pointer("/tools/supported"))
-                    .and_then(|x| x.as_bool()),
+                tools,
+                kind: super::kinds::by_modalities(id, &input, &output, tools),
                 vision: (!input.is_empty()).then(|| input.iter().any(|x| x.starts_with("image"))),
                 supports_reasoning: reasoning.as_ref().map(|r| {
                     !r.levels.is_empty()
@@ -1358,6 +1365,46 @@ mod tests {
         );
         assert_eq!(list[0].output_price_per_mtok, Some(6.0));
         assert_eq!(list[1].context_window, None);
+    }
+
+    /// What a model is for: your word, then the server's, the catalog's, the name's.
+    #[test]
+    fn kinds_in_order() {
+        use prism_config::ModelOverride;
+        use prism_protocol::ModelKind::*;
+        let doc = r#"{"x":{"id":"x","models":{
+          "voice-1":{"id":"voice-1","tool_call":false,"modalities":{"input":["text"],"output":["audio"]}},
+          "tts-chat":{"id":"tts-chat","tool_call":true,"modalities":{"input":["text"],"output":["text"]}}}}}"#;
+        let c = ModelCatalog::from_json(doc).unwrap();
+        let mut cfg = ProviderConfig { base_url: "http://127.0.0.1:1/v1".into(), ..Default::default() };
+        cfg.model_overrides.insert("kokoro".into(), ModelOverride { kind: Some(Chat), ..Default::default() });
+        cfg.model_overrides.insert("house-voice".into(), ModelOverride { kind: Some(Speech), ..Default::default() });
+        let m = |id: &str, kind| ModelInfo { id: id.into(), kind, ..Default::default() };
+        let list = c.enrich("x", &cfg, vec![m("voice-1", None), m("tts-chat", None), m("kokoro", None), m("house-voice", None), m("whisper-1", Some(Embedding)), m("qwen3-tts", None), m("zzz", None)]);
+        let kinds: Vec<_> = list.iter().map(|m| m.kind).collect();
+        assert_eq!(kinds, [Some(Speech), Some(Chat), Some(Chat), Some(Speech), Some(Embedding), Some(Speech), None]);
+        assert_eq!(list.iter().map(|m| m.chats()).collect::<Vec<_>>(), [false, true, true, false, false, false, true]);
+    }
+
+    /// Prints what the names alone would make of a whole catalog. Run by hand:
+    /// `MODELS_DEV=…/models-dev.json cargo test -p prism-engine kinds_of_a_catalog -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs a downloaded catalog"]
+    fn kinds_of_a_catalog() {
+        let c = ModelCatalog::from_json(&std::fs::read_to_string(std::env::var("MODELS_DEV").unwrap()).unwrap()).unwrap();
+        let mut n = std::collections::BTreeMap::<String, Vec<String>>::new();
+        for (p, models) in &c.providers {
+            for (id, m) in models {
+                let name = super::super::kinds::by_name(id);
+                if m.kind == Some(prism_protocol::ModelKind::Chat) && name.is_some() {
+                    n.entry(format!("CHAT BY CATALOG, {name:?} BY NAME")).or_default().push(format!("{p}/{id}"));
+                }
+                n.entry(format!("{:?}", m.kind.or(name))).or_default().push(format!("{p}/{id}"));
+            }
+        }
+        for (k, l) in n {
+            println!("{k}: {} {:?}", l.len(), l.iter().step_by((l.len() / 14).max(1)).collect::<Vec<_>>());
+        }
     }
 
     #[tokio::test]

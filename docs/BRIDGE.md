@@ -265,7 +265,7 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
       "vars": {"resource": "…"},     // URL template variables (Azure)
       "api_key_env": "OPENAI_API_KEY",
       "enabled_models": ["qwen3:32b"],
-      "model_overrides": {"qwen3:32b": {"name": "…", "tools": true, "vision": false,
+      "model_overrides": {"qwen3:32b": {"name": "…", "kind": "chat", "tools": true, "vision": false,
                                         "reasoning": true, "context": 32768, "max_output": 8192}},
       "headers": {"X-Custom": "…"},
       "image_generation": "dashscope",  // override; normally from the preset
@@ -479,6 +479,8 @@ show as `supports_tools` + `verified: true` in `ModelInfo`.
   "verified": true,              // false: capabilities guessed → "unverified" dot
   "reasoning": {"levels": ["off", "medium"], "budget": false, "budget_min": null, "budget_max": null, "default": null},
   "outputs_image": false,
+  "kind": "chat",                // chat | image | video | speech | transcription | music | embedding | rerank | realtime;
+                                 // absent: nobody says (counts as chat). Only chat ones are offered for conversations
   "input_price_per_mtok": 0.0, "output_price_per_mtok": 0.0   // 0 on this computer / LAN; null on Ollama Cloud
 }
 ```

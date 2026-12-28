@@ -101,6 +101,13 @@ const EXTRA = {
   fit: '<path d="M4.5 9V6.5a2 2 0 0 1 2-2H9M15 4.5h2.5a2 2 0 0 1 2 2V9M19.5 15v2.5a2 2 0 0 1-2 2H15M9 19.5H6.5a2 2 0 0 1-2-2V15"/>',
   'panel-split': '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12.5 4v16"/><path d="M15.5 9h2.5M15.5 12h2.5M15.5 15h2"/>',
   save: '<path d="M5 4.5h11l3 3V18a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 18Z"/><path d="M8.5 4.5v4h6v-4"/><path d="M8.5 19.5v-5.5h7v5.5"/>',
+  // What a model is for: speech, listening, music, vectors, sorting, talking live.
+  speaker: '<path d="M4.500 9.800v4.400h3.200l4.300 3.600V6.200L7.700 9.800Z"/><path d="M15.300 9.200a4 4 0 0 1 0 5.600M17.900 6.700a7.500 7.500 0 0 1 0 10.600"/>',
+  mic: '<rect x="9" y="3.500" width="6" height="10.500" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v2.500"/>',
+  music: '<circle cx="7.200" cy="17.200" r="2.500"/><circle cx="16.800" cy="15.400" r="2.500"/><path d="M9.700 17.200V6.300l9.600-1.800v10.900"/>',
+  vector: '<path d="M5 5v14h14"/><path d="m5 19 9.500-9.500"/><path d="M10.500 9.500h4v4"/>',
+  sort: '<path d="M5 7h13M5 12h9M5 17h5"/>',
+  live: '<path d="M4.500 10.500v3M8.250 7.500v9M12 4.500v15M15.750 7.500v9M19.500 10.500v3"/>',
   'file-code': '<path d="M14 3.5H7.5A2 2 0 0 0 5.5 5.5v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8Z"/><path d="M14 3.5V8h4.5"/><path d="m10 12.5-2 2 2 2M14 12.5l2 2-2 2"/>',
 };
 

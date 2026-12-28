@@ -25,7 +25,7 @@ import { presets as promptPresets, modelPrompt, choiceLabel } from './prompts.js
 import { mountEffortSlider, effortLabel, reasoningMode } from './effort.js';
 import { levelsFor, GENERIC_LEVELS, modelInfo as modelInfoOf } from './reasoning.js';
 import { glideTo } from './motion.js';
-import { loadModels as loadProviderModels, enabledOf, isSelfHosted, hostOf, providerLabel, hasProviders, picon, ctxText } from './providers/core.js';
+import { loadModels as loadProviderModels, enabledOf, isSelfHosted, hostOf, providerLabel, hasProviders, picon, ctxText, chats } from './providers/core.js';
 import { openAddPalette } from './providers/palette.js';
 import { planProviderId, isPlanProvider, USAGE_URL } from './providers/chatgpt.js';
 
@@ -62,8 +62,9 @@ export function modelLabel(providerId, modelId) {
 const tileKey = (pid, mid) => JSON.stringify([pid ?? null, mid ?? null]);
 
 /** Every usable model: a provider's enabled models (with catalog info when
- *  fetched); a provider with nothing enabled offers everything it lists. */
-function allModels() {
+ *  fetched); a provider with nothing enabled offers everything it lists.
+ *  Only those that can hold a conversation (`others`: only those that can't). */
+function allModels({ others = false } = {}) {
   const providers = state.config?.providers || {};
   const out = [];
   const seen = new Map();
@@ -75,6 +76,7 @@ function allModels() {
     const self = isSelfHosted(p);
     for (const id of ids) {
       const m = { id, ...(info.get(id) || {}), provider_id: pid, self, conn: self ? providerLabel(pid) : null };
+      if (chats(m) === others) continue;
       out.push({ ...m, family: modelFamily(id), key: tileKey(pid, id) });
       seen.set(id, (seen.get(id) || 0) + 1);
     }
@@ -182,9 +184,13 @@ function listHtml(models, fams) {
   let groups;
   if (q) {
     const words = q.split(/\s+/);
-    const hits = models.filter((m) => words.every((w) => `${m.id} ${m.name || ''} ${m.provider_id} ${FAMILY_NAME[m.family] || ''}`.toLowerCase().includes(w)));
+    const match = (m) => words.every((w) => `${m.id} ${m.name || ''} ${m.provider_id} ${FAMILY_NAME[m.family] || ''}`.toLowerCase().includes(w));
+    const hits = models.filter(match);
     groups = fams.map((f) => [FAMILY_NAME[f] || f, hits.filter((m) => m.family === f)]).filter(([, l]) => l.length);
-    if (!groups.length) return html`<div class="pr-picker-empty">${t('picker.empty')}</div>`;
+    if (!groups.length) {
+      const other = allModels({ others: true }).find(match);
+      return html`<div class="pr-picker-empty" data-testid="picker-none">${other ? html`<span>${t('pk.notChat', { model: other.name || other.id, kind: t(`pv.kind.${other.kind}`) })}</span><small>${t('pk.notChatHint')}</small>` : t('picker.empty')}</div>`;
+    }
   } else if (tab === 'fav') {
     const l = favs.map((k) => models.find((m) => m.key === k)).filter(Boolean);
     if (!l.length) return html`<div class="pr-picker-empty">${icon('star', 14)}<span>${t('pk.favEmpty')}</span></div>`;

@@ -17,7 +17,7 @@ import { chooseGroupIcon } from './group-icon.js';
 import { initGroupIcons, withIcons, iconCommand, drawIcon, redraw, takeIcon, keepPath } from './group-icon-chat.js';
 import { faceHtml, facesHtml, clusterHtml, COLORS, memberColor, initial } from './faces.js';
 import { confirmDialog } from './dialogs.js';
-import { enabledOf, providerLabel } from './providers/core.js';
+import { enabledOf, providerLabel, chats } from './providers/core.js';
 import { modelLabel, seesHtml } from './picker.js';
 import { modelInfo } from './reasoning.js';
 import { folderLabel, projectFor, recentFolders, shortPath, isScratch } from './projects.js';
@@ -217,13 +217,13 @@ export function groupsTitle() {
 
 // ── models ──────────────────────────────────────────────────────────────────
 
-/** Chat models to pick from: [provider, model, label], every provider's enabled models. */
+/** Chat models to pick from: [provider, model, label], every provider's enabled models that can hold a conversation. */
 function chatModels() {
   const out = [];
   for (const [pid, p] of Object.entries(state.config?.providers || {})) {
     let ids = enabledOf(p);
     if (!ids.length) ids = (state.models.get(pid)?.models || []).map((m) => m.id);
-    for (const id of ids) out.push([pid, id]);
+    for (const id of ids) if (chats(modelInfo(pid, id))) out.push([pid, id]);
   }
   return out;
 }

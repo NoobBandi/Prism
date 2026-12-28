@@ -513,6 +513,24 @@ pub struct WebSource {
     pub url: String,
 }
 
+/// What a model is for. Only `Chat` ones can hold a conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelKind {
+    Chat,
+    Image,
+    Video,
+    /// Text to speech.
+    Speech,
+    /// Speech to text.
+    Transcription,
+    Music,
+    Embedding,
+    Rerank,
+    /// Talks live over a connection of its own.
+    Realtime,
+}
+
 /// Static/dynamic information about a model (from the API and/or Models.dev).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ModelInfo {
@@ -521,6 +539,9 @@ pub struct ModelInfo {
     pub name: Option<String>,
     #[serde(default)]
     pub provider_id: Option<String>,
+    /// What it is for; `None`: nobody says, taken for a chat model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ModelKind>,
     #[serde(default)]
     pub context_window: Option<u64>,
     #[serde(default)]
@@ -569,6 +590,13 @@ pub struct ModelInfo {
     /// Per-model wire quirks (not shown in the UI).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compat: Option<ModelCompat>,
+}
+
+impl ModelInfo {
+    /// Not known to be for something other than conversations.
+    pub fn chats(&self) -> bool {
+        matches!(self.kind, None | Some(ModelKind::Chat))
+    }
 }
 
 #[cfg(test)]
