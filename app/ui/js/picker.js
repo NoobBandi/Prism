@@ -4,7 +4,8 @@
 // Typing in the compact menu opens Facets with the search filled in.
 //
 // Full picker — "Facets" (three panes, like light split by a prism):
-//   rail   ★ favourites · ⟲ recent · one tab per model family (with its logo);
+//   rail   ★ favourites · ⟲ recent · models that see pictures · one tab per
+//          model family (with its logo);
 //          a spectral indicator slides to the active tab
 //   list   the family's models (search spans every model); ☆ to favourite
 //   sheet  the hovered / focused model compared with the current one:
@@ -12,7 +13,7 @@
 //          (green = better for you, rose = worse)
 // The reasoning-effort slider sits underneath, unchanged.
 // Keys: type to search · ↑↓ move · ←→ switch family · Enter choose · Esc close.
-// Modified for the Prism desktop app (changed from the Obsidian Prism original): 2026-11-28 to 2026-12-05.
+// Modified for the Prism desktop app (changed from the Obsidian Prism original): 2026-11-28 to 2026-12-28.
 
 import { state, emit, on } from './state.js';
 import { transport } from './transport.js';
@@ -36,7 +37,8 @@ let miniAnchor = null;
 let slider = null;
 let query = '';
 let hoverKey = null;
-let tab = null; // 'fav' | 'recent' | family key
+let tab = null; // 'fav' | 'recent' | 'see' | 'self' | family key
+let showUnsure = false; // in 'see': models nobody said anything about
 let showOther = false; // models that can't call tools (image / audio / unknown)
 
 /** list_models into state.models (cached; `force` bypasses the engine cache too). */
@@ -128,6 +130,10 @@ function describe(m) {
  *  models are listed normally (marked with a faint dot). */
 const agentReady = (m) => m.supports_tools !== false;
 
+/** The eye beside a model that takes pictures. One that doesn't, or that nobody
+ *  knows about, has none; the sheet says which of the two it is. */
+export const seesHtml = (m) => (m?.supports_images ? html`<span class="pr-sees" role="img" aria-label="${t('pk.sees')}" title="${t('pk.sees')}">${icon('eye', 13)}</span>` : '');
+
 const blended = (m) => (m.input_price_per_mtok == null ? null : (m.input_price_per_mtok * 3 + (m.output_price_per_mtok ?? 0)) / 4);
 const lg = (v, a, b) => (v == null || v <= 0 ? 0 : Math.max(0.02, Math.min(1, (Math.log(v) - Math.log(a)) / (Math.log(b) - Math.log(a)))));
 
@@ -147,6 +153,7 @@ function railHtml(fams, models) {
     <span class="pr-fk-ind" aria-hidden="true" data-keep-style></span>
     ${tabBtn('fav', icon('star', 15), t('pk.fav'))}
     ${tabBtn('recent', icon('history', 15), t('picker.recent'))}
+    ${tab === 'see' || models.some((m) => m.supports_images && agentReady(m)) ? tabBtn('see', icon('eye', 16), t('pk.sees')) : ''}
     ${selfProviders().length ? tabBtn('self', picon('server', 16), t('pk.self'), 'is-self') : ''}
     <span class="pr-fk-sep"></span>
     ${fams.map(famTab)}`;
@@ -161,6 +168,7 @@ function rowHtml(m, cur, favs) {
       <span class="pr-mrow-name"><span class="pr-mrow-label">${m.name || m.id}</span>${m.verified === false ? html`<i class="pv-unv-dot" title="${t('pv.unverifiedTip')}"></i>` : ''}${(m.dup || (m.self && tab !== 'self')) && m.conn ? html`<small class="pr-mrow-conn">${m.conn}</small>` : ''}</span>
       <span class="pr-mrow-ctx">${m.context_window ? (m.context_max && m.context_max > m.context_window ? ctxText(m).replace(' / ', '/') : fmtTokens(m.context_window)) : ''}</span>
       <span class="pr-mrow-fav" data-fav="${fav}" data-star="${m.key}" role="button" title="${fav ? t('pk.unfav') : t('pk.addFav')}">${icon('star', 12)}</span>
+      <span class="pr-mrow-see">${seesHtml(m)}</span>
       <span class="pr-mrow-check">${sel ? icon('check', 13) : ''}</span>
     </button>`;
 }
@@ -193,6 +201,17 @@ function listHtml(models, fams) {
         const showHost = host && !name.includes(host.replace(/:\d+$/, ''));
         return html`<div class="pr-mgroup-label is-conn" data-pid="${pid}"><span>${name}</span>${showHost ? html`<span class="pr-mgroup-host">${host}</span>` : ''}</div>${l.length ? l.map((m) => rowHtml(m, cur, favs)) : html`<div class="pr-picker-empty is-inline">${e?.loading ? t('picker.loading') : e?.error ? html`${icon('alert-triangle', 12)}<span>${e.error}</span>` : t('pk.connEmpty')}</div>`}`;
       })}`;
+  } else if (tab === 'see') {
+    const byFam = (l) => fams.map((f) => [FAMILY_NAME[f] || f, l.filter((m) => m.family === f)]).filter(([, x]) => x.length);
+    const usable = models.filter(agentReady);
+    const unsure = usable.filter((m) => m.supports_images == null);
+    groups = byFam(usable.filter((m) => m.supports_images));
+    if (!st.loading && (unsure.length || !groups.length)) {
+      return html`
+        ${groups.length ? groups.map(([label, l]) => html`<div class="pr-mgroup-label">${label}</div>${l.map((m) => rowHtml(m, cur, favs))}`) : html`<div class="pr-picker-empty">${icon('eye', 14)}<span>${t('pk.seesEmpty')}</span></div>`}
+        ${unsure.length ? html`<button type="button" class="pr-fk-more" data-more="unsure">${icon(showUnsure ? 'chevron-up' : 'chevron-down', 12)}<span>${t(showUnsure ? 'pk.hideUnsure' : 'pk.showUnsure', { n: unsure.length })}</span></button>` : ''}
+        ${showUnsure ? unsure.map((m) => rowHtml(m, cur, favs)) : ''}`;
+    }
   } else if (tab === 'recent') {
     const l = recentKeys().map((k) => models.find((m) => m.key === k)).filter(Boolean);
     if (!l.length) return html`<div class="pr-picker-empty">${t('pk.recentEmpty')}</div>`;
@@ -235,7 +254,7 @@ function sheetHtml(m, curM) {
       <div class="pr-fk-caps">
         ${m.supports_reasoning ? html`<span data-cap="reason">${icon('sparkle', 11)}${t('picker.reasoning')}</span>` : ''}
         ${m.supports_tools ? html`<span data-cap="tools">${icon('hammer', 11)}${t('picker.tools')}</span>` : ''}
-        ${m.supports_images ? html`<span data-cap="vision">${icon('palette', 11)}${t('pk.vision')}</span>` : ''}
+        <span data-cap="${m.supports_images ? 'vision' : 'text'}" title="${m.supports_images == null ? t('pk.visionUnsureTip') : ''}">${m.supports_images ? icon('eye', 12) : ''}${t(m.supports_images ? 'pk.vision' : m.supports_images === false ? 'pk.textOnly' : 'pk.visionUnsure')}</span>
         ${m.input_price_per_mtok === 0 && m.output_price_per_mtok === 0 ? html`<span data-cap="free">${t('picker.free')}</span>` : ''}
         ${m.loaded ? html`<span data-cap="loaded">${t('pk.loaded')}</span>` : ''}
         ${m.verified === false ? html`<span data-cap="unverified">${t('pv.unverified')}</span>` : ''}
@@ -252,7 +271,7 @@ function render() {
   if (!pop) return;
   const models = allModels();
   const fams = families(models);
-  if (!tab || (!['fav', 'recent', 'self'].includes(tab) && !fams.includes(tab)) || (tab === 'self' && !selfProviders().length)) {
+  if (!tab || (!['fav', 'recent', 'see', 'self'].includes(tab) && !fams.includes(tab)) || (tab === 'self' && !selfProviders().length)) {
     const cur = current();
     const curFam = modelFamily(cur.model);
     tab = isSelfHosted(state.config?.providers?.[cur.provider]) ? 'self' : fams.includes(curFam) ? curFam : fams[0] || 'recent';
@@ -293,14 +312,16 @@ function placeIndicator() {
 
 // ── Popover ─────────────────────────────────────────────────────────────────
 
-export function togglePicker(anchorWrap) {
+/** `see`: straight to the models that see pictures (one is waiting to be sent). */
+export function togglePicker(anchorWrap, { see = false } = {}) {
   if (pop || mini) return closePicker();
   // Nothing configured yet: the model chip reads 「選擇模型」 and opens the add palette.
   if (!hasProviders()) {
     openAddPalette();
     return;
   }
-  openMini(anchorWrap);
+  if (see) openFull(anchorWrap, '', 'see');
+  else openMini(anchorWrap);
 }
 
 // ── Compact menu ────────────────────────────────────────────────────────────
@@ -334,6 +355,7 @@ function miniRowHtml(m, curKey) {
     <span class="pr-mini-ico">${modelLogo(m.provider_id, m.id, 15)}</span>
     <span class="pr-mini-name">${m.name || m.id}</span>
     ${caption ? html`<span class="pr-mini-cap">${caption}</span>` : ''}
+    ${seesHtml(m)}
     <span class="pr-mini-check">${sel ? icon('check', 13) : ''}</span>
   </button>`;
 }
@@ -621,11 +643,12 @@ function closeMiniNow() {
 
 // ── Full picker ─────────────────────────────────────────────────────────────
 
-function openFull(anchorWrap, initialQuery = '') {
+function openFull(anchorWrap, initialQuery = '', first = null) {
   query = '';
   hoverKey = null;
-  tab = null;
+  tab = first;
   showOther = false;
+  showUnsure = false;
   pop = document.createElement('div');
   pop.className = 'ag-v2-popover ag-v2-popover-docked is-left pr-picker pr-fk';
   pop.dataset.testid = 'model-selector-panel';
@@ -728,8 +751,10 @@ function openFull(anchorWrap, initialQuery = '') {
     if (ok) choose(key);
   });
   pop.addEventListener('click', (e) => {
-    if (e.target.closest('[data-more]')) {
-      showOther = !showOther;
+    const more = e.target.closest('[data-more]');
+    if (more) {
+      if (more.dataset.more === 'unsure') showUnsure = !showUnsure;
+      else showOther = !showOther;
       render();
       return;
     }
