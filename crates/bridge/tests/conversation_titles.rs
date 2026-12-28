@@ -139,6 +139,10 @@ async fn a_name_given_by_the_person_stays() {
     let after = a.record(&id).await;
     assert_eq!((after["title"].as_str(), &after["updated_at"]), (Some("Later"), &before["updated_at"]));
     assert_eq!(a.titles().last().unwrap(), "Later");
+
+    // A link to a note is its name in a title.
+    a.bridge.call("rename_thread", json!({ "thread_id": id, "title": "About [[Shop/Menu]]" })).await.unwrap();
+    assert_eq!(a.titles().last().unwrap(), "About Menu");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

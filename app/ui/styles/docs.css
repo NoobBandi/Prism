@@ -239,6 +239,9 @@ button.dp-word:hover { text-decoration: underline 1px; text-underline-offset: 3p
 .pr-note-name { position: relative; left: 6px; }
 .pr-note-tag[data-wrap="true"] .pr-note-name { left: 0; }
 .pr-note-tag[data-wrap="true"] i svg { left: 1.5px; width: 10px; height: 10px; margin-top: -5px; }
+/* In the title bar it stays the title: only the book and the line say that it leads somewhere. */
+.ag-v2-session-title .pr-note-link { margin: 0 3px; color: inherit; border-bottom-color: color-mix(in srgb, currentColor 30%, transparent); pointer-events: auto; }
+.ag-v2-session-title .pr-note-link:hover { color: var(--link); border-bottom-color: var(--link); }
 .pr-note-link .pr-ico { margin-right: 3px; vertical-align: -2px; }
 .pr-note-tag small { font: inherit; color: color-mix(in srgb, var(--link) 62%, var(--tag)); }
 .pr-note-tag[data-on="true"] { --tag: color-mix(in srgb, var(--link) 38%, var(--pc-fill, var(--background))); }

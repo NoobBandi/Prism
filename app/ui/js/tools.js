@@ -211,7 +211,7 @@ function openTargets(b) {
 }
 
 /** The note a finished call read or changed. */
-function noteTarget(b) {
+export function noteTarget(b) {
   if (b.status !== 'ok') return '';
   return b.changes?.find((c) => c.note)?.path || (b.name === 'notes_read' && /^(.+\.(?:md|markdown)) \(changed /i.exec(b.output || '')?.[1]) || '';
 }

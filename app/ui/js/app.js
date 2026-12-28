@@ -7,7 +7,7 @@ import { state, on, emit, getView, activeView, applyEvent, addUserBlock, loadRec
 import { html, raw, setHtml, morph, $, basename, fmtUsd, debounce, prefersReducedMotion } from './util.js';
 import { icon } from './icons.js';
 import { t, setLang, onLang } from './i18n.js';
-import { plainLinks } from './docs/names.js';
+import { plainLinks, noteTitle } from './docs/names.js';
 import { applyTheme, applyMotion, applySerif } from './theme.js';
 import { initChat, scrollToBottom, renderPlanDock } from './chat.js';
 import { initComposer, focusComposer, setComposerText } from './composer.js';
@@ -257,7 +257,7 @@ function renderTitlebar() {
       <div class="ag-v2-titlebar-left" data-tauri-drag-region>
         <span class="pr-tb-title" data-tauri-drag-region>
           ${project ? html`<button type="button" class="pr-tb-proj" data-action="tb-project" data-testid="title-project" title="${t('pp.openPage')}">${icon('folder', 13)}<span>${project.name}</span></button><span class="pr-tb-slash" aria-hidden="true">/</span>` : ''}
-          <span class="ag-v2-session-title" data-tauri-drag-region data-title-of="${state.view === 'chat' && v ? v.id : ''}">${title}</span>
+          <span class="ag-v2-session-title" data-tauri-drag-region data-title-of="${state.view === 'chat' && v ? v.id : ''}">${state.view === 'chat' ? noteTitle(title, v) : title}</span>
           ${v?.running ? html`<span class="pr-run-chip" data-testid="title-running"><span class="ag-v2-live-dot" data-tone="live"></span>${t('tb.running')}</span>` : ''}
         </span>
       </div>
@@ -286,7 +286,16 @@ const syncBgCount = () => {
   }
 };
 on('background', syncBgCount);
-on('blocks', (id) => id === state.activeId && syncBgCount());
+// The title links to a note once the conversation has it: a row more can bring one.
+let rows = 0;
+on('blocks', (id) => {
+  if (id !== state.activeId) return;
+  syncBgCount();
+  const n = activeView()?.blocks.length;
+  if (n !== rows) renderTitlebar();
+  rows = n;
+});
+on('notes', renderTitlebar);
 on('active', syncBgCount);
 on('image-active', renderTitlebar);
 on('open-works', openWorks);

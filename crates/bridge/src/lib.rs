@@ -1432,7 +1432,7 @@ impl Handler for Bridge {
             }
             "rename_thread" => {
                 let id = str_arg(&args, "thread_id")?;
-                let title = title_arg(&args)?;
+                let title = prism_engine::context::plain_links(&title_arg(&args)?);
                 let live = self.threads.lock().unwrap().get(id).filter(|s| !s.is_closed()).cloned();
                 let op = Op::SetTitle { title: title.clone(), by: prism_protocol::TitleBy::User, usage: None };
                 let sent = live.is_some_and(|tx| tx.send(Submission { id: uuid::Uuid::new_v4().to_string(), op }).is_ok());
