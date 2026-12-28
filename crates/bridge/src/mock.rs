@@ -1553,7 +1553,7 @@ impl MockBridge {
                 ApprovalKind::Command {
                     command: "cargo test --quiet".into(),
                     cwd: "~/demo".into(),
-                    sandbox_denied: None,
+                    sandbox_denied: None, always: vec![],
                     ssh: false,
                 },
             )
@@ -1836,6 +1836,7 @@ impl MockBridge {
                 command: command.into(),
                 cwd,
                 sandbox_denied: Some(blocked.lines().filter(|l| l.contains("EPERM")).collect::<Vec<_>>().join("\n")),
+                always: vec!["npm install".into()],
                 ssh: false,
             },
             subagent: None,
@@ -2766,6 +2767,11 @@ impl Handler for MockBridge {
                     "user_dir": "~/.prism/agents",
                     "project_dir": "~/demo/.prism/agents",
                 }))
+            }
+            "allow_outside_sandbox" => {
+                let kinds: Vec<String> = serde_json::from_value(args["kinds"].clone()).map_err(|e| e.to_string())?;
+                self.inner.config.lock().unwrap().sandbox.outside.extend(kinds);
+                Ok(Value::Null)
             }
             "set_skill_enabled" => {
                 let name = s("name")?;

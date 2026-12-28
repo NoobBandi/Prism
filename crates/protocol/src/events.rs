@@ -32,6 +32,11 @@ pub enum ApprovalKind {
         /// that show it. Approving runs the command again without the sandbox.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sandbox_denied: Option<String>,
+        /// With `sandbox_denied`: the kinds of command (`xcrun simctl`) that
+        /// can be let out of the sandbox for good (`[sandbox] outside`).
+        /// Empty: this command is only ever asked about.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        always: Vec<String>,
         /// The command reaches another computer (`ssh`, `scp`, `rsync host:…`):
         /// it always asks, even in Full auto, and is never remembered for the
         /// conversation, so the hosts' own rules can't be bypassed.
