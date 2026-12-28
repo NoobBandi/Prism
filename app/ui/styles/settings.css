@@ -192,3 +192,9 @@ html[data-shell="tauri"] .pr-set-drag { display: block; }
 .pr-set-layer .ft-row { gap: 12px; }
 .ft-row .pr-set-copy { flex: 1; min-width: 0; }
 .ft-ico { flex: none; align-self: flex-start; display: grid; place-items: center; width: 20px; height: 20px; color: var(--muted-foreground); }
+
+/* Kinds of command that run outside the sandbox. */
+.pr-sb-out { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; max-width: 260px; }
+.pr-sb-out li { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
+.pr-sb-out code { font: 500 12px/1.5 var(--ag-v2-font-mono); color: var(--foreground); background: none; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-sb-out .pr-icon-btn { flex: none; width: 24px; height: 24px; }

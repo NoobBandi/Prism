@@ -820,11 +820,15 @@ pub struct SandboxConfig {
     /// More folders sandboxed commands may write in (absolute or `~/…`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub writable_roots: Vec<String>,
+    /// Kinds of command (their first words, `xcrun simctl`) that run without
+    /// the sandbox, in every conversation and group.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outside: Vec<String>,
 }
 
 impl Default for SandboxConfig {
     fn default() -> Self {
-        Self { mode: SandboxMode::default(), network: true, writable_roots: Vec::new() }
+        Self { mode: SandboxMode::default(), network: true, writable_roots: Vec::new(), outside: Vec::new() }
     }
 }
 
@@ -1760,6 +1764,8 @@ mod tests {
         assert_eq!(c.sandbox.mode, SandboxMode::WorkspaceWrite);
         assert!(!c.sandbox.network);
         assert_eq!(c.sandbox.writable_roots, vec!["~/.rustup".to_string()]);
+        let c: Config = toml::from_str("[sandbox]\noutside = [\"xcrun simctl\"]\n").unwrap();
+        assert!(toml::to_string(&c).unwrap().contains("outside = [\"xcrun simctl\"]"));
         let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
         assert_eq!(back.sandbox, c.sandbox);
     }

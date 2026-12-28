@@ -1117,6 +1117,22 @@ impl Engine {
         self.set_config(next).map(|_| ())
     }
 
+    /// "Always allow": commands of these kinds (`xcrun simctl`) run without the
+    /// sandbox from now on, in every conversation and group.
+    pub fn allow_outside(&self, kinds: &[String]) -> anyhow::Result<()> {
+        if let Some(k) = kinds.iter().find(|k| !crate::policy::can_be_outside(k)) {
+            anyhow::bail!("`{k}` can't be let out of the sandbox for good");
+        }
+        let mut next = self.config();
+        for k in kinds {
+            let k = k.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !next.sandbox.outside.contains(&k) {
+                next.sandbox.outside.push(k);
+            }
+        }
+        self.set_config(next).map(|_| ())
+    }
+
     /// A new personal skill `$PRISM_HOME/skills/<name>/SKILL.md`; without
     /// instructions, a template to fill in. Returns its path.
     pub fn create_skill(&self, name: &str, description: &str, instructions: &str) -> anyhow::Result<PathBuf> {

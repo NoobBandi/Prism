@@ -209,7 +209,7 @@ impl Tool for Shell {
         let a: Args = parse_args(args)?;
         let dir = Self::resolve_workdir(ctx, a.workdir.as_deref())?;
         let ssh = crate::policy::reaches_host(&a.command);
-        Ok(ApprovalKind::Command { command: a.command, cwd: dir.to_string_lossy().into_owned(), sandbox_denied: None, ssh })
+        Ok(ApprovalKind::Command { command: a.command, cwd: dir.to_string_lossy().into_owned(), sandbox_denied: None, always: vec![], ssh })
     }
     async fn run(&self, args: serde_json::Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
         let a: Args = parse_args(&args)?;

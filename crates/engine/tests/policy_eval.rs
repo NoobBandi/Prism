@@ -3,7 +3,7 @@ use prism_engine::policy::{command_prefix, denied_reason, evaluate, is_allow_lis
 use prism_protocol::{ApprovalKind, ApprovalPolicy};
 
 fn cmd(c: &str) -> ApprovalKind {
-    ApprovalKind::Command { command: c.into(), cwd: "/ws".into(), sandbox_denied: None, ssh: false }
+    ApprovalKind::Command { command: c.into(), cwd: "/ws".into(), sandbox_denied: None, always: vec![], ssh: false }
 }
 fn file(p: &str) -> ApprovalKind {
     ApprovalKind::FileChange { path: p.into(), diff: String::new() }
@@ -224,13 +224,46 @@ fn leaving_the_sandbox_for_the_chat_is_remembered_apart() {
     let mut s = SessionApprovals::default();
     // An ordinary "allow for this chat" doesn't let commands skip the sandbox.
     s.record("shell", &cmd("npm install left-pad"));
-    assert!(!s.allows_unsandboxed("npm install react"));
+    assert!(!s.allows_unsandboxed("npm install react", &[]));
     // Allowing a blocked command to run without the sandbox does, for its prefix.
-    s.record("shell", &ApprovalKind::Command { command: "cargo install ripgrep".into(), cwd: "/ws".into(), sandbox_denied: Some("Operation not permitted".into()), ssh: false });
-    assert!(s.allows_unsandboxed("cargo install fd-find"));
-    assert!(!s.allows_unsandboxed("cargo build"));
+    s.record("shell", &ApprovalKind::Command { command: "cargo install ripgrep".into(), cwd: "/ws".into(), sandbox_denied: Some("Operation not permitted".into()), always: vec![], ssh: false });
+    assert!(s.allows_unsandboxed("cargo install fd-find", &[]));
+    assert!(!s.allows_unsandboxed("cargo build", &[]));
     // Never for compound commands.
-    assert!(!s.allows_unsandboxed("cargo install x && rm -rf ~/y"));
+    assert!(!s.allows_unsandboxed("cargo install x && rm -rf ~/y", &[]));
     // And it counts as approved to run.
     assert!(s.allows_command(&prism_engine::policy::analyze("cargo install fd-find")));
+}
+
+#[test]
+fn allowed_for_good_a_kind_of_command_leaves_the_sandbox_everywhere() {
+    use prism_engine::policy::{always_outside, can_be_outside};
+    let s = SessionApprovals::default();
+    let out = vec!["xcrun simctl".to_string(), "flutter run".to_string()];
+    for c in ["xcrun simctl list devicetypes", "cd ios && xcrun simctl list | grep iPhone | head -3", "xcrun simctl list 2>/dev/null; echo done", "flutter run -d x && xcrun simctl list"] {
+        assert!(s.allows_unsandboxed(c, &out), "{c}");
+        assert!(!s.allows_unsandboxed(c, &[]), "{c}");
+        assert!(always_outside(c, &out).is_empty(), "nothing new to allow: {c}");
+    }
+    for c in [
+        "xcrun python3 x.py", "xcrun --sdk iphoneos clang x.c", "xcrun simctl list && rm -rf ~/y", "xcrun simctl list > ~/out.txt", "xcrun simctl list $(rm -rf ~/y)", "PATH=/tmp xcrun simctl list",
+        "alias xcrun=rm; xcrun simctl", "xcrun simctl list | sh", "cd ~/y", "./xcrun simctl", "xcrun simctl list; ssh host rm x", "xcrun simctlx",
+    ] {
+        assert!(!s.allows_unsandboxed(c, &out), "{c}");
+    }
+    assert_eq!(always_outside("cd ios && xcrun simctl boot x | tail -1", &[]), ["xcrun simctl"]);
+    assert_eq!(always_outside("brew install a && flutter run", &out), ["brew install"]);
+    for c in ["bash x.sh", "python3 -c 1", "rm x", "npm run build", "npx tsc", "uv run x", "xcrun python3 x", "xcrun -f clang", "./build.sh", "/opt/x/y a", "make all", "git config --global a b", "sudo brew install x", "brew install a && rm x", "touch a", "FOO=1 brew install x", "ssh h ls", "brew install $(cat x)"] {
+        let k = always_outside(c, &[]);
+        assert!(k.is_empty() || c == "npx tsc" && k == ["npx tsc"], "{c}: {k:?}");
+    }
+    assert!(!can_be_outside("") && !can_be_outside("xcrun") && !can_be_outside("a b c") && !can_be_outside("npm *") && can_be_outside("xcodebuild"));
+}
+
+#[test]
+fn allowed_for_the_chat_in_a_chain_remembers_the_real_command() {
+    let mut s = SessionApprovals::default();
+    s.record("shell", &ApprovalKind::Command { command: "cd ios && xcrun simctl list".into(), cwd: "/ws".into(), sandbox_denied: Some("Operation not permitted".into()), always: vec![], ssh: false });
+    assert!(s.allows_unsandboxed("xcrun simctl boot x", &[]) && s.allows_unsandboxed("cd a && xcrun simctl boot x", &[]));
+    assert!(!s.allows_unsandboxed("cd a && xcrun clang", &[]));
 }

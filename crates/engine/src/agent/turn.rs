@@ -1216,7 +1216,7 @@ impl Thread {
         // Commands run in the OS sandbox when there is one, unless the user
         // let this kind of command skip it for the session.
         let sandbox = match &kind {
-            ApprovalKind::Command { command, .. } if !self.session.allows_unsandboxed(command) => {
+            ApprovalKind::Command { command, .. } if !self.session.allows_unsandboxed(command, &self.config.sandbox.outside) => {
                 crate::sandbox::policy_for(&self.cwd, &self.config.sandbox).map(Arc::new)
             }
             _ => None,
@@ -1353,8 +1353,8 @@ impl Thread {
         ssh.record(e);
     }
 
-    /// The sandbox stopped a command: ask (at every approval level) whether
-    /// to run it again without the sandbox; run it if allowed, otherwise
+    /// The sandbox stopped a command: ask (at every approval level, once for
+    /// each kind of command) whether to run it again without the sandbox; run it if allowed, otherwise
     /// return the blocked result with a note for the model.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn offer_unsandboxed(
@@ -1363,23 +1363,26 @@ impl Thread {
         tool: DynTool,
         mut ctx: ToolContext,
         kind: &ApprovalKind,
-        policy: &crate::sandbox::SandboxPolicy,
+        fence: &crate::sandbox::SandboxPolicy,
         denied: String,
         blocked: Result<ToolOutput, ToolError>,
     ) -> Result<Result<ToolOutput, ToolError>, Cancelled> {
         let ApprovalKind::Command { command, cwd, ssh, .. } = kind else {
             return Ok(blocked);
         };
-        let ask = ApprovalKind::Command { command: command.clone(), cwd: cwd.clone(), sandbox_denied: Some(denied), ssh: *ssh };
+        // (Another member may have been allowed this meanwhile: read now.)
+        let outside = self.services.current_config().map(|c| c.sandbox.outside).unwrap_or_else(|| self.config.sandbox.outside.clone());
+        let always = policy::always_outside(command, &outside);
+        let ask = ApprovalKind::Command { command: command.clone(), cwd: cwd.clone(), sandbox_denied: Some(denied), always, ssh: *ssh };
         // Keep working: running outside the sandbox is never automatic; while
         // the person is away it waits as a pending request.
         let fp = crate::persistent::fingerprint(&call.name, &ask, &self.rec.cwd);
-        let decision = if self.persist_take_grant(&fp) {
+        let decision = if self.persist_take_grant(&fp) || self.session.allows_unsandboxed(command, &outside) {
             ApprovalDecision::Approve
         } else if self.persist_away() {
             let note = self.queue_approval(call, &ask, fp, None);
             return Ok(blocked.map(|mut o| {
-                o.content = format!("{}\n{}\n{}", o.content.trim_end(), crate::sandbox::blocked_note(policy), note.content);
+                o.content = format!("{}\n{}\n{}", o.content.trim_end(), crate::sandbox::blocked_note(fence), note.content);
                 o.sandbox_denied = None;
                 o
             }));
@@ -1397,7 +1400,7 @@ impl Thread {
                 super::persist::Waited::Away => {
                     let note = self.queue_approval(call, &ask, fp, Some(request_id));
                     return Ok(blocked.map(|mut o| {
-                        o.content = format!("{}\n{}\n{}", o.content.trim_end(), crate::sandbox::blocked_note(policy), note.content);
+                        o.content = format!("{}\n{}\n{}", o.content.trim_end(), crate::sandbox::blocked_note(fence), note.content);
                         o.sandbox_denied = None;
                         o
                     }));
@@ -1410,7 +1413,7 @@ impl Thread {
             d @ (ApprovalDecision::Deny | ApprovalDecision::Abort) => {
                 let stop = if self.stop_on(d) { format!("\n{STOPPED_RESULT}") } else { String::new() };
                 return Ok(blocked.map(|mut o| {
-                    o.content = format!("{}\n{}{stop}", o.content.trim_end(), crate::sandbox::blocked_note(policy));
+                    o.content = format!("{}\n{}{stop}", o.content.trim_end(), crate::sandbox::blocked_note(fence));
                     o.sandbox_denied = None;
                     o
                 }));

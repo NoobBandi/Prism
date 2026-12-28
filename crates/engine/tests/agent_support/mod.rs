@@ -225,7 +225,7 @@ impl Tool for FakeShell {
         false
     }
     async fn describe(&self, args: &serde_json::Value, ctx: &ToolContext) -> Result<ApprovalKind, ToolError> {
-        Ok(ApprovalKind::Command { command: args["command"].as_str().unwrap_or("").into(), cwd: ctx.cwd.display().to_string(), sandbox_denied: None, ssh: false })
+        Ok(ApprovalKind::Command { command: args["command"].as_str().unwrap_or("").into(), cwd: ctx.cwd.display().to_string(), sandbox_denied: None, always: vec![], ssh: false })
     }
     async fn run(&self, _args: serde_json::Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
         Ok(ToolOutput::ok("ran"))

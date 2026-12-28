@@ -24,8 +24,9 @@
 //!
 //! The OS sandbox ([`crate::sandbox`]) doesn't change this table: it is a
 //! second fence around commands that were allowed. When it stops one, running
-//! the command again without it is always asked, at every level ("allow for
-//! this chat" then lets commands with that prefix skip the sandbox).
+//! the command again without it is asked at every level, once for each kind of
+//! command: "allow for this chat" then lets commands with that prefix skip the
+//! sandbox, and "always allow" does so everywhere (`[sandbox] outside`).
 
 use std::collections::HashSet;
 
@@ -72,10 +73,10 @@ impl SessionApprovals {
             // Commands that reach another host are asked every time.
             ApprovalKind::Command { command, .. } if reaches_host(command) => {}
             ApprovalKind::Command { command, sandbox_denied, .. } => {
+                if sandbox_denied.is_some() {
+                    self.unsandboxed_prefixes.extend(kinds_of(command).unwrap_or_default());
+                }
                 if let Some(p) = command_prefix(command) {
-                    if sandbox_denied.is_some() {
-                        self.unsandboxed_prefixes.insert(p.clone());
-                    }
                     self.command_prefixes.insert(p);
                 }
             }
@@ -115,15 +116,81 @@ impl SessionApprovals {
             .any(|p| starts_with_words(words, p))
     }
 
-    /// Whether a simple command may skip the sandbox: the user let one with
-    /// the same prefix run without it for the session.
-    pub fn allows_unsandboxed(&self, command: &str) -> bool {
-        let analysis = analyze(command);
-        let Some(words) = analysis.simple() else {
-            return false;
-        };
-        self.unsandboxed_prefixes.iter().any(|p| starts_with_words(words, p))
+    /// Whether a command may skip the sandbox: the user let such commands run
+    /// without it, for the session or for good (`outside`). In a chain every
+    /// part must be one of them, or only look at things.
+    pub fn allows_unsandboxed(&self, command: &str, outside: &[String]) -> bool {
+        let a = analyze(command);
+        let allowed = |words: &[String]| self.unsandboxed_prefixes.iter().chain(outside).any(|p| starts_with_words(words, p));
+        !a.risky && !reaches_host(command) && a.segments.iter().any(|w| allowed(w)) && a.segments.iter().all(|w| allowed(w) || only_looks(w))
     }
+}
+
+/// Programs that change nothing whatever their arguments are (output into a
+/// file makes the line `risky`): what stands around the real command in a chain.
+const ONLY_LOOK: &[&str] = &["cd", "pwd", "echo", "printf", "true", "set", "test", "[", "ls", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "cut", "tr", "jq", "which", "sleep"];
+
+fn only_looks(words: &[String]) -> bool {
+    words.first().is_some_and(|w| ONLY_LOOK.contains(&w.as_str()))
+}
+
+/// The kinds of command a line runs, without the parts that only look at
+/// things. `None`: the line can't be told apart (substitution, output into a file …).
+fn kinds_of(command: &str) -> Option<Vec<String>> {
+    let a = analyze(command);
+    if a.risky {
+        return None;
+    }
+    let mut kinds: Vec<String> = Vec::new();
+    for words in a.segments.iter().filter(|w| !only_looks(w)) {
+        let k = prefix_of(words)?;
+        if !kinds.contains(&k) {
+            kinds.push(k);
+        }
+    }
+    Some(kinds)
+}
+
+/// Programs that run whatever they are given, or change files anywhere: to
+/// let one of them out for good would be to have no sandbox.
+const NEVER_FOR_GOOD: &[&str] = &[
+    "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "eval", "source", ".", "exec", "command", "builtin", "env", "sudo", "doas", "su", "xargs", "nohup", "time", "nice", "timeout", "busybox",
+    "python", "python2", "python3", "node", "ruby", "perl", "php", "lua", "tclsh", "expect", "osascript", "open", "launchctl", "crontab", "at", "defaults", "security", "make", "just",
+    "rm", "rmdir", "mv", "cp", "ln", "touch", "mkdir", "tee", "dd", "chmod", "chown", "chflags", "xattr", "install", "ditto", "truncate", "find", "sed", "awk", "gawk", "sort", "tar", "unzip", "rsync", "curl", "wget",
+    "vi", "vim", "nvim", "ed", "emacs", "export", "alias", "function", "trap", "kill", "killall", "pkill",
+];
+
+/// Subcommands that run whatever they are given (`npm run`, `docker exec`).
+const RUNS_ANYTHING: &[&str] = &["run", "exec", "x", "dlx", "eval", "config"];
+
+/// Programs whose first word is another program.
+const STARTS_TOOLS: &[&str] = &["xcrun", "npx", "bunx"];
+
+/// Whether commands of this kind may be let out of the sandbox for good.
+pub fn can_be_outside(prefix: &str) -> bool {
+    let words: Vec<&str> = prefix.split_whitespace().collect();
+    let plain = |w: &str| w.starts_with(|c: char| c.is_ascii_alphanumeric()) && w.chars().all(|c| c.is_ascii_alphanumeric() || "-_.+@:".contains(c));
+    match words[..] {
+        // (`xcrun` alone, with options first, could be any tool.)
+        [p] => plain(p) && !NEVER_FOR_GOOD.contains(&p) && !MULTI_WORD_PROGRAMS.contains(&p),
+        // Flutter's `run` starts the app being made; the others' any program.
+        [p, sub] => plain(p) && plain(sub) && MULTI_WORD_PROGRAMS.contains(&p) && !NEVER_FOR_GOOD.contains(&p) && !(STARTS_TOOLS.contains(&p) && NEVER_FOR_GOOD.contains(&sub)) && (p == "flutter" || !RUNS_ANYTHING.contains(&sub)),
+        _ => false,
+    }
+}
+
+/// What "always allow" would let out of the sandbox for this command; empty
+/// when it can't be offered. `outside`: the kinds that already may.
+pub fn always_outside(command: &str, outside: &[String]) -> Vec<String> {
+    if reaches_host(command) {
+        return Vec::new();
+    }
+    let mut kinds = kinds_of(command).unwrap_or_default();
+    if !kinds.iter().all(|k| can_be_outside(k)) {
+        return Vec::new();
+    }
+    kinds.retain(|k| !outside.contains(k));
+    kinds
 }
 
 /// Programs whose first argument is a subcommand; session approval remembers
@@ -163,14 +230,17 @@ const MULTI_WORD_PROGRAMS: &[&str] = &[
     "terraform",
     "systemctl",
     "flutter",
+    "xcrun",
     "dart",
 ];
 
 /// Session-approval key for a shell command: first word, or first two words
 /// for subcommand-style programs. `None` for an empty command.
 pub fn command_prefix(command: &str) -> Option<String> {
-    let a = analyze(command);
-    let words = a.segments.first()?;
+    prefix_of(analyze(command).segments.first()?)
+}
+
+fn prefix_of(words: &[String]) -> Option<String> {
     let first = words.first()?;
     if MULTI_WORD_PROGRAMS.contains(&first.as_str()) {
         if let Some(second) = words.get(1).filter(|w| !w.starts_with('-')) {

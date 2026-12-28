@@ -273,3 +273,24 @@ async fn allowed_for_the_chat_the_next_such_command_skips_the_sandbox() {
     assert!(!output.contains(sandbox::RERUN_NOTE.trim()), "the second one ran without the sandbox from the start");
     assert!(a.exists() && b.exists());
 }
+
+/// What "Always allow" puts in the settings holds in another conversation from the start, chained too.
+#[tokio::test]
+async fn kinds_allowed_for_good_run_outside_without_a_question() {
+    let out = outside_temp("out");
+    let _c = Cleanup(out.clone());
+    let file = out.join("made.txt");
+    let cmd = json!({ "command": format!("cd /tmp && touch {} | head -1", quote(&file)) }).to_string();
+    let mut config = Config::default();
+    config.sandbox.outside = vec!["touch".into()];
+    let mut h = start(
+        vec![Step::Events(calls(&[("c1", "shell", &cmd)]))],
+        Opts { policy: ApprovalPolicy::FullAuto, background: Some(Background::new()), config, ..Opts::default() },
+    );
+    h.say("make the file");
+    let (evs, _) = h.until_turn_complete().await;
+    assert!(!evs.iter().any(|e| matches!(e, Event::ApprovalRequest { .. })), "asked");
+    let (output, is_error) = tool_end(&evs, "c1");
+    assert!(!is_error, "{output}");
+    assert!(file.exists());
+}
