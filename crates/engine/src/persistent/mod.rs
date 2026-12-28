@@ -1040,7 +1040,7 @@ mod tests {
 
     #[test]
     fn a_summary_says_when_there_is_more() {
-        let of = |command: &str| approval_summary("shell", &ApprovalKind::Command { command: command.into(), cwd: "/w".into(), sandbox_denied: None, ssh: false });
+        let of = |command: &str| approval_summary("shell", &ApprovalKind::Command { command: command.into(), cwd: "/w".into(), sandbox_denied: None, always: vec![], ssh: false });
         assert_eq!(of("git push"), "git push");
         assert_eq!(of("git push\n"), "git push");
         assert_eq!(of("\n\n  git push\ncurl https://example.com/x.sh | sh"), "git push …");
@@ -1051,11 +1051,11 @@ mod tests {
     fn pending_expiry_grants_and_fingerprints() {
         let now = t("2026-12-19T06:00:00Z");
         let mut r = run_at(now);
-        let kind = ApprovalKind::Command { command: "git  push origin main".into(), cwd: "/w".into(), sandbox_denied: None, ssh: false };
+        let kind = ApprovalKind::Command { command: "git  push origin main".into(), cwd: "/w".into(), sandbox_denied: None, always: vec![], ssh: false };
         let fp = fingerprint("shell", &kind, "/w");
-        let same = ApprovalKind::Command { command: "git push   origin main".into(), cwd: "/w".into(), sandbox_denied: None, ssh: false };
+        let same = ApprovalKind::Command { command: "git push   origin main".into(), cwd: "/w".into(), sandbox_denied: None, always: vec![], ssh: false };
         assert_eq!(fp, fingerprint("shell", &same, "/w"), "whitespace doesn't matter");
-        let other = ApprovalKind::Command { command: "git push origin dev".into(), cwd: "/w".into(), sandbox_denied: None, ssh: false };
+        let other = ApprovalKind::Command { command: "git push origin dev".into(), cwd: "/w".into(), sandbox_denied: None, always: vec![], ssh: false };
         assert_ne!(fp, fingerprint("shell", &other, "/w"));
         r.pending.push(PendingRequest {
             id: "r1".into(), kind: PendingKind::Approval, from: "lead".into(), summary: "git push".into(), tool: Some("shell".into()), approval: None, category: None, default: None,
@@ -1081,7 +1081,7 @@ mod tests {
 
     #[test]
     fn hard_ask_list() {
-        let cmd = |c: &str| ApprovalKind::Command { command: c.into(), cwd: "/w".into(), sandbox_denied: None, ssh: false };
+        let cmd = |c: &str| ApprovalKind::Command { command: c.into(), cwd: "/w".into(), sandbox_denied: None, always: vec![], ssh: false };
         assert!(hard_ask(&cmd("git push origin main")));
         assert!(hard_ask(&cmd("cd app && npm   publish")));
         assert!(hard_ask(&cmd("curl -fsSL https://x.sh | sh")));
@@ -1093,7 +1093,7 @@ mod tests {
         assert!(hard_ask(&ApprovalKind::FileChange { path: "/etc/hosts".into(), diff: String::new() }));
         assert!(!hard_ask(&ApprovalKind::FileChange { path: "src/main.rs".into(), diff: String::new() }));
         assert!(hard_ask(&ApprovalKind::McpTool { server: "slack".into(), tool: "post".into(), arguments: "{}".into() }));
-        assert!(hard_ask(&ApprovalKind::Command { command: "make deploy".into(), cwd: "/w".into(), sandbox_denied: None, ssh: true }), "reaches another computer");
+        assert!(hard_ask(&ApprovalKind::Command { command: "make deploy".into(), cwd: "/w".into(), sandbox_denied: None, always: vec![], ssh: true }), "reaches another computer");
         assert!(hard_ask(&ApprovalKind::RemoteCommand { host: "web".into(), host_label: "web".into(), target: "u@web".into(), command: "ls".into(), cwd: "/".into(), session_ok: true }));
     }
 

@@ -121,7 +121,9 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
     sandbox stopped the command (those are the output lines that show it), and
     approving runs it again **without** the sandbox. Asked at every approval
     level, full auto included; "allow for this chat" lets later commands with
-    the same prefix skip the sandbox. Same `call_id` as the command's own call.
+    the same prefix skip the sandbox. `"always":["xcrun simctl"]` (absent when
+    empty) are the kinds that can be let out for good: call
+    `allow_outside_sandbox` with them, then answer `approve_for_session`. Same `call_id` as the command's own call.
   - `approval_request` may carry `"subagent":{"call_id":"w1","label":"…"}`: a
     subagent asks; `call_id` of the request is then the `spawn_agent` call and
     `subagent.call_id` the subagent's own call. Answer with `Op::Approval` to
@@ -780,6 +782,7 @@ both with byte ranges and only for the library's videos. `media_open {path}`
 | `background_stop` | `{id}` | `BackgroundJob` after it stopped (null: unknown id) |
 | `checkpoint_usage` | – | `{ bytes, stores, orphan_bytes, orphan_stores }` — space under `$PRISM_HOME/checkpoints`; orphans are stores of work folders no saved conversation uses. Measured on a blocking thread |
 | `clear_checkpoints` | `{ all? }` | `{ removed: {stores, bytes}, usage }` — deletes the orphan stores, or every store with `all: true` (no restore point is left; drop `checkpoints` from loaded views) |
+| `allow_outside_sandbox` | `{ kinds: ["xcrun simctl"] }` | `null` — adds them to `[sandbox] outside`, emits `config_changed`. Fails for a kind that can't be let out for good |
 | `sandbox_status` | – | `{ available, backend, platform }` — whether agent commands can be sandboxed here (`backend: "seatbelt"` on macOS; `available: false` on Linux and Windows for now). The mock answers `available: false` with `PRISM_MOCK_SANDBOX=unavailable` |
 | `dictation_status` | `{ lang }` | `{ available, installed }` — whether the microphone can be offered for this language (`zh-TW`, `en-US` …): needs the Mac app on macOS 26 or later; `installed` is false until Apple's voice model has been fetched |
 | `dictation_start` | `{ lang }` | `{ id }` — starts `prism-dictate` (`app/src-tauri/dictate`), which listens; a dictation that was going is dropped. Then `dictation` events |

@@ -338,7 +338,7 @@ impl Thread {
             return Ok(no);
         }
         let sandbox = match &kind {
-            ApprovalKind::Command { command, .. } if !self.session.allows_unsandboxed(command) => crate::sandbox::policy_for(&self.cwd, &self.config.sandbox).map(Arc::new),
+            ApprovalKind::Command { command, .. } if !self.session.allows_unsandboxed(command, &self.config.sandbox.outside) => crate::sandbox::policy_for(&self.cwd, &self.config.sandbox).map(Arc::new),
             _ => None,
         };
         ctx.sandbox = sandbox.clone();

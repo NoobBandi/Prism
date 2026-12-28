@@ -200,7 +200,7 @@ fn production_hosts_ask_every_change_even_in_full_auto() {
 }
 
 fn local(c: &str) -> ApprovalKind {
-    ApprovalKind::Command { command: c.into(), cwd: "/ws".into(), sandbox_denied: None, ssh: true }
+    ApprovalKind::Command { command: c.into(), cwd: "/ws".into(), sandbox_denied: None, always: vec![], ssh: true }
 }
 
 #[test]

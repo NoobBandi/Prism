@@ -181,6 +181,35 @@ async function decide(decision, { tell = false, stop = false } = {}) {
   view.approvals.shift();
   // Stopped: the turn ends there, as with Stop; nothing else in it waits.
   if (stop) view.approvals.length = 0;
+  // Let out of the sandbox for good: the same question from others here is answered too.
+  const always = decision === 'approve_always' ? req.approval.always : null;
+  const same = always ? view.approvals.filter((r) => r.approval?.always?.length && r.approval.always.every((k) => always.includes(k))) : [];
+  view.approvals = view.approvals.filter((r) => !same.includes(r));
+  for (const r of [req, ...same]) markAnswered(view, r, decision);
+  // The hint lasts until the next message, or until another request is allowed (you moved on).
+  if (tell || hints.has(view.id)) {
+    if (tell) hints.set(view.id, { users: userCount(view), stop });
+    else if (decision !== 'deny') hints.delete(view.id);
+    emit('approval-hint', view.id);
+  }
+  emit('blocks', view.id);
+  // "Tell Prism": the composer, with its hint (a next request still shows, and waits).
+  sync({ focus: tell ? false : hadFocus });
+  if (tell) focusComposer(place);
+  else if (hadFocus && !view.approvals.length) focusComposer(place);
+  try {
+    // (Not saved: said, and it holds for this conversation.)
+    if (always) await transport.call('allow_outside_sandbox', { kinds: always }).catch((e) => emit('toast', { level: 'error', text: t('sandbox.alwaysFail', { e: e.message || e }) }));
+    for (const r of [req, ...same]) {
+      await transport.call('submit', { thread_id: view.id, op: { type: 'approval', request_id: r.request_id, decision: stop ? 'abort' : always ? 'approve_for_session' : decision } });
+    }
+  } catch (e) {
+    emit('toast', { level: 'error', text: t('err.generic', { e: e.message }) });
+  }
+}
+
+/** The asking call's row shows the answer at once. */
+function markAnswered(view, req, decision) {
   const tool = view.blocks.find((b) => b.kind === 'tool' && b.call_id === req.call_id);
   if (tool) {
     if (req.subagent) {
@@ -195,22 +224,6 @@ async function decide(decision, { tell = false, stop = false } = {}) {
       tool.status = decision === 'deny' ? 'denied' : 'running';
     }
     tool.rev++;
-  }
-  // The hint lasts until the next message, or until another request is allowed (you moved on).
-  if (tell || hints.has(view.id)) {
-    if (tell) hints.set(view.id, { users: userCount(view), stop });
-    else if (decision !== 'deny') hints.delete(view.id);
-    emit('approval-hint', view.id);
-  }
-  emit('blocks', view.id);
-  // "Tell Prism": the composer, with its hint (a next request still shows, and waits).
-  sync({ focus: tell ? false : hadFocus });
-  if (tell) focusComposer(place);
-  else if (hadFocus && !view.approvals.length) focusComposer(place);
-  try {
-    await transport.call('submit', { thread_id: view.id, op: { type: 'approval', request_id: req.request_id, decision: stop ? 'abort' : decision } });
-  } catch (e) {
-    emit('toast', { level: 'error', text: t('err.generic', { e: e.message }) });
   }
 }
 
@@ -480,6 +493,7 @@ function boxHtml(view, asked) {
   const prod = REMOTE.has(kind) && !!hostById(a.host)?.production;
   const choices = [{ d: 'approve', label: t('approval.allow') }];
   if (sessionOk(req)) choices.push({ d: 'approve_for_session', label: REMOTE.has(kind) ? t('approval.allowSessionHost', { host: a.host_label || a.host }) : t('approval.allowSession') });
+  if (a.sandbox_denied && a.always?.length) choices.push({ d: 'approve_always', label: t('sandbox.always', { c: a.always.join(t('sandbox.and')) }), note: t('sandbox.alwaysNote') });
   choices.push({ d: 'deny', label: t('approval.denyTell'), tell: true, stop: stops(view) });
   const more = view.approvals.length - 1;
   return html`<section class="pr-approve is-inline" role="group" aria-labelledby="pr-approve-title" data-kind="${kind}" data-prod="${prod}" data-request="${req.request_id}" data-testid="approval-box">
@@ -495,7 +509,7 @@ function boxHtml(view, asked) {
     <div class="pr-ap-opts" role="group" aria-label="${t('approval.choices')}">
       ${choices.map(
         (o, i) => html`<button type="button" class="pr-ap-opt" data-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}" data-decision="${o.d}"${o.tell ? html` data-tell=""` : ''}${o.stop ? html` data-stop=""` : ''} data-n="${i + 1}" data-testid="approval-option">
-          <span class="pr-ap-n" aria-hidden="true">${i + 1}</span><span class="pr-ap-lb">${o.label}${o.stop ? html`<span class="pr-ap-od">${t('approval.stopNote')}</span>` : ''}</span><kbd class="pr-ap-key" aria-hidden="true">${o.tell ? 'esc' : '↵'}</kbd>
+          <span class="pr-ap-n" aria-hidden="true">${i + 1}</span><span class="pr-ap-lb">${o.label}${o.stop || o.note ? html`<span class="pr-ap-od">${o.note || t('approval.stopNote')}</span>` : ''}</span><kbd class="pr-ap-key" aria-hidden="true">${o.tell ? 'esc' : '↵'}</kbd>
         </button>`,
       )}
     </div>

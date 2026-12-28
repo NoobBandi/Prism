@@ -249,6 +249,7 @@ Codex's). Settings › General › Sandbox has the same two switches:
 mode = "workspace_write"   # or "off"
 network = true             # false: commands can reach only localhost
 writable_roots = ["~/.rustup"]   # more folders commands may write in (absolute or ~/…)
+outside = ["xcrun simctl"]       # kinds of command that run without the sandbox ("Always allow")
 ```
 
 The section is left out while it holds these defaults (without
@@ -280,7 +281,12 @@ When a command fails the way a sandbox denial does ("Operation not permitted",
 and with the network off failed lookups), Prism asks whether to run it again
 outside the sandbox — at every approval level, full auto included. "Allow for
 this chat" lets later commands with the same prefix (`npm install`,
-`cargo install` …) skip the sandbox for the rest of the conversation. If you
+`cargo install` …) skip the sandbox for the rest of the conversation; "Always
+allow" does so in every conversation and group, until you remove it in Settings.
+In a chain (`cd app && xcrun simctl list | head`) every part must be allowed or
+only look at things. "Always allow" isn't offered for programs that run or
+change anything they are given (`bash`, `python`, `rm`, `npm run` …), scripts
+given by path, and lines with substitution or output into a file. If you
 decline, the model is told what the sandbox allows. The sandbox doesn't change
 which commands need approval in the first place.
 

@@ -605,7 +605,7 @@ impl MockBridge {
                                 from: lead.clone(),
                                 summary: "git push origin fix/parser".into(),
                                 tool: Some("shell".into()),
-                                approval: Some(ApprovalKind::Command { command: "git push origin fix/parser".into(), cwd: String::new(), sandbox_denied: None, ssh: false }),
+                                approval: Some(ApprovalKind::Command { command: "git push origin fix/parser".into(), cwd: String::new(), sandbox_denied: None, always: vec![], ssh: false }),
                                 category: None,
                                 default: None,
                                 items: vec![],

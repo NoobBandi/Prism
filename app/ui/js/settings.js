@@ -496,6 +496,15 @@ async function onClick(e, reloadConfig) {
     case 'cp-clear-all':
       clearCheckpoints(true);
       break;
+    case 'sandbox-outside-rm': {
+      const next = structuredClone(cfg());
+      const sb = sandboxCfg(next);
+      next.sandbox = { ...sb, outside: sb.outside.filter((c) => c !== a.dataset.kind) };
+      state.config = next;
+      render();
+      saveConfig(next, reloadConfig, { quiet: true });
+      break;
+    }
     case 'toggle-sandbox-network': {
       const next = structuredClone(cfg());
       const sb = sandboxCfg(next);
@@ -747,7 +756,8 @@ function sandboxCardHtml(c) {
     ? ''
     : sandboxStatus.available
       ? html`${row(t('sandbox.enable'), t('sandbox.enableDesc'), switchBtn('toggle-sandbox', on))}
-          ${revealRow(on, t('sandbox.network'), t('sandbox.networkDesc'), switchBtn('toggle-sandbox-network', sb.network))}`
+          ${revealRow(on, t('sandbox.network'), t('sandbox.networkDesc'), switchBtn('toggle-sandbox-network', sb.network))}
+          ${sb.outside?.length ? revealRow(on, t('sandbox.outside'), t('sandbox.outsideDesc'), html`<ul class="pr-sb-out" data-testid="sandbox-outside">${sb.outside.map((c) => html`<li><code>${c}</code><button type="button" class="pr-icon-btn" data-action="sandbox-outside-rm" data-kind="${c}" title="${t('sandbox.remove', { c })}" aria-label="${t('sandbox.remove', { c })}">${icon('x', 12)}</button></li>`)}</ul>`) : ''}`
       : row(t('sandbox.enable'), t('sandbox.unavailableDesc'), html`<span class="pr-mtag">${t('sandbox.unavailable')}</span>`);
   return html`
     <section class="pr-set-card" data-card="sandbox">

@@ -226,7 +226,7 @@ const zhTW = {
   'policy.full_auto': '全自動',
   'policy.always_askDesc': '所有非唯讀操作都先確認',
   'policy.dangerous_onlyDesc': '白名單指令與安全操作自動允許',
-  'policy.full_autoDesc': '不再詢問（仍受工作區與黑名單限制）',
+  'policy.full_autoDesc': '不再詢問（仍受工作區與黑名單限制；被沙盒擋下的指令，每一類會問一次）',
 
   'effort.off': '關閉',
   'effort.minimal': '最少',
@@ -757,7 +757,7 @@ const en = {
   'policy.full_auto': 'Full auto',
   'policy.always_askDesc': 'Confirm every non-read-only action',
   'policy.dangerous_onlyDesc': 'Allow whitelisted commands and safe actions',
-  'policy.full_autoDesc': 'Never ask (workspace limits and deny list still apply)',
+  'policy.full_autoDesc': 'Never ask (workspace limits and deny list still apply; a kind of command the sandbox stops is asked about once)',
 
   'effort.off': 'Off',
   'effort.minimal': 'Minimal',

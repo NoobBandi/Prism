@@ -1221,6 +1221,12 @@ impl Handler for Bridge {
                 self.engine.set_skill_enabled(name, enabled).map_err(err)?;
                 Ok(Value::Null)
             }
+            "allow_outside_sandbox" => {
+                let kinds: Vec<String> = serde_json::from_value(args["kinds"].clone()).map_err(err)?;
+                self.engine.allow_outside(&kinds).map_err(err)?;
+                (self.sink)(config_event("saved", None, None));
+                Ok(Value::Null)
+            }
             "create_skill" => {
                 let name = str_arg(&args, "name")?;
                 let description = args.get("description").and_then(Value::as_str).unwrap_or("");
