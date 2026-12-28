@@ -119,7 +119,10 @@ export function toggleWorkbench(force) {
 
 function applyWidth(w) {
   const main = stage.querySelector('.ag-v2-main');
-  const total = (main?.getBoundingClientRect().width || 0) + (root.getBoundingClientRect().width || 0);
+  // The inspector slides: what it is about to take (or give back) counts already.
+  const insp = stage.querySelector('.pr-inspector');
+  const taking = insp ? (stage.dataset.inspector === 'open' ? insp.firstElementChild?.offsetWidth || 0 : 0) - insp.getBoundingClientRect().width : 0;
+  const total = (main?.getBoundingClientRect().width || 0) + (root.getBoundingClientRect().width || 0) - taking;
   const max = Math.max(MIN_W, total - MIN_MAIN);
   const v = Math.round(Math.min(Math.max(w, MIN_W), max));
   stage.style.setProperty('--pr-wb-w', `${v}px`);
@@ -931,10 +934,12 @@ export function initWorkbench(el, stageEl) {
     if (e.target === root && e.propertyName === 'width') endMoving();
   });
   let rz = 0;
-  window.addEventListener('resize', () => {
+  const fit = () => {
     cancelAnimationFrame(rz);
     rz = requestAnimationFrame(() => { if (stage.dataset.wb === 'open') applyWidth(+lsGet('wbWidth', 0) || defaultWidth()); });
-  });
+  };
+  window.addEventListener('resize', fit);
+  new MutationObserver(fit).observe(stage, { attributes: true, attributeFilter: ['data-inspector'] });
   root.addEventListener('click', async (e) => {
     const a = e.target.closest('[data-wbact]');
     if (!a) return;

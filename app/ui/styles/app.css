@@ -4,7 +4,7 @@
  * Copyright (C) 2026 RMvdesi, GPL-3.0) and adds the standalone app's screens:
  * tool cards, approval dialog, settings, periodic model picker, inspector.
  * Picker section adapted from Obsidian Prism vendor/periodic-picker/ visual language;
- * modified for the Prism desktop app, 2026-11-28 to 2026-12-05.
+ * modified for the Prism desktop app, 2026-11-28 to 2026-12-28.
  */
 
 /* ── Shell ────────────────────────────────────────────────────────────────── */
@@ -36,7 +36,12 @@ body[data-theme="light"] { background: #f4f7fb; }
 #stage[data-view="home"] .pr-view-chat,
 #stage[data-view="chat"] .pr-view-chat { display: flex; }
 .pr-conversation { flex: 1 1 auto; min-height: 0; }
-.ag-v2-stage .pr-conversation[data-testid="conversation-view"] { padding: 22px 24px 28px; }
+/* A scroll bar that takes room (a mouse is plugged in) has it before it is there: nothing moves aside when a page
+   grows past its box. On both sides where what is inside stands in the middle, in line with the message box. Its room
+   comes out of the space at the edge (`--scroll-bar`: its width, scrollbar.js), so what is inside is as wide as ever. */
+:is(.pr-conversation, .gp-feed, .ig-feed, .ig-works-scroll, .pp-scroll) { scrollbar-gutter: stable both-edges; }
+:is(.pr-set-main:not(.pv-main), .pv-detail, .pr-insp-body, .gp-panel) { scrollbar-gutter: stable; }
+.ag-v2-stage .pr-conversation[data-testid="conversation-view"] { padding: 22px calc(24px - var(--scroll-bar, 0px)) 28px; }
 .pr-stream { padding-bottom: 8px; }
 /* New conversation: logo, greeting and input box stand together a little above
    the middle. The space above is fixed, so typing more lines grows the box
@@ -484,7 +489,7 @@ body[data-theme="light"] { background: #f4f7fb; }
 .pr-insp-tabs button:not([data-active="true"]) > span { display: none; }
 .pr-insp-tabs button:not([data-active="true"]) { padding: 0 7px; }
 .pr-insp-tabs em { font: normal 500 10px/15px var(--ag-v2-font-mono); padding: 0 5px; border-radius: 99px; background: var(--surface-3); color: var(--secondary-foreground); }
-.pr-insp-body { flex: 1 1 auto; min-height: 0; padding: 14px; display: flex; flex-direction: column; gap: 14px; }
+.pr-insp-body { flex: 1 1 auto; min-height: 0; padding: 14px calc(14px - var(--scroll-bar, 0px)) 14px 14px; display: flex; flex-direction: column; gap: 14px; }
 .pr-insp-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 36px 12px; text-align: center; color: var(--muted-foreground); font-size: 12.5px; line-height: 1.6; }
 .pr-insp-empty svg { width: 24px; height: 24px; stroke-width: 1.5; color: var(--placeholder); }
 .pr-insp-sec { display: flex; flex-direction: column; }

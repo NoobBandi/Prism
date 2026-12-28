@@ -218,7 +218,7 @@ export function closeContextMenu() {
 export function openMenuAt(btn, items, { focus = false } = {}) {
   if (closed.anchor === btn && performance.now() - closed.at < 600) return;
   const r = btn.getBoundingClientRect();
-  open(r.left, r.bottom + 4, items);
+  open(r.left, r.bottom + 4, items, r.top - 4);
   anchor = btn;
   origin = originOf(btn);
   btn.setAttribute('aria-expanded', 'true');
@@ -234,7 +234,8 @@ export function openMenuAtPoint(x, y, items) {
   open(x, y, items);
 }
 
-function open(x, y, items) {
+/** `over`: where a menu that has no room under `y` ends (a button it hangs from stays free). */
+function open(x, y, items, over = y) {
   closeContextMenu();
   actions = items.filter((i) => i !== 'sep');
   menu = document.createElement('div');
@@ -264,9 +265,10 @@ function open(x, y, items) {
     closeContextMenu();
     await it?.run();
   });
-  const r = menu.getBoundingClientRect();
-  const left = Math.min(x, window.innerWidth - r.width - 8);
-  const top = y + r.height > window.innerHeight - 8 ? Math.max(8, y - r.height) : y;
+  // (Its own size: what is seen of it starts smaller and grows.)
+  const [width, height] = [menu.offsetWidth, menu.offsetHeight];
+  const left = Math.min(x, window.innerWidth - width - 8);
+  const top = y + height > window.innerHeight - 8 ? Math.max(8, over - height) : y;
   menu.style.left = `${Math.max(8, left)}px`;
   menu.style.top = `${top}px`;
   menu.style.transformOrigin = `${x <= left + 4 ? 'left' : 'right'} ${top < y ? 'bottom' : 'top'}`;

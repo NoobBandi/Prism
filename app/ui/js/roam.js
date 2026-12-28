@@ -7,14 +7,15 @@
 //
 // Rules of the house:
 //   • never block a control — every frame the floor band is scanned for
-//     interactive elements (composer, policy chip, buttons, inputs, menus);
+//     interactive elements (policy chip, buttons, inputs, menus);
 //     pets only ever *stop* in clear stretches. Walking past a control:
-//       – a *surface* (the composer card, a text field, a filled button, a
-//         menu or dialog) hides them: they go *behind* it (the overlapping
-//         part of the sprite is clipped away)
+//       – a *surface* (a filled button, a text field, a menu or dialog) hides
+//         them: they go *behind* it, by its own shape
 //       – a *flat* control (a text chip or link with no fill of its own, like
 //         the folder / model / policy chips under the composer) can't hide
 //         anything, so they walk in front of it
+//     The composer card itself is no control: they walk in front of it, for
+//     behind it only their legs would show.
 //     either way the pet ignores the pointer while it overlaps, so the
 //     control under it still takes every click and hover
 //   • the stage is pointer-events: none; only a pet's own body takes clicks
@@ -89,8 +90,10 @@ export function createRoam(stage, { reduced, isRunning }) {
   stage.appendChild(fxLayer);
 
   let W = 600; // stage width (px)
+  let cornerL = 0, cornerR = 0; // how far the rounded corners of what the floor is in reach under a pet's feet (px)
   let blocks = []; // [x0, x1, top] in stage px, sorted: every control (pets never rest here)
   let solid = []; // the surfaces among them (pets pass behind these)
+  let surfaces = []; // the same as they are seen: { x0, x1, top, low (over the floor), r (corners) }
   let flat = []; // the flat ones (pets pass in front, pointer-through)
   // a flat chip gets a wash on hover / while its menu is open: judge each
   // control by its resting look so a pet doesn't dive behind it mid-stride
@@ -213,7 +216,7 @@ export function createRoam(stage, { reduced, isRunning }) {
       }
       // never *rest* inside a blocked stretch (behind a control): walk out to
       // the nearest clear spot. The left edge (peeking past the sidebar) is fine.
-      if (this.task && this.pose !== 'walk' && !this.task.edge && this.x > BODY / 2 && blockedAt(this.x)) {
+      if (this.task && this.pose !== 'walk' && !this.task.edge && (cornerL || this.x > BODY / 2) && blockedAt(this.x)) {
         this.interrupt(this.walkTo(nearestFree(this.x)));
       }
       this.animate(dt);
@@ -258,7 +261,7 @@ export function createRoam(stage, { reduced, isRunning }) {
           if (b0 - x0 > x1 - b1) r = Math.max(r, x1 - b0); else l = Math.max(l, b1 - x0);
         }
       }
-      const clip = hidden ? 'inset(0 50% 0 50%)' : l || r ? (flip < 0 ? `inset(0 ${l}px 0 ${r}px)` : `inset(0 ${r}px 0 ${l}px)`) : '';
+      const clip = behind(x0, this.y, flip);
       if (clip !== this.clip) { this.clip = clip; this.cv.style.clipPath = clip; }
       const bx0 = this.x - BODY / 2, bx1 = this.x + BODY / 2;
       const front = flat.some(([b0, b1]) => b1 > bx0 && b0 < bx1);
@@ -267,25 +270,59 @@ export function createRoam(stage, { reduced, isRunning }) {
     }
   }
 
+  /** What the surfaces in front hide of a sprite whose left edge is at `x0`, `y` above the floor: their own shape,
+   *  round corners and all, and nothing beside or under it. */
+  function behind(x0, y, flip) {
+    const over = surfaces.filter((s) => s.x1 > x0 && s.x0 < x0 + CW && s.top > y && s.low < CH + y);
+    if (!over.length) return '';
+    const n = (v) => Math.round(v * 2) / 2;
+    const holes = over.map((s) => {
+      const w = s.x1 - s.x0, h = s.top - s.low, r = Math.min(s.r, w / 2, h / 2);
+      const x = flip < 0 ? CW - (s.x1 - x0) : s.x0 - x0, t = CH + y - s.top;
+      return `M${n(x + r)} ${n(t)}h${n(w - 2 * r)}a${r} ${r} 0 0 1 ${r} ${r}v${n(h - 2 * r)}a${r} ${r} 0 0 1 ${-r} ${r}h${n(2 * r - w)}a${r} ${r} 0 0 1 ${-r} ${-r}v${n(2 * r - h)}a${r} ${r} 0 0 1 ${r} ${-r}z`;
+    });
+    return `path(evenodd, "M0 0h${CW}v${CH}h${-CW}z${holes.join('')}")`;
+  }
+
+  // The box one sees may be inside the element that is looked for (a frame around it, a theme's own part).
+  const faces = new WeakMap();
+  function faceOf(el) {
+    const known = faces.get(el);
+    if (known?.isConnected) return known;
+    const { width } = el.getBoundingClientRect();
+    let level = [el], best = el;
+    for (let depth = 0; depth < 8 && level.length; depth++) {
+      const seen = level.find((e) => {
+        const c = getComputedStyle(e);
+        return e.getBoundingClientRect().width > width * 0.9 && (alphaOf(c.backgroundColor) > 0.3 || c.backgroundImage !== 'none') && parseFloat(c.borderBottomLeftRadius) > 0;
+      });
+      if (seen) { best = seen; break; }
+      level = level.flatMap((e) => [...(e.shadowRoot?.children || []), ...e.children]).slice(0, 40);
+    }
+    faces.set(el, best);
+    return best;
+  }
+
   const pets = [new Pet('clawd', 0), new Pet('cat', 0)];
   const [A, B] = pets;
   const other = (p) => (p === A ? B : A);
 
   // ── space: free stretches of the floor ───────────────────────────────────
-  const clampX = (x) => Math.max(-BODY * 0.55, Math.min(W - BODY / 2, x));
+  const clampX = (x) => Math.max(cornerL ? cornerL + BODY / 2 : -BODY * 0.55, Math.min(W - cornerR - BODY / 2, x));
   function blockedAt(x, pad = BODY / 2 + 6) {
     for (const [b0, b1] of blocks) if (x > b0 - pad && x < b1 + pad) return true;
-    return x > W - BODY / 2 - 2;
+    return x > W - cornerR - BODY / 2 - 2 || (cornerL > 0 && x < cornerL + BODY / 2 - 2);
   }
   function freeSegments() {
     const segs = [];
-    let x = BODY / 2 + 4;
+    let x = cornerL + BODY / 2 + (cornerL ? 0 : 4);
     for (const [b0, b1] of blocks) {
       const end = b0 - BODY / 2 - 6;
       if (end - x > 8) segs.push([x, end]);
       x = Math.max(x, b1 + BODY / 2 + 6);
     }
-    if (W - BODY / 2 - 4 - x > 8) segs.push([x, W - BODY / 2 - 4]);
+    const end = W - cornerR - BODY / 2 - (cornerR ? 0 : 4);
+    if (end - x > 8) segs.push([x, end]);
     return segs;
   }
   function nearestFree(x) {
@@ -296,7 +333,14 @@ export function createRoam(stage, { reduced, isRunning }) {
     }
     return best;
   }
-  function randomFree(near, span = 260) {
+  /** Near `x`, but not on `o`: where its stretch has no room for two, in another one. */
+  function beside(o, x) {
+    const to = nearestFree(x);
+    if (Math.abs(to - o.x) >= BODY - 10) return to;
+    const far = freeSegments().map(([a, b]) => (a + b) / 2).filter((c) => Math.abs(c - o.x) >= BODY - 10);
+    return far.length ? far.reduce((m, c) => (Math.abs(c - x) < Math.abs(m - x) ? c : m)) : to;
+  }
+  function anyFree(near, span) {
     const segs = freeSegments();
     if (!segs.length) return near ?? W / 2;
     const cands = segs.map(([a, b]) => (near == null ? [a, b] : [Math.max(a, near - span), Math.min(b, near + span)])).filter(([a, b]) => b > a);
@@ -306,7 +350,24 @@ export function createRoam(stage, { reduced, isRunning }) {
     for (const [a, b] of pool) { r -= b - a + 20; if (r <= 0) return rand(a, b); }
     return rand(pool[0][0], pool[0][1]);
   }
+  /** A free place, and not where `o` is (tried a few times: there may be no other). */
+  function randomFree(near, span = 260, o = null) {
+    let x = anyFree(near, span);
+    for (let i = 0; o && Math.abs(x - o.x) < BODY + 8 && i < 8; i++) x = anyFree(near, span + i * 60);
+    return x;
+  }
   const segOf = (x) => freeSegments().find(([a, b]) => x >= a - 1 && x <= b + 1) || null;
+
+  /** The controls inside the shadow roots under `root` that reach down to the floor's band. */
+  function within(root, band) {
+    const out = [];
+    for (const el of root.querySelectorAll('*')) {
+      if (!el.shadowRoot) continue;
+      const r = el.getBoundingClientRect();
+      if (r.height && r.bottom > band.top && r.top < band.bottom) out.push(...el.shadowRoot.querySelectorAll(INTERACTIVE), ...within(el.shadowRoot, band));
+    }
+    return out;
+  }
 
   function scan() {
     const sr = stage.getBoundingClientRect();
@@ -315,16 +376,28 @@ export function createRoam(stage, { reduced, isRunning }) {
     // are out of reach, so the floor under the composer card stays walkable
     const band = { top: sr.bottom - 50, bottom: sr.bottom };
     const out = [];
+    const covers = [];
     const host = stage.parentElement || document.body;
-    const list = [...host.querySelectorAll(INTERACTIVE), ...document.querySelectorAll('body > .ag-v2-popover, body > [role="menu"], body > [role="dialog"]')];
+    const frame = getComputedStyle(host);
+    // (A quarter circle has hardly any reach a few pixels up: half its radius clears the feet.)
+    cornerL = (parseFloat(frame.borderBottomLeftRadius) || 0) / 2;
+    cornerR = (parseFloat(frame.borderBottomRightRadius) || 0) / 2;
+    // (A theme's own parts have their controls in a shadow root.)
+    const list = [...host.querySelectorAll(INTERACTIVE), ...within(host, band), ...document.querySelectorAll('body > .ag-v2-popover, body > [role="menu"], body > [role="dialog"]')];
     for (const el of list) {
-      if (el === stage || stage.contains(el)) continue;
+      // The message box is no wall: they walk in front of it, and only its controls count.
+      if (el === stage || stage.contains(el) || el.matches('.ag-prism-rim')) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 2 || r.height < 2) continue;
       if (r.bottom <= band.top || r.top >= band.bottom || r.right <= sr.left || r.left >= sr.right) continue;
       const cs = getComputedStyle(el);
       if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) continue;
-      out.push([r.left - sr.left - 10, r.right - sr.left + 10, r.top - sr.top, isFlat(el, cs)]);
+      const flatOne = isFlat(el, cs);
+      out.push([r.left - sr.left - 10, r.right - sr.left + 10, r.top - sr.top, flatOne]);
+      if (!flatOne) {
+        const face = faceOf(el), q = face === el ? r : face.getBoundingClientRect();
+        covers.push({ x0: q.left - sr.left, x1: q.right - sr.left, top: sr.bottom - q.top, low: sr.bottom - q.bottom, r: parseFloat(getComputedStyle(face).borderBottomLeftRadius) || 0 });
+      }
     }
     out.sort((a, b) => a[0] - b[0]);
     const merge = (list) => {
@@ -335,6 +408,8 @@ export function createRoam(stage, { reduced, isRunning }) {
       }
       return merged;
     };
+    // (One inside another hides nothing more.)
+    surfaces = covers.filter((s) => !covers.some((o) => o !== s && o.x0 <= s.x0 && o.x1 >= s.x1 && o.top >= s.top && o.low <= s.low));
     blocks = merge(out);
     solid = merge(out.filter((b) => !b[3]));
     flat = out.filter((b) => b[3]).map((b) => b.slice(0, 3));
@@ -397,7 +472,7 @@ export function createRoam(stage, { reduced, isRunning }) {
       ['look', 1.4],
       ['groom', pet.kind === 'cat' ? 1.2 : 0.3],
       ['stretch', 0.5],
-      ['peek', !lively || blockedAt(BODY) || o.x < BODY * 2 || o.last === 'peek' ? 0 : pet.x < W * 0.4 ? 1 : 0.4],
+      ['peek', cornerL || !lively || blockedAt(BODY) || o.x < BODY * 2 || o.last === 'peek' ? 0 : pet.x < W * 0.4 ? 1 : 0.4],
       ['nap', lively ? 0.2 : 1.6],
       ['chase', near && oFree ? (pet.kind === 'clawd' ? 1.0 : 0.5) : 0],
       ['follow', oFree ? 0.8 : 0],
@@ -438,7 +513,7 @@ export function createRoam(stage, { reduced, isRunning }) {
   let duoUntil = 0; // while a two-pet routine plays, closeness is intended
   const duo = (sec) => { duoUntil = performance.now() + sec * 1000; };
   const PLANS = {
-    wander(pet) { pet.push(casual(pet.walkTo(randomFree(pet.x))), casual(pet.act('idle', rand(1.5, 4)))); },
+    wander(pet) { pet.push(casual(pet.walkTo(randomFree(pet.x, 260, other(pet)))), casual(pet.act('idle', rand(1.5, 4)))); },
     sit(pet) { pet.push(casual(pet.act(pet.kind === 'cat' ? 'loaf' : 'squash', rand(5, 10))), casual(pet.act('idle', 1))); },
     look(pet) {
       // look at something: the composer if there is one, else the other pet, else just up
@@ -546,7 +621,7 @@ export function createRoam(stage, { reduced, isRunning }) {
       && (A.task?.casual || B.task?.casual)) {
       const m = A.task?.casual && (!B.task?.casual || A.p.calm < B.p.calm) ? A : B;
       const away = Math.sign(m.x - other(m).x || 1);
-      m.interrupt(casual(m.walkTo(nearestFree(m.x + away * (BODY + 18)))), casual(m.act('idle', rand(1, 2.5), { face: other(m) })));
+      m.interrupt(casual(m.walkTo(beside(other(m), m.x + away * (BODY + 18)))), casual(m.act('idle', rand(1, 2.5), { face: other(m) })));
     }
     schedule(nextDelay());
   }
@@ -610,7 +685,7 @@ export function createRoam(stage, { reduced, isRunning }) {
     const s = segs.length ? segs.reduce((m, g) => (g[1] - g[0] > m[1] - m[0] ? g : m)) : [W * 0.4, W * 0.6];
     const c = (s[0] + s[1]) / 2;
     A.x = Math.max(s[0], c - 36);
-    B.x = Math.min(s[1], c + 36);
+    B.x = beside(A, Math.min(s[1], c + 36));
   }
   let placed = false;
 

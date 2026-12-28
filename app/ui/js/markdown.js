@@ -79,21 +79,32 @@ export function renderMarkdown(el, text, { streaming = false, zh = false } = {})
     a.dataset.external = '1';
   });
   if (streaming) {
-    const tail = splitTail(frag, 4);
+    // The caret is in what is being written (code, a table, a quote still empty), never in the words before it.
+    const end = frag.lastElementChild;
+    const inside = lastCell(end);
+    const tail = inside ? null : splitTail(end || frag, 4);
+    const box = inside || lastTextContainer(frag);
     const caret = document.createElement('span');
     caret.className = 'ag-v2-stream-caret';
     if (tail) tail.after(caret);
-    else (lastTextContainer(frag) || frag).appendChild(caret);
+    else if (box || !end) (box || frag).appendChild(caret);
   }
   // Patch in place: earlier paragraphs keep their nodes, so streaming does not
   // flash, text selection survives, and code-card hover state is kept.
   morphNodes(el, frag);
 }
 
+/** The line of code or the cell of a table that text is arriving in, when `el` is one of those. */
+function lastCell(el) {
+  if (!el || !(el.matches('.pr-code, table') || el.querySelector(':scope > table, :scope > * > table'))) return null;
+  const all = [...el.querySelectorAll('.pr-ln, th, td')];
+  return all.filter((c) => c.textContent.trim()).pop() || all[0] || null;
+}
+
 /** Wrap the last few characters of the final text run in a blur-to-focus span. */
 function splitTail(frag, n) {
   const walker = document.createTreeWalker(frag, NodeFilter.SHOW_TEXT, {
-    acceptNode: (t) => (t.nodeValue.trim() && !t.parentElement?.closest('pre, code, table, .pr-math, .pr-table-tools') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP),
+    acceptNode: (t) => (t.nodeValue.trim() && !t.parentElement?.closest('pre, code, table, button, .pr-code, .pr-math, .pr-table-tools') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP),
   });
   let last = null;
   for (let t = walker.nextNode(); t; t = walker.nextNode()) last = t;

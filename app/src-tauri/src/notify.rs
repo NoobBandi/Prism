@@ -11,7 +11,7 @@
 
 use serde_json::{json, Value};
 use tauri::plugin::PermissionState;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 use tauri_plugin_notification::NotificationExt;
 
 pub fn handles(cmd: &str) -> bool {
@@ -63,7 +63,7 @@ pub fn init(app: &AppHandle) {
         if action.action_id() != "tap" {
             return;
         }
-        if let Some(w) = handle.get_webview_window("main") {
+        if let Some(w) = crate::keep::main_window(&handle) {
             let _ = w.unminimize();
             let _ = w.show();
             let _ = w.set_focus();

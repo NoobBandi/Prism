@@ -35,6 +35,7 @@ import { initPower } from './power.js';
 import { initNotify } from './notify.js';
 import { initPersist, cameBackFrom, setAway } from './persist.js';
 import { initContextMenu } from './contextmenu.js';
+import { initScrollBar } from './scrollbar.js';
 import { initTooltips } from './tooltip.js';
 import { initTables } from './tables.js';
 import { initExport } from './export.js';
@@ -57,6 +58,7 @@ if (transport.kind === 'tauri') document.documentElement.dataset.shell = 'tauri'
 
 initGlide();
 initContextMenu();
+initScrollBar();
 initTooltips();
 initTables();
 applyTheme();
