@@ -1369,7 +1369,14 @@ impl Engine {
         mut on_text: impl FnMut(String),
     ) -> Result<(String, bool, prism_protocol::Usage), ProviderErrorInfo> {
         let bad = |message: String| ProviderErrorInfo { message, ..ProviderErrorInfo::new(ErrorCode::BadRequest) };
-        let req = crate::note_ai::request(model, ask).map_err(bad)?;
+        let mut req = crate::note_ai::request(model, ask).map_err(bad)?;
+        // How much it thinks is only sent as a level the model has.
+        if let Some(info) = self.model_info(provider, model).await {
+            if let Some(caps) = &info.reasoning {
+                req.effort = req.effort.and_then(|e| e.nearest(&caps.levels));
+            }
+            (req.reasoning, req.compat) = (info.reasoning, info.compat);
+        }
         let input = crate::context::estimate_request_tokens(req.system.as_deref(), &[], &req.messages);
         let cfg = self.config();
         let told = |e: ProviderError| contextualize(e.info(), provider, cfg.providers.get(provider));
