@@ -17,12 +17,14 @@ import {
 import { t } from '../i18n.js';
 import { icon } from '../icons.js';
 import { setHtml } from '../util.js';
+import { difference } from './difference.js';
 import { asText, byForm, front, underFront } from './front.js';
 import { dropAt, intake, showDrop } from './intake.js';
-import { WebLink, WikiLink, isComposing, livePreview, onPicture } from './live.js';
+import { isComposing, livePreview, onPicture } from './live.js';
 import { headingsOf, lineOfPart, nameFor, newName, partsOf } from './parts.js';
 import { headingWatch } from './renamed.js';
-import { difference, docHost, drawnTables, insertTable, pickSize, rebuild } from './table.js';
+import { noteSyntax } from './syntax.js';
+import { docHost, drawnTables, insertTable, pickSize, rebuild } from './table.js';
 
 const fromOutside = Annotation.define(); // not the user's edit
 const hostSlot = new Compartment();
@@ -219,7 +221,7 @@ function blockList(cx) {
 
 // ── The state of a note, and of a cell in it ────────────────────────────────
 
-const markdownText = (addKeymap) => markdown({ base: markdownLanguage, extensions: [WikiLink, WebLink], addKeymap, completeHTMLTags: false });
+const markdownText = (addKeymap) => markdown({ base: markdownLanguage, extensions: noteSyntax, addKeymap, completeHTMLTags: false });
 /** Before what is offered: the picture of what "/" can put here, the place of a deeper heading. */
 const optionIcon = {
   position: 20,

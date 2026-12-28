@@ -289,7 +289,7 @@ fn in_link(s: &str) -> String {
 
 /// The words of a heading without the signs that format them.
 fn plain(s: &str) -> String {
-    let mut s = links_as_words(s);
+    let mut s = without_colours(&links_as_words(s));
     for mark in ["**", "__", "~~", "==", "`"] {
         s = without_pairs(&s, mark);
     }
@@ -299,6 +299,27 @@ fn plain(s: &str) -> String {
         Some((before, id)) if id.len() > 1 && id.starts_with('^') && id[1..].chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') => before.trim().to_string(),
         _ => words.to_string(),
     }
+}
+
+/// Without the tags around coloured words and the sign for a colour in `==🟢words==`.
+fn without_colours(s: &str) -> String {
+    let (mut out, mut rest) = (String::with_capacity(s.len()), s);
+    while let Some(i) = rest.find('<') {
+        let at = &rest[i..];
+        let name = at[1..].trim_start_matches('/');
+        let tag = ["span", "font", "mark"].iter().any(|t| name.get(..t.len()).is_some_and(|n| n.eq_ignore_ascii_case(t)) && name[t.len()..].starts_with([' ', '>']));
+        let end = at.find('>').filter(|&e| tag && !at[1..e].contains('<'));
+        out.push_str(&rest[..i]);
+        if end.is_none() {
+            out.push('<');
+        }
+        rest = &at[end.unwrap_or(0) + 1..];
+    }
+    out.push_str(rest);
+    for sign in ['🔴', '🟠', '🟡', '🟢', '🔵', '🟣'] {
+        out = out.replace(&format!("=={sign}"), "==");
+    }
+    out
 }
 
 /// `[[Note|words]]` and `[words](address)` → `words`.
@@ -430,6 +451,7 @@ mod tests {
             ("[站](https://a.b) ![圖](x.png)", "站 圖"),
             ("snake_case_name _x_", "snake_case_name x"),
             ("價格 ^p1", "價格"),
+            ("==🟢重點== 和 <span style=\"color:#e03e3e\">**紅**</span> a <b", "重點 和 紅 a <b"),
             ("a ** b", "a ** b"),
             ("[ ] x [", "[ ] x ["),
         ] {

@@ -9,8 +9,9 @@ import {
   completionStatus, defaultKeymap, ensureSyntaxTree, keymap, redo, selectAll, syntaxTree, tooltips, undo,
 } from '../../vendor/codemirror/codemirror.js';
 import { getLang, t } from '../i18n.js';
+import { difference } from './difference.js';
 import { PICTURE_FILE, pictureEl, sizeIn } from './picture.js';
-import { addressesIn } from './web.js';
+import { formatOf, lookOf, noteParser } from './syntax.js';
 
 /** What the page around the editor provides (editor.js fills it in). Read from
  *  the state, so an editor inside a cell and a restored tab find it too. */
@@ -26,16 +27,6 @@ export const modKey = (e) => (/Mac|iPhone|iPad/.test(navigator.platform) ? e.met
 
 /** Floating things go where Prism's colours are defined. */
 export const layer = () => document.getElementById('stage') || document.body;
-
-/** Where `next` differs from `old`: one replacement without the text both ends share. */
-export function difference(old, next) {
-  let start = 0;
-  let end = 0;
-  const most = Math.min(old.length, next.length);
-  while (start < most && old[start] === next[start]) start++;
-  while (end < most - start && old[old.length - 1 - end] === next[next.length - 1 - end]) end++;
-  return { from: start, to: old.length - end, insert: next.slice(start, next.length - end) };
-}
 
 // Marks the update that brings an open cell up to date with the document.
 const synced = Annotation.define();
@@ -130,7 +121,7 @@ function track(move, done) {
 }
 
 /** An empty floating panel; a press outside or Escape closes it. */
-function popup(cls, label, onEscape = () => {}) {
+export function popup(cls, label, onEscape = () => {}) {
   document.querySelector('.tb-menu')?.remove();
   const el = make('div', `tb-menu ${cls}`);
   el.setAttribute('role', 'menu');
@@ -162,7 +153,7 @@ function popup(cls, label, onEscape = () => {}) {
 }
 
 /** A button in a popup. It must not take the focus: the open cell would close. */
-function popupButton(cls, text, run) {
+export function popupButton(cls, text, run) {
   const b = make('button', cls, text);
   b.type = 'button';
   b.onmousedown = (e) => e.preventDefault();
@@ -176,8 +167,6 @@ function popupButton(cls, text, run) {
 const PLUS = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>';
 const GRIP = `<svg width="14" height="10" viewBox="0 0 14 10" fill="currentColor" aria-hidden="true">${[3, 7].map((y) => [3, 7, 11].map((x) => `<circle cx="${x}" cy="${y}" r="1.1"/>`).join('')).join('')}</svg>`;
 
-const INLINE = /!\[\[([^\]|]+)(?:\|([^\]]*))?\]\]|!\[([^\]]*)\]\(<?([^)>\s]+)>?\)|\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|\[([^\]\n]+)\]\(<?((?:[^()\s<>]|\([^()\s]*\))+)>?(?:\s+"[^"]*")?\)|<(https?:[^\s<>]+)>|\*\*([^*]+)\*\*|\*([^*]+)\*|~~([^~]+)~~|`([^`]+)`|\n/g;
-
 /** A drawn link; linkUnder() reads where it leads. */
 function linkEl(cls, words, to) {
   const el = make('span', `lv-link${cls}`, words);
@@ -190,43 +179,67 @@ function linkUnder(e) {
   return target || address ? { target, address } : null;
 }
 
-/** Text without marks, its web addresses as links. */
-function addWords(el, text) {
-  let last = 0;
-  for (const { from, to } of addressesIn(text)) {
-    const address = text.slice(from, to);
-    el.append(text.slice(last, from), linkEl(' lv-web', address, { address }));
-    last = to;
-  }
-  el.append(text.slice(last));
-  return el;
-}
+const FORMATS = { b: 'lv-b', i: 'lv-i', s: 'lv-s', code: 'lv-code' };
 
-/** Draws a cell's text with its links and text styles. */
+/** Draws a cell's text with its links and text styles, as live.js does while it is open. */
 function drawText(el, text, host, sized) {
-  let last = 0;
-  for (const m of text.matchAll(INLINE)) {
-    const [all, embed, about, alt, address, target, words, label, page, bare, bold, italic, strike, code] = m;
-    addWords(el, text.slice(last, m.index));
-    const src = address || embed?.trim();
-    if (host.picture && (address || PICTURE_FILE.test(src))) {
-      const size = sizeIn((embed ? about : alt) || '', !!embed);
-      el.append(pictureEl(src, size.alt, host.picture(src), sized, size));
-    }
-    else if (embed || address) el.append(all);
-    else if (target) el.append(linkEl(host.known(target) ? '' : ' lv-missing', words || target, { target }));
-    else if (page || bare) el.append(linkEl(' lv-web', label || bare, { address: page || bare }));
-    else if (bold) el.append(addWords(make('span', 'lv-b'), bold));
-    else if (italic) el.append(addWords(make('span', 'lv-i'), italic));
-    else if (strike) el.append(addWords(make('span', 'lv-s'), strike));
-    else if (code) el.append(make('span', 'lv-code', code));
-    else el.append(make('br'));
-    last = m.index + all.length;
+  if (!text) {
+    el.append('\u200b'); // an empty cell keeps the height of a line
+    return;
   }
-  // An empty cell keeps the height of a line.
-  if (text) addWords(el, text.slice(last));
-  else el.append('\u200b');
+  const slice = (from, to) => text.slice(from, to);
+  const words = (into, from, to) => slice(from, to).split('\n').forEach((line, i) => into.append(...(i ? [make('br')] : []), line));
+  const address = (node) => slice(node.from, node.to).replace(/^<(.*)>$/, '$1').replace(/\\([!-/:-@[-`{-~])/g, '$1');
+  const picture = (src, about, wiki) => {
+    const size = sizeIn(about, wiki);
+    return pictureEl(src, size.alt, host.picture(src), sized, size);
+  };
+  /** What stands for a link or a picture; null: it is text. */
+  function one(node) {
+    const { name, from, to } = node;
+    if (name === 'WikiLink' || name === 'WikiEmbed') {
+      const wiki = name === 'WikiLink';
+      const [target, ...rest] = slice(from + (wiki ? 2 : 3), to - 2).split('|');
+      if (wiki) return linkEl(host.known(target) ? '' : ' lv-missing', rest.join('|') || target, { target });
+      return host.picture && PICTURE_FILE.test(target.trim()) ? picture(target.trim(), rest.join('|'), true) : null;
+    }
+    if (name === 'WebLink') return linkEl(' lv-web', slice(from, to), { address: slice(from, to) });
+    if (name === 'Autolink') return linkEl(' lv-web', slice(from + 1, to - 1), { address: slice(from + 1, to - 1) });
+    const url = (name === 'Link' || name === 'Image') && node.getChild('URL');
+    if (!url) return null;
+    const end = node.getChildren('LinkMark')[1].from;
+    if (name === 'Link') return linkEl(' lv-web', slice(from + 1, end), { address: address(url) });
+    return host.picture ? picture(address(url), slice(from + 2, end), false) : null;
+  }
+  /** The part `from`–`to` of what is in `node`. */
+  function inside(into, node, from, to) {
+    let pos = from;
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      if (child.from < from || child.to > to) continue;
+      const drawn = one(child);
+      const format = !drawn && formatOf(child, slice);
+      if (drawn || format) {
+        words(into, pos, child.from);
+        pos = child.to;
+      }
+      if (drawn) into.append(drawn);
+      else if (format) {
+        const look = lookOfFormat(format);
+        const box = make('span', look.class);
+        if (look.style) box.style.cssText = look.style;
+        inside(box, child, format.from, format.to);
+        into.append(box);
+      } else if (child.firstChild && !/^(Link|Image|WikiEmbed)$/.test(child.name)) {
+        words(into, pos, child.from);
+        inside(into, child, child.from, child.to);
+        pos = child.to;
+      }
+    }
+    words(into, pos, to);
+  }
+  inside(el, noteParser.parse(text).topNode, 0, text.length);
 }
+const lookOfFormat = ({ k, v }) => (FORMATS[k] ? { class: FORMATS[k] } : lookOf(k, v));
 
 // ── One table on screen ─────────────────────────────────────────────────────
 

@@ -10,56 +10,14 @@
 // out twice or not at all. Everything is drawn again once the word is confirmed.
 
 import {
-  Decoration, EditorSelection, EditorView, Prec, StateEffect, StateField, ViewPlugin, WidgetType, keymap, startCompletion, syntaxTree,
+  Decoration, EditorSelection, EditorState, EditorView, Prec, StateEffect, StateField, ViewPlugin, WidgetType, completionStatus, keymap, startCompletion, syntaxTree,
 } from '../../vendor/codemirror/codemirror.js';
 import { t } from '../i18n.js';
+import { lastColour, onSelection, selectionBar, toggleFormat } from './bar.js';
 import { PICTURE_FILE, pictureEl, sizeIn, widthChange } from './picture.js';
 import { frontEnd, frontMatter } from './front.js';
-import { addressAt } from './web.js';
+import { formatOf, lookOf } from './syntax.js';
 import { besideTable, docHost, modKey, rebuild, tableEditing } from './table.js';
-
-// ── [[Note]], [[Note#Part]], [[Note|shown words]] ───────────────────────────
-
-const BANG = 33;
-const OPEN_BRACKET = 91;
-
-/** The Markdown parser's extension for links between notes, and `![[picture.png]]`. */
-export const WikiLink = {
-  defineNodes: ['WikiLink', 'WikiMark', 'WikiEmbed'],
-  parseInline: [{
-    name: 'WikiLink',
-    before: 'Link',
-    parse(cx, next, pos) {
-      if (next !== OPEN_BRACKET || cx.char(pos + 1) !== OPEN_BRACKET) return -1;
-      const m = /^\[\[([^\[\]\n|]+)(\|[^\[\]\n]+)?\]\]/.exec(cx.slice(pos, Math.min(cx.end, pos + 400)));
-      if (!m) return -1;
-      const end = pos + m[0].length;
-      return cx.addElement(cx.elt('WikiLink', pos, end, [cx.elt('WikiMark', pos, pos + 2), cx.elt('WikiMark', end - 2, end)]));
-    },
-  }, {
-    name: 'WikiEmbed',
-    before: 'Image',
-    parse(cx, next, pos) {
-      if (next !== BANG || cx.char(pos + 1) !== OPEN_BRACKET) return -1;
-      const m = /^!\[\[[^\[\]\n]+\]\]/.exec(cx.slice(pos, Math.min(cx.end, pos + 400)));
-      return m ? cx.addElement(cx.elt('WikiEmbed', pos, pos + m[0].length)) : -1;
-    },
-  }],
-};
-
-/** An address of a web page written in the text, also one without https://. */
-export const WebLink = {
-  defineNodes: ['WebLink'],
-  parseInline: [{
-    name: 'WebLink',
-    before: 'Link',
-    parse(cx, next, pos) {
-      if (!(next >= 48 && next <= 57) && !(next >= 65 && next <= 90) && !(next >= 97 && next <= 122)) return -1;
-      const address = addressAt(cx.slice(pos, Math.min(cx.end, pos + 2000)), pos > cx.offset ? cx.slice(pos - 1, pos) : '');
-      return address ? cx.addElement(cx.elt('WebLink', pos, pos + address.length)) : -1;
-    },
-  }],
-};
 
 /** What a `[words](address)` or `<address>` leads to. */
 const addressOf = (state, { from, to }) => state.sliceDoc(from, to).replace(/^<(.*)>$/, '$1').replace(/\\([!-/:-@[-`{-~])/g, '$1');
@@ -277,6 +235,7 @@ const styled = (cls) => Decoration.mark({ class: cls });
 const lineStyle = (cls) => Decoration.line({ class: cls });
 const TEXT = { StrongEmphasis: styled('lv-b'), Emphasis: styled('lv-i'), Strikethrough: styled('lv-s'), InlineCode: styled('lv-code') };
 const dim = styled('lv-mark');
+const sign = styled('lv-mark lv-sign');
 const number = styled('lv-num');
 const link = styled('lv-link');
 const missingLink = styled('lv-link lv-missing');
@@ -300,6 +259,8 @@ function draw(view, sel, inCell) {
     const line = doc.lineAt(pos);
     return touched(line.from, line.to);
   };
+  // Marks around words show at the caret, not while words are selected: a button would move the text away.
+  const written = (from, to) => !state.readOnly && sel.ranges.some((r) => r.empty && r.from <= to && r.to >= from);
   const add = (what, from, to) => {
     if (to > from) deco.push(what.range(from, to));
   };
@@ -387,8 +348,22 @@ function draw(view, sel, inCell) {
       else hide(from, Math.min(doc.lineAt(from).to, withSpace(to)));
     } else if (name === 'EmphasisMark' || name === 'StrikethroughMark' || (name === 'CodeMark' && node.node.parent.name === 'InlineCode')) {
       const { parent } = node.node;
-      if (touched(parent.from, parent.to)) add(dim, from, to);
+      if (written(parent.from, parent.to)) add(dim, from, to);
       else hide(from, to);
+    } else if (name === 'Highlight' || name === 'Tagged') {
+      const format = formatOf(node.node, (a, b) => state.sliceDoc(a, b));
+      if (!format) return undefined;
+      const { class: cls, style } = lookOf(format.k, format.v);
+      add(Decoration.mark({ class: cls, attributes: style ? { style } : undefined }), format.from, format.to);
+      // A tag is long and says nothing one could type: it never shows, see besideTag().
+      const show = name === 'Highlight' ? written(from, to) : format.from === format.to;
+      for (const [a, b] of [[from, format.from], [format.to, to]]) {
+        if (!show) hide(a, b);
+        else if (name === 'Highlight' && b - a > 2) {
+          add(dim, a, a + 2);
+          add(sign, a + 2, b); // 🟢
+        } else add(dim, a, b);
+      }
     } else if (name === 'WikiLink') {
       wikiLink(from, to);
       return false;
@@ -590,10 +565,14 @@ const typing = [
   }),
 ];
 
-/** Puts `mark` around the selection, or takes it away. */
-const toggleMark = (mark) => (view) => {
+/** Bold or italic on or off; without a selection the marks to write between. */
+const toggleMark = (k, mark) => (view) => {
   const { state } = view;
   if (state.readOnly) return false;
+  if (!state.selection.main.empty) {
+    toggleFormat(view, k);
+    return true;
+  }
   const n = mark.length;
   view.dispatch(state.changeByRange((r) => {
     const marked = state.sliceDoc(r.from - n, r.from) === mark && state.sliceDoc(r.to, r.to + n) === mark;
@@ -608,6 +587,84 @@ const toggleMark = (mark) => (view) => {
   return true;
 };
 
+/** The formatting around the caret, the innermost first: `{ k, from, to, outer }`. Code is text as it stands. */
+function around(state, pos) {
+  const out = [];
+  for (const side of [-1, 1]) {
+    for (let node = syntaxTree(state).resolveInner(pos, side); node; node = node.parent) {
+      const format = node.name !== 'InlineCode' && formatOf(node, (a, b) => state.sliceDoc(a, b));
+      if (format && !out.some((x) => x.outer.from === node.from && x.outer.to === node.to)) out.push({ ...format, tag: node.name === 'Tagged', outer: { from: node.from, to: node.to } });
+    }
+  }
+  return out.sort((a, b) => a.to - a.from - (b.to - b.from));
+}
+
+/** Backspace and Delete beside a tag that does not show go on to the letter behind it. */
+const besideTag = (forward) => (view) => {
+  const { state } = view;
+  const { empty, head } = state.selection.main;
+  if (!empty || state.readOnly) return false;
+  let pos = head;
+  for (let more = true; more;) {
+    more = false;
+    for (const { tag, from, to, outer } of around(state, pos)) {
+      if (!tag) continue;
+      const next = forward ? { [outer.from]: from, [to]: outer.to }[pos] : { [outer.to]: to, [from]: outer.from }[pos];
+      if (next === undefined || next === pos) continue;
+      pos = next;
+      more = true;
+      break;
+    }
+  }
+  if (pos !== head) view.dispatch({ selection: { anchor: pos } });
+  return false; // now the usual one
+};
+
+/** Nothing is left between the marks of a colour: they go, too. */
+const emptied = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || !tr.isUserEvent('delete')) return tr;
+  const { head } = tr.newSelection.main;
+  const before = /(?:<(?:span|font|mark)[^<>]*>|==[\p{S}]?)$/iu.exec(tr.newDoc.sliceString(Math.max(0, head - 120), head));
+  const after = before && /^(?:<\/(?:span|font|mark)>|==)/i.exec(tr.newDoc.sliceString(head, head + 8));
+  if (!after || (before[0][0] === '=') !== (after[0] === '==')) return tr;
+  // Of one that had words until now.
+  const was = tr.changes.invertedDesc.mapPos(head, -1);
+  if (!around(tr.startState, was).some((x) => (x.k === 'hl' || x.k === 'color') && x.from < x.to)) return tr;
+  return [tr, { changes: { from: head - before[0].length, to: head + after[0].length }, sequential: true }];
+});
+
+/** Enter in the middle of bold or coloured words: both lines keep it. */
+function splitLine(view) {
+  const { state } = view;
+  const { empty, head } = state.selection.main;
+  if (!empty || state.readOnly || completionStatus(state) === 'active') return false;
+  let pos = head;
+  const split = [];
+  for (const x of around(state, head)) {
+    if (!split.length && pos === x.to) pos = x.outer.to;
+    else if (!split.length && pos === x.from) pos = x.outer.from;
+    else if (pos > x.from && pos < x.to) split.push(x);
+  }
+  if (!split.length) {
+    if (pos !== head) view.dispatch({ selection: { anchor: pos } });
+    return false;
+  }
+  const line = state.doc.lineAt(pos);
+  const spaces = (text) => text.length - text.trim().length;
+  const before = state.sliceDoc(line.from, pos);
+  const from = pos - spaces(before.slice(before.trimEnd().length));
+  const after = state.sliceDoc(pos, line.to);
+  const to = pos + after.length - after.trimStart().length;
+  const close = split.map((x) => state.sliceDoc(x.to, x.outer.to)).join('');
+  const open = split.reverse().map((x) => state.sliceDoc(x.outer.from, x.from)).join('');
+  view.dispatch({ changes: { from, to, insert: close + open }, selection: { anchor: from + close.length }, userEvent: 'input' });
+  queueMicrotask(() => {
+    const at = view.state.selection.main.head;
+    if (view.state.sliceDoc(at, at + open.length) === open) view.dispatch({ selection: { anchor: at + open.length } });
+  });
+  return false; // the usual one makes the line
+}
+
 /** One Backspace removes an empty `[[]]`. */
 function removeEmptyLink(view) {
   const { empty, head } = view.state.selection.main;
@@ -618,9 +675,13 @@ function removeEmptyLink(view) {
 
 // Prism has its own ⌘I: a key used here goes no further.
 const formatKeys = Prec.high(keymap.of([
-  { key: 'Backspace', run: removeEmptyLink },
-  { key: 'Mod-b', run: toggleMark('**'), stopPropagation: true },
-  { key: 'Mod-i', run: toggleMark('*'), stopPropagation: true },
+  { key: 'Backspace', run: (view) => removeEmptyLink(view) || besideTag(false)(view) },
+  { key: 'Delete', run: besideTag(true) },
+  { key: 'Mod-b', run: toggleMark('b', '**'), stopPropagation: true },
+  { key: 'Mod-i', run: toggleMark('i', '*'), stopPropagation: true },
+  { key: 'Mod-e', run: onSelection((view) => toggleFormat(view, 'code')), stopPropagation: true },
+  { key: 'Mod-Shift-x', run: onSelection((view) => toggleFormat(view, 's')), stopPropagation: true },
+  { key: 'Mod-Shift-h', run: onSelection(lastColour), stopPropagation: true },
 ]));
 
 // ── Following links ─────────────────────────────────────────────────────────
@@ -667,4 +728,7 @@ const following = EditorView.domEventHandlers({
 });
 
 /** Everything for the text of a note, or for the text of one table cell. */
-export const livePreview = ({ inCell = false } = {}) => [pictures, inCell ? cellPreview : textPreview, typing, formatKeys, following, inCell ? [] : [frontMatter, tableEditing]];
+export const livePreview = ({ inCell = false } = {}) => [
+  pictures, inCell ? cellPreview : textPreview, typing, formatKeys, emptied, following, selectionBar(isComposing),
+  inCell ? [] : [Prec.highest(keymap.of([{ key: 'Enter', run: splitLine }])), frontMatter, tableEditing],
+];

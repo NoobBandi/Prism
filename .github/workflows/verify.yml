@@ -71,3 +71,5 @@ jobs:
             node --check "$f" || { echo "::error file=$f::syntax error"; status=1; }
           done < <(find app/ui/js -name '*.js')
           exit $status
+      - name: UI unit tests
+        run: node app/tests/note-marks.mjs
