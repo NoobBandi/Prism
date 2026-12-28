@@ -177,16 +177,29 @@ pub fn load_agents_md(cwd: &Path) -> Option<String> {
     None
 }
 
-/// `[[Note]]` and `[[Note|words]]` as their words: a title has no brackets.
+/// A link to a note as a title says it: its words, else the note's name
+/// (without its folder and the part of the note), else the part.
+fn link_words(link: &str) -> &str {
+    let (target, words) = link.split_once('|').unwrap_or((link, ""));
+    let (note, part) = match target.split_once('#') {
+        Some((n, p)) if !p.is_empty() => (n, p.trim_start_matches('^')),
+        _ => (target, ""),
+    };
+    let name = note.rsplit('/').next().unwrap_or(note);
+    let name = name.strip_suffix(".md").unwrap_or(name);
+    [words, name, part].into_iter().map(str::trim).find(|w| !w.is_empty()).unwrap_or(link)
+}
+
+/// `line` with the words of its links to notes: a title has no brackets.
 /// What isn't written like a link (`[[ -f x ]]`) stays.
-fn plain_links(line: &str) -> String {
+pub fn plain_links(line: &str) -> String {
     let mut out = String::new();
     let mut rest = line;
     while let Some((before, after)) = rest.split_once("[[") {
         out.push_str(before);
         match after.split_once("]]") {
             Some((link, tail)) if !link.is_empty() && link.trim() == link && !link.contains(['[', ']']) => {
-                out.push_str(link.split_once('|').map_or(link, |(note, words)| if words.trim().is_empty() { note } else { words.trim() }));
+                out.push_str(link_words(link));
                 rest = tail;
             }
             _ => {
@@ -307,6 +320,7 @@ mod tests {
     fn title() {
         assert_eq!(title_from_message("\n  fix the bug\nmore"), "fix the bug");
         assert_eq!(title_from_message("[[Costs]] and [[Shop/Menu|the menu]]: enough?"), "Costs and the menu: enough?");
+        assert_eq!(title_from_message("[[Shop/Menu.md]], [[Menu#Drinks]], [[#Drinks]], [[C#]], [[Menu|]]"), "Menu, Menu, Drinks, C#, Menu");
         assert_eq!(title_from_message("why does [[ -f x ]] fail, and [[this"), "why does [[ -f x ]] fail, and [[this");
         let long = "x".repeat(100);
         assert_eq!(title_from_message(&long).chars().count(), 61);

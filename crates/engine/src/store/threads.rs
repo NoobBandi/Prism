@@ -7,6 +7,8 @@ use anyhow::{bail, Context};
 use prism_protocol::{ThreadRecord, ThreadSummary};
 use serde::Deserialize;
 
+use crate::context::plain_links;
+
 #[derive(Debug, Clone)]
 pub struct ThreadStore {
     dir: PathBuf,
@@ -96,7 +98,10 @@ impl ThreadStore {
         validate_id(id)?;
         let p = self.path(id);
         let s = std::fs::read(&p).with_context(|| format!("thread '{id}' not found"))?;
-        serde_json::from_slice(&s).with_context(|| format!("parse {}", p.display()))
+        let mut rec: ThreadRecord = serde_json::from_slice(&s).with_context(|| format!("parse {}", p.display()))?;
+        // Titles from before links to notes were taken out of them.
+        rec.title = plain_links(&rec.title);
+        Ok(rec)
     }
 
     pub fn exists(&self, id: &str) -> bool {
@@ -134,7 +139,7 @@ impl ThreadStore {
             };
             out.push(ThreadSummary {
                 id: h.id,
-                title: h.title,
+                title: plain_links(&h.title),
                 cwd: h.cwd,
                 provider: h.provider,
                 model: h.model,
@@ -158,5 +163,21 @@ impl ThreadStore {
             pb.cmp(&pa).then_with(|| b.updated_at.cmp(&a.updated_at))
         });
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_title_saved_with_the_brackets_of_a_link_is_read_without() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ThreadStore { dir: dir.path().to_path_buf() };
+        let mut rec = crate::agent::new_record("t".into(), Path::new("/w"), "p".into(), "m".into(), Default::default(), Default::default(), Default::default());
+        rec.title = "修改[[ㄅ]]的大標題".into();
+        store.save(&rec).unwrap();
+        assert_eq!(store.load("t").unwrap().title, "修改ㄅ的大標題");
+        assert_eq!(store.list().unwrap()[0].title, "修改ㄅ的大標題");
     }
 }

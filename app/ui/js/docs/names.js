@@ -7,6 +7,7 @@ import { transport } from '../transport.js';
 import { html } from '../util.js';
 import { icon } from '../icons.js';
 import { featureOn } from '../features.js';
+import { noteTarget } from '../tools.js';
 import { titleOf, dirOf } from './tree.js';
 
 const LINK = /\[\[([^[\]\n|]+)(?:\|([^[\]\n]*))?\]\]/g;
@@ -82,6 +83,38 @@ export function noteText(text, plain = (s) => s) {
   if (!out.length) return plain(text);
   if (at < text.length) out.push(plain(text.slice(at)));
   return html`${out}`;
+}
+
+/** The notes a conversation is about: named in its messages, read or changed in it. */
+function notesIn(view) {
+  const out = new Set();
+  for (const b of view.blocks) {
+    if (b.kind === 'user' && b.text?.includes('[[')) for (const m of b.text.matchAll(LINK)) out.add(noteOf(m[1]));
+    else if (b.kind === 'tool') out.add(noteTarget(b));
+  }
+  return [...out].filter((p) => p && names.some((n) => n.path === p));
+}
+
+/** Where `name` stands in `title` as a word of its own, -1 when it doesn't. */
+function wordAt(title, name) {
+  const word = (c) => /[\p{Script=Latin}\p{N}_]/u.test(c || '');
+  const [all, w] = [title.toLowerCase(), name.toLowerCase()];
+  for (let i = all.indexOf(w); i >= 0; i = all.indexOf(w, i + 1)) {
+    if (!(word(w[0]) && word(all[i - 1])) && !(word(w.at(-1)) && word(all[i + w.length]))) return i;
+  }
+  return -1;
+}
+
+/** A conversation's title, with a link where it names a note the conversation is about. */
+export function noteTitle(title, view) {
+  if (!byName.size || !view) return title;
+  // The longest name first: "Menu 2027" is not the note "Menu".
+  for (const path of notesIn(view).sort((a, b) => titleOf(b).length - titleOf(a).length)) {
+    const name = titleOf(path);
+    const i = wordAt(title, name);
+    if (i >= 0) return html`${title.slice(0, i)}<a href="#" class="pr-note-link" data-note="${path}">${icon('book', 12)}${title.slice(i, i + name.length)}</a>${title.slice(i + name.length)}`;
+  }
+  return title;
 }
 
 /** Makes links of the `[[Note]]`s in rendered Markdown. */

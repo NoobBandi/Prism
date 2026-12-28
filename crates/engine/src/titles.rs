@@ -74,7 +74,7 @@ pub fn clean(answer: &str) -> Option<String> {
     for label in ["Title:", "title:", "標題：", "標題:", "标题：", "标题:"] {
         s = undress(s.strip_prefix(label).unwrap_or(s));
     }
-    let title = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title = crate::context::plain_links(s).split_whitespace().collect::<Vec<_>>().join(" ");
     let none = title.is_empty() || title.eq_ignore_ascii_case("none") || title.starts_with('<') || !title.chars().any(char::is_alphanumeric);
     (!none && title.chars().count() <= MAX * 2).then(|| clip(&title, MAX))
 }
@@ -92,6 +92,8 @@ mod tests {
             ("Title: \"Fix  login\"", Some("Fix login")),
             ("<think>hmm, a title</think>\n\nSlow build", Some("Slow build")),
             ("Explain C#", Some("Explain C#")),
+            ("修改[[ㄅ]]的大標題", Some("修改ㄅ的大標題")),
+            ("[[Shop/Menu]]", Some("Menu")),
             ("## Slow build", Some("Slow build")),
             ("NONE", None),
             ("none.", None),
