@@ -117,11 +117,11 @@ export function skillsPageHtml() {
     </section>
     ${data ? foundHtml() : ''}
     ${data?.roots?.length
-      ? html`<details class="pr-skill-roots"><summary>${t('sk.where')}</summary>
+      ? html`<div class="pr-skill-roots"><details><summary>${t('sk.where')}</summary>
           <ul>${data.roots.map(([scope, p]) => html`<li><span class="pr-mono">${tilde(p)}</span><span class="pr-dim">${scope === 'project' ? t('sk.project') : t('sk.user')}</span></li>`)}</ul>
           <p class="pr-set-desc">${t('sk.whereDesc')}</p>
           <button type="button" class="pv-btn is-sm" data-skact="reveal" ${data.user_dir ? '' : 'disabled'}>${t('sk.openFolder')}</button>
-        </details>`
+        </details></div>`
       : ''}`;
 }
 

@@ -6,6 +6,7 @@ import { html, setHtml, $ } from '../util.js';
 import { icon } from '../icons.js';
 import { t, onLang, getLang } from '../i18n.js';
 import { createGraph, groupColour } from './graph.js';
+import { describe, redraw } from '../theme-hooks.js';
 
 /**
  * `load({ again })`: the shaped graph (graph-data.js) with places.
@@ -33,6 +34,21 @@ export function createMap({ load, onOpen, onMenu }) {
   const foot = $('.dg-foot', el);
   new ResizeObserver(() => foot.offsetHeight && document.getElementById('stage')?.style.setProperty('--dg-foot', `${foot.offsetHeight}px`)).observe(foot);
 
+  const toggle = (id) => {
+    if (!hidden.delete(id)) hidden.add(id);
+    graph.point(hidden.has(id) ? null : id);
+    graph.hide(hidden);
+    if (field.value) find();
+    redraw('docs-map-foot');
+  };
+  const zoom = (k) => (k === 'fit' ? graph.fit() : graph.zoomBy(k === 'in' ? 1.4 : 1 / 1.4));
+  describe('docs-map-foot', () => (data ? { props: {
+    count: t(data.notes === 1 ? 'dv.count1' : 'dv.count', { n: data.notes.toLocaleString(getLang()) }),
+    hint: t('dg.toggle'),
+    groups: data.groups.map((g) => ({ id: g.id, label: nameOf(g), count: g.n, colour: groupColour(el, g.hue), ring: g.id === 'missing', on: !hidden.has(g.id) })),
+    zooms: [['out', 'minus'], ['in', 'plus'], ['fit', 'fit']].map(([id, ico]) => ({ id, label: t(`dg.${id}`), icon: icon(ico, 16).s })),
+  }, act: { toggle, zoom, point: (id) => graph.point(id && !hidden.has(id) ? id : null) } } : null));
+
   const nameOf = (g) => (g.id === 'lone' ? t('dg.lone') : g.id === 'missing' ? t('dg.missing') : g.id === 'rest' ? t('dg.rest') : g.folder || t('dv.top'));
   function words() {
     field.placeholder = t('dg.find');
@@ -50,11 +66,13 @@ export function createMap({ load, onOpen, onMenu }) {
     hint.hidden = data.links.length > 0;
     hint.textContent = t(n ? 'dg.noLinks' : 'dg.noNotes');
     if (el.isConnected) setHtml($('.dg-legend', el), html`${data.groups.map((g) => html`<button type="button" class="dg-group" data-group="${g.id}" aria-pressed="${!hidden.has(g.id)}" title="${t('dg.toggle')}"><i class="${g.id === 'missing' ? 'is-ring' : ''}" style="--c:${groupColour(el, g.hue)}"></i>${nameOf(g)}<small>${g.n.toLocaleString(getLang())}</small></button>`)}`);
+    redraw('docs-map-foot');
   }
   onLang(words);
 
   function count() {
     $('.dg-search small', el).textContent = !field.value.trim() ? '' : at < 0 ? t('dg.hits', { n: hits.length }) : `${at + 1} / ${hits.length}`;
+    redraw('docs-search');
   }
   function find() {
     const q = field.value.normalize('NFC').toLocaleLowerCase().split(/\s+/).filter(Boolean);
@@ -93,14 +111,9 @@ export function createMap({ load, onOpen, onMenu }) {
     const g = e.target.closest('.dg-group');
     const b = e.target.closest('[data-dg]');
     if (g) {
-      const id = g.dataset.group;
-      if (!hidden.delete(id)) hidden.add(id);
-      g.setAttribute('aria-pressed', String(!hidden.has(id)));
-      graph.point(hidden.has(id) ? null : id);
-      graph.hide(hidden);
-      if (field.value) find();
-    } else if (b?.dataset.dg === 'fit') graph.fit();
-    else if (b) graph.zoomBy(b.dataset.dg === 'in' ? 1.4 : 1 / 1.4);
+      toggle(g.dataset.group);
+      g.setAttribute('aria-pressed', String(!hidden.has(g.dataset.group)));
+    } else if (b) zoom(b.dataset.dg);
   });
   const legend = $('.dg-legend', el);
   legend.addEventListener('pointerover', (e) => {
@@ -113,6 +126,18 @@ export function createMap({ load, onOpen, onMenu }) {
 
   return {
     el,
+    /** Its search field, for a theme that draws it (`docs-search`). */
+    search: () => ({ props: { query: field.value, placeholder: t('dg.find'), clear: t('dv.clear'), note: $('.dg-search small', el).textContent }, act: {
+      type(text) {
+        field.value = text;
+        find();
+      },
+      key(e) {
+        const again = new KeyboardEvent('keydown', { key: e.key, shiftKey: e.shiftKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey, cancelable: true });
+        field.dispatchEvent(again);
+        return again.defaultPrevented;
+      },
+    } }),
     /** Puts it into `slot`, with the note `path` in the light. */
     mount(slot, path) {
       current = path;

@@ -7,6 +7,7 @@
 import { html, setHtml } from '../util.js';
 import { icon } from '../icons.js';
 import { t } from '../i18n.js';
+import { closestOf, partQuery } from '../parts.js';
 import { dirOf, nameOf, titleOf } from './tree.js';
 
 const START = 6; // px before a press is a drag
@@ -23,16 +24,23 @@ export function notAClick() {
 /** May `path` go into `dir`? Not where it is, nor a folder into itself. */
 export const mayGo = (path, dir) => dir !== dirOf(path) && dir !== path && !dir.startsWith(`${path}/`);
 
+/** What lies at a point, in a theme's part too. */
+const under = ({ x, y }) => {
+  let el = document.elementFromPoint(x, y);
+  for (let next; (next = el?.shadowRoot?.elementFromPoint(x, y)) && next !== el;) el = next;
+  return el;
+};
+
 /**
  * `drop(path, dir, by)`: it was let go over a folder ('': the top); `by`: `{ path, after }`,
  * the one it stands next to there. `unfold(dir)`: a closed one was stayed on.
  */
 export function dragRows(root, { drop, unfold }) {
   root.addEventListener('pointerdown', (e) => {
-    const row = e.button === 0 && e.pointerType !== 'touch' && !e.target.closest('.dv-row-more') && e.target.closest('.dv-row');
+    const row = e.button === 0 && e.pointerType !== 'touch' && !closestOf(e, '.dv-row-more') && closestOf(e, '.dv-row');
     if (!row) return;
     const { path } = row.dataset;
-    const list = row.closest('.dv-rows');
+    const list = root.querySelector('.dv-rows');
     let ghost = null;
     let into = null; // the folder under the pointer, when it may go there
     let by = null; // the row it would stand next to
@@ -43,9 +51,8 @@ export function dragRows(root, { drop, unfold }) {
 
     /** The folder a point of the list means: a folder itself, or the one a note is in; null: none. */
     const folderAt = () => {
-      const el = document.elementFromPoint(at.x, at.y);
-      if (!el || !list.contains(el) || !list.querySelector('[data-key^="f-"]')) return null;
-      const over = el.closest('.dv-row');
+      if (!list.contains(document.elementFromPoint(at.x, at.y)) || !list.querySelector('[data-key^="f-"]')) return null;
+      const over = under(at)?.closest('.dv-row');
       if (!over) return '';
       if (!over.dataset.key.startsWith('f-')) return null;
       return over.dataset.kind === 'dir' ? over.dataset.path : dirOf(over.dataset.path);
@@ -55,8 +62,8 @@ export function dragRows(root, { drop, unfold }) {
      * the others. The middle of a folder is the way into it.
      */
     const besideAt = () => {
-      const over = document.elementFromPoint(at.x, at.y)?.closest('.dv-row');
-      if (!over || !list.contains(over) || !over.dataset.key.startsWith('f-')) return null;
+      const over = under(at)?.closest('.dv-row');
+      if (!over || !list.contains(document.elementFromPoint(at.x, at.y)) || !over.dataset.key.startsWith('f-')) return null;
       const other = over.dataset.path;
       const isDir = over.dataset.kind === 'dir';
       if (isDir !== (row.dataset.kind === 'dir') || other === path || other.startsWith(`${path}/`)) return null;
@@ -77,7 +84,7 @@ export function dragRows(root, { drop, unfold }) {
       ghost.querySelector('small').textContent = !away ? '' : t('dv.goTo', { dir: into ? nameOf(into) : t('dv.top') });
       list.dataset.drop = !away ? '' : into === '' && !by ? 'top' : 'in';
       // Lit is the folder with all that is in it.
-      for (const r of list.querySelectorAll('[data-key^="f-"]')) {
+      for (const r of partQuery(list, '[data-key^="f-"]')) {
         const p = r.dataset.path;
         r.toggleAttribute('data-carried', p === path || p.startsWith(`${path}/`));
         r.toggleAttribute('data-drop', away && !!into && (p === into || p.startsWith(`${into}/`)));
@@ -127,7 +134,7 @@ export function dragRows(root, { drop, unfold }) {
       ghost = null;
       document.documentElement.classList.remove('dv-carrying');
       delete list.dataset.drop;
-      for (const r of list.querySelectorAll('.dv-row')) ['data-drop', 'data-carried', 'data-side'].forEach((x) => r.removeAttribute(x));
+      for (const r of partQuery(list, '.dv-row')) ['data-drop', 'data-carried', 'data-side'].forEach((x) => r.removeAttribute(x));
       if (how !== 'blur') notAClick();
       if (how === 'drop' && into != null) drop(path, into, by);
     };

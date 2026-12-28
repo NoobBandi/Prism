@@ -5,13 +5,13 @@
    only that head spins, and the group folds once all are done. Steps, tokens
    and model are in the tooltip and the unfolded detail. */
 
-.pr-agents { margin: 2px 0 4px; }
+.pr-agents { margin: 2px 0 calc(4px * var(--space-scale, 1)); }
 .pr-agents-group { display: flex; flex-direction: column; }
 
 .pr-agents-head, .pr-agent-head {
-  all: unset; box-sizing: border-box; width: calc(100% + 6px); margin: 0 -3px; padding: 0 3px; height: 28px; min-width: 0;
-  display: flex; align-items: center; gap: 8px; border-radius: 7px; cursor: pointer; text-align: left;
-  transition: background 100ms ease;
+  all: unset; box-sizing: border-box; width: calc(100% + 6px); margin: 0 calc(-3px * var(--space-scale, 1)); padding: 0 calc(3px * var(--space-scale, 1)); height: 28px; min-width: 0;
+  display: flex; align-items: center; gap: calc(8px * var(--space-scale, 1)); border-radius: calc(7px * var(--radius-scale, 1)); cursor: pointer; text-align: left;
+  transition: background calc(100ms * var(--motion-speed, 1)) var(--motion-ease, ease);
 }
 .pr-agents-head:hover, .pr-agent-head:hover { background: var(--hover-wash); }
 .pr-agents-head:focus-visible, .pr-agent-head:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent); outline-offset: -1px; }
@@ -19,8 +19,8 @@
 /* Status mark, swapped for a chevron on hover / when open (as tool rows). */
 .pr-agent-slot { position: relative; width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--placeholder); }
 .pr-agent-glyph, .pr-agent-chev { grid-area: 1 / 1; display: inline-flex; }
-.pr-agent-glyph { transition: opacity 100ms ease; }
-.pr-agent-chev { opacity: 0; transform: rotate(-90deg); transition: opacity 150ms ease, transform 150ms ease; }
+.pr-agent-glyph { transition: opacity calc(100ms * var(--motion-speed, 1)) var(--motion-ease, ease); }
+.pr-agent-chev { opacity: 0; transform: rotate(-90deg); transition: opacity calc(150ms * var(--motion-speed, 1)) var(--motion-ease, ease), transform calc(150ms * var(--motion-speed, 1)) var(--motion-ease, ease); }
 .pr-agents-head:hover .pr-agent-glyph, .pr-agents-group[data-open="true"] > .pr-agents-head:not([data-live="true"]) .pr-agent-glyph,
 .pr-agent-head:hover .pr-agent-glyph, .pr-agent[data-open="true"] > .pr-agent-head .pr-agent-glyph { opacity: 0; }
 .pr-agents-head:hover .pr-agent-chev, .pr-agents-group[data-open="true"] > .pr-agents-head:not([data-live="true"]) .pr-agent-chev,
@@ -29,61 +29,61 @@
 .pr-agent[data-status="awaiting"] .pr-agent-slot { color: var(--warning); }
 .pr-agent[data-status="error"] .pr-agent-slot, .pr-agents-head[data-failed="true"] .pr-agent-slot { color: var(--danger); }
 /* A subagent still working, in a group: a still ring (the head's spinner is the motion). */
-.pr-agent-ring { width: 9px; height: 9px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--foreground) 38%, transparent); }
+.pr-agent-ring { width: 9px; height: 9px; box-sizing: border-box; border-radius: 50%; border: calc(1.5px * var(--line-scale, 1)) solid color-mix(in srgb, var(--foreground) 38%, transparent); }
 
-.pr-agents-label { flex: none; font: 500 12.5px/1 var(--ag-v2-font-sans); color: var(--foreground); }
-.pr-agents-state { flex: none; font: 12px/1 var(--ag-v2-font-sans); color: var(--placeholder); }
+.pr-agents-label { flex: none; font: 500 calc(12.5px * var(--text-scale, 1))/1 var(--ag-v2-font-sans); color: var(--foreground); }
+.pr-agents-state { flex: none; font: calc(12px * var(--text-scale, 1))/1 var(--ag-v2-font-sans); color: var(--placeholder); }
 .pr-agents-head .pr-agent-time { margin-left: auto; }
 
-.pr-agents-body { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 260ms cubic-bezier(0.23, 1, 0.32, 1), opacity 200ms ease; }
+.pr-agents-body { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--motion-fold-time, calc(260ms * var(--motion-speed, 1))) var(--motion-fold-ease, var(--pr-ease-out, cubic-bezier(0.23, 1, 0.32, 1))), opacity var(--motion-fold-time, calc(200ms * var(--motion-speed, 1))) var(--motion-fold-ease, var(--motion-ease, ease)); }
 .pr-agents-group[data-open="true"] > .pr-agents-body { grid-template-rows: 1fr; opacity: 1; }
 .pr-agents-clip { min-height: 0; overflow: hidden; }
 .pr-agents-list { display: flex; flex-direction: column; min-width: 0; }
-.pr-agents-group .pr-agents-list { margin-left: 7.5px; padding-left: 11px; border-left: 1px solid var(--border-etched); }
+.pr-agents-group .pr-agents-list { margin-left: calc(7.5px * var(--space-scale, 1)); padding-left: calc(11px * var(--space-scale, 1)); border-left: calc(1px * var(--line-scale, 1)) solid var(--border-etched); }
 
 .pr-agent { min-width: 0; }
 .pr-agent-title {
   flex: 0 1 auto; min-width: 0; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font: 450 13px/1.2 var(--ag-v2-font-sans); color: var(--foreground);
+  font: 450 calc(13px * var(--text-scale, 1))/1.2 var(--ag-v2-font-sans); color: var(--foreground);
 }
 .pr-agents-list.is-lone .pr-agent-title { max-width: 60%; }
 .pr-agent[data-status="denied"] .pr-agent-title { color: var(--muted-foreground); }
-.pr-agent-type { flex: none; font: 12px/1 var(--ag-v2-font-sans); color: var(--placeholder); white-space: nowrap; }
+.pr-agent-type { flex: none; font: calc(12px * var(--text-scale, 1))/1 var(--ag-v2-font-sans); color: var(--placeholder); white-space: nowrap; }
 /* What it is doing now: muted, one line, fading out at the edge. */
 .pr-agent-now {
   flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap;
-  font: 11.5px/1.2 var(--ag-v2-font-mono); color: var(--placeholder);
+  font: calc(11.5px * var(--text-scale, 1))/1.2 var(--ag-v2-font-mono); color: var(--placeholder);
   -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent);
 }
-.pr-agent-now b { font: 500 12px/1 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.pr-agent-now b { font: 500 calc(12px * var(--text-scale, 1))/1 var(--ag-v2-font-sans); color: var(--muted-foreground); }
 .pr-agent-now[data-warn="true"], .pr-agent-now[data-warn="true"] b { color: var(--warning); }
 .pr-agent-now[data-bad="true"] { color: var(--danger); }
 .pr-agent-gap { flex: 1 1 auto; }
-.pr-agent-meta { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; padding-left: 4px; }
-.pr-agent-time { flex: none; font: 11px/1 var(--ag-v2-font-mono); color: var(--placeholder); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pr-agent-meta { display: inline-flex; align-items: center; gap: calc(8px * var(--space-scale, 1)); flex-shrink: 0; padding-left: calc(4px * var(--space-scale, 1)); }
+.pr-agent-time { flex: none; font: calc(11px * var(--text-scale, 1))/1 var(--ag-v2-font-mono); color: var(--placeholder); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* Unfolded: task, steps and report, aligned with the title. */
 .pr-agent-body {
   display: grid; grid-template-rows: 0fr; opacity: 0;
-  transition: grid-template-rows 300ms cubic-bezier(0.23, 1, 0.32, 1), opacity 300ms cubic-bezier(0.23, 1, 0.32, 1);
+  transition: grid-template-rows var(--motion-fold-time, calc(300ms * var(--motion-speed, 1))) var(--motion-fold-ease, var(--pr-ease-out, cubic-bezier(0.23, 1, 0.32, 1))), opacity var(--motion-fold-time, calc(300ms * var(--motion-speed, 1))) var(--motion-fold-ease, var(--pr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)));
 }
 .pr-agent[data-open="true"] > .pr-agent-body { grid-template-rows: 1fr; opacity: 1; }
 .pr-agent-clip { min-height: 0; overflow: hidden; }
-.pr-agent-detail { display: flex; flex-direction: column; gap: 12px; padding: 6px 0 12px 24px; }
+.pr-agent-detail { display: flex; flex-direction: column; gap: calc(12px * var(--space-scale, 1)); padding: calc(6px * var(--space-scale, 1)) 0 calc(12px * var(--space-scale, 1)) calc(24px * var(--space-scale, 1)); }
 .pr-agent-prompt {
-  max-height: 140px; overflow: auto; scrollbar-width: thin; padding-left: 10px; border-left: 2px solid var(--border-etched);
-  font: 12.5px/1.6 var(--ag-v2-font-sans); color: var(--muted-foreground); white-space: pre-wrap; word-break: break-word;
+  max-height: 140px; overflow: auto; scrollbar-width: thin; padding-left: calc(10px * var(--space-scale, 1)); border-left: calc(2px * var(--line-scale, 1)) solid var(--border-etched);
+  font: calc(12.5px * var(--text-scale, 1))/1.6 var(--ag-v2-font-sans); color: var(--muted-foreground); white-space: pre-wrap; word-break: break-word;
 }
 .pr-agent-steps { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .pr-agent-steps .pr-tool-head { width: 100%; margin: 0; }
-.pr-agent-note { display: flex; align-items: flex-start; gap: 8px; padding: 4px 0; font: 12px/1.5 var(--ag-v2-font-sans); color: var(--muted-foreground); min-width: 0; }
+.pr-agent-note { display: flex; align-items: flex-start; gap: calc(8px * var(--space-scale, 1)); padding: calc(4px * var(--space-scale, 1)) 0; font: calc(12px * var(--text-scale, 1))/1.5 var(--ag-v2-font-sans); color: var(--muted-foreground); min-width: 0; }
 .pr-agent-note > span { min-width: 0; overflow-wrap: anywhere; }
-.pr-agent-note svg { flex: none; margin: 3px 2px 0; color: var(--placeholder); }
+.pr-agent-note svg { flex: none; margin: calc(3px * var(--space-scale, 1)) 2px 0; color: var(--placeholder); }
 .pr-agent-note.is-thought { font-style: italic; color: var(--placeholder); }
 .pr-agent-note[data-level="error"] { color: var(--danger); }
 .pr-agent-note[data-level="warning"] { color: var(--warning); }
-.pr-agent-empty { font-size: 12px; color: var(--placeholder); }
-.pr-agent-report { font-size: 13.5px; }
+.pr-agent-empty { font-size: calc(12px * var(--text-scale, 1)); color: var(--placeholder); }
+.pr-agent-report { font-size: calc(13.5px * var(--text-scale, 1)); }
 .pr-agent-report > :first-child { margin-top: 0; }
 .pr-agent-report > :last-child { margin-bottom: 0; }
 
@@ -92,12 +92,12 @@
 }
 
 /* Approval dialog: which subagent asks. */
-.pr-approve-from { display: flex; align-items: center; gap: 5px; margin-bottom: 4px; font: 500 11.5px/1.3 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.pr-approve-from { display: flex; align-items: center; gap: calc(5px * var(--space-scale, 1)); margin-bottom: calc(4px * var(--space-scale, 1)); font: 500 calc(11.5px * var(--text-scale, 1))/1.3 var(--ag-v2-font-sans); color: var(--muted-foreground); }
 .pr-approve-from svg { flex: none; color: var(--primary); }
 
 /* Settings › General › Subagents: the agent types. */
-.pr-agent-types { display: flex; flex-direction: column; gap: 10px; padding: 10px 0 2px; border-top: 1px solid var(--border-etched); }
+.pr-agent-types { display: flex; flex-direction: column; gap: calc(10px * var(--space-scale, 1)); padding: calc(10px * var(--space-scale, 1)) 0 2px; border-top: calc(1px * var(--line-scale, 1)) solid var(--border-etched); }
 .pr-agent-type-row { display: flex; flex-direction: column; gap: 2px; }
-.pr-agent-type-name { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; color: var(--foreground); }
-.pr-agent-type-path { font-size: 11px; color: var(--placeholder); overflow-wrap: anywhere; }
+.pr-agent-type-name { display: flex; align-items: center; flex-wrap: wrap; gap: calc(6px * var(--space-scale, 1)); font-size: calc(13px * var(--text-scale, 1)); color: var(--foreground); }
+.pr-agent-type-path { font-size: calc(11px * var(--text-scale, 1)); color: var(--placeholder); overflow-wrap: anywhere; }
 .pr-agent-types-hint { margin: 2px 0 0; line-height: 1.55; }

@@ -1,6 +1,9 @@
 // Prism bridge transport (see docs/BRIDGE.md).
 // window.prism.call(cmd, args) -> Promise<result>; window.prism.on(fn) for events.
 // Auto-selects Tauri IPC when window.__TAURI__ exists, otherwise the dev WebSocket server.
+// A frame of the theme preview gets sample data instead (preview-sample.js).
+
+import { sampleTransport } from './preview-sample.js';
 
 const listeners = new Set();
 const statusListeners = new Set();
@@ -98,7 +101,12 @@ function createWsTransport() {
   };
 }
 
-const impl = window.__TAURI__ ? createTauriTransport() : createWsTransport();
+function createPreviewTransport(scene) {
+  queueMicrotask(() => setStatus('open'));
+  return sampleTransport(scene);
+}
+
+const impl = window.__prismPreview ? createPreviewTransport(window.__prismPreview) : window.__TAURI__ ? createTauriTransport() : createWsTransport();
 
 export const transport = {
   kind: impl.kind,
@@ -117,6 +125,8 @@ export const transport = {
     listeners.add(fn);
     return () => listeners.delete(fn);
   },
+  /** An event as the engine would send it (the theme preview's samples). */
+  push: emit,
   onStatus(fn) {
     statusListeners.add(fn);
     fn(transport.status);

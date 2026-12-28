@@ -35,7 +35,7 @@
         "connect-src": "'self' ipc: http://ipc.localhost",
         "object-src": "'none'",
         "base-uri": "'self'",
-        "frame-src": "'none'"
+        "frame-src": "'self'"
       }
     }
   },

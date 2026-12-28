@@ -14,6 +14,8 @@ import {
   warningsHtml, codeify, serverName, enableSuggested, reloadConfig, dropModels, loadModels, providersMap,
   statusOf, stLabel, urlErrHtml, isShellCommand,
 } from './core.js';
+import { describe, redraw } from '../theme-hooks.js';
+import { formData } from '../form-data.js';
 
 // Popular cloud presets shown first (the rest of the popular group sits behind
 // one 「更多熱門雲端」 row so 自架 and 自訂 stay in view, as in the mockup).
@@ -28,6 +30,8 @@ const FORMATS = [
 
 let layer = null;
 let st = null;
+const themed = new WeakMap(); // layer → its forms as data
+describe('add-provider', (el) => themed.get(el)?.());
 let onDoneCb = null;
 
 /** Open the palette (or jump straight to a preset's form with `presetId`, or
@@ -37,8 +41,20 @@ export async function openAddPalette({ presetId = null, custom = false, servers 
   onDoneCb = onDone;
   st = { step: 'list', query: '', kb: 0, open: { servers, more: false, popular: false }, f: null };
   layer = document.createElement('div');
-  layer.className = 'pr-modal-layer pv-layer';
+  layer.className = 'pr-modal-layer pv-layer pr-add-layer';
   layer.dataset.testid = 'add-provider';
+  const form = formData(layer, { root: '.pv-pal', place: 'add-provider' });
+  const own = layer;
+  // (Not a key event: a theme's own dialog would hear it again.)
+  const escape = () => onKey({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+  themed.set(layer, () => {
+    if (st?.step !== 'list') {
+      const { props, act } = form();
+      return { props, act: { ...act, escape } };
+    }
+    const list = paletteModel();
+    return { props: list, act: paletteActs(own) };
+  });
   setHtml(layer, html`<div class="pr-modal-scrim" data-close></div><div class="pv-pal" role="dialog" aria-modal="true"></div>`);
   document.getElementById('stage').appendChild(layer);
   layer.addEventListener('click', onClick);
@@ -171,6 +187,51 @@ function listHtml() {
     <div class="pv-pal-list ag-v2-scroll">${presetsNow().length ? body : html`<div class="pv-pal-empty"><span class="pr-spin"></span></div>`}${idx === 0 && presetsNow().length ? html`<div class="pv-pal-empty">${t('pal.noMatch')}</div>` : ''}</div>
     <div class="pv-pal-foot"><span><kbd>↑↓</kbd>${t('pal.k.move')}</span><span><kbd>↵</kbd>${t('pal.k.next')}</span><span><kbd>esc</kbd>${t('pal.k.close')}</span></div>`;
 }
+
+/** The list step as data, for a theme's palette: the same rows, in order. */
+function paletteModel() {
+  const box = $('.pv-pal', layer);
+  let group = '';
+  const items = [];
+  for (const el of box.querySelectorAll('.pv-pal-list > *')) {
+    if (el.matches('.pv-pal-group')) group = el.textContent;
+    else if (el.matches('.pv-pal-row')) {
+      items.push({
+        id: el.dataset.idx,
+        group,
+        name: el.querySelector('.pv-pal-name > span')?.textContent || '',
+        sub: el.querySelector('.pv-pal-name > small')?.textContent || '',
+        meta: el.querySelector('.pv-pal-meta')?.textContent.trim() || '',
+        ok: !!el.querySelector('.pv-pal-meta.is-ok'),
+        logo: el.querySelector('.pv-logo')?.outerHTML || '',
+        disabled: el.disabled,
+      });
+    }
+  }
+  return {
+    step: 'list',
+    query: st.query,
+    items,
+    loading: !presetsNow().length,
+    empty: t('pal.noMatch'),
+    title: t('pv.add'),
+    placeholder: t('pal.search'),
+    close: t('common.close'),
+    keys: [['↑↓', t('pal.k.move')], ['↵', t('pal.k.next')], ['esc', t('pal.k.close')]],
+  };
+}
+
+const paletteActs = (own) => ({
+  query(value) {
+    const input = $('[data-pal-q]', own);
+    if (!input) return;
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    redraw('add-provider');
+  },
+  pick: (id) => $(`.pv-pal-row[data-idx="${id}"]`, own)?.click(),
+  close: closeAddPalette,
+});
 
 // ── Forms ───────────────────────────────────────────────────────────────────
 
@@ -690,7 +751,7 @@ async function addCustom() {
 document.addEventListener('keydown', (e) => {
   // Esc must close the palette even when focus fell back to <body> (a form
   // re-render after 測試連線 removes the focused button).
-  if (e.key === 'Escape' && layer && !layer.contains(e.target)) return onKey(e);
+  if (e.key === 'Escape' && layer && !layer.contains(e.target) && e.composedPath()[0] === e.target) return onKey(e);
   if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || (e.key !== 'k' && e.key !== 'K')) return;
   // Outside Settings ⌘K is the chat search (search.js).
   if (!state.settingsOpen && !layer) return;

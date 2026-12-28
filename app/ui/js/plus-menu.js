@@ -16,6 +16,7 @@ import { transport } from './transport.js';
 import { state, activeView, emit, on } from './state.js';
 import { clipIcon } from './attachments.js';
 import { hostState, loadHosts, attachedIds, toggleAttached, toneOf, stateText } from './hosts.js';
+import { floating } from './parts.js';
 
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 export const ATTACH_KEYS = IS_MAC ? '⌘U' : 'Ctrl+U';
@@ -42,6 +43,13 @@ export function togglePlusMenu(btn, { onAttach, onClose, hosts = true, keep = nu
   if (main) return closePlusMenu();
   anchor = btn;
   opts = { onAttach, onClose, hosts, keep };
+  theirs = floating('plusMenu', menuProps, menuAct);
+  if (theirs) {
+    main = theirs;
+    anchor.setAttribute('aria-expanded', 'true');
+    load();
+    return;
+  }
   main = document.createElement('div');
   main.className = 'pr-ctx pr-plus';
   main.setAttribute('role', 'menu');
@@ -67,9 +75,16 @@ export function closePlusMenu({ refocus = false } = {}) {
   const m = main;
   main = null;
   anchor?.setAttribute('aria-expanded', 'false');
-  m.setAttribute('data-leaving', '');
-  setTimeout(() => m.remove(), 140);
-  if (refocus) anchor?.focus();
+  if (theirs) {
+    theirs = null;
+    m.close();
+    // Keys were in the menu (a shadow root's host, or nothing): back to its button.
+    if (refocus || document.activeElement === document.body || document.activeElement?.shadowRoot) anchor?.focus({ preventScroll: true });
+  } else {
+    m.setAttribute('data-leaving', '');
+    setTimeout(() => m.remove(), 140);
+    if (refocus) anchor?.focus();
+  }
   opts?.onClose?.();
 }
 
@@ -89,6 +104,10 @@ async function load() {
   skills = sk.status === 'fulfilled' ? sk.value?.skills || [] : [];
   servers = mc.status === 'fulfilled' ? mc.value?.servers || [] : [];
   if (!main) return;
+  if (theirs) {
+    theirs.update();
+    return;
+  }
   renderMain();
   if (sub) renderSub();
 }
@@ -96,8 +115,14 @@ async function load() {
 on('mcp-changed', () => {
   if (main) load();
 });
+// Another theme: what is open was the old one's.
+on('parts', () => closePlusMenu());
 on('hosts', () => {
   if (!main) return;
+  if (theirs) {
+    theirs.update();
+    return;
+  }
   renderMain();
   if (subKind === 'hosts') renderList();
 });
@@ -321,15 +346,17 @@ async function onSubClick(e) {
     return;
   }
   if (b.dataset.plus !== 'toggle' || b.dataset.busy) return;
-  const name = b.dataset.name;
   const on = b.getAttribute('aria-checked') !== 'true';
-  const kind = subKind;
   // Flip at once; the list is reloaded after the call either way.
   b.setAttribute('aria-checked', String(on));
   b.querySelector('.pr-switch')?.setAttribute('data-on', String(on));
   b.dataset.busy = '1';
+  await toggle(subKind, b.dataset.name, on);
+  delete b.dataset.busy;
+}
+
+async function toggle(kind, name, on) {
   if (kind === 'hosts') {
-    delete b.dataset.busy;
     await toggleAttached(name, on);
     return;
   }
@@ -346,14 +373,102 @@ async function onSubClick(e) {
     }
   } catch (err) {
     emit('toast', { level: 'error', text: t('err.generic', { e: err?.message || err }) });
-  } finally {
-    delete b.dataset.busy;
   }
   if (main) {
-    renderMain();
+    if (theirs) theirs.update();
+    else renderMain();
     load();
   }
 }
+
+// ── The theme's menu (the `plusMenu` part) ──────────────────────────────────
+
+let theirs = null;
+const busy = new Set(); // switches waiting for their call
+
+const WORDS = {
+  skills: ['sparkle', 'plus.skills', 'plus.searchSkills', 'plus.manageSkills', 'plus.noSkills'],
+  mcp: ['plug', 'plus.mcp', 'plus.searchMcp', 'plus.manageMcp', 'plus.noMcp'],
+  hosts: ['server', 'plus.hosts', 'plus.searchHosts', 'plus.manageHosts', 'plus.noHosts'],
+};
+
+/** One switch of a submenu as data. */
+function entry(kind, x) {
+  if (kind === 'skills') return { name: x.name, label: x.name, desc: x.description || '', title: x.description || x.name, checked: !!x.enabled };
+  if (kind === 'mcp') {
+    const on = x.config?.enabled !== false;
+    const st = on ? x.status?.state || 'starting' : 'disabled';
+    const n = (x.status?.tools || []).filter((y) => y.enabled !== false).length;
+    const desc = st === 'ready' ? t(n === 1 ? 'mcp.tools1' : 'mcp.tools', { n }) : t(st === 'failed' && x.status?.sign_in === 'ready' ? 'mcp.state.signin' : `mcp.state.${st}`);
+    return { name: x.name, label: x.name, desc, title: x.status?.error || x.name, checked: on, tone: TONE[st] || 'off' };
+  }
+  const tone = toneOf(x.id);
+  const access = t(`hosts.access.${x.production && x.access !== 'read_only' ? 'production' : x.access}`);
+  const desc = `${x.target !== x.label ? `${x.target} · ` : ''}${access}${tone === 'bad' ? ` · ${stateText(x.id)}` : ''}`;
+  return { name: x.id, label: x.label, desc, title: x.target, checked: attachedIds().includes(x.id), tone, badge: x.production ? t('hosts.prodBadge') : '' };
+}
+
+function menuProps() {
+  const { sOn, mOn } = counts();
+  const r = anchor.getBoundingClientRect();
+  const notes = {
+    skills: sOn == null ? '' : t('plus.on', { n: sOn }),
+    mcp: mOn == null ? '' : t('plus.on', { n: mOn }),
+    hosts: attachedIds().length ? t('plus.hostsOn', { n: attachedIds().length }) : '',
+  };
+  const subs = ['skills', 'mcp', ...(opts.hosts === false ? [] : ['hosts'])].map((kind) => {
+    const [ico, label, search, manage, none] = WORDS[kind];
+    const list = listOf(kind);
+    return {
+      kind,
+      icon: icon(ico, 15).s,
+      label: t(label),
+      note: notes[kind],
+      search: (list?.length || 0) >= SEARCH_FROM ? t(search) : '',
+      head: kind === 'hosts' && list?.length ? t('plus.hostsHint') : '',
+      items: list && list.map((x) => ({ ...entry(kind, x), find: `${x.name} ${x.description || ''}`.toLowerCase() })),
+      manage: t(manage),
+      none: t(none),
+    };
+  });
+  return {
+    box: { x: r.left, y: r.top, width: r.width, height: r.height },
+    attach: { label: t('plus.attach'), hint: ATTACH_KEYS, icon: clipIcon(15).s },
+    keep: opts.keep ? { label: t('kw.toggle'), tip: opts.keep.tip || '', on: !!opts.keep.on(), icon: icon('infinity', 15).s } : null,
+    subs,
+    loadingText: t('plus.loading'),
+    noMatchText: t('plus.noMatch'),
+  };
+}
+
+const menuAct = {
+  attach() {
+    const run = opts?.onAttach;
+    closePlusMenu();
+    run?.();
+  },
+  keep(on) {
+    const set = opts?.keep?.set;
+    closePlusMenu();
+    set?.(on);
+  },
+  async toggle(kind, name, on) {
+    const key = `${kind}:${name}`;
+    if (busy.has(key)) return;
+    busy.add(key);
+    // Flip at once; the list is reloaded after the call either way.
+    if (kind === 'skills') skills = skills?.map((x) => (x.name === name ? { ...x, enabled: on } : x));
+    else if (kind === 'mcp') servers = servers?.map((x) => (x.name === name ? { ...x, config: { ...(x.config || {}), enabled: on } } : x));
+    theirs?.update();
+    await toggle(kind, name, on);
+    busy.delete(key);
+  },
+  manage(kind) {
+    closePlusMenu();
+    emit('open-settings', kind);
+  },
+  close: () => closePlusMenu(),
+};
 
 // ── Keyboard ────────────────────────────────────────────────────────────────
 
@@ -454,7 +569,8 @@ const subRO = new ResizeObserver(() => {
 
 // A press outside both menus (and the + button) closes them.
 document.addEventListener('pointerdown', (e) => {
-  if (!main) return;
+  // (A theme's menu closes itself.)
+  if (!main || theirs) return;
   if (main.contains(e.target) || sub?.contains(e.target) || anchor?.contains(e.target)) return;
   closePlusMenu();
 });

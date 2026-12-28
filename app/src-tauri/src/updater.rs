@@ -16,12 +16,7 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 fn log_failure(what: &str, err: &str) {
     eprintln!("update {what} failed: {err}");
     prism_bridge::logging::app_warning("updater", &format!("update {what} failed: {err}"));
-    let home = std::env::var("PRISM_HOME")
-        .ok()
-        .filter(|h| !h.is_empty())
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var("HOME").ok().map(|h| std::path::Path::new(&h).join(".prism")));
-    let Some(dir) = home.map(|h| h.join("logs")) else { return };
+    let dir = prism_bridge::prism_home().join("logs");
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }

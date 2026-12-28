@@ -6,12 +6,39 @@
 
 import { html, raw, fmtDuration, fmtTokens } from './util.js';
 import { icon } from './icons.js';
-import { t } from './i18n.js';
+import { t, getLang } from './i18n.js';
 import { renderMarkdown } from './markdown.js';
 import { toolCardHtml, toolVerb, argsSummary } from './tools.js';
 import { statHtml, totals } from './changes.js';
 import { modelLabel } from './picker.js';
 import { SPAWN_TOOL } from './state.js';
+import { hasPart, partSlot } from './parts.js';
+import { describe, redraw, pressOn } from './theme-hooks.js';
+
+// What a theme's `agent-row` and `agent-group` are told, kept as each is drawn.
+const rows = new Map(); // the call's block id (as the page says it) → data
+const groups = new Map(); // the group's first block id → data
+/** Keeps the latest few hundred: more than a page ever shows. */
+export function keep(map, key, value) {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > 500) map.delete(map.keys().next().value);
+}
+describe('agent-row', (el) => {
+  const props = rows.get(el.dataset.block);
+  return props && { props, act: { toggle: () => pressOn(el, { action: 'toggle-agent', block: el.dataset.block }) } };
+});
+describe('agent-group', (el) => {
+  const block = el.querySelector('.pr-agent')?.dataset.block;
+  const props = groups.get(block);
+  // (Its own head says what it is now; a press without one only ever opens.)
+  const toggle = () => {
+    const head = el.querySelector(':scope > .pr-agents-head');
+    if (head) head.click();
+    else pressOn(el, { action: 'toggle-agents', block });
+  };
+  return props && { props, act: { toggle } };
+});
 
 export const isSpawn = (b) => b?.kind === 'tool' && b.name === SPAWN_TOOL;
 
@@ -145,9 +172,40 @@ function agentHtml(b, lone) {
   // The detail (task, steps, report) is built when the card first opens; it
   // then stays, so folding animates. Folded, a card is just its head row.
   if (b.open) b.detailBuilt = true;
+  const sum = totals(b.changes || []);
+  const badge = b.status === 'awaiting' ? { text: t('tool.awaiting'), tone: 'warning' }
+    : b.status === 'error' ? { text: b.subReason === 'interrupted' ? t('agents.stopped') : t('tool.error'), tone: 'error' }
+      : b.status === 'denied' ? { text: t('agents.stopped'), tone: 'secondary' } : null;
+  const status = b.status === 'running' ? 'running' : b.status === 'awaiting' ? 'awaiting' : b.status === 'error' ? 'failed' : b.status === 'denied' ? 'stopped' : 'done';
+  const told = {
+    status,
+    title: a.title,
+    tags: type ? [type] : [],
+    now,
+    badge,
+    added: sum.added,
+    removed: sum.removed,
+    time: secsOf(b) ? fmtDuration(secsOf(b) * 1000) : '',
+    tip: detailTitle(b),
+    open: !!b.open,
+  };
+  keep(rows, String(b.id), {
+    ...told,
+    id: b.id,
+    word: stateWord(told),
+    type,
+    now: now || null,
+    prompt: a.prompt,
+    model,
+    readOnly: !!readOnly,
+    report: !!report,
+    labels: { task: t('agents.task'), process: t('agents.process'), report: t('agents.report'), readOnly: t('agents.readOnly') },
+  });
+  queueMicrotask(() => redraw('agent-row'));
+  const head = hasPart('rowHead') && headSlot(`agent:${b.id}`, { ...told, data: { 'data-action': 'toggle-agent', 'data-block': b.id } });
   return html`
     <div class="pr-agent" data-key="${b.id}" data-block="${b.id}" data-status="${b.status}" data-open="${!!b.open}">
-      <button type="button" class="pr-agent-head" data-action="toggle-agent" aria-expanded="${!!b.open}" title="${detailTitle(b)}">
+      ${head || html`<button type="button" class="pr-agent-head" data-action="toggle-agent" aria-expanded="${!!b.open}" title="${detailTitle(b)}">
         <span class="pr-agent-slot"><span class="pr-agent-glyph">${slotHtml(b, lone)}</span>${icon('chevron-down', 12, 'pr-agent-chev')}</span>
         <span class="pr-agent-title">${a.title}</span>
         ${type ? html`<span class="pr-agent-type">${type}</span>` : ''}
@@ -155,7 +213,7 @@ function agentHtml(b, lone) {
           ? html`<span class="pr-agent-now" data-warn="${!!now.warn}" data-bad="${!!now.bad}">${now.verb ? html`<b>${now.verb}</b> ` : ''}${now.text}</span>`
           : html`<span class="pr-agent-gap"></span>`}
         ${metaHtml(b)}
-      </button>
+      </button>`}
       <div class="pr-agent-body" ${b.open ? '' : raw('inert')}>
         <div class="pr-agent-clip">
           ${b.detailBuilt ? html`<div class="pr-agent-detail">
@@ -188,6 +246,13 @@ function groupOpen(blocks) {
   return blocks.some(isLive);
 }
 
+/** A row's head as the theme draws it (parts.js): its button carries the
+ *  `data-*` Prism's click handler reads. `who`: Prism's own markup in it. */
+export const headSlot = (key, props) => partSlot('rowHead', `${key}:${getLang()}`, { ...props, word: stateWord(props) }, {});
+const stateWord = (props) => props.badge?.text || t(HEAD_WORD[props.status]);
+// The state in words, for a head that says it (a failed or stopped one shows its badge's).
+const HEAD_WORD = { running: 'plan.state.active', done: 'plan.state.done', failed: 'tool.error', stopped: 'agents.stopped', queued: 'plan.state.pending', awaiting: 'tool.awaiting', asking: 'tool.awaiting' };
+
 function groupHeadHtml(blocks, open) {
   const running = blocks.filter(isLive).length;
   const failed = blocks.filter((b) => b.status === 'error' || b.status === 'denied').length;
@@ -198,6 +263,16 @@ function groupHeadHtml(blocks, open) {
   const state = running ? (done ? t('agents.doneOf', { n: done }) : '') : failed ? t('agents.failed', { n: failed }) : '';
   const t0 = Math.min(...blocks.map((b) => b.startedAt || Infinity));
   const secs = running && Number.isFinite(t0) ? secsSince(t0) : Math.max(...blocks.map(secsOf));
+  const told = {
+    status: running ? 'running' : failed ? 'failed' : 'done',
+    title: label,
+    tags: state ? [state] : [],
+    time: secs ? fmtDuration(secs * 1000) : '',
+    open,
+  };
+  keep(groups, String(blocks[0].id), { ...told, id: blocks[0].id, state, total: n, running, failed, done });
+  queueMicrotask(() => redraw('agent-group'));
+  if (hasPart('rowHead')) return headSlot(`agents:${blocks[0].id}`, { ...told, data: { 'data-action': 'toggle-agents', 'data-block': blocks[0].id } });
   return html`<button type="button" class="pr-agents-head" data-action="toggle-agents" data-block="${blocks[0].id}" data-live="${running > 0}" data-failed="${failed > 0 && !running}" aria-expanded="${open}">
     <span class="pr-agent-slot"><span class="pr-agent-glyph">${glyph}</span>${icon('chevron-down', 12, 'pr-agent-chev')}</span>
     <span class="pr-agents-label">${label}</span>

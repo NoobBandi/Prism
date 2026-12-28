@@ -18,7 +18,10 @@
 // Images get a one-line marker (`<attachment name="shot.png" type="image" … />`)
 // so the bubble can name them. See docs/BRIDGE.md, "Attachments".
 
+import { themeIcon } from './parts.js';
 import { transport } from './transport.js';
+import { floating } from './parts.js';
+import { on } from './state.js';
 import { html, raw } from './util.js';
 import { t } from './i18n.js';
 
@@ -313,15 +316,15 @@ export function withPrompt(blocks, prompt) {
 
 // ── Chips ───────────────────────────────────────────────────────────────────
 
-const svg = (body, size = 14, cls = '') =>
-  raw(`<svg class="pr-ico ${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`);
+const svg = (name, body, size = 14, cls = '') =>
+  raw(themeIcon({ name, size, cls }) || `<svg class="pr-ico ${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`);
 
-export const clipIcon = (size = 16) => svg('<path d="m20.5 11.5-8.4 8.4a5.2 5.2 0 0 1-7.4-7.4l8.6-8.6a3.5 3.5 0 0 1 4.9 4.9l-8.6 8.6a1.7 1.7 0 0 1-2.5-2.5l7.9-7.9"/>', size);
-export const xIcon = (size = 12) => svg('<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>', size);
-const docIcon = (size = 15) => svg('<path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5Z"/><path d="M14 3.5v5h5"/><path d="M8.5 13h7M8.5 16.5h5"/>', size);
-const codeIcon = (size = 15) => svg('<path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5Z"/><path d="M14 3.5v5h5"/><path d="m10 12.5-2 2 2 2M14 12.5l2 2-2 2"/>', size);
-const alertIcon = (size = 15) => svg('<path d="M12 4 3 19.5h18Z"/><path d="M12 10v4.2M12 17h.01"/>', size);
-export const imageIcon = (size = 15) => svg('<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="9.5" r="1.6"/><path d="m4 17 4.6-4.6a1.5 1.5 0 0 1 2.1 0L15 16.7"/>', size);
+export const clipIcon = (size = 16) => svg('paperclip', '<path d="m20.5 11.5-8.4 8.4a5.2 5.2 0 0 1-7.4-7.4l8.6-8.6a3.5 3.5 0 0 1 4.9 4.9l-8.6 8.6a1.7 1.7 0 0 1-2.5-2.5l7.9-7.9"/>', size);
+export const xIcon = (size = 12) => svg('x', '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>', size);
+const docIcon = (size = 15) => svg('file-text', '<path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5Z"/><path d="M14 3.5v5h5"/><path d="M8.5 13h7M8.5 16.5h5"/>', size);
+const codeIcon = (size = 15) => svg('file-code', '<path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5Z"/><path d="M14 3.5v5h5"/><path d="m10 12.5-2 2 2 2M14 12.5l2 2-2 2"/>', size);
+const alertIcon = (size = 15) => svg('alert-triangle', '<path d="M12 4 3 19.5h18Z"/><path d="M12 10v4.2M12 17h.01"/>', size);
+export const imageIcon = (size = 15) => svg('image', '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="9.5" r="1.6"/><path d="m4 17 4.6-4.6a1.5 1.5 0 0 1 2.1 0L15 16.7"/>', size);
 
 const CODE_EXT = new Set(['js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'rs', 'py', 'go', 'java', 'kt', 'swift', 'c', 'h', 'cpp', 'hpp', 'cs', 'rb', 'php', 'sh', 'bash', 'zsh', 'sql', 'css', 'scss', 'html', 'vue', 'svelte', 'json', 'toml', 'yaml', 'yml', 'xml']);
 
@@ -333,11 +336,29 @@ function typeLabel(name, type) {
   return ext && ext.length <= 8 ? ext.toUpperCase() : t('att.text');
 }
 
-function metaLine(f) {
+export function metaLine(f) {
   const bits = [typeLabel(f.name, f.type || f.cat)];
   if (f.pages) bits.push(t('att.pages', { n: f.pages }));
   if (f.size != null) bits.push(fmtBytes(f.size));
   return bits.join(' · ');
+}
+
+/** What came with a sent message, as data for a theme that draws it: the images, then the files. */
+export function attachmentData(b, parsed) {
+  const marks = parsed.files.filter((f) => f.type === 'image');
+  const images = (b.images || []).map((im, i) => {
+    const size = b.imageMeta?.[i]?.size ?? marks[i]?.size ?? null;
+    const name = b.imageMeta?.[i]?.name || marks[i]?.name || '';
+    return { name, meta: size != null ? fmtBytes(size) : '', title: name, src: dataUrl(im.mime, im.data), icon: '' };
+  });
+  const files = parsed.files.filter((f) => f.type !== 'image').map((f) => ({
+    name: f.name,
+    meta: metaLine(f) + (f.truncated ? ` · ${t('att.truncated')}` : ''),
+    title: f.truncated ? `${f.name}\n${t('att.truncTip', { n: TEXT_CAP.toLocaleString() })}` : f.name,
+    src: '',
+    icon: (CODE_EXT.has(extOf(f.name)) ? codeIcon(16) : docIcon(16)).s,
+  }));
+  return [...images, ...files];
 }
 
 /** File card (text / PDF / Word), for the composer (`removable`) or a sent bubble. */
@@ -380,8 +401,24 @@ export function imageChipHtml(f, { removable = false, warn = false, src = null }
 // ── Lightbox ────────────────────────────────────────────────────────────────
 
 let box = null;
+/** The pictures of the message `src` is in, for a viewer that pages through them. */
+function beside(src) {
+  const all = [...document.querySelectorAll('img[data-att="view"]')];
+  const row = all.find((i) => i.getAttribute('src') === src)?.closest('.pr-att-row');
+  return row ? [...row.querySelectorAll('img[data-att="view"]')].map((i) => ({ src: i.getAttribute('src'), alt: i.alt })) : [];
+}
+
 export function openLightbox(src, alt = '') {
   closeLightbox();
+  // A theme's viewer (the `lightbox` part), with zoom and rotate.
+  const items = beside(src);
+  const index = items.findIndex((x) => x.src === src);
+  const theirs = floating('lightbox', () => ({ src, alt, ...(items.length > 1 ? { items, index } : {}), labels: { previous: t('ig.prev'), next: t('ig.next'), zoomIn: t('att.zoomIn'), zoomOut: t('att.zoomOut'), rotate: t('att.rotate'), close: t('common.close'), imagePreview: t('att.preview'), download: t('ig.download') } }), { close: closeLightbox });
+  if (theirs) {
+    box = theirs;
+    box.parted = true;
+    return;
+  }
   box = document.createElement('div');
   box.className = 'pr-lightbox';
   box.setAttribute('role', 'dialog');
@@ -403,6 +440,11 @@ function onBoxKey(e) {
 }
 export function closeLightbox() {
   if (!box) return;
+  if (box.parted) {
+    box.close();
+    box = null;
+    return;
+  }
   // Fades out as it faded in (motion.css), then goes.
   const el = box;
   el.setAttribute('data-leaving', '');
@@ -410,3 +452,6 @@ export function closeLightbox() {
   box = null;
   document.removeEventListener('keydown', onBoxKey, true);
 }
+
+// Another theme: what is open was the old one's.
+on('parts', () => closeLightbox());

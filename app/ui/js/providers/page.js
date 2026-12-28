@@ -21,10 +21,11 @@ import { confirmDialog } from '../dialogs.js';
 import {
   providersMap, presetFor, isSelfHosted, enabledOf, hostOf, hostPort, statusOf, dotHtml, logoHtml, picon, capsHtml,
   ctxText, ctxLow, loadModels, dropModels, refreshChangedModels, keyChanged, verifyResults, parseErr, describeError, errorBoxHtml, errorLine,
-  warningsHtml, codeify, loadPresets, enableSuggested, reloadConfig, defaultRef, serverName, urlErrHtml, presetsNow, presetById,
+  warningsHtml, warningText, codeify, loadPresets, enableSuggested, reloadConfig, defaultRef, serverName, urlErrHtml, presetsNow, presetById,
 } from './core.js';
 import { openAddPalette } from './palette.js';
-import { samplingButtonHtml, samplingPanelHtml, onSamplingClick, onSamplingChange } from './sampling.js';
+import { describe, redraw } from '../theme-hooks.js';
+import { samplingModel, samplingButtonHtml, samplingPanelHtml, onSamplingClick, onSamplingChange } from './sampling.js';
 import { SUB_CHATGPT, initChatgpt, loadChatgpt, onChatgptAction, subscriptionRowsHtml, chatgptDetailHtml, planProviderId } from './chatgpt.js';
 
 const isSub = (id) => id === SUB_CHATGPT;
@@ -51,7 +52,15 @@ const keptRows = new Set();
 const MODELS_STALE_MS = 5 * 60_000;
 
 export function initProvidersPage(onRender) {
-  rerender = onRender;
+  rerender = () => {
+    onRender();
+    for (const name of PLACE_NAMES) redraw(name);
+  };
+  describe('provider-head', (el) => ({ props: headModel(el.dataset.pid), act: actsFor(el.dataset.pid) }));
+  describe('provider-connection', (el) => ({ props: connectionModel(el.dataset.pid), act: actsFor(el.dataset.pid) }));
+  describe('provider-alert', () => ({ props: alertModel(sel), act: actsFor(sel) }));
+  describe('provider-models', (el) => ({ props: modelsModel(el.dataset.pid), act: actsFor(el.dataset.pid) }));
+  describe('provider-advanced', (el) => ({ props: advancedModel(el.dataset.pid), act: actsFor(el.dataset.pid) }));
   initChatgpt(() => rerender());
   on('chatgpt', () => rerender());
   on('presets', () => rerender());
@@ -615,7 +624,7 @@ function headHtml(pid, p) {
   const badges = v?.ok && v.level === 'full' || v?.chat
     ? html`<span class="pv-badges">${v.chat ? html`<span class="pv-badge" data-ok="${!!v.chat.ok}">${icon(v.chat.ok ? 'check' : 'x-close', 10)}${t('pv.badge.chat')}</span>` : ''}${v.tools != null ? html`<span class="pv-badge" data-ok="${!!v.tools}">${icon(v.tools ? 'check' : 'x-close', 10)}${t('pv.badge.tools')}</span>` : ''}${v.model ? html`<span class="pv-badge-model pr-mono">${v.model}</span>` : ''}</span>`
     : '';
-  return html`<header class="pv-head">
+  return html`<header class="pv-head" data-pid="${pid}">
     <span class="pv-head-logo">${logoHtml(p, 26)}</span>
     <div class="pv-head-copy">
       <h1 class="pv-serif" data-testid="provider-title">${p.name || pid}</h1>
@@ -672,7 +681,7 @@ function connectionHtml(pid, p) {
       : html`<div class="pv-hostrow"><input class="pv-input pr-mono" data-pv-f="host" value="${hp.host}" placeholder="${t('pv.hostPh')}" ${loc === 'local' ? 'readonly' : ''} spellcheck="false" autocomplete="off" /><label class="pv-port">port<input class="pv-input pr-mono" data-pv-f="port" value="${hp.port}" inputmode="numeric" /></label>${d && hostArgOf(d) && (hostArgOf(d) !== hostOf(p) || loc !== p.location) ? html`<button type="button" class="pv-btn" data-pv="apply-host" data-pid="${pid}">${t('pv.apply')}</button>` : ''}</div>`;
     const needKey = loc === 'cloud' || state.config?.has_key?.[pid] || ['needs_key', 'auth_failed', 'missing_key'].includes(err?.code);
     const keyUrl = loc === 'cloud' ? preset?.cloud?.key_url : preset?.key_url;
-    return html`<section class="pv-card">
+    return html`<section class="pv-card pv-conn" data-pid="${pid}">
       ${locs.length > 1 ? fieldRow(t('pv.location'), html`<div class="pv-seg" role="group">${locs.map((l) => html`<button type="button" data-pv="loc" data-loc="${l}" data-pid="${pid}" aria-pressed="${l === loc}">${locLabel(l)}</button>`)}</div>`) : ''}
       ${fieldRow(t('pv.host'), html`${hostCtrl}${d?.resolveErr ? urlErrHtml(d.resolveErr) : resolved ? html`<div class="pv-url pr-mono">→ ${resolved.chat_url}</div>${warningsHtml(resolved.warnings)}` : ''}${loc === 'lan' && !hp.host ? html`<div class="pv-help">${codeify(t(p.server === 'ollama' ? 'pal.hint.lan.ollama' : 'pal.hint.lan.generic', { name: serverName(p.server) }))}</div>` : ''}`)}
       ${fieldRow(t('pv.key'), needKey ? keyCtrl(pid, p, keyUrl) : html`<div class="pv-muted is-text">${t('pv.noKeyNeeded')}</div>`)}
@@ -686,7 +695,7 @@ function connectionHtml(pid, p) {
   // Custom endpoints (no preset, or a `custom-*` preset) choose the API format
   // and edit the base URL; presets set both.
   const custom = !preset || preset.custom;
-  return html`<section class="pv-card">
+  return html`<section class="pv-card pv-conn" data-pid="${pid}">
     ${custom
       ? html`${fieldRow(t('pv.format'), html`<select class="pv-input pv-select" data-pv-f="format">${FORMATS.map((k) => html`<option value="${k}" ${k === p.kind ? 'selected' : ''}>${t(`pv.fmt.${k}`)}</option>`)}</select>`)}
           ${fieldRow(t('pv.baseUrl'), html`<input class="pv-input pr-mono" data-pv-f="url" value="${d?.url ?? p.base_url}" spellcheck="false" autocomplete="off" />${d?.resolveErr ? urlErrHtml(d.resolveErr) : resolved ? html`<div class="pv-url pr-mono">→ ${resolved.chat_url}</div>${warningsHtml(resolved.warnings)}` : ''}`)}`
@@ -701,9 +710,13 @@ function errorHtml(pid, p) {
   const entry = state.models.get(pid);
   const err = (v && !v.ok && !v.checking && v.error) || (!v?.ok && entry?.errorInfo);
   if (!err) return '';
-  const preset = presetFor(p);
-  return errorBoxHtml(err, { provider: pid, keyUrl: preset?.key_url, port: hostPort(p, preset).port }, { tone: ['connection_refused', 'timeout', 'network', 'dns_failed'].includes(err.code) ? 'off' : 'warn' });
+  return errorBoxHtml(err, errorCtx(pid, p), { tone: ['connection_refused', 'timeout', 'network', 'dns_failed'].includes(err.code) ? 'off' : 'warn' });
 }
+
+const errorCtx = (pid, p) => {
+  const preset = presetFor(p);
+  return { provider: pid, keyUrl: preset?.key_url, port: hostPort(p, preset).port };
+};
 
 /** The name cell: the id without its maker when the table groups by maker
  *  (the full id in the tooltip), and the catalog's name beside it. */
@@ -805,7 +818,7 @@ function modelsHtml(pid, p) {
       ? html`<div class="pv-mstate is-sm"><span class="pv-muted">${t('picker.empty')}</span></div>`
       : html`<div class="pv-mstate is-sm"><span class="pv-mstate-title">${t('pv.noneEnabled')}</span><span class="pv-muted">${t('pv.noneEnabledSub')}</span><button type="button" class="pv-btn" data-pv="mfilter" data-filter="all">${t('pv.showAllModels')}</button></div>`;
   }
-  return html`<section class="pv-card pv-models">
+  return html`<section class="pv-card pv-models" data-pid="${pid}">
     <div class="pv-mtop">
       <div class="pv-mhead">
         <span class="pv-ctitle">${t('pv.models')}</span>
@@ -842,7 +855,7 @@ function advancedHtml(pid, p) {
     return html`<button type="button" class="pv-tri" data-pv="ov-cap" data-pid="${pid}" data-model="${m}" data-cap="${cap}" data-state="${v === true ? 'on' : v === false ? 'off' : 'auto'}" title="${t('pv.ovCapTip')}">${label}<b>${v === true ? t('pv.ov.on') : v === false ? t('pv.ov.off') : t('pv.ov.auto')}</b></button>`;
   };
   const known = new Map((state.models.get(pid)?.models || []).map((m) => [m.id, m]));
-  return html`<section class="pv-card pv-adv" data-open="${adv}">
+  return html`<section class="pv-card pv-adv" data-pid="${pid}" data-open="${adv}">
     <button type="button" class="pv-adv-head" data-pv="adv" aria-expanded="${adv}">${icon(adv ? 'chevron-down' : 'chevron-right', 13)}<span class="pv-ctitle">${t('pv.advanced')}</span>${adv ? '' : html`<span class="pv-muted">${t('pv.advancedSub')}</span>`}</button>
     ${adv
       ? html`<div class="pv-adv-body">
@@ -857,6 +870,282 @@ function advancedHtml(pid, p) {
         </div>`
       : ''}
   </section>`;
+}
+
+// ── The page as data (theme parts) ─────────────────────────────────────────
+
+const PLACE_NAMES = ['provider-head', 'provider-connection', 'provider-alert', 'provider-models', 'provider-advanced'];
+
+/** What a part's controls do: Prism's own handlers, told what the page would have told them. */
+function actsFor(pid) {
+  const target = (dataset, value) => ({ dataset, value, matches: () => false });
+  const click = (pv, extra) => onProvidersClick({ target: { closest: () => ({ dataset: { pv, pid, ...extra } }) } });
+  const change = (field, value, extra) => onProvidersChange({ type: 'change', target: target({ pvF: field, pid, ...extra }, value) });
+  return {
+    click,
+    change,
+    input: (field, value) => onProvidersInput({ type: 'input', target: target({ pvF: field }, value) }),
+    search: (value) => {
+      mq = value;
+      rerender();
+    },
+    saveKey: (value) => value.trim() && !keyState[pid]?.busy && saveKey(pid, value.trim()),
+    // (Through a link of the page's, which the app hands to the system.)
+    open(url) {
+      const a = Object.assign(document.createElement('a'), { href: url, hidden: true });
+      document.body.append(a);
+      a.click();
+      a.remove();
+    },
+  };
+}
+
+function headModel(pid) {
+  const p = providersMap()[pid];
+  if (!p) return {};
+  const s = statusOf(pid);
+  const v = verifyResults.get(pid);
+  const entry = state.models.get(pid);
+  const bits = [];
+  if (s.tone === 'ok' && entry?.models) bits.push(t('pv.nModels', { n: entry.models.length }));
+  if (v?.ok && v.latency_ms != null) bits.push(`${v.latency_ms} ms`);
+  if (v?.at && !v.checking) bits.push(t('pv.checked', { ago: ago(v.at) }));
+  const tested = v?.ok && v.level === 'full' || v?.chat;
+  return {
+    pid,
+    title: p.name || pid,
+    logo: logoHtml(p, 20).s,
+    tone: s.tone,
+    status: s.label,
+    bits,
+    badges: tested ? [...(v.chat ? [{ ok: !!v.chat.ok, label: t('pv.badge.chat') }] : []), ...(v.tools != null ? [{ ok: !!v.tools, label: t('pv.badge.tools') }] : [])] : [],
+    model: tested ? v.model || '' : '',
+    checking: !!v?.checking,
+    labels: { refresh: t('pv.refresh'), full: t('pv.fullTest'), fullTip: t('pv.fullTip') },
+  };
+}
+
+const plain = (text) => String(text || '');
+const warningsModel = (list) => (list || []).map((w) => ({ code: w.code, text: warningText(w) }));
+const urlModel = (info) => {
+  const d = describeError(info);
+  return { code: d.code, title: d.title, hint: plain(d.hint) };
+};
+
+function keyModel(pid, p, keyUrl) {
+  const c = state.config || {};
+  const src = c.key_source?.[pid];
+  const has = c.has_key?.[pid];
+  if (src === 'env' && p.api_key_env) return { fromEnv: t('pv.keyFromEnv', { env: p.api_key_env }) };
+  return {
+    placeholder: has ? t('pv.keySaved') : t('pv.keyPh'),
+    busy: !!keyState[pid]?.busy,
+    verify: t('pv.verifyKey'),
+    stored: has ? t(src === 'config' ? 'pv.keyInConfig' : 'pv.keyInKeyring') : '',
+    remove: t('pv.removeKey'),
+    get: t('pv.getKey'),
+    url: keyUrl || '',
+    envMissing: p.api_key_env && src !== 'env' ? t('pv.envMissing', { env: p.api_key_env }) : '',
+  };
+}
+
+function connectionModel(pid) {
+  const p = providersMap()[pid];
+  if (!p) return {};
+  const preset = presetFor(p);
+  const v = verifyResults.get(pid);
+  const err = (v && !v.ok && v.error) || state.models.get(pid)?.errorInfo;
+  const d = drafts[pid];
+  const labels = { location: t('pv.location'), host: t('pv.host'), key: t('pv.key'), format: t('pv.format'), baseUrl: t('pv.baseUrl'), variant: t('pv.variant'), endpoint: t('pv.endpoint'), port: 'port', apply: t('pv.apply'), noKey: t('pv.noKeyNeeded'), show: t('pv.showKey'), hide: t('pv.hideKey') };
+  if (isSelfHosted(p)) {
+    const locs = preset?.locations || ['local', 'lan'];
+    const loc = d?.loc || p.location || 'local';
+    const hp = d || hostPort(p, preset);
+    const resolved = d ? d.resolved : resolvedFor(pid, p);
+    const needKey = loc === 'cloud' || state.config?.has_key?.[pid] || ['needs_key', 'auth_failed', 'missing_key'].includes(err?.code);
+    return {
+      pid,
+      self: true,
+      location: locs.length > 1 ? { value: loc, options: locs.map((l) => ({ value: l, label: l === 'cloud' ? preset?.cloud?.name || t('pv.loc.cloud') : t(`pv.loc.${l}`) })) } : null,
+      host: {
+        cloud: loc === 'cloud' ? p.base_url : '',
+        host: hp.host || '',
+        port: String(hp.port ?? ''),
+        readOnly: loc === 'local',
+        placeholder: t('pv.hostPh'),
+        canApply: !!(d && hostArgOf(d) && (hostArgOf(d) !== hostOf(p) || loc !== p.location)),
+      },
+      url: !d?.resolveErr && resolved ? resolved.chat_url : '',
+      urlError: d?.resolveErr ? urlModel(d.resolveErr) : null,
+      warnings: !d?.resolveErr && resolved ? warningsModel(resolved.warnings) : [],
+      help: loc === 'lan' && !hp.host ? t(p.server === 'ollama' ? 'pal.hint.lan.ollama' : 'pal.hint.lan.generic', { name: serverName(p.server) }) : '',
+      key: needKey ? keyModel(pid, p, loc === 'cloud' ? preset?.cloud?.key_url : preset?.key_url) : null,
+      labels,
+    };
+  }
+  const variants = preset?.variants || [];
+  const resolved = d?.resolved || resolvedFor(pid, p);
+  const custom = !preset || preset.custom;
+  const vlabel = (x) => (t(`pv.variant.${x.id}`) === `pv.variant.${x.id}` ? x.label || x.id : t(`pv.variant.${x.id}`));
+  return {
+    pid,
+    self: false,
+    format: custom ? { value: p.kind, options: FORMATS.map((k) => ({ value: k, label: t(`pv.fmt.${k}`) })) } : null,
+    baseUrl: custom ? d?.url ?? p.base_url : null,
+    variant: !custom && variants.length > 1 ? { value: p.variant, options: variants.map((x) => ({ value: x.id, label: vlabel(x) })) } : null,
+    endpoint: custom ? '' : resolved ? resolved.chat_url : p.base_url,
+    url: custom && !d?.resolveErr && resolved ? resolved.chat_url : '',
+    urlError: custom && d?.resolveErr ? urlModel(d.resolveErr) : null,
+    warnings: resolved && !d?.resolveErr ? warningsModel(resolved.warnings) : [],
+    key: p.auth === 'none' ? undefined : keyModel(pid, p, variants.find((x) => x.id === p.variant)?.key_url || preset?.key_url),
+    labels,
+  };
+}
+
+function errModel(err, ctx) {
+  const d = describeError(err, ctx);
+  return { code: d.code, title: d.title, hint: plain(d.hint), link: d.link || null, detail: plain(d.detail), details: t('perr.details') };
+}
+
+function alertModel(pid) {
+  const p = providersMap()[pid];
+  const v = verifyResults.get(pid);
+  const err = (v && !v.ok && !v.checking && v.error) || (!v?.ok && state.models.get(pid)?.errorInfo);
+  return p && err ? { pid, ...errModel(err, errorCtx(pid, p)) } : {};
+}
+
+const capsOf = (m) => ({ tools: !!m.supports_tools, vision: !!m.supports_images, reasoning: !!m.supports_reasoning });
+
+function checkState(list, enabled) {
+  const n = list.filter((m) => enabled.includes(m.id)).length;
+  const st = !list.length || !n ? 'false' : n === list.length ? 'true' : 'mixed';
+  return { state: st, tip: st === 'true' ? t('pv.untickAll', { n: list.length }) : t('pv.tickAll', { n: list.length }) };
+}
+
+function syncModel(pid) {
+  if (!sync || sync.pid !== pid) return null;
+  if (sync.busy) return { busy: t('pv.syncing') };
+  if (sync.error) return { error: errModel(sync.error, { provider: pid }), close: t('common.close') };
+  const { added = [], removed = [], unchanged = [] } = sync.res;
+  return {
+    title: t('pv.syncTitle'),
+    summary: t('pv.syncSummary', { a: added.length, r: removed.length, u: unchanged.length }),
+    nothing: !added.length && !removed.length ? t('pv.syncNothing') : '',
+    addedTitle: t('pv.syncAdded'),
+    added: added.slice(0, 60).map((m) => ({ id: m.id, ctx: ctxText(m), caps: capsOf(m), picked: sync.picks.has(m.id) })),
+    more: added.length > 60 ? t('pv.syncMore', { n: added.length - 60 }) : '',
+    removedTitle: t('pv.syncRemoved'),
+    removed,
+    cancel: t('common.cancel'),
+    apply: t('pv.syncApply', { n: sync.picks.size, r: removed.length }),
+    canApply: !!(added.length || removed.length),
+  };
+}
+
+function modelsModel(pid) {
+  const p = providersMap()[pid];
+  if (!p) return {};
+  const { entry, enabled, list, rows, shown, capped, ql } = modelView(pid, p);
+  const self = isSelfHosted(p);
+  const firstLoad = !!entry?.loading && !list.length;
+  const low = self && rows.find((m) => enabled.includes(m.id) && ctxLow(m));
+  const vendors = [...new Set(capped.map((m) => splitModelId(m.id).vendor))];
+  const grouped = vendors.length >= 2 && !vendors.includes('');
+  const groups = (grouped ? vendors : [null]).map((v) => {
+    const ms = v == null ? capped : capped.filter((m) => splitModelId(m.id).vendor === v);
+    const name = v == null ? '' : vendorName(v, ms.find((m) => m.name)?.name);
+    return {
+      vendor: v,
+      name,
+      logo: v == null ? '' : modelLogo(null, ms[0].id, 13).s,
+      count: ms.length,
+      check: v == null ? null : checkState(ms, enabled),
+      rows: ms.map((m) => {
+        const named = m.name && m.name !== m.id;
+        const short = grouped ? splitModelId(m.id).name : m.id;
+        const pretty = named ? shortModelName(m.id, m.name) : '';
+        return {
+          id: m.id,
+          name: short,
+          pretty: pretty !== short ? pretty : '',
+          logo: modelLogo(pid, m.id, 20).s,
+          title: named ? `${m.id}\n${m.name}` : m.id,
+          loaded: !!m.loaded,
+          loadedTip: t('pv.loadedTip'),
+          enabled: enabled.includes(m.id),
+          ctx: m.missing ? '—' : ctxText(m),
+          low: self && !m.missing && ctxLow(m),
+          ctxTip: m.context_source ? t(`pv.ctxsrc.${m.context_source}`) : '',
+          caps: m.missing ? {} : capsOf(m),
+          unverified: m.verified === false,
+          note: m.missing && !entry?.error && !entry?.loading ? t('pv.notOnServer') : '',
+        };
+      }),
+    };
+  });
+  let empty = null;
+  if (!rows.length) {
+    if (firstLoad) empty = { loading: true };
+    else if (entry?.error) empty = { error: true, title: t('pv.modelsErrTitle'), sub: t('pv.modelsErrSub'), action: t('pv.retry'), pv: 'refresh' };
+    else empty = { title: t('pv.noModels'), sub: t('pv.noModelsSub'), action: t('pv.sync'), pv: 'sync' };
+  } else if (!shown.length) {
+    empty = ql ? { sub: t('picker.empty') } : { title: t('pv.noneEnabled'), sub: t('pv.noneEnabledSub'), action: t('pv.showAllModels'), pv: 'mfilter', filter: 'all' };
+  }
+  return {
+    pid,
+    title: t('pv.models'),
+    loading: firstLoad ? t('pv.loading') : '',
+    filter: { value: mfilter, options: [{ value: 'all', label: `${t('pv.f.all')} ${rows.length}` }, { value: 'on', label: `${t('pv.f.on')} ${enabled.length}` }] },
+    query: mq,
+    search: t('pv.searchModels'),
+    clear: t('sidebar.clear'),
+    sync: t('pv.sync'),
+    syncTip: t('pv.syncTip'),
+    syncBusy: !!sync?.busy,
+    preview: syncModel(pid),
+    check: shown.length ? checkState(shown, enabled) : null,
+    columns: [t('pv.col.name'), self ? t('pv.col.ctxSelf') : t('pv.col.ctx'), t('pv.col.caps')],
+    groups: shown.length ? groups : [],
+    showAll: shown.length && capped.length < shown.length ? t('pv.showAll', { n: shown.length }) : '',
+    empty,
+    low: low ? t(p.server === 'ollama' ? (p.location === 'local' ? 'pv.ctxLowLocal' : 'pv.ctxLowLan') : 'pv.ctxLowGeneric', { m: low.id, a: ctxText({ context_window: low.context_window }), b: ctxText({ context_window: low.context_max }) }) : '',
+    capLabels: { tools: t('pv.cap.tools'), vision: t('pv.cap.vision'), reasoning: t('pv.cap.reasoning') },
+    unverified: t('pv.unverified'),
+    unverifiedTip: t('pv.unverifiedTip'),
+  };
+}
+
+function advancedModel(pid) {
+  const p = providersMap()[pid];
+  if (!p) return {};
+  const ov = p.model_overrides || {};
+  const known = new Map((state.models.get(pid)?.models || []).map((m) => [m.id, m]));
+  const words = (v) => (v === true ? t('pv.ov.on') : v === false ? t('pv.ov.off') : t('pv.ov.auto'));
+  return {
+    pid,
+    title: t('pv.advanced'),
+    sub: t('pv.advancedSub'),
+    open: adv,
+    display: { label: t('pv.name'), value: p.name || '', placeholder: presetFor(p)?.name || pid },
+    headers: { label: t('pv.headers'), value: Object.entries(p.headers || {}).map(([k, v]) => `${k}: ${v}`).join('\n'), placeholder: 'X-Custom-Header: value', help: t('pv.headersHelp') },
+    webTools: p.kind === 'openai_compat' ? { label: t('pv.webTools'), value: (p.web_tools || []).join(', '), placeholder: 'ts_web_search, ts_web_fetch', help: t('pv.webToolsHelp') } : null,
+    env: p.auth === 'none' && !p.location ? null : { label: t('pv.env'), value: p.api_key_env || '', placeholder: presetFor(p)?.env || 'MY_API_KEY', help: t('pv.envHelp') },
+    overrides: {
+      label: t('pv.overrides'),
+      help: t('pv.overridesHelp'),
+      none: t('pv.overridesNone'),
+      ctxTip: t('pv.ovCtxTip'),
+      capTip: t('pv.ovCapTip'),
+      rows: enabledOf(p).map((m) => ({
+        id: m,
+        context: String(ov[m]?.context ?? ''),
+        placeholder: known.get(m)?.context_window ? ctxText({ context_window: known.get(m).context_window }) : 'context',
+        caps: ['tools', 'vision', 'reasoning'].map((cap) => ({ cap, label: t(`pv.cap.${cap}`), on: ov[m]?.[cap] === true ? 'on' : ov[m]?.[cap] === false ? 'off' : 'auto', text: words(ov[m]?.[cap]) })),
+        sampling: samplingModel(pid, m, ov[m]),
+      })),
+    },
+    remove: { label: t('pv.delete'), help: t('pv.deleteHelp') },
+  };
 }
 
 // No provider yet: pick a vendor right here (Msty / Cherry Studio style), the

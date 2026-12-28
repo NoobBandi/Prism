@@ -28,12 +28,12 @@
 :where([data-glide-host]) { position: relative; }
 .pr-glide {
   position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 0; pointer-events: none;
-  border-radius: 7px; opacity: 0;
+  border-radius: calc(7px * var(--radius-scale, 1)); opacity: 0;
   background: color-mix(in srgb, var(--foreground) 6.5%, transparent);
   box-shadow: inset 0 1px 0 var(--specular-color);
   transition:
-    transform 220ms var(--pr-ease-out), width 220ms var(--pr-ease-out), height 220ms var(--pr-ease-out),
-    opacity 150ms ease;
+    transform calc(220ms * var(--motion-speed, 1)) var(--pr-ease-out), width calc(220ms * var(--motion-speed, 1)) var(--pr-ease-out), height calc(220ms * var(--motion-speed, 1)) var(--pr-ease-out),
+    opacity calc(150ms * var(--motion-speed, 1)) var(--motion-ease, ease);
 }
 .pr-glide[data-on="true"] { opacity: 1; }
 .ag-v2-stage[data-theme="light"] .pr-glide { background: rgba(20, 22, 30, 0.055); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7); }
@@ -47,13 +47,13 @@
 .ag-v2-stage [data-glide-host] .pr-menu-item:hover { background: transparent !important; }
 /* the selected row's own fill dims while the pointer is in the list */
 [data-glide-host][data-glide-on="true"] .ag-v2-glide-bg { opacity: 0.35; }
-.ag-v2-glide-bg { transition: opacity 150ms ease; }
+.ag-v2-glide-bg { transition: opacity calc(150ms * var(--motion-speed, 1)) var(--motion-ease, ease); }
 
 /* Active conversation: a spectral edge instead of the plain blue bar */
 .ag-v2-stage [data-testid="conversation-row-sidebar"][data-active="true"]::after {
   background: linear-gradient(180deg, var(--p1), var(--p2) 45%, var(--p3) 75%, var(--p4));
-  box-shadow: 0 0 8px color-mix(in srgb, var(--p2) 45%, transparent);
-  animation: prEdgeIn 320ms var(--pr-ease-out) both;
+  box-shadow: 0 0 calc(8px * var(--shadow-scale, 1)) color-mix(in srgb, var(--p2) 45%, transparent);
+  animation: prEdgeIn calc(320ms * var(--motion-speed, 1)) var(--pr-ease-out) both;
 }
 @keyframes prEdgeIn { from { transform: scaleY(0.2); opacity: 0; } }
 
@@ -78,48 +78,48 @@
 .pr-tool[data-status="running"] .pr-tool-label { color: var(--secondary-foreground); }
 
 /* ── 4. Streaming text: blur-to-focus tail + a still neutral caret ──────── */
-.pr-stream-tail { filter: blur(1px); opacity: 0.6; transition: filter 160ms ease, opacity 160ms ease; }
+.pr-stream-tail { filter: blur(1px); opacity: 0.6; transition: filter calc(160ms * var(--motion-speed, 1)) var(--motion-ease, ease), opacity calc(160ms * var(--motion-speed, 1)) var(--motion-ease, ease); }
 .ag-v2-stage .ag-v2-stream-caret {
   width: 2px; height: 1.05em; margin-left: 2px; border-radius: 2px;
   background: color-mix(in srgb, var(--foreground) 45%, transparent); box-shadow: none; animation: none;
 }
 
 /* ── 5. Message enter (only for blocks created after the view is shown) ──── */
-.pr-enter-user { animation: prRise 300ms var(--pr-ease-out) both; }
-.pr-enter-ai { animation: prRise 420ms var(--pr-ease-out) both; }
-@keyframes prRise { from { opacity: 0; transform: translateY(8px); } }
-.pr-stream-swap { animation: prSwap 260ms var(--pr-ease-out) both; }
-@keyframes prSwap { from { opacity: 0; transform: translateY(6px); } }
+.pr-enter-user { animation: prRise var(--motion-enter-time, calc(300ms * var(--motion-speed, 1))) var(--motion-enter-ease, var(--pr-ease-out)) both; }
+.pr-enter-ai { animation: prRise var(--motion-enter-time, calc(420ms * var(--motion-speed, 1))) var(--motion-enter-ease, var(--pr-ease-out)) both; }
+@keyframes prRise { from { opacity: 0; transform: var(--motion-enter-from, translateY(8px)); filter: var(--motion-enter-filter, none); } }
+.pr-stream-swap { animation: prSwap var(--motion-enter-time, calc(260ms * var(--motion-speed, 1))) var(--motion-enter-ease, var(--pr-ease-out)) both; }
+@keyframes prSwap { from { opacity: 0; transform: var(--motion-enter-from, translateY(6px)); filter: var(--motion-enter-filter, none); } }
 /* Moving between places (chat, Images, Projects): the new one settles in. */
-.pr-view-in { animation: prViewIn 220ms var(--pr-ease-out) both; }
-@keyframes prViewIn { from { opacity: 0; transform: translateY(4px); } }
+.pr-view-in { animation: prViewIn var(--motion-enter-time, calc(220ms * var(--motion-speed, 1))) var(--motion-enter-ease, var(--pr-ease-out)) both; }
+@keyframes prViewIn { from { opacity: 0; transform: var(--motion-enter-from, translateY(4px)); filter: var(--motion-enter-filter, none); } }
 /* AI action row appears after the answer settles */
-.pr-msg-actions.is-ai { animation: prFade 400ms ease both; }
+.pr-msg-actions.is-ai { animation: prFade calc(400ms * var(--motion-speed, 1)) var(--motion-ease, ease) both; }
 @keyframes prFade { from { opacity: 0; } }
 
 /* ── 6. Scroll-to-bottom pill ────────────────────────────────────────────── */
 .pr-jump {
   position: absolute; left: 50%; bottom: calc(100% + 12px); z-index: 25;
-  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px 0 10px; border-radius: 999px; border: 0; cursor: pointer;
-  font: 500 12px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground);
-  background: var(--surface-2); box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.5), inset 0 0 0 1px var(--border), inset 0 1px 0 var(--specular-color);
+  display: inline-flex; align-items: center; gap: calc(6px * var(--space-scale, 1)); height: 30px; padding: 0 calc(12px * var(--space-scale, 1)) 0 calc(10px * var(--space-scale, 1)); border-radius: 999px; border: 0; cursor: pointer;
+  font: 500 calc(12px * var(--text-scale, 1))/1 var(--ag-v2-font-sans); color: var(--secondary-foreground);
+  background: var(--surface-2); box-shadow: 0 calc(8px * var(--shadow-scale, 1)) calc(24px * var(--shadow-scale, 1)) calc(-8px * var(--shadow-scale, 1)) rgba(0, 0, 0, 0.5), inset 0 0 0 calc(1px * var(--line-scale, 1)) var(--border), inset 0 1px 0 var(--specular-color);
   transform: translate(-50%, 8px) scale(0.95); opacity: 0; pointer-events: none;
-  transition: transform 150ms var(--pr-ease-out), opacity 150ms ease, color var(--pr-t-hover) ease;
+  transition: transform calc(150ms * var(--motion-speed, 1)) var(--pr-ease-out), opacity calc(150ms * var(--motion-speed, 1)) var(--motion-ease, ease), color calc(var(--pr-t-hover) * var(--motion-speed, 1)) var(--motion-ease, ease);
 }
 .pr-jump[data-show="true"] { transform: translate(-50%, 0) scale(1); opacity: 1; pointer-events: auto; }
 .pr-jump:hover { color: var(--foreground); }
 .pr-jump-n {
-  min-width: 18px; height: 18px; padding: 0 5px; margin-right: -4px; border-radius: 999px; box-sizing: border-box;
-  display: inline-grid; place-items: center; font: 600 11px/1 var(--ag-v2-font-sans); font-variant-numeric: tabular-nums;
+  min-width: 18px; height: 18px; padding: 0 calc(5px * var(--space-scale, 1)); margin-right: calc(-4px * var(--space-scale, 1)); border-radius: 999px; box-sizing: border-box;
+  display: inline-grid; place-items: center; font: 600 calc(11px * var(--text-scale, 1))/1 var(--ag-v2-font-sans); font-variant-numeric: tabular-nums;
   color: var(--primary-foreground, #fff); background: var(--primary);
 }
-.ag-v2-stage[data-theme="light"] .pr-jump { background: #fff; box-shadow: 0 8px 22px -10px rgba(15, 23, 42, 0.25), inset 0 0 0 1px rgba(15, 23, 42, 0.1); }
+.ag-v2-stage[data-theme="light"] .pr-jump { background: var(--paper, #fff); box-shadow: 0 calc(8px * var(--shadow-scale, 1)) calc(22px * var(--shadow-scale, 1)) calc(-10px * var(--shadow-scale, 1)) rgba(15, 23, 42, 0.25), inset 0 0 0 calc(1px * var(--line-scale, 1)) rgba(15, 23, 42, 0.1); }
 
 /* ── 7. Send ⇄ stop: one button, icons cross-fade ────────────────────────── */
 .pr-send { overflow: hidden; }
 .pr-send .pr-send-ico, .pr-send .pr-stop-ico {
   position: absolute; inset: 0; display: grid; place-items: center;
-  transition: opacity 200ms var(--pr-ease-out), transform 260ms var(--pr-ease-out), filter 200ms ease;
+  transition: opacity calc(200ms * var(--motion-speed, 1)) var(--pr-ease-out), transform calc(260ms * var(--motion-speed, 1)) var(--pr-ease-out), filter calc(200ms * var(--motion-speed, 1)) var(--motion-ease, ease);
 }
 .pr-send .pr-stop-ico { opacity: 0; transform: scale(0.6); filter: blur(2px); }
 .pr-send.is-running .pr-send-ico { opacity: 0; transform: scale(0.6) translateY(-4px); filter: blur(2px); }
@@ -131,18 +131,18 @@
 .pr-fm::before, .pr-fm-card::before, .pr-proj-menu::before, .ag-v2-stage .pr-menu-inner::before {
   content: ""; position: absolute; left: 14px; right: 14px; top: 0; height: 1px; pointer-events: none;
   background: linear-gradient(90deg, transparent, var(--p1), var(--p2), var(--p3), var(--p4), transparent);
-  opacity: 0; animation: prHair 420ms 80ms var(--pr-ease-out) forwards;
+  opacity: 0; animation: prHair calc(420ms * var(--motion-speed, 1)) calc(80ms * var(--motion-speed, 1)) var(--pr-ease-out) forwards;
 }
 @keyframes prHair { from { opacity: 0; transform: scaleX(0.3); } to { opacity: 0.55; transform: none; } }
 .ag-v2-stage .pr-menu-inner { position: relative; }
 @keyframes prPop { from { opacity: 0; transform: translateY(-4px) scale(0.96); } }
 @keyframes prPopUp { from { opacity: 0; transform: translateY(4px) scale(0.96); } }
-.pr-fm, .pr-fm-card { animation-duration: 200ms; animation-timing-function: var(--pr-ease-out); }
-.pr-proj-menu { animation-duration: 200ms; animation-timing-function: var(--pr-ease-out); }
-.pr-fm[data-leaving], .pr-fm-card[data-leaving], .pr-proj-menu[data-leaving] { animation-duration: var(--pr-t-out); }
+.pr-fm, .pr-fm-card { animation-duration: calc(200ms * var(--motion-speed, 1)); animation-timing-function: var(--pr-ease-out); }
+.pr-proj-menu { animation-duration: calc(200ms * var(--motion-speed, 1)); animation-timing-function: var(--pr-ease-out); }
+.pr-fm[data-leaving], .pr-fm-card[data-leaving], .pr-proj-menu[data-leaving] { animation-duration: calc(var(--pr-t-out) * var(--motion-speed, 1)); }
 
 /* ── 9. Copy feedback: icon swap with blur + one spectral glint ──────────── */
-.pr-msg-act svg { transition: opacity 180ms var(--pr-ease-out), transform 220ms var(--pr-ease-out), filter 180ms ease; }
+.pr-msg-act svg { transition: opacity calc(180ms * var(--motion-speed, 1)) var(--pr-ease-out), transform calc(220ms * var(--motion-speed, 1)) var(--pr-ease-out), filter calc(180ms * var(--motion-speed, 1)) var(--motion-ease, ease); }
 .pr-msg-act .pr-ok { display: block !important; position: absolute; opacity: 0; transform: translateY(-8px); filter: blur(3px); }
 .pr-msg-act[data-copied="true"] svg:not(.pr-ok) { display: block !important; opacity: 0; transform: translateY(8px); filter: blur(3px); }
 .pr-msg-act[data-copied="true"] .pr-ok { opacity: 1; transform: none; filter: none; }
@@ -156,12 +156,12 @@
   content: ""; position: absolute; top: 0; bottom: 0; left: -40%; width: 40%;
   background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--p1) 22%, transparent), color-mix(in srgb, var(--p2) 26%, transparent), color-mix(in srgb, var(--p3) 22%, transparent), color-mix(in srgb, var(--p4) 18%, transparent), transparent);
   filter: blur(8px);
-  animation: prSweep 640ms var(--pr-ease-link) forwards;
+  animation: prSweep calc(640ms * var(--motion-speed, 1)) var(--pr-ease-link) forwards;
 }
 @keyframes prSweep { to { transform: translateX(350%); } }
 
 /* ── 11. Toasts: a neutral lifetime line (the icon says what kind) ───────── */
-.pr-toast { position: relative; overflow: hidden; border-radius: 12px; padding-left: 16px; }
+.pr-toast { position: relative; overflow: hidden; border-radius: calc(12px * var(--radius-scale, 1)); padding-left: calc(16px * var(--space-scale, 1)); }
 .pr-toast::after {
   content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1.5px; transform-origin: left;
   background: color-mix(in srgb, var(--foreground) 30%, transparent);
@@ -170,18 +170,18 @@
 @keyframes prLife { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 
 /* Thumbnail lightbox (on <body>, outside #stage): leaves as it came. */
-.pr-lightbox[data-leaving] { animation: prFadeOut var(--pr-t-out, 130ms) ease-in forwards; pointer-events: none; }
+.pr-lightbox[data-leaving] { animation: prFadeOut calc(var(--pr-t-out, 130ms) * var(--motion-speed, 1)) ease-in forwards; pointer-events: none; }
 @keyframes prFadeOut { to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .pr-lightbox, .pr-lightbox[data-leaving] { animation-duration: 1ms; } }
 
 /* ── 12. Expand / collapse curves ────────────────────────────────────────── */
-.pr-proj-body { transition-duration: var(--pr-t-expand) !important; transition-timing-function: var(--pr-ease-resize) !important; }
+.pr-proj-body { transition-duration: var(--motion-fold-time, calc(var(--pr-t-expand) * var(--motion-speed, 1))) !important; transition-timing-function: var(--pr-ease-resize) !important; }
 .pr-proj-chev, .pr-fc-chev { transition-timing-function: var(--pr-ease-out) !important; }
-.pr-proj[data-open="true"] .pr-proj-chats > * { animation: prRowIn 260ms var(--pr-ease-out) both; }
-.pr-proj[data-open="true"] .pr-proj-chats > *:nth-child(2) { animation-delay: 30ms; }
-.pr-proj[data-open="true"] .pr-proj-chats > *:nth-child(3) { animation-delay: 60ms; }
-.pr-proj[data-open="true"] .pr-proj-chats > *:nth-child(4) { animation-delay: 90ms; }
-.pr-proj[data-open="true"] .pr-proj-chats > *:nth-child(n+5) { animation-delay: 120ms; }
+.pr-proj[data-open="true"] .pr-proj-chats > * { animation: prRowIn calc(260ms * var(--motion-speed, 1)) var(--pr-ease-out) both; }
+.pr-proj[data-open="true"] .pr-proj-chats > *:nth-child(2) { animation-delay: calc(30ms * var(--motion-speed, 1)); }
+.pr-proj[data-open="true"] .pr-proj-chats > *:nth-child(3) { animation-delay: calc(60ms * var(--motion-speed, 1)); }
+.pr-proj[data-open="true"] .pr-proj-chats > *:nth-child(4) { animation-delay: calc(90ms * var(--motion-speed, 1)); }
+.pr-proj[data-open="true"] .pr-proj-chats > *:nth-child(n+5) { animation-delay: calc(120ms * var(--motion-speed, 1)); }
 @keyframes prRowIn { from { opacity: 0; transform: translateY(-3px); } }
 
 /* Press feedback on common buttons */
@@ -216,39 +216,39 @@
 
 /* ── Prism context menu (replaces the WebView's native one) ──────────────── */
 .pr-ctx {
-  position: fixed; z-index: 200; min-width: 200px; max-width: 280px; padding: 4px; border-radius: 10px; overflow: hidden;
-  background: var(--surface-2); box-shadow: 0 14px 36px -10px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--border), inset 0 1px 0 var(--specular-color);
-  animation: prCtxIn 160ms var(--pr-ease-out) both;
+  position: fixed; z-index: 200; min-width: 200px; max-width: 280px; padding: calc(4px * var(--space-scale, 1)); border-radius: calc(10px * var(--radius-scale, 1)); overflow: hidden;
+  background: var(--surface-2); box-shadow: 0 calc(14px * var(--shadow-scale, 1)) calc(36px * var(--shadow-scale, 1)) calc(-10px * var(--shadow-scale, 1)) rgba(0, 0, 0, 0.6), 0 0 0 calc(1px * var(--line-scale, 1)) var(--border), inset 0 1px 0 var(--specular-color);
+  animation: prCtxIn calc(160ms * var(--motion-speed, 1)) var(--pr-ease-out) both;
 }
 .pr-ctx::before {
   content: ""; position: absolute; left: 12px; right: 12px; top: 0; height: 1px; pointer-events: none;
   background: linear-gradient(90deg, transparent, var(--p1), var(--p2), var(--p3), var(--p4), transparent);
-  opacity: 0; animation: prHair 420ms 60ms var(--pr-ease-out) forwards;
+  opacity: 0; animation: prHair calc(420ms * var(--motion-speed, 1)) calc(60ms * var(--motion-speed, 1)) var(--pr-ease-out) forwards;
 }
-.pr-ctx[data-leaving] { animation: prCtxOut 120ms ease-in forwards; pointer-events: none; }
+.pr-ctx[data-leaving] { animation: prCtxOut calc(120ms * var(--motion-speed, 1)) ease-in forwards; pointer-events: none; }
 @keyframes prCtxIn { from { opacity: 0; transform: scale(0.96); } }
 @keyframes prCtxOut { to { opacity: 0; transform: scale(0.98); } }
 .pr-ctx-item {
-  all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 8px; border-radius: 6px;
-  cursor: pointer; font: 400 13px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground);
+  all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: calc(9px * var(--space-scale, 1)); height: 30px; padding: 0 calc(8px * var(--space-scale, 1)); border-radius: calc(6px * var(--radius-scale, 1));
+  cursor: pointer; font: 400 calc(13px * var(--text-scale, 1))/1 var(--ag-v2-font-sans); color: var(--secondary-foreground);
 }
 .pr-ctx-item:focus-visible { outline: none; background: var(--hover-wash); color: var(--foreground); }
 .pr-ctx-item:hover { color: var(--foreground); }
 .pr-ctx-item[disabled] { opacity: 0.38; cursor: default; }
 .pr-ctx-ico { display: inline-flex; flex: none; color: var(--muted-foreground); }
 .pr-ctx-label { flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pr-ctx-hint { flex: none; font: 11px/1 var(--ag-v2-font-mono); color: var(--placeholder); }
+.pr-ctx-hint { flex: none; font: calc(11px * var(--text-scale, 1))/1 var(--ag-v2-font-mono); color: var(--placeholder); }
 /* Choices with a second line, a check on the current one; a removal in red. */
 .pr-ctx:has(.pr-ctx-item[data-two="true"]) { width: 320px; max-width: 320px; }
-.pr-ctx-item[data-two="true"] { height: auto; align-items: flex-start; padding: 7px 8px; }
+.pr-ctx-item[data-two="true"] { height: auto; align-items: flex-start; padding: calc(7px * var(--space-scale, 1)) calc(8px * var(--space-scale, 1)); }
 .pr-ctx-item[data-two="true"] .pr-ctx-ico, .pr-ctx-item[data-two="true"] .pr-ctx-check { margin-top: 1px; }
-.pr-ctx-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.pr-ctx-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: calc(3px * var(--space-scale, 1)); }
 .pr-ctx-text .pr-ctx-label { line-height: 1.25; color: var(--foreground); }
-.pr-ctx-desc { font: 400 11.5px/1.45 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.pr-ctx-desc { font: 400 calc(11.5px * var(--text-scale, 1))/1.45 var(--ag-v2-font-sans); color: var(--muted-foreground); }
 .pr-ctx-check { flex: none; display: inline-flex; color: var(--foreground); }
 .pr-ctx-item[data-danger="true"], .pr-ctx-item[data-danger="true"]:hover, .pr-ctx-item[data-danger="true"] .pr-ctx-ico { color: color-mix(in srgb, var(--danger) 82%, var(--foreground)); }
-.pr-ctx-sep { height: 1px; margin: 4px 6px; background: var(--border-etched); }
-.ag-v2-stage[data-theme="light"] .pr-ctx { background: #fff; box-shadow: 0 14px 36px -12px rgba(15, 23, 42, 0.25), 0 0 0 1px rgba(15, 23, 42, 0.08); }
+.pr-ctx-sep { height: 1px; margin: calc(4px * var(--space-scale, 1)) calc(6px * var(--space-scale, 1)); background: var(--border-etched); }
+.ag-v2-stage[data-theme="light"] .pr-ctx { background: var(--float-bg, #fff); box-shadow: 0 calc(14px * var(--shadow-scale, 1)) calc(36px * var(--shadow-scale, 1)) calc(-12px * var(--shadow-scale, 1)) rgba(15, 23, 42, 0.25), 0 0 0 calc(1px * var(--line-scale, 1)) rgba(15, 23, 42, 0.08); }
 
 /* ── Power ──────────────────────────────────────────────────────────────────
    js/power.js sets #stage[data-focus] (false while the window is unfocused or

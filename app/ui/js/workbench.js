@@ -9,6 +9,7 @@
 // automatically); a file the agent changes while it is open reloads by itself
 // unless you have unsaved edits, in which case a bar offers to reload.
 
+import { describe, redraw, pressOn } from './theme-hooks.js';
 import { state, on, emit, activeView } from './state.js';
 import { jobLabel, jobState, stopJob, refreshBackground } from './background.js';
 import { transport } from './transport.js';
@@ -18,7 +19,7 @@ import { t, onLang } from './i18n.js';
 import { confirmDialog } from './dialogs.js';
 import { mountDocument } from './docview.js';
 import { mountBrowser, toUrl, hostOf } from './browser.js';
-import { diffHtml } from './diff.js';
+import { diffHtml, parseUnifiedDiff } from './diff.js';
 import { renderMarkdownDoc } from './markdown.js';
 
 let root = null;
@@ -104,6 +105,7 @@ function setMode(mode) {
   stage.dataset.wb = mode; // closed | open | max
   if (stage.dataset.wbInstant != null) requestAnimationFrame(() => requestAnimationFrame(() => delete stage.dataset.wbInstant));
   emit('workbench', mode);
+  tellOpened();
 }
 
 export function toggleWorkbench(force) {
@@ -117,21 +119,54 @@ export function toggleWorkbench(force) {
   if (want) render();
 }
 
-function applyWidth(w) {
+/** The widest the panel can be beside the conversation. */
+function maxWidth() {
   const main = stage.querySelector('.ag-v2-main');
   // The inspector slides: what it is about to take (or give back) counts already.
   const insp = stage.querySelector('.pr-inspector');
   const taking = insp ? (stage.dataset.inspector === 'open' ? insp.firstElementChild?.offsetWidth || 0 : 0) - insp.getBoundingClientRect().width : 0;
   const total = (main?.getBoundingClientRect().width || 0) + (root.getBoundingClientRect().width || 0) - taking;
-  const max = Math.max(MIN_W, total - MIN_MAIN);
-  const v = Math.round(Math.min(Math.max(w, MIN_W), max));
+  return Math.max(MIN_W, Math.round(total - MIN_MAIN));
+}
+
+function applyWidth(w) {
+  const v = Math.round(Math.min(Math.max(w, MIN_W), maxWidth()));
   stage.style.setProperty('--pr-wb-w', `${v}px`);
   return v;
 }
 
+// The panel's edge, for a theme with a handle of its own for it.
+function resizeModel() {
+  return {
+    props: { width: parseInt(stage.style.getPropertyValue('--pr-wb-w'), 10), min: MIN_W, max: maxWidth(), rest: defaultWidth(), label: t('wb.resize') },
+    act: {
+      /** While it is held: only the width on the page. */
+      live(w) {
+        stage.dataset.wbDrag = 'true';
+        applyWidth(w);
+      },
+      /** The width to keep. */
+      keep(w) {
+        lsSet('wbWidth', applyWidth(w));
+        letGo();
+      },
+    },
+  };
+}
+
+function letGo() {
+  delete stage.dataset.wbDrag;
+  for (const v of views.values()) v.cm?.requestMeasure();
+  redraw('workbench-resize');
+}
+
 function initResize(handle) {
+  // A theme's handle is told how wide the panel is and may be when it is about to be used, and let go of however that ends.
+  for (const name of ['pointerenter', 'focusin']) handle.addEventListener(name, () => stage.dataset.wbDrag || redraw('workbench-resize'));
+  for (const name of ['pointerup', 'pointercancel']) handle.addEventListener(name, () => handle.partBody && stage.dataset.wbDrag && letGo());
   handle.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || stage.dataset.wb === 'max') return;
+    // (A theme's own handle has taken the press.)
+    if (e.defaultPrevented || e.button !== 0 || stage.dataset.wb === 'max') return;
     e.preventDefault();
     handle.setPointerCapture(e.pointerId);
     const startX = e.clientX;
@@ -201,7 +236,133 @@ function emptyHtml() {
   </div>`;
 }
 
+// A theme's `file-header`, `diff-view` and `job-header`: the tab they belong to.
+const tabAt = (el) => tabs.find((x) => x.id === el.closest('.pr-wb-view')?.dataset.tab);
+
+function fileModel(el) {
+  const tb = tabAt(el);
+  if (!tb) return null;
+  const info = tb.info || {};
+  const diff = tb.kind === 'diff';
+  const text = tb.kind === 'file' && info.kind === 'text';
+  const at = { id: tb.id };
+  return {
+    props: {
+      kind: tb.kind,
+      path: tb.path || '',
+      parts: sep(tb.rel || tb.path || '').split('/').filter(Boolean),
+      dirty: !!tb.dirty,
+      readonly: text && !!info.readonly,
+      markdown: text && isMd(tb) ? mdView(tb) : '',
+      added: diff ? tb.added : 0,
+      removed: diff ? tb.removed : 0,
+      canSave: text && !info.readonly,
+      canOpen: diff && tb.change !== 'deleted' && !tb.remote,
+      canReload: tb.kind === 'file',
+      labels: { unsaved: t('wb.unsaved'), readonly: t('wb.readonly'), changes: t('wb.changes'), preview: t('wb.mdPreview'), source: t('wb.mdSource'), save: t('wb.save'), copyPath: t('wb.copyPath'), reload: t('wb.reload'), openFile: t('wb.openFile') },
+    },
+    act: {
+      save: () => press({ wbact: 'save', ...at }),
+      copyPath: () => press({ wbact: 'copy-path', ...at }),
+      reload: () => press({ wbact: 'reload', ...at }),
+      open: () => press({ wbact: 'open-real' }),
+      view: (view) => press({ wbact: 'md-view', view, ...at }),
+    },
+  };
+}
+
+function diffModel(el) {
+  const tb = tabAt(el);
+  if (!tb) return null;
+  const n = tb.diffs.length;
+  return {
+    props: {
+      path: tb.path,
+      added: tb.added,
+      removed: tb.removed,
+      edits: tb.diffs.map((d, i) => ({ label: n > 1 ? t('wb.editN', { i: i + 1, n }) : '', rows: parseUnifiedDiff(d).rows.filter((r) => r.type !== 'file') })),
+    },
+    act: {},
+  };
+}
+
+function jobModel(el) {
+  const tb = tabAt(el);
+  const job = tb && state.jobs.get(tb.jobId);
+  if (!job) return null;
+  const at = { id: tb.id };
+  const follow = !!jobViews.get(tb.id)?.follow;
+  const { tone, text } = jobState(job);
+  return {
+    props: {
+      command: job.command,
+      cwd: job.cwd || '',
+      status: job.status,
+      text,
+      tone,
+      url: job.url || '',
+      stopping: !!job.stopping,
+      follow,
+      labels: { open: t('bg.open'), stop: t('bg.stop'), stopping: t('bg.stopping'), follow: t('bg.follow') },
+    },
+    act: {
+      url: () => press({ wbact: 'job-url', ...at }),
+      stop: () => press({ wbact: 'job-stop', ...at }),
+      follow: () => press({ wbact: 'job-follow', on: String(follow), ...at }),
+    },
+  };
+}
+
+// What a program wrote, for a theme with a view of its own for it. (Prism's words stay in the page.)
+function outputModel(el) {
+  const tb = tabAt(el);
+  const v = tb && jobViews.get(tb.id);
+  if (!v) return null;
+  const job = state.jobs.get(tb.jobId) || {};
+  return { props: { text: v.text || '', skipped: v.skipped || '', running: job.status === 'running', exitCode: job.exit_code ?? null, command: job.command || '', follow: !!v.follow }, act: { follow: (on) => setFollow(tb, on) } };
+}
+
+/** Which file is looked at now: a card of changes marks it. */
+function tellOpened() {
+  const tb = isOpen() ? tabs.find((x) => x.id === activeId) : null;
+  const path = tb && (tb.kind === 'file' || tb.kind === 'diff') ? tb.path : '';
+  if (state.wbFile === path) return;
+  state.wbFile = path;
+  emit('wb-file');
+}
+
 let shellReady = false;
+// A theme's workbench header (part `workbench-header`): the tabs and tools as data.
+function headModel() {
+  const max = stage?.dataset.wb === 'max';
+  return {
+    tabs: tabs.map((tb) => ({
+      id: tb.id,
+      name: tabName(tb),
+      kind: tb.kind,
+      title: (tb.kind === 'browser' ? tb.url : tb.path) || '',
+      icon: String(tabIcon(tb).s ?? tabIcon(tb)),
+      active: tb.id === activeId,
+      dirty: !!tb.dirty,
+      running: tb.kind === 'job' && state.jobs.get(tb.jobId)?.status === 'running',
+    })),
+    maximized: max,
+    labels: { close: t('wb.close'), quickOpen: t('wb.quickOpen'), newBrowser: t('br.newTab'), maximize: max ? t('wb.restore') : t('wb.maximize'), hide: t('wb.hide') },
+  };
+}
+
+/** What Prism's own click handler is asked for, without its button. */
+const press = (data) => pressOn(root, data);
+
+const headActs = {
+  select: (id) => press({ wbact: 'select', id }),
+  close: closeTab,
+  quickOpen: () => press({ wbact: 'quick-open' }),
+  newBrowser: () => press({ wbact: 'new-browser' }),
+  maximize: () => press({ wbact: 'max' }),
+  hide: () => press({ wbact: 'hide' }),
+};
+
 function render() {
   if (!root) return;
   if (!shellReady) {
@@ -240,6 +401,8 @@ function render() {
     }
   }
   root.querySelector(`.pr-wb-tab[data-active="true"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  redraw('workbench-header');
+  tellOpened();
 }
 
 function select(id) {
@@ -250,17 +413,19 @@ function select(id) {
   if (v?.cm) requestAnimationFrame(() => v.cm.focus());
 }
 
+/** False when it stays (its changes are kept). */
 async function closeTab(id) {
   const tb = tabs.find((x) => x.id === id);
   if (!tb) return;
   if (tb.dirty) {
     const ok = await confirmDialog({ title: t('wb.discardTitle', { name: tb.name }), body: t('wb.discardBody'), confirm: t('wb.discard'), danger: true });
-    if (!ok) return;
+    if (!ok) return false;
   }
   const i = tabs.indexOf(tb);
   tabs.splice(i, 1);
   if (activeId === id) activeId = tabs[Math.min(i, tabs.length - 1)]?.id || null;
   render();
+  return true;
 }
 
 // ── File views ──────────────────────────────────────────────────────────────
@@ -664,6 +829,7 @@ function renderJobHead(tb, v, job) {
   const k = `${j.status}|${j.url}|${st.text}|${v.follow}`;
   if (head.dataset.k === k) return;
   head.dataset.k = k;
+  redraw('job-output');
   setHtml(
     head,
     html`<span class="pr-wb-job-dot" data-tone="${st.tone}" aria-hidden="true"></span>
@@ -678,6 +844,16 @@ function renderJobHead(tb, v, job) {
   );
 }
 
+/** Whether a program's output is followed to its end as it comes. */
+function setFollow(tb, on) {
+  const v = tb && jobViews.get(tb.id);
+  if (!v || v.follow === on) return;
+  v.follow = on;
+  const out = v.el?.querySelector('.pr-wb-jobout');
+  if (out && on) out.scrollTop = out.scrollHeight;
+  renderJobHead(tb, v, state.jobs.get(tb.jobId));
+}
+
 function appendOutput(tb, v, chunk) {
   const out = v.el.querySelector('.pr-wb-jobout');
   if (!out) return;
@@ -688,6 +864,8 @@ function appendOutput(tb, v, chunk) {
     note.textContent = t('bg.skipped', { n: chunk.skipped });
     out.appendChild(note);
   }
+  v.text = (v.text || '') + (chunk.text || '');
+  if (chunk.skipped) v.skipped = t('bg.skipped', { n: chunk.skipped });
   if (chunk.text) {
     // A text node: output is not markup.
     out.appendChild(document.createTextNode(chunk.text));
@@ -881,6 +1059,29 @@ export async function quickOpen() {
     list.querySelector('[data-kb="true"]')?.scrollIntoView({ block: 'nearest' });
   };
   let loaded = false;
+  // A theme's `quick-open`. Its own field has the focus, not Prism's.
+  qo.model = () => ({
+    props: {
+      query: input.value,
+      root: rootDir || '',
+      placeholder: t('wb.qoPlaceholder'),
+      rows: shown.map((f, i) => (typeof f === 'object'
+        ? { kind: 'url', name: t('br.openUrl'), dir: f.url, active: i === kb }
+        : { kind: 'file', name: baseName(f), dir: f.slice(0, Math.max(0, f.length - baseName(f).length - 1)), active: i === kb })),
+      loading: !!rootDir && !loaded && !shown.length,
+      empty: shown.length ? '' : loaded || !rootDir ? (files.length ? t('wb.qoNone') : rootDir ? t('wb.qoNoFiles') : t('wb.noFolder')) : '',
+      labels: { title: t('wb.quickOpen') },
+    },
+    act: {
+      query(text) {
+        input.value = text;
+        input.dispatchEvent(new Event('input'));
+      },
+      move: (step) => input.dispatchEvent(new KeyboardEvent('keydown', { key: step > 0 ? 'ArrowDown' : 'ArrowUp' })),
+      choose: (i = kb) => list.querySelectorAll('.pr-qo-row')[i]?.click(),
+      close: closeQuickOpen,
+    },
+  });
   input.addEventListener('input', () => { kb = 0; if (loaded || input.value.trim()) draw(); });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -928,6 +1129,13 @@ export function initWorkbench(el, stageEl) {
   root = el;
   stage = stageEl;
   stage.dataset.wb = 'closed';
+  describe('workbench-header', () => ({ props: headModel(), act: headActs }));
+  describe('file-header', fileModel);
+  describe('diff-view', diffModel);
+  describe('job-header', jobModel);
+  describe('job-output', outputModel);
+  describe('workbench-resize', resizeModel);
+  describe('quick-open', (el) => el.parentElement?.model?.());
   const w = +lsGet('wbWidth', 0);
   stage.style.setProperty('--pr-wb-w', `${w >= MIN_W ? w : defaultWidth()}px`);
   root.addEventListener('transitionend', (e) => {
@@ -960,13 +1168,7 @@ export function initWorkbench(el, stageEl) {
         return;
       }
       case 'job-follow': {
-        const jv = jobViews.get(id);
-        if (jv) {
-          jv.follow = a.dataset.on !== 'true';
-          const out = jv.el?.querySelector('.pr-wb-jobout');
-          if (out && jv.follow) out.scrollTop = out.scrollHeight;
-          renderJobHead(tabs.find((x) => x.id === id), jv, state.jobs.get(tabs.find((x) => x.id === id)?.jobId));
-        }
+        setFollow(tabs.find((x) => x.id === id), a.dataset.on !== 'true');
         return;
       }
       case 'close': return closeTab(id);
@@ -1050,9 +1252,12 @@ export function initWorkbench(el, stageEl) {
     if (touched) render();
   });
   on('files-changed', onFilesChanged);
-  onLang(() => {
+  const all = () => {
     for (const tb of tabs) touch(tb);
     root.querySelector(':scope > .pr-wb-body > .pr-wb-empty')?.remove();
     if (shellReady) render();
-  });
+  };
+  onLang(all);
+  on('theme', fit); // (another theme may leave another room around it)
+  on('parts', () => queueMicrotask(all)); // (the icons may be the theme's; after its parts have gone)
 }

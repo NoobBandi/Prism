@@ -57,6 +57,15 @@ export function versionInfo(u) {
   return { i: ns.indexOf(r.current.n) + 1, n: ns.length, ns, live: ns.indexOf(r.live) + 1 };
 }
 
+/**
+ * The ‹ 1/2 › switcher as data, for a theme that draws it (parts.js); null
+ * without versions. `index` counts from 0; `disabled` while a turn runs.
+ */
+export function versionsProps(u, { disabled = false } = {}) {
+  const v = versionInfo(u);
+  return v && { index: v.i - 1, count: v.n, disabled, labels: { group: t('rg.version', { i: v.i, n: v.n }), previous: t('rg.prev'), next: t('rg.next') } };
+}
+
 /** The note on an answer made with an adjustment ('' otherwise). */
 export function adjustNote(u) {
   const a = u?.replies?.current?.adjust;
@@ -108,7 +117,7 @@ export async function regenerate(view, u, adjust = null) {
       if (!pick) return;
       if (pick === 'restore') restore = cp;
     } else {
-      const ok = await confirmDialog({ title: t('rg.noCpTitle'), body: t('rg.noCpBody', { n: files.length }), confirm: t('rg.regenAnyway') });
+      const ok = await confirmDialog({ title: t('rg.noCpTitle'), body: t('rg.noCpBody', { n: files.length }), confirm: t('rg.regenAnyway'), level: 'warning' });
       if (!ok) return;
     }
     // The person took a moment: the turn must still be the one to answer again.

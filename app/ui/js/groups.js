@@ -7,14 +7,17 @@
 
 import { html, raw, fmtDuration, fmtUsd } from './util.js';
 import { icon } from './icons.js';
-import { t } from './i18n.js';
+import { t, getLang } from './i18n.js';
 import { renderMarkdown } from './markdown.js';
 import { toolCardHtml, toolVerb, argsSummary } from './tools.js';
 import { modelLabel } from './picker.js';
-import { faceHtml } from './faces.js';
+import { faceHtml, memberColor } from './faces.js';
 import { transport } from './transport.js';
 import { state, emit, activeView, getView, ASSIGN_TOOL } from './state.js';
 import { isStructured, askSummary, askCardBody, bindAskCards, askRevision } from './ask-card.js';
+import { hasPart, partSlot } from './parts.js';
+import { headSlot, keep } from './agents.js';
+import { describe, redraw, pressOn } from './theme-hooks.js';
 
 export const isAssign = (b) => b?.kind === 'tool' && b.name === ASSIGN_TOOL;
 
@@ -153,6 +156,14 @@ function stepsHtml(r, report) {
   </div>`;
 }
 
+// What a theme's `handoff-row` is told, kept as each is drawn.
+const rows = new Map(); // block id and member → data
+describe('handoff-row', (el) => {
+  const { block, member } = el.dataset;
+  const props = rows.get(`${block}\n${member}`);
+  return props && { props, act: { toggle: () => pressOn(el, { action: 'toggle-handoff', member, block }) } };
+});
+
 function rowHtml(b, r, view) {
   const st = stateOf(r, b);
   const open = !!b.ghOpen?.[r.key];
@@ -169,9 +180,37 @@ function rowHtml(b, r, view) {
   const model = r.m ? modelLabel(r.m.provider, r.m.model) : '';
   b.ghBuilt ||= {};
   if (open) b.ghBuilt[r.key] = true;
+  const merged = MERGE.has(a?.merge) ? [t(`grp.merge.${a.merge}`)] : [];
+  const told = {
+    status: st === 'working' ? 'running' : st === 'waiting' || st === 'asking' ? 'asking' : st === 'failed' ? 'failed' : st === 'refused' || st === 'stopped' ? 'stopped' : st === 'queued' ? 'queued' : 'done',
+    // Who handed what to whom: as data, and with their faces as Prism draws them.
+    who: { from: { seed: fromM ? String(fromId) : '', name: from, color: fromM ? memberColor(fromM) : '' }, to: { seed: r.m ? String(r.m.id) : '', name: to, color: r.m ? memberColor(r.m) : '', working: st === 'working' } },
+    tags: [t(`grp.st.${st}`), tag, ...merged].filter(Boolean),
+    now,
+    time: secs ? fmtDuration(secs * 1000) : '',
+    tip: model,
+    open,
+  };
+  keep(rows, `${b.id}\n${r.key}`, {
+    ...told,
+    id: b.id,
+    member: r.key,
+    word: t(`grp.st.${st}`),
+    brief: a?.brief || b.args?.brief || '',
+    images: a?.images?.length || 0,
+    labels: { brief: t('grp.brief'), doneWhen: t('grp.doneWhen'), report: t('agents.report') },
+  });
+  queueMicrotask(() => redraw('handoff-row'));
+  const head = hasPart('rowHead') && headSlot(`gh:${b.id}:${r.key}`, {
+    ...told,
+    body: html`<span class="pr-gh-who">${fromM ? faceHtml(fromM, { size: 18 }) : ''}<span class="pr-gh-from">${from}</span><span class="pr-gh-arrow" aria-hidden="true">→</span>${r.m ? faceHtml(r.m, { size: 18, state: st === 'working' ? 'working' : '' }) : ''}<span class="pr-gh-to">${to}</span></span>`.s,
+    title: '',
+    testid: 'handoff-row',
+    data: { 'data-action': 'toggle-handoff', 'data-member': r.key, 'data-block': b.id },
+  });
   return html`
     <div class="pr-agent pr-gh" data-key="${b.id}-${r.key}" data-block="${b.id}" data-member="${r.key}" data-state="${st}" data-open="${open}" data-testid="handoff-row">
-      <button type="button" class="pr-agent-head" data-action="toggle-handoff" data-member="${r.key}" aria-expanded="${open}" title="${model}">
+      ${head || html`<button type="button" class="pr-agent-head" data-action="toggle-handoff" data-member="${r.key}" aria-expanded="${open}" title="${model}">
         <span class="pr-agent-slot"><span class="pr-agent-glyph">${glyph(st)}</span>${icon('chevron-down', 12, 'pr-agent-chev')}</span>
         <span class="pr-gh-who">${fromM ? faceHtml(fromM, { size: 18 }) : ''}<span class="pr-gh-from">${from}</span><span class="pr-gh-arrow" aria-hidden="true">→</span>${r.m ? faceHtml(r.m, { size: 18, state: st === 'working' ? 'working' : '' }) : ''}<span class="pr-gh-to">${to}</span></span>
         <span class="pr-gh-state">· ${t(`grp.st.${st}`)}</span>
@@ -181,7 +220,7 @@ function rowHtml(b, r, view) {
           ? html`<span class="pr-agent-now" data-warn="${!!now.warn}" data-bad="${!!now.bad}">${now.verb ? html`<b>${now.verb}</b> ` : ''}${now.text}</span>`
           : html`<span class="pr-agent-gap"></span>`}
         <span class="pr-agent-meta">${secs ? html`<span class="pr-agent-time">${fmtDuration(secs * 1000)}</span>` : ''}</span>
-      </button>
+      </button>`}
       ${!open && a?.images?.length ? html`<div class="pr-gh-peek">${thumbsHtml(a)}</div>` : ''}
       <div class="pr-agent-body" ${open ? '' : raw('inert')}>
         <div class="pr-agent-clip">
@@ -302,6 +341,18 @@ export function questionsHtml(view, scope = 'chat') {
         ${q.question?.trim() ? html`<p class="pr-ask-q">${q.question}</p>` : ''}
         ${askCardBody(q.request_id, q, { kind: 'live', request: q.request_id, thread: view.id, scope })}
       </section>`;
+    }
+    if (hasPart('request')) {
+      return partSlot('request', `${scope}:${q.request_id}:${getLang()}`, {
+        icon: icon('message', 15).s,
+        title: t('grp.asks', { who }),
+        tag: t(`grp.cat.${q.category}`),
+        text: q.question,
+        choicesLabel: t('approval.choices'),
+        choices: q.default ? [{ id: 'default', label: q.default, note: t('ask.def') }] : [],
+        input: { placeholder: t('grp.answerPh'), send: t('grp.answer') },
+        testid: 'group-question',
+      }, { choose: () => answer(q.request_id, null, null, view.id), answer: (text) => answer(q.request_id, text || null, null, view.id) });
     }
     return html`<section class="pr-ask" data-request="${q.request_id}" data-key="q-${q.request_id}" data-testid="group-question">
       ${head}
@@ -425,12 +476,12 @@ export function groupTabHtml(view) {
       ${g.description ? html`<p class="pr-gt-desc">${g.description}</p>` : ''}
       ${run.paused ? html`<div class="pr-gt-paused" title="${run.paused.message}">${icon('info', 13)}<span>${pausedText(run.paused)}</span></div>` : ''}
     </div>
-    <div class="pr-insp-sec">
+    <div class="pr-insp-sec pr-gt-list">
       <div class="pr-insp-sec-head"><span>${t('grp.members')}</span><span class="pr-mono">${g.members.length}</span></div>
       <ul class="pr-gt-members">
         ${g.members.map((m) => {
           const s = states.get(m.id)?.state || 'idle';
-          return html`<li class="pr-gt-member" data-state="${s}" data-testid="group-member">
+          return html`<li class="pr-gt-member" data-member="${m.id}" data-state="${s}" data-testid="group-member">
             ${faceHtml(m, { size: 26, lead: m.id === g.lead, state: s === 'working' ? 'working' : '' })}
             <span class="pr-gt-mname">${m.name}${m.id === g.lead ? html`<em>${t('grp.lead')}</em>` : ''}</span>
             <span class="pr-gt-mmodel pr-mono" title="${m.provider} · ${m.model}">${m.kind === 'image' ? t('grp.kind.image') : t(`grp.perm.${m.permission}`)} · ${modelLabel(m.provider, m.model)}</span>

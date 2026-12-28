@@ -12,7 +12,7 @@
 //          (green = better for you, rose = worse)
 // The reasoning-effort slider sits underneath, unchanged.
 // Keys: type to search · ↑↓ move · ←→ switch family · Enter choose · Esc close.
-// Modified for the Prism desktop app (changed from the Obsidian Prism original): 2026-11-28 to 2026-12-05.
+// Modified for the Prism desktop app (changed from the Obsidian Prism original): 2026-11-28 to 2026-12-26.
 
 import { state, emit, on } from './state.js';
 import { transport } from './transport.js';
@@ -26,6 +26,7 @@ import { levelsFor, GENERIC_LEVELS, modelInfo as modelInfoOf } from './reasoning
 import { glideTo } from './motion.js';
 import { loadModels as loadProviderModels, enabledOf, isSelfHosted, hostOf, providerLabel, hasProviders, picon, ctxText } from './providers/core.js';
 import { openAddPalette } from './providers/palette.js';
+import { floating, hasPart, drawPart, updatePart, dropPart, partQuery } from './parts.js';
 import { planProviderId, isPlanProvider, USAGE_URL } from './providers/chatgpt.js';
 
 let pop = null;
@@ -165,68 +166,96 @@ function rowHtml(m, cur, favs) {
     </button>`;
 }
 
-function listHtml(models, fams) {
-  const cur = current();
-  const favs = favKeys();
+/** What the list shows: a message (`empty`), groups, or the self-hosted
+ *  connections; then what is still loading and which lists failed. */
+function listData(models, fams) {
   const q = query.trim().toLowerCase();
   const st = providerStatus();
-  if (st.none) return html`<div class="pr-picker-empty">${t('err.noProvider')}</div>`;
+  if (st.none) return { empty: t('err.noProvider') };
   let groups;
+  let more = null;
   if (q) {
     const words = q.split(/\s+/);
     const hits = models.filter((m) => words.every((w) => `${m.id} ${m.name || ''} ${m.provider_id} ${FAMILY_NAME[m.family] || ''}`.toLowerCase().includes(w)));
     groups = fams.map((f) => [FAMILY_NAME[f] || f, hits.filter((m) => m.family === f)]).filter(([, l]) => l.length);
-    if (!groups.length) return html`<div class="pr-picker-empty">${t('picker.empty')}</div>`;
+    if (!groups.length) return { empty: t('picker.empty') };
   } else if (tab === 'fav') {
-    const l = favs.map((k) => models.find((m) => m.key === k)).filter(Boolean);
-    if (!l.length) return html`<div class="pr-picker-empty">${icon('star', 14)}<span>${t('pk.favEmpty')}</span></div>`;
+    const l = favKeys().map((k) => models.find((m) => m.key === k)).filter(Boolean);
+    if (!l.length) return { empty: t('pk.favEmpty'), star: true };
     groups = [[t('pk.fav'), l]];
   } else if (tab === 'self') {
-    const conns = selfProviders();
-    return html`
-      ${conns.map(([pid, p]) => {
-        const l = models.filter((m) => m.provider_id === pid);
-        const e = state.models.get(pid);
-        // The connection name usually carries the host already (「Ollama · 192.168.1.20」).
-        const name = providerLabel(pid);
-        const host = hostOf(p);
-        const showHost = host && !name.includes(host.replace(/:\d+$/, ''));
-        return html`<div class="pr-mgroup-label is-conn" data-pid="${pid}"><span>${name}</span>${showHost ? html`<span class="pr-mgroup-host">${host}</span>` : ''}</div>${l.length ? l.map((m) => rowHtml(m, cur, favs)) : html`<div class="pr-picker-empty is-inline">${e?.loading ? t('picker.loading') : e?.error ? html`${icon('alert-triangle', 12)}<span>${e.error}</span>` : t('pk.connEmpty')}</div>`}`;
-      })}`;
+    const conns = selfProviders().map(([pid, p]) => {
+      const rows = models.filter((m) => m.provider_id === pid);
+      const e = state.models.get(pid);
+      // The connection name usually carries the host already (「Ollama · 192.168.1.20」).
+      const name = providerLabel(pid);
+      const host = hostOf(p);
+      const showHost = host && !name.includes(host.replace(/:\d+$/, ''));
+      const note = rows.length ? null : e?.loading ? { text: t('picker.loading') } : e?.error ? { text: e.error, error: true } : { text: t('pk.connEmpty') };
+      return { pid, name, host: showHost ? host : '', rows, note };
+    });
+    return { conns };
   } else if (tab === 'recent') {
     const l = recentKeys().map((k) => models.find((m) => m.key === k)).filter(Boolean);
-    if (!l.length) return html`<div class="pr-picker-empty">${t('pk.recentEmpty')}</div>`;
+    if (!l.length) return { empty: t('pk.recentEmpty') };
     groups = [[t('picker.recent'), l]];
   } else {
     const fam = models.filter((m) => m.family === tab);
     const usable = fam.filter(agentReady);
     const rest = fam.filter((m) => !agentReady(m));
     groups = [[FAMILY_NAME[tab] || tab, showOther ? usable.concat(rest) : usable]];
-    if (rest.length) {
-      return html`
-        ${groups.map(([label, l]) => html`<div class="pr-mgroup-label">${label}</div>${l.map((m) => rowHtml(m, cur, favs))}`)}
-        <button type="button" class="pr-fk-more" data-more="1">${icon(showOther ? 'chevron-up' : 'chevron-down', 12)}<span>${showOther ? t('pk.hideOther') : t('pk.showOther', { n: rest.length })}</span></button>`;
-    }
+    if (rest.length) more = { label: showOther ? t('pk.hideOther') : t('pk.showOther', { n: rest.length }), open: showOther };
+  }
+  return { groups, more, loading: !more && st.loading, errors: more ? [] : st.errors };
+}
+
+const errorText = (pid, e) => t('picker.failed', { p: providerLabel(pid), e: e.slice(0, 120) });
+
+function listHtml(models, fams) {
+  const cur = current();
+  const favs = favKeys();
+  const d = listData(models, fams);
+  if (d.empty) return html`<div class="pr-picker-empty">${d.star ? html`${icon('star', 14)}<span>${d.empty}</span>` : d.empty}</div>`;
+  if (d.conns) {
+    return html`
+      ${d.conns.map((c) => html`<div class="pr-mgroup-label is-conn" data-pid="${c.pid}"><span>${c.name}</span>${c.host ? html`<span class="pr-mgroup-host">${c.host}</span>` : ''}</div>${c.rows.length ? c.rows.map((m) => rowHtml(m, cur, favs)) : html`<div class="pr-picker-empty is-inline">${c.note.error ? html`${icon('alert-triangle', 12)}<span>${c.note.text}</span>` : c.note.text}</div>`}`)}`;
+  }
+  const rows = d.groups.map(([label, l]) => html`<div class="pr-mgroup-label">${label}</div>${l.map((m) => rowHtml(m, cur, favs))}`);
+  if (d.more) {
+    return html`
+      ${rows}
+      <button type="button" class="pr-fk-more" data-more="1">${icon(d.more.open ? 'chevron-up' : 'chevron-down', 12)}<span>${d.more.label}</span></button>`;
   }
   return html`
-    ${groups.map(([label, l]) => html`<div class="pr-mgroup-label">${label}</div>${l.map((m) => rowHtml(m, cur, favs))}`)}
-    ${st.loading ? html`<div class="pr-period-err is-muted"><span class="pr-spin is-sm"></span>${t('picker.loading')}</div>` : ''}
-    ${st.errors.map(([pid, e]) => html`<div class="pr-period-err" title="${e}">${icon('alert-triangle', 12)}<span>${t('picker.failed', { p: providerLabel(pid), e: e.slice(0, 120) })}</span></div>`)}`;
+    ${rows}
+    ${d.loading ? html`<div class="pr-period-err is-muted"><span class="pr-spin is-sm"></span>${t('picker.loading')}</div>` : ''}
+    ${d.errors.map(([pid, e]) => html`<div class="pr-period-err" title="${e}">${icon('alert-triangle', 12)}<span>${errorText(pid, e)}</span></div>`)}`;
 }
+
+const price = (v) => (v == null ? '—' : `$${+v.toFixed(v < 1 ? 3 : 2)}`);
+
+/** The numbers the sheet compares: where each sits on its own (log) scale. */
+const METERS = [
+  ['picker.ctx', (m) => m.context_window, 8e3, 2.1e6, (m) => (m.context_window ? ctxText(m) : '—'), true],
+  ['picker.maxOut', (m) => m.max_output_tokens, 4e3, 1.1e6, (m) => (m.max_output_tokens ? fmtTokens(m.max_output_tokens) : '—'), true],
+  ['pk.inPrice', (m) => m.input_price_per_mtok, 0.05, 15, (m) => price(m.input_price_per_mtok), false],
+  ['pk.outPrice', (m) => m.output_price_per_mtok, 0.2, 75, (m) => price(m.output_price_per_mtok), false],
+];
 
 function sheetHtml(m, curM) {
   if (!m) return html`<div class="pr-fk-sheet is-empty">${t('picker.hoverHint')}</div>`;
   const isCur = curM && curM.key === m.key;
-  const meter = (label, v, a, b, cv, cls, txt, higherIsBetter) => {
+  const meter = ([key, of, a, b, text, higherIsBetter], i) => {
+    const v = of(m);
+    const cv = curM && of(curM);
     const r = !isCur && v && cv ? v / cv : null;
     const good = r != null && (higherIsBetter ? r >= 1 : r <= 1);
     return html`
-      <div class="pr-fk-m ${cls}">
-        <div class="pr-fk-mh"><span>${label}</span><b>${txt}${r != null && Math.abs(r - 1) > 0.005 ? html`<i data-good="${good}">×${r >= 10 ? r.toFixed(0) : r.toFixed(2)}</i>` : ''}</b></div>
+      <div class="pr-fk-m ${['is-ctx', 'is-out', 'is-cost', 'is-cost'][i]}">
+        <div class="pr-fk-mh"><span>${t(key)}</span><b>${text(m)}${r != null && Math.abs(r - 1) > 0.005 ? html`<i data-good="${good}">×${r >= 10 ? r.toFixed(0) : r.toFixed(2)}</i>` : ''}</b></div>
         <div class="pr-fk-tr"><span class="pr-fk-fill" data-keep-style style="width:${(lg(v, a, b) * 100).toFixed(1)}%"></span>${!isCur && cv ? html`<span class="pr-fk-tick" style="left:${(lg(cv, a, b) * 100).toFixed(1)}%"></span>` : ''}</div>
       </div>`;
   };
-  const price = (v) => (v == null ? '—' : `$${+v.toFixed(v < 1 ? 3 : 2)}`);
   return html`
     <div class="pr-fk-sheet">
       <div class="pr-fk-title">${modelLogo(m.provider_id, m.id, 20)}<span>${m.name || m.id}</span></div>
@@ -240,23 +269,30 @@ function sheetHtml(m, curM) {
         ${m.loaded ? html`<span data-cap="loaded">${t('pk.loaded')}</span>` : ''}
         ${m.verified === false ? html`<span data-cap="unverified">${t('pv.unverified')}</span>` : ''}
       </div>
-      ${meter(t('picker.ctx'), m.context_window, 8e3, 2.1e6, curM?.context_window, 'is-ctx', m.context_window ? ctxText(m) : '—', true)}
-      ${meter(t('picker.maxOut'), m.max_output_tokens, 4e3, 1.1e6, curM?.max_output_tokens, 'is-out', m.max_output_tokens ? fmtTokens(m.max_output_tokens) : '—', true)}
-      ${meter(t('pk.inPrice'), m.input_price_per_mtok, 0.05, 15, curM?.input_price_per_mtok, 'is-cost', price(m.input_price_per_mtok), false)}
-      ${meter(t('pk.outPrice'), m.output_price_per_mtok, 0.2, 75, curM?.output_price_per_mtok, 'is-cost', price(m.output_price_per_mtok), false)}
+      ${METERS.map(meter)}
       <div class="pr-fk-legend">${isCur ? html`${icon('check', 11)}<span>${t('pk.inUse')}</span>` : html`<i></i><span>${t('pk.vsCurrent', { m: curM?.name || curM?.id || '—' })}</span>`}</div>
     </div>`;
 }
 
-function render() {
-  if (!pop) return;
-  const models = allModels();
-  const fams = families(models);
+/** The tab shown: kept, or the current model's. */
+function settleTab(fams) {
   if (!tab || (!['fav', 'recent', 'self'].includes(tab) && !fams.includes(tab)) || (tab === 'self' && !selfProviders().length)) {
     const cur = current();
     const curFam = modelFamily(cur.model);
     tab = isSelfHosted(state.config?.providers?.[cur.provider]) ? 'self' : fams.includes(curFam) ? curFam : fams[0] || 'recent';
   }
+}
+
+function render() {
+  if (hosted) return hosted();
+  if (!pop) return;
+  if (parted) {
+    updatePart(parted, pickerProps(), pickerAct);
+    return;
+  }
+  const models = allModels();
+  const fams = families(models);
+  settleTab(fams);
   morph($('.pr-fk-rail', pop), railHtml(fams, models));
   morph($('.pr-fk-list', pop), listHtml(models, fams));
   renderSheet(models);
@@ -291,6 +327,113 @@ function placeIndicator() {
   }
 }
 
+// ── The theme's full picker (the `modelPicker` part) ────────────────────────
+
+let parted = null; // its element, inside `pop`
+
+/** The full picker as data. */
+function pickerProps() {
+  const models = allModels();
+  const fams = families(models);
+  settleTab(fams);
+  const cur = current();
+  const favs = favKeys();
+  const curM = models.find((m) => m.provider_id === cur.provider && m.id === cur.model);
+  const logo = (m, size) => String(modelLogo(m?.provider_id, m?.id, size).s);
+  const numbers = (m) => METERS.map(([, of, a, b, text]) => ({ value: of(m) ?? null, pos: lg(of(m), a, b), text: text(m) }));
+  const row = (m) => ({
+    key: m.key,
+    name: m.name || m.id,
+    id: m.id,
+    icon: logo(m, 15),
+    title: `${m.conn || m.provider_id} / ${m.id}`,
+    conn: (m.dup || (m.self && tab !== 'self')) && m.conn ? m.conn : '',
+    from: `${m.conn || providerLabel(m.provider_id)} / ${m.id}`,
+    ctx: m.context_window ? (m.context_max && m.context_max > m.context_window ? ctxText(m).replace(' / ', '/') : fmtTokens(m.context_window)) : '',
+    unverified: m.verified === false ? t('pv.unverifiedTip') : '',
+    selected: m === curM,
+    fav: favs.includes(m.key),
+    desc: describe(m),
+    caps: [
+      m.supports_reasoning && { cap: 'thinking', label: t('picker.reasoning') },
+      m.supports_tools && { cap: 'function_calling', label: t('picker.tools') },
+      m.supports_images && { cap: 'vision', label: t('pk.vision') },
+      m.input_price_per_mtok === 0 && m.output_price_per_mtok === 0 && { label: t('picker.free'), tone: 'success' },
+      m.loaded && { label: t('pk.loaded'), tone: 'success' },
+      m.verified === false && { label: t('pv.unverified'), tone: 'warning' },
+    ].filter(Boolean),
+    meters: numbers(m),
+  });
+  const d = listData(models, fams);
+  const sections = d.conns
+    ? d.conns.map((c) => ({ key: c.pid, label: c.name, sub: c.host, note: c.note, rows: c.rows.map(row) }))
+    : (d.groups || []).map(([label, l]) => ({ key: label, label, sub: '', note: null, rows: l.map(row) }));
+  const curFam = modelFamily(cur.model);
+  const tabs = [
+    { key: 'fav', label: t('pk.fav'), icon: icon('star', 15).s },
+    { key: 'recent', label: t('picker.recent'), icon: icon('history', 15).s },
+    ...(selfProviders().length ? [{ key: 'self', label: t('pk.self'), icon: String(picon('server', 16).s) }] : []),
+    ...fams.map((f) => ({ key: f, label: FAMILY_NAME[f] || f, icon: logo(models.find((m) => m.family === f), 17), current: f === curFam, family: true })),
+  ];
+  const mode = reasoningMode(levelsFor(cur.provider, cur.model), modelInfoOf(cur.provider, cur.model));
+  let effort = null;
+  if (mode !== 'none') {
+    const levels = levelsFor(cur.provider, cur.model);
+    const lv = levels || GENERIC_LEVELS;
+    const value = lv.includes(cur.effort || 'medium') ? cur.effort || 'medium' : lv[0];
+    const toggle = lv.length === 2 && lv[0] === 'off' && value !== 'off';
+    effort = mode === 'fixed'
+      ? { fixed: true, label: t('effort.title'), valueText: t('effort.fixedOn'), desc: t('effort.d.fixedOn'), steps: [], value: '' }
+      : { fixed: false, label: levels && !levels.includes('off') ? `${t('effort.title')} · ${t('effort.fixedOn')}` : t('effort.title'), steps: lv.map((e) => ({ value: e, label: effortLabel(e, lv) })), value, desc: t(toggle ? 'effort.d.toggleOn' : `effort.d.${value}`) };
+  }
+  return {
+    tab,
+    query,
+    tabs,
+    sections,
+    empty: d.empty || '',
+    more: d.more || null,
+    loadingText: d.loading ? t('picker.loading') : '',
+    errors: (d.errors || []).map(([pid, e]) => ({ key: pid, text: errorText(pid, e), full: e })),
+    current: curM ? row(curM) : null,
+    meterLabels: METERS.map(([key, , , , , higher]) => ({ label: t(key), higher })),
+    effort,
+    texts: { search: t('pk.search'), fav: t('pk.addFav'), unfav: t('pk.unfav'), inUse: t('pk.inUse'), hover: t('picker.hoverHint'), versus: t('pk.vsCurrent', { m: curM?.name || curM?.id || '—' }), clear: t('common.close') },
+  };
+}
+
+const pickerAct = {
+  tab(key) {
+    tab = key;
+    query = '';
+    render();
+  },
+  query(q) {
+    query = q;
+    render();
+  },
+  star(key) {
+    toggleFav(key);
+    render();
+  },
+  other() {
+    showOther = !showOther;
+    render();
+  },
+  choose: (key) => chooseKey(key),
+  effort: (e) => setEffort(e).then(render),
+};
+
+function openParted(initialQuery) {
+  if (!hasPart('modelPicker')) return false;
+  query = initialQuery;
+  const el = drawPart('modelPicker', pickerProps(), pickerAct);
+  if (!el) return false;
+  parted = el;
+  pop.appendChild(el);
+  return true;
+}
+
 // ── Popover ─────────────────────────────────────────────────────────────────
 
 export function togglePicker(anchorWrap) {
@@ -302,6 +445,68 @@ export function togglePicker(anchorWrap) {
   }
   openMini(anchorWrap);
 }
+
+// ── For a theme's box (the `composer` part) ─────────────────────────────────
+
+/** Every model for a list of its own: favourites first, then by provider. */
+export function modelChoices() {
+  const cur = current();
+  modelLabel(cur.provider, cur.model); // (asks for its provider's list, where its name is)
+  const favs = favKeys();
+  const models = allModels().filter((m) => agentReady(m) || (m.provider_id === cur.provider && m.id === cur.model));
+  const item = (m, group, groupLabel) => ({
+    id: m.key,
+    label: m.name || m.id,
+    group,
+    groupLabel,
+    icon: String(modelLogo(m.provider_id, m.id, 15).s),
+    meta: m.context_window ? fmtTokens(m.context_window) : '',
+    marks: [
+      m.supports_reasoning && { kind: 'reasoning', label: t('picker.reasoning') },
+      m.supports_tools && { kind: 'tools', label: t('picker.tools') },
+      m.supports_images && { kind: 'vision', label: t('pk.vision') },
+    ].filter(Boolean),
+  });
+  // The one in use and the recent ones first, as the compact menu has them; each model once.
+  const recent = [...new Set([tileKey(cur.provider, cur.model), ...recentKeys()])].map((k) => models.find((m) => m.key === k)).filter(Boolean).slice(0, 5);
+  const starred = models.filter((m) => favs.includes(m.key) && !recent.includes(m));
+  const rest = models.filter((m) => !favs.includes(m.key) && !recent.includes(m));
+  return {
+    selected: tileKey(cur.provider, cur.model),
+    items: [
+      ...recent.map((m) => item(m, 'recent', t('picker.recent'))),
+      ...starred.map((m) => item(m, 'fav', t('pk.fav'))),
+      ...rest.map((m) => item(m, m.provider_id, m.conn || providerLabel(m.provider_id))),
+    ],
+    prompt: choiceLabel(cur.extra_prompt, cur.provider, cur.model).name,
+    plan: isPlanProvider(cur.provider) ? { text: t('cg.usingPlanChip'), link: t('cg.manageUsage') } : null,
+  };
+}
+
+/** The reasoning levels of the current model; null when it has none to choose. */
+export function effortChoices() {
+  const e = effortInfo();
+  if (e.mode === 'none' || e.mode === 'fixed') return null;
+  return { value: e.cur, label: t('effort.title'), options: e.levels.map((value) => ({ value, label: effortLabel(value, e.levels) })) };
+}
+
+export { chooseKey as chooseModel };
+export const openUsagePage = () => miniAct.usage();
+
+/** The full picker, without the compact menu first. */
+export function openFullPicker(anchorWrap) {
+  closePicker();
+  if (!hasProviders()) return openAddPalette();
+  openFull(anchorWrap);
+}
+
+// A box that shows the full picker itself: `host(anchorWrap)` gives its
+// redraw, and it asks for the data with `hostedPicker()`.
+let host = null;
+let hosted = null;
+export const setPickerHost = (fn) => (host = fn);
+export const hostedPicker = () => (hosted ? pickerProps() : null);
+export const hostedPickerAct = () => pickerAct;
 
 // ── Compact menu ────────────────────────────────────────────────────────────
 
@@ -415,6 +620,10 @@ function promptSubHtml() {
 
 function renderMini() {
   if (!mini) return;
+  if (mini.floats) {
+    mini.update();
+    return;
+  }
   const focusedKey = document.activeElement?.closest?.('.pr-mini-row')?.dataset;
   const fk = focusedKey ? `${focusedKey.mini}:${focusedKey.key || ''}` : null;
   morph(mini, miniHtml());
@@ -427,8 +636,11 @@ function renderMini() {
 
 // Open just above the model chip, right edges lined up (the chip sits at the
 // right of the row under the input box), and never past the window's left edge.
+/** Prism's model chip; a theme's box has none of its own, so its model key. */
+const triggerOf = (wrap) => wrap?.querySelector('[data-action="open-picker"]') || (wrap && partQuery(wrap, '[data-composer-model]')[0]);
+
 function dockToTrigger(el, anchorWrap) {
-  const trig = anchorWrap.querySelector('[data-action="open-picker"]');
+  const trig = triggerOf(anchorWrap);
   if (!trig) return;
   const a = anchorWrap.getBoundingClientRect();
   const r = trig.getBoundingClientRect();
@@ -441,8 +653,90 @@ function dockToTrigger(el, anchorWrap) {
   if (overflow > 0) el.style.right = `${Math.max(-(window.innerWidth - a.right) + 8, right - overflow)}px`;
 }
 
+/** The compact menu as data, for a theme that draws it (the `modelMenu` part). */
+function miniProps() {
+  const { plan, quick, curKey } = miniGroups();
+  const st = providerStatus();
+  const eff = effortInfo();
+  const cur = current();
+  const chip = triggerOf(miniAnchor)?.getBoundingClientRect();
+  const row = (m) => ({
+    key: m.key,
+    name: m.name || m.id,
+    icon: String(modelLogo(m.provider_id, m.id, 15).s),
+    caption: isPlanProvider(m.provider_id) ? '' : m.conn || providerLabel(m.provider_id),
+    checked: m.key === curKey,
+  });
+  const ch = cur.extra_prompt || null;
+  const own = modelPrompt(cur.provider, cur.model);
+  const gone = ch?.type === 'preset' && !promptPresets().some((p) => p.id === ch.id);
+  return {
+    box: chip ? { x: chip.left, y: chip.top, width: chip.width, height: chip.height } : { x: 0, y: 0, width: 0, height: 0 },
+    groups: [
+      plan.length && { label: t('pk.planGroup'), rows: plan.map(row) },
+      quick.length && { label: plan.length ? t('pk.otherModels') : t('picker.recent'), rows: quick.map(row) },
+    ].filter(Boolean),
+    empty: st.loading ? t('picker.loading') : t('picker.empty'),
+    loading: st.loading,
+    effort: eff.mode === 'none' ? null : {
+      label: t('effort.title'),
+      value: eff.value,
+      fixed: eff.mode === 'fixed',
+      levels: eff.levels.map((lv) => ({ value: lv, label: effortLabel(lv, eff.levels), desc: t(`effort.d.${lv}`), checked: lv === eff.cur })),
+    },
+    prompt: {
+      label: t('pk.prompt'),
+      value: choiceLabel(cur.extra_prompt, cur.provider, cur.model).name,
+      items: [
+        { value: 'model', label: t('pk.promptModel'), desc: gone ? t('pk.promptGone') : own ? firstLine(own) : t('pk.promptModelNone'), checked: !ch || gone },
+        { value: 'off', label: t('pk.promptOff'), desc: t('pk.promptOffDesc'), checked: ch?.type === 'off' },
+        ...promptPresets().map((p) => ({ value: `preset:${p.id}`, label: p.name, desc: firstLine(p.text) || '—', checked: ch?.type === 'preset' && ch.id === p.id })),
+      ],
+      manage: t('pk.promptManage'),
+    },
+    moreText: t('pk.more'),
+    plan: isPlanProvider(cur.provider) ? { icon: String(modelLogo(cur.provider, 'gpt', 14).s), text: t('cg.usingPlanChip'), link: t('cg.manageUsage') } : null,
+  };
+}
+
+const miniAct = {
+  choose: (key) => chooseKey(key),
+  effort(level) {
+    setEffort(level).then(renderMini);
+  },
+  prompt(v) {
+    setExtraPrompt(v === 'model' ? null : v === 'off' ? { type: 'off' } : { type: 'preset', id: v.slice('preset:'.length) });
+    renderMini();
+  },
+  manage() {
+    closePicker();
+    emit('open-settings', 'general');
+  },
+  more: (q = '') => showFull(q),
+  usage() {
+    // A link in the page, so it is opened as every link here is.
+    const a = document.createElement('a');
+    a.href = USAGE_URL;
+    document.getElementById('stage').append(a);
+    a.click();
+    a.remove();
+  },
+  close: () => closePicker(),
+};
+
+/** The compact menu is the theme's: it is outside the composer and closes itself. */
+export const pickerFloats = () => !!mini?.floats || !!hosted;
+
 function openMini(anchorWrap) {
   miniAnchor = anchorWrap;
+  const theirs = floating('modelMenu', miniProps, miniAct);
+  if (theirs) {
+    mini = theirs;
+    mini.floats = true;
+    for (const pid of Object.keys(state.config?.providers || {})) loadModels(pid).then(() => renderMini());
+    emit('picker-toggle', true);
+    return;
+  }
   mini = document.createElement('div');
   mini.className = 'ag-v2-popover ag-v2-popover-docked is-left pr-picker pr-mini';
   mini.dataset.testid = 'model-selector-panel';
@@ -615,7 +909,8 @@ function showFull(q = '') {
 
 function closeMiniNow() {
   closeSub({ fade: false });
-  if (mini) mini.remove();
+  if (mini?.floats) mini.close();
+  else if (mini) mini.remove();
   mini = null;
 }
 
@@ -626,6 +921,15 @@ function openFull(anchorWrap, initialQuery = '') {
   hoverKey = null;
   tab = null;
   showOther = false;
+  const redraw = host?.(anchorWrap);
+  if (redraw) {
+    hosted = redraw;
+    query = initialQuery;
+    for (const pid of Object.keys(state.config?.providers || {})) loadModels(pid).then(() => render());
+    redraw();
+    emit('picker-toggle', true);
+    return;
+  }
   pop = document.createElement('div');
   pop.className = 'ag-v2-popover ag-v2-popover-docked is-left pr-picker pr-fk';
   pop.dataset.testid = 'model-selector-panel';
@@ -654,6 +958,13 @@ function openFull(anchorWrap, initialQuery = '') {
       </div>`,
   );
   anchorWrap.appendChild(pop);
+  if (openParted(initialQuery)) {
+    pop.querySelector('.pr-picker-inner').remove();
+    dockToTrigger(pop, anchorWrap);
+    for (const pid of Object.keys(state.config?.providers || {})) loadModels(pid).then(() => render());
+    emit('picker-toggle', true);
+    return;
+  }
   dockToTrigger(pop, anchorWrap);
   const input = $('input', pop);
   if (initialQuery) {
@@ -832,13 +1143,30 @@ on('config', () => { if (pop) render(); renderMini(); });
 on('models', () => { if (pop) render(); renderMini(); });
 on('chatgpt', () => renderMini());
 
+// Another theme: what is open was the old one's.
+on('parts', () => closePicker());
+
 export function closePicker() {
+  if (mini?.floats) {
+    const m = mini;
+    mini = null;
+    m.close();
+    // Keys were in the menu: back to the chip.
+    if (document.activeElement === document.body || document.activeElement?.shadowRoot) miniAnchor?.querySelector('[data-action="open-picker"]')?.focus({ preventScroll: true });
+    emit('picker-toggle', false);
+  }
   if (mini) {
     closeSub();
     const el = mini;
     mini = null;
     el.classList.add('is-closing');
     setTimeout(() => el.remove(), 140);
+    emit('picker-toggle', false);
+  }
+  if (hosted) {
+    const redraw = hosted;
+    hosted = null;
+    redraw();
     emit('picker-toggle', false);
   }
   if (!pop) return;
@@ -848,11 +1176,16 @@ export function closePicker() {
   slider = null;
   const el = pop;
   pop = null;
+  const was = parted;
+  parted = null;
   el.classList.add('is-closing');
-  setTimeout(() => el.remove(), 160);
+  setTimeout(() => {
+    dropPart(was);
+    el.remove();
+  }, 160);
   emit('picker-toggle', false);
 }
 
 export function isPickerOpen() {
-  return !!pop || !!mini;
+  return !!pop || !!mini || !!hosted;
 }

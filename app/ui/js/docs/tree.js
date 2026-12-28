@@ -47,6 +47,19 @@ export function group(entries, order = {}) {
   return { kids, notes };
 }
 
+/** A row as data, for a theme that draws it (docs-view.js, `docs-rows`). */
+export const rowData = (e, { depth = 0, open = null, current = '', sub = '', count = 0, key = 'f' } = {}) => ({
+  key: `${key}-${e.path}`,
+  path: e.path,
+  kind: e.dir ? 'dir' : isNote(e.path) ? 'note' : 'other',
+  icon: icon(e.dir ? 'folder' : isNote(e.path) ? 'file' : isPicture(e.path) ? 'image' : 'file-code', 16).s,
+  title: titleOf(e.path),
+  tip: sub ? e.path : titleOf(e.path),
+  addLabel: e.dir ? t('dv.addIn', { name: nameOf(e.path) }) : '',
+  current: e.path === current,
+  depth, open, sub, count,
+});
+
 const moreBtn = (path) => html`<button type="button" class="pr-icon-btn dv-row-more" data-dv="menu" data-path="${path}" tabindex="-1" aria-haspopup="menu" aria-expanded="false" aria-label="${t('dv.more')}" title="${t('dv.more')}">${icon('more', 14)}</button>`;
 
 /** On a folder: a new note or folder in it. */
@@ -62,17 +75,20 @@ function rowHtml(e, { depth = 0, open = null, current = '', sub = '', count = 0,
 }
 
 /** The folder tree: only what stands open is drawn. */
-export function treeHtml({ kids, notes }, { opened, current, more }) {
+export const treeHtml = (tree, how) => walk(tree, how, rowHtml, (dir, depth, n) => html`<button type="button" class="dv-morerows" data-key="more-${dir}" data-dv="more-rows" data-path="${dir}" style="--in:${depth}">${t('proj.showAll', { n })}</button>`);
+export const treeData = (tree, how) => walk(tree, how, rowData, (dir, depth, n) => ({ key: `more-${dir}`, path: dir, kind: 'more', title: t('proj.showAll', { n }), depth }));
+
+function walk({ kids, notes }, { opened, current, more }, row, rest) {
   const out = [];
   const add = (dir, depth) => {
     const list = kids.get(dir) || [];
     const shown = more.has(dir) ? list : list.slice(0, ROWS);
     for (const e of shown) {
       const open = e.dir ? opened.has(e.path) : null;
-      out.push(rowHtml(e, { depth, open, current, count: e.dir ? notes.get(e.path) || 0 : 0 }));
+      out.push(row(e, { depth, open, current, count: e.dir ? notes.get(e.path) || 0 : 0 }));
       if (open) add(e.path, depth + 1);
     }
-    if (shown.length < list.length) out.push(html`<button type="button" class="dv-morerows" data-key="more-${dir}" data-dv="more-rows" data-path="${dir}" style="--in:${depth}">${t('proj.showAll', { n: list.length })}</button>`);
+    if (shown.length < list.length) out.push(rest(dir, depth, list.length));
   };
   add('', 0);
   return out;
@@ -94,6 +110,30 @@ export function marked(text, ranges) {
   return out;
 }
 
+/** The same in pieces: `{ text, on }`. */
+const pieces = (text, ranges) => {
+  const c = [...text];
+  const out = [];
+  let at = 0;
+  for (const [a, b] of ranges) {
+    if (a < at) continue;
+    out.push({ text: c.slice(at, a).join(''), on: false }, { text: c.slice(a, b).join(''), on: true });
+    at = b;
+  }
+  out.push({ text: c.slice(at).join(''), on: false });
+  return out.filter((x) => x.text);
+};
+export const hitsData = (hits, current) => hits.map((h) => ({ ...rowData({ path: h.path }, { current, sub: dirOf(h.path), key: 's' }), line: h.ranges.length ? h.line : 0, titleParts: pieces(h.title, h.title_ranges), snippet: h.snippet ? pieces(h.snippet, h.ranges) : null }));
+
+/** The notes that lead to one, as data (`docs-links`). */
+export const linksData = ({ backlinks, unlinked }, openNames) => {
+  const rows = (list) => list.flatMap((n) => n.mentions.map((m, i) => ({ path: n.path, line: m.line, title: i ? '' : n.title, snippet: pieces(m.snippet, [m.range]) })));
+  return {
+    back: backlinks.length ? { label: t(backlinks.length === 1 ? 'dv.back1' : 'dv.back', { n: backlinks.length }), rows: rows(backlinks) } : null,
+    named: unlinked.length ? { label: t(unlinked.length === 1 ? 'dv.named1' : 'dv.named', { n: unlinked.length }), open: openNames, rows: openNames ? rows(unlinked) : [] } : null,
+  };
+};
+
 /** What the search in the notes themselves found: the title, and the line with the words. */
 export const hitsHtml = (hits, current) => hits.map((h) => html`<div class="dv-row is-hit" data-key="s-${h.path}" data-path="${h.path}" data-kind="note" data-current="${h.path === current}">
     <button type="button" class="dv-row-hit" data-dv="open" data-path="${h.path}" ${h.ranges.length ? html`data-line="${h.line}"` : ''} title="${h.path}">
@@ -112,10 +152,12 @@ export function linksHtml({ backlinks, unlinked }, openNames) {
 }
 
 /** Notes whose title, else whose folder, has every word of `q`. */
-export function foundHtml(entries, q, current, not = new Set()) {
+export const foundHtml = (entries, q, current, not, row = rowHtml) => found(entries, q, not).map((e) => row(e, { current, sub: dirOf(e.path), key: 's' }));
+export const foundData = (entries, q, current, not) => foundHtml(entries, q, current, not, rowData);
+function found(entries, q, not = new Set()) {
   const words = q.normalize('NFC').toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const has = (s) => { const low = s.normalize('NFC').toLocaleLowerCase(); return words.every((w) => low.includes(w)); };
   const hits = entries.filter((e) => !e.dir && isNote(e.path) && !not.has(e.path) && has(e.path.replace(/\.[^.]+$/, '')));
   hits.sort((a, b) => has(titleOf(b.path)) - has(titleOf(a.path)) || b.mtime_ms - a.mtime_ms);
-  return hits.slice(0, FOUND).map((e) => rowHtml(e, { current, sub: dirOf(e.path), key: 's' }));
+  return hits.slice(0, FOUND);
 }

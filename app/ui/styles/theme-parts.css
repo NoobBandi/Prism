@@ -1,0 +1,150 @@
+/* A place the theme draws (js/theme-hooks.js, js/parts.js): Prism's own frame, padding and
+   doubled words make way. Nothing here has a look of its own, and none of it counts while
+   Prism draws the place. */
+
+/* The `settings-card` part pads its sides, its rows the rest: what is no row keeps off the frame too. */
+#stage[data-palette] .pr-set-layer .pr-set-card[data-parted]:not(:has(.pr-theme-grid, .pr-policy-grid)) > :not(.pr-set-card-title, .pr-set-row, .pr-set-reveal, .pr-set-card, .pr-set-wide) { margin-block: 12px; }
+#stage[data-palette] .pr-set-layer .pr-set-card[data-parted]:not(:has(.pr-theme-grid, .pr-policy-grid)) > :not(.pr-set-card-title, .pr-set-row, .pr-set-reveal) + :not(.pr-set-card-title, .pr-set-row, .pr-set-reveal) { margin-top: 0; }
+
+/* The `settings-dialog` part: it lists the sections itself, so Prism's
+   list and header make way for the page. */
+#stage[data-palette] .pr-set-dbody[slot="body"] { display: block; height: 100%; }
+#stage[data-palette] .pr-set-dbody[slot="body"] > .pr-set-nav { display: none; }
+#stage[data-palette] .pr-set-dbody[slot="body"] > .pr-set-pane { height: 100%; }
+#stage[data-palette] .pr-set-dbody[slot="body"] .pr-set-inner { padding-top: 44px; }
+
+/* What isn't a row but stands among them: the same room above and below, and one line between two. */
+#stage[data-palette] .pr-set-layer .pr-set-card[data-parted] > .pr-set-wide:has(+ .pr-set-row) { border-bottom: 0; }
+#stage[data-palette] .pr-set-layer .pr-set-wide > [data-part-control][data-wide] { margin-bottom: 0; }
+#stage[data-palette] .pr-set-layer .pr-set-card[data-parted] > .pr-agent-types.pr-agent-types { margin-block: 0; padding-block: 12px; }
+
+/* The `settings-row` part: the theme's row has its own height and padding. */
+#stage[data-palette] .pr-set-layer .pr-set-row:has(> .pr-set-copy[slot]) { padding: 0; }
+
+/* A select fills the row's trailing side, as beside Prism's own words. */
+#stage[data-palette] .pr-set-row > .pr-set-ctrl[slot]:has(> select) { width: 280px; max-width: 100%; }
+#stage[data-palette] .pr-set-row > .pr-set-ctrl[slot] > select + [data-part-control] { width: 100% !important; }
+
+/* The languages' is a button as wide as its word. */
+#stage[data-palette] .pr-set-row > .pr-set-ctrl[slot]:has(> select[data-kind="language"]),
+#stage[data-palette] .pr-set-row > .pr-set-ctrl[slot] > select[data-kind="language"] + [data-part-control] { width: auto !important; }
+
+/* The `skill-row` part: the theme's row has its own height and padding. */
+#stage[data-palette] .pr-skill-row[data-ui="skill-row"][data-parted] { display: block; padding: 0; }
+
+/* The `mcp-card`, `host-card`, `host-row`, `connector-card` and `group-*` parts
+   give their boxes' insides their size: the boxes drop their own. */
+#stage[data-palette] .pr-host-box > .pr-host-card:is([data-ui="mcp-card"], [data-ui="host-card"])[data-parted] { display: block; padding: 0; }
+#stage[data-palette] .pr-host-box > .pr-host-row.is-found[data-ui="host-row"][data-parted] { display: block; padding: 0; }
+#stage[data-palette] .pr-host-card[data-parted] > .pr-host-under, #stage[data-palette] .pr-host-card[data-parted] > .pr-mcp-detail { padding-inline: 40px 0; padding-bottom: 12px; }
+#stage[data-palette] .pr-cn-card[data-ui="connector-card"][data-parted] { display: block; padding: 0; border: 0; background: none; box-shadow: none; }
+#stage[data-palette] :is(.gp-pick, .gp-step2)[data-ui][data-parted] { display: flex; padding: 0; border: 0; background: none; box-shadow: none; }
+#stage[data-palette] .gp-step2[data-ui][data-parted] { display: block; padding: 0; }
+/* A link among a page's rows is as large as their words. */
+#stage[data-palette] .pr-set-row [data-part-control="press"][data-kind="link"] { font-size: 13px; }
+
+/* The provider's page: the theme's cards, not Prism's around them. */
+#stage[data-palette] :is(.pv-head, .pv-conn, .pv-models, .pv-adv, .pv-detail-inner > .pv-alert)[data-ui^="provider-"][data-parted] { display: block; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+#stage[data-palette] .gp-page[data-ui="group-create"][data-parted] { max-width: none; margin: 0; padding: 0; }
+#stage[data-palette] .pr-ab-hero[data-ui="about-hero"][data-parted] { display: block; padding: 0; border: 0; background: none; box-shadow: none; }
+
+/* The image viewer is the theme's over its own scrim; a video stays on Prism's. */
+#stage[data-palette] .ig-lightbox[data-ui="image-viewer"][data-parted]:not(:has(> video, > .ig-lb-cannot)) { background: none !important; }
+
+/* (The welcome card stays Prism's centred window; the card inside is the theme's.) */
+#stage[data-palette] :is(.cg-card, .cg-welcome-card)[data-ui="onboarding-card"][data-parted] { display: block; padding: 0; border: 0; background: none; box-shadow: none; text-align: left; }
+#stage[data-palette] .pr-cn-detail[data-ui="connector-page"][data-parted] { display: block; }
+#stage[data-palette] .pv-list-head[data-ui="provider-list-head"][data-parted] { display: block; }
+/* The heading over a list begins where the other headings do. */
+#stage[data-palette] :is(.pr-look-head, .pr-skill-grouphead)[data-ui="list-label"][data-parted] { padding-inline: 0; }
+#stage[data-palette] .pv-list label.pv-search:has([data-part="provider-search"]) { display: block; height: auto; padding: 0; border: 0; background: none; box-shadow: none; }
+#stage[data-palette] .pv-list label.pv-search:has([data-part="provider-search"]) > svg { display: none; }
+
+/* The tooltip is the theme's, in the overlay: Prism's own box holds nothing. */
+#stage[data-palette] .pr-tip[data-ui="tooltip"][data-parted] { transform: none !important; transition: none; opacity: 1; padding: 0; border: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; pointer-events: none; }
+
+/* The `composer` part: Prism's run row and notice stay above the theme's box.
+   Files held over the window show the box's own drop surface. */
+#stage[data-palette] .pr-composer-own,
+#stage[data-palette] .pr-composer-own:focus-within { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 0; border: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+#stage[data-palette] .pr-composer-own > .pr-drop-veil,
+#stage[data-palette] .gp-composer:has(.gp-box > [data-part="composer"]) .gp-drop-veil,
+#stage[data-palette] .ig-composer[data-ui="image-composer"][data-parted] .pr-drop-veil { display: none; }
+/* (The line under it parts it from Prism's box, which is not around it here.) */
+#stage[data-palette] .pr-composer-own .pr-kw-slot .gp-kw-row { margin: 0; border-bottom: 0; }
+#stage[data-palette] .pr-composer-own .pr-kw-slot .gp-kw-row.is-part { padding: 0; }
+/* What stood under Prism's box is in the theme's: the row it left keeps no room. */
+#stage[data-palette] .pr-composer-own ~ .pr-composer-meta:not(:has(*)) { display: none; }
+#stage[data-palette] .pr-composer-own .pr-attach-note { margin: 0; }
+
+/* The Groups parts: the theme's header and messages give the room its shape, so the
+   boxes they stand in, and Prism's words inside them, drop their own. */
+#stage[data-palette] .gp-rhead[data-parted] { display: block; height: auto; padding: 0; border: 0; }
+#stage[data-palette] :is(.gp-msg, .gp-me, .gp-day)[data-ui="feed-row"][data-parted] { display: block; margin: 0; padding: 0; }
+#stage[data-palette] .gp-day[data-ui="feed-row"][data-parted]::before,
+#stage[data-palette] .gp-day[data-ui="feed-row"][data-parted]::after { content: none; }
+#stage[data-palette] .gp-msg > .gp-msg-body[slot] > .gp-msg-who,
+#stage[data-palette] .gp-msg > .gp-msg-body[slot] .gp-msg-meta > time { display: none; }
+/* (The theme's bubble has its own width: Prism's 78% around it would be a share of a share.) */
+#stage[data-palette] .gp-me[data-ui="feed-row"][data-parted] { align-self: stretch; max-width: none; }
+#stage[data-palette] .gp-me > .gp-me-bubble[slot] { color: inherit; max-width: none; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+
+/* The `image-composer` part is the theme's whole box: the one it stands in drops its own. */
+#stage[data-palette] .ig-composer[data-ui="image-composer"][data-parted] { display: block; padding: 0; border: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+#stage[data-palette] .ig-composer[data-ui="image-composer"][data-parted]::before,
+#stage[data-palette] .ig-composer[data-ui="image-composer"][data-parted]::after { content: none; }
+
+/* The face stands beside the theme's message, not in Prism's 140px of its width. */
+#stage[data-palette] .gp-msg > .gp-msg-body[slot] { max-width: 100%; }
+
+/* The `askCard` part's questions are a card themselves: none around it. */
+#stage[data-palette] .pr-ask.is-items:has([data-part="askCard"]) { border: 0; background: none; box-shadow: none; padding-inline: 0; }
+
+/* The `plan` part stands on the page above the composer, not tucked behind it. */
+#stage[data-palette] .pr-plan-dock:has(> [data-part]) { margin: 0 0 6px; }
+
+/* A whole turn (parts `message` and `reply`): the theme spaces them itself. */
+#stage[data-palette] .pr-stream.ag-v2-stream-inner[data-turns] { gap: 0; }
+/* (In a reply they are in a box of the theme's, where Prism's align-self says nothing.) */
+#stage[data-palette] [data-part="reply"] :is(.gp-kw-wake, .gp-kw-quietwrap) { margin-inline: auto; }
+#stage[data-palette] [data-part="reply"] .pr-agents,
+#stage[data-palette] [data-part="reply"] .pr-asks { margin: 0; }
+
+/* A finished code block (part `codeBlock`): the theme's frame only, and Prism's lines in it. */
+#stage[data-palette] .pr-code.pr-code-part { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
+#stage[data-palette] .pr-code-part [data-part] > div > span[slot] { display: block; }
+
+/* Subagents and hand-offs (parts `agent-row`, `agent-group`, `handoff-row`):
+   the theme's row indents what it opens; Prism's own indent and rule would be a
+   second one. */
+#stage[data-palette] .pr-agents-group[data-ui="agent-group"][data-parted] .pr-agents-list { margin-left: 0; padding-left: 0; border-left: 0; }
+#stage[data-palette] :is(.pr-agent[data-ui="agent-row"][data-parted], .pr-gh[data-ui="handoff-row"][data-parted]) .pr-agent-detail { padding: 0; }
+
+/* Quick open is the theme's command palette (part `quick-open`): Prism's frame and
+   scrim would stay around it. */
+#stage[data-palette] .pr-qo-layer[data-drawn] { display: none; }
+
+/* A file's changes are the theme's code blocks (part `diff-view`): Prism's card would
+   be a box around them. */
+#stage[data-palette] .pr-wb-content:has(> .pr-wb-diff[data-ui="diff-view"][data-parted]) { border: 0; background: none; box-shadow: none; }
+
+/* A `notice` the theme draws is the whole box; one it hands back keeps Prism's. */
+#stage[data-palette] :is(.pr-notice, .pr-host-err)[data-ui="notice"][data-parted]:not([data-code="host_key_changed"]) { display: block; padding: 0; border: 0; background: none; box-shadow: none; }
+/* The inspector's tabs give way, never the key that closes it. */
+#stage[data-palette] .pr-insp-head > [data-part="inspectorTabs"] { flex: 0 1 auto; min-width: 0; }
+#stage[data-palette] .pr-insp-head > :last-child { flex: none; }
+/* Who is at work, what stands in place of a file, where skills are looked for, a spinner: the theme's own box. */
+#stage[data-palette] :is(.gp-typing, .pr-wb-note, .pr-skill-roots, .pr-host-h)[data-ui][data-parted] { display: block; margin-block: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+#stage[data-palette] .pr-skill-roots[data-ui][data-parted] { margin-bottom: 24px; }
+#stage[data-palette] .pr-spin[data-ui][data-parted] { display: inline-flex; width: auto; height: auto; border: 0; animation: none; }
+#stage[data-palette] .pr-wb-note[data-ui][data-parted] { display: grid; place-items: center; }
+#stage[data-palette] [data-ui="badge"][data-parted] { display: inline-flex; width: auto; height: auto; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+/* A program's output in the theme's own view: no box around the box. */
+#stage[data-palette] .pr-wb-jobout[data-ui][data-parted] { background: none; }
+
+/* Documents: the parts bring their own frames. */
+#stage[data-palette] .dv-search[data-ui="docs-search"][data-parted] { display: block; height: auto; padding: 0; box-shadow: none; background: none; }
+#stage[data-palette] .dv-alert[data-ui="docs-alert"][data-parted] { display: block; padding: 0; box-shadow: none; background: none; }
+#stage[data-palette] .dv-start[data-ui="docs-start"][data-parted] { display: flex; }
+/* A theme's links may have the colour of its text: a line says what they are. */
+#stage[data-palette] :is(.lv-link, button.dp-word) { text-decoration: underline 1px color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px; }

@@ -12,6 +12,7 @@ import { html, setHtml, morph, fmtDateTime } from './util.js';
 import { icon } from './icons.js';
 import { t, getLang } from './i18n.js';
 import { projectFor, folderLabel } from './projects.js';
+import { surface } from './parts.js';
 
 const RECENT = 8;
 const LIMIT = 60;
@@ -20,6 +21,7 @@ const MSG_LIMIT = 40;
 const MSG_DELAY = 140;
 
 let layer = null;
+let shown = null; // the layer's surface (parts.js): the theme's dialog, or Prism's
 let st = null;
 let acts = null;
 
@@ -108,13 +110,20 @@ function searchMessages() {
   }, MSG_DELAY);
 }
 
-/** The snippet with its match marked. */
-function snippetHtml(h) {
+/** The snippet in three: before the match, the match, after it. */
+function snippetParts(h) {
   const chars = Array.from(h.snippet || '');
   const a = Math.max(0, Math.min(chars.length, h.mark_start || 0));
   const b = Math.min(chars.length, a + (h.mark_len || 0));
-  return html`<small class="pr-search-snip" data-testid="search-snippet">${h.role === 'user' ? html`<b>${t('search.you')}：</b>` : ''}${chars.slice(0, a).join('')}<mark>${chars.slice(a, b).join('')}</mark>${chars.slice(b).join('')}</small>`;
+  return { you: h.role === 'user', before: chars.slice(0, a).join(''), mark: chars.slice(a, b).join(''), after: chars.slice(b).join('') };
 }
+
+function snippetHtml(h) {
+  const s = snippetParts(h);
+  return html`<small class="pr-search-snip" data-testid="search-snippet">${s.you ? html`<b>${t('search.you')}：</b>` : ''}${s.before}<mark>${s.mark}</mark>${s.after}</small>`;
+}
+
+const rowIcon = (it) => (it.kind === 'image' ? 'image' : it.kind === 'group' ? 'agents' : it.kind === 'msg' ? (it.hit.group_id ? 'agents' : 'search') : 'message');
 
 function chatSub(th) {
   const p = projectFor(th.cwd);
@@ -122,7 +131,7 @@ function chatSub(th) {
 }
 
 function rowHtml(it, i) {
-  const ico = it.kind === 'image' ? 'image' : it.kind === 'group' ? 'agents' : it.kind === 'msg' ? (it.hit.group_id ? 'agents' : 'search') : 'message';
+  const ico = rowIcon(it);
   if (it.kind === 'msg') {
     return html`<button type="button" class="pv-pal-row pr-search-row is-msg" data-i="${i}" data-kb="${i === st.kb}" role="option" aria-selected="${i === st.kb}" data-testid="search-message-hit">
       <span class="pr-search-ico">${icon(ico, 14)}</span>
@@ -137,8 +146,45 @@ function rowHtml(it, i) {
   </button>`;
 }
 
+/** The dialog as data, for a theme that draws it (parts.js). */
+function searchProps() {
+  let group = '';
+  const rows = [];
+  st.rows = [];
+  for (const it of items()) {
+    if (it.label) {
+      group = it.label;
+      continue;
+    }
+    st.rows.push(it);
+    rows.push({
+      key: `${it.kind}:${it.id}:${it.hit ? `${it.hit.message_index}:${it.hit.nth}` : ''}`,
+      group,
+      icon: icon(rowIcon(it), 14).s,
+      title: it.title,
+      tag: it.kind === 'msg' ? it.sub : '',
+      sub: it.kind === 'msg' ? '' : it.sub,
+      when: it.at ? fmtDateTime(it.at, getLang()) : '',
+      snippet: it.hit ? snippetParts(it.hit) : null,
+    });
+  }
+  const q = st.query.trim();
+  const busy = !!st.msgs?.loading && !!q;
+  return {
+    query: st.query,
+    rows,
+    busy,
+    emptyText: busy ? t('search.searching') : q ? t('sidebar.noMatch', { q }) : t('search.none'),
+    youText: `${t('search.you')}：`,
+    moveText: t('search.move'),
+    openText: t('search.open'),
+    labels: { placeholder: t('sidebar.search'), title: t('sidebar.search'), close: t('common.close') },
+  };
+}
+
 function render() {
-  if (!layer) return;
+  if (!layer || shown?.update()) return;
+  if (!layer.querySelector('.pv-pal-list')) return;
   const list = items();
   st.rows = list.filter((x) => !x.label);
   if (st.kb >= st.rows.length) st.kb = Math.max(0, st.rows.length - 1);
@@ -159,23 +205,13 @@ export function openSearch(actions) {
   layer = document.createElement('div');
   layer.className = 'pr-modal-layer pv-layer pr-search-layer';
   layer.dataset.testid = 'search-dialog';
-  setHtml(
-    layer,
-    html`<div class="pr-modal-scrim" data-close></div>
-      <div class="pv-pal pr-search" role="dialog" aria-modal="true" aria-label="${t('sidebar.search')}">
-        <label class="pv-pal-search">${icon('search', 15)}<input type="text" placeholder="${t('sidebar.search')}" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="true" /><kbd>esc</kbd></label>
-        <div class="pv-pal-list" role="listbox"></div>
-        <div class="pv-pal-foot"><span><kbd>↑↓</kbd>${t('search.move')}</span><span><kbd>↵</kbd>${t('search.open')}</span></div>
-      </div>`,
-  );
   document.getElementById('stage').appendChild(layer);
-  const input = layer.querySelector('input');
-  input.addEventListener('input', () => {
-    st.query = input.value;
+  const typed = (q) => {
+    st.query = q;
     st.kb = 0;
     searchMessages();
     render();
-  });
+  };
   layer.addEventListener('keydown', onKey);
   layer.addEventListener('click', (e) => {
     if (e.target.closest('[data-close]')) return closeSearch();
@@ -192,8 +228,28 @@ export function openSearch(actions) {
       r.setAttribute('aria-selected', String(on));
     }
   });
+  const box = layer;
+  shown = surface(box, 'search', {
+    props: searchProps,
+    act: { query: typed, choose, close: closeSearch },
+    native: () => {
+      setHtml(
+        box,
+        html`<div class="pr-modal-scrim" data-close></div>
+          <div class="pv-pal pr-search" role="dialog" aria-modal="true" aria-label="${t('sidebar.search')}">
+            <label class="pv-pal-search">${icon('search', 15)}<input type="text" value="${st.query}" placeholder="${t('sidebar.search')}" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="true" /><kbd>esc</kbd></label>
+            <div class="pv-pal-list" role="listbox"></div>
+            <div class="pv-pal-foot"><span><kbd>↑↓</kbd>${t('search.move')}</span><span><kbd>↵</kbd>${t('search.open')}</span></div>
+          </div>`,
+      );
+      const input = box.querySelector('input');
+      input.addEventListener('input', () => typed(input.value));
+      requestAnimationFrame(() => input.focus());
+      // (On a change of theme the list follows the new box.)
+      queueMicrotask(render);
+    },
+  });
   render();
-  requestAnimationFrame(() => input.focus());
 }
 
 function onKey(e) {
@@ -228,6 +284,8 @@ export function closeSearch() {
   if (!layer) return;
   const el = layer;
   layer = null;
+  shown?.end();
+  shown = null;
   clearTimeout(st?.msgT);
   st = null;
   el.dataset.closing = '1';

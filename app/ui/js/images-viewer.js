@@ -2,10 +2,11 @@
 // from all works, with its prompt and what can be done with it. Shows the preview at
 // once and the full picture as soon as it is read.
 
-import { html, setHtml } from './util.js';
+import { html, setHtml, deepActive, pace, curve } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
 import { confirmDialog } from './dialogs.js';
+import { describe } from './theme-hooks.js';
 import { state, emit } from './state.js';
 import { preview, fullImage, shapeOf, sizeText, copyImage, download, fileName, star, removeImages } from './images-data.js';
 import { isVideo, videoNode, withVolume, stopPreview, keepFrame, canHandOver, openOutside, showInFolder } from './images-media.js';
@@ -16,6 +17,26 @@ const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches || d
 const failed = (e) => emit('toast', { level: 'error', text: t('err.generic', { e: e?.message ?? String(e) }) });
 
 let box = null; // { el, close }
+
+// A theme's viewer: the one on the page as data; its buttons press Prism's.
+describe('image-viewer', (el) => {
+  const press = (id) => el.querySelector(`[data-lb="${id}"]`)?.click();
+  const meta = el.querySelector('.ig-lb-text small')?.textContent || '';
+  const [, at, total] = /(\d+) \/ (\d+)/.exec(meta) || [];
+  return {
+    props: {
+      src: el.querySelector(':scope > img')?.getAttribute('src') || '',
+      prompt: el.querySelector('.ig-lb-text p')?.textContent || '',
+      meta,
+      video: !!el.querySelector(':scope > video, :scope > .ig-lb-cannot'),
+      index: at ? +at - 1 : 0,
+      total: total ? +total : 1,
+      buttons: [...el.querySelectorAll('.ig-lb-acts [data-lb]')].map((b) => ({ id: b.dataset.lb, label: b.getAttribute('aria-label'), icon: b.querySelector('svg')?.outerHTML || '', on: b.classList.contains('is-on') })),
+      labels: { previous: t('ig.prev'), next: t('ig.next'), zoomIn: t('att.zoomIn'), zoomOut: t('att.zoomOut'), rotate: t('att.rotate'), close: t('common.close'), imagePreview: t('ig.zoom'), download: t('ig.download') },
+    },
+    act: { press, step: (d) => press(d > 0 ? 'next' : 'prev') },
+  };
+});
 
 /**
  * `items`: [{ path, gen, session? }] (`session`: offer the way to it).
@@ -30,7 +51,7 @@ export function openViewer(items, idx, { from = null } = {}) {
   el.setAttribute('aria-modal', 'true');
   el.setAttribute('aria-label', t('ig.zoom'));
   el.tabIndex = -1;
-  const back = document.activeElement;
+  const back = deepActive();
   const cur = () => items[idx];
   const at = () => cur().gen.images.indexOf(cur().path);
   const film = () => isVideo(cur().path);
@@ -80,7 +101,7 @@ export function openViewer(items, idx, { from = null } = {}) {
     if (!l.width || !f.width) return;
     node.animate(
       [{ transform: `translate(${f.left + f.width / 2 - l.left - l.width / 2}px,${f.top + f.height / 2 - l.top - l.height / 2}px) scale(${f.width / l.width})` }, { transform: 'none' }],
-      { duration: 360, easing: 'cubic-bezier(.23,1,.32,1)' },
+      { duration: pace(360), easing: curve('--pr-ease-out', 'cubic-bezier(.23,1,.32,1)') },
     );
   };
 
@@ -155,7 +176,7 @@ export function openViewer(items, idx, { from = null } = {}) {
     run++;
     player?.pause();
     document.removeEventListener('keydown', onKey, true);
-    el.animate({ opacity: [1, 0] }, { duration: reduce() ? 0 : 160, fill: 'forwards' }).finished.then(() => {
+    el.animate({ opacity: [1, 0] }, { duration: reduce() ? 0 : pace(160), fill: 'forwards' }).finished.then(() => {
       stop();
       el.remove();
     });
@@ -163,6 +184,7 @@ export function openViewer(items, idx, { from = null } = {}) {
   };
   const onKey = (e) => {
     if (document.querySelector('.pr-modal-layer:not([data-closing], [hidden])')) return; // its question first
+    if (e.composedPath()[0] !== e.target) return; // a theme's viewer has its own keys
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -231,6 +253,6 @@ export function openViewer(items, idx, { from = null } = {}) {
   box = { el, close };
   document.addEventListener('keydown', onKey, true);
   el.focus({ preventScroll: true });
-  el.animate({ backgroundColor: ['rgba(8,8,12,0)', 'rgba(8,8,12,.86)'] }, { duration: reduce() ? 0 : 240, fill: 'forwards' });
+  el.animate({ backgroundColor: ['rgba(8,8,12,0)', 'rgba(8,8,12,.86)'] }, { duration: reduce() ? 0 : pace(240), fill: 'forwards' });
   show(true);
 }

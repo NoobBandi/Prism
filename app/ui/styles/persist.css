@@ -13,23 +13,23 @@
 .pr-kw-chip { --kw-tint: color-mix(in srgb, var(--primary) 12%, transparent);
   flex: 0 1 auto; display: inline-flex; align-items: center; min-width: 0; max-width: 300px; height: var(--pc-key, 30px); border-radius: 999px;
   color: color-mix(in srgb, var(--primary) 78%, var(--foreground)); background: var(--kw-tint);
-  transition: background-color var(--pr-t-hover, 120ms) ease; }
+  transition: background-color calc(var(--pr-t-hover, 120ms) * var(--motion-speed, 1)) var(--motion-ease, ease); }
 /* It opens and folds its own room as it comes and goes (data-reveal="x"). */
 .pr-kw-chip[data-leaving] { pointer-events: none; }
 .pr-kw-chip:hover, .pr-kw-chip[data-open="true"] { --kw-tint: color-mix(in srgb, var(--primary) 17%, transparent); }
-.pr-kw-chip-main { all: unset; box-sizing: border-box; flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 6px; height: 100%; padding: 0 2px 0 10px; border-radius: 999px 0 0 999px; cursor: pointer;
-  font: 500 12.5px/1 var(--ag-v2-font-sans); }
+.pr-kw-chip-main { all: unset; box-sizing: border-box; flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: calc(6px * var(--space-scale, 1)); height: 100%; padding: 0 2px 0 calc(10px * var(--space-scale, 1)); border-radius: 999px 0 0 999px; cursor: pointer;
+  font: 500 calc(12.5px * var(--text-scale, 1))/1 var(--ag-v2-font-sans); }
 .pr-kw-chip-main svg { flex: none; }
 .pr-kw-chip-name { flex: none; white-space: nowrap; }
 .pr-kw-chip-done { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; opacity: 0.82; }
-.pr-kw-chip-done::before { content: "·"; margin-right: 6px; }
+.pr-kw-chip-done::before { content: "·"; margin-right: calc(6px * var(--space-scale, 1)); }
 .pr-kw-chip-done[hidden] { display: none; }
 /* The limits chosen that differ from the defaults ("$20 · 3 天"): short, never cut. */
 .pr-kw-chip-lim { flex: none; white-space: nowrap; font-weight: 400; opacity: 0.82; font-variant-numeric: tabular-nums; }
-.pr-kw-chip-lim::before { content: "·"; margin-right: 6px; }
+.pr-kw-chip-lim::before { content: "·"; margin-right: calc(6px * var(--space-scale, 1)); }
 .pr-kw-chip-lim[hidden] { display: none; }
-.pr-kw-chip-x { all: unset; box-sizing: border-box; flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin: 0 4px 0 2px; border-radius: 50%; cursor: pointer; opacity: 0.6;
-  transition: opacity var(--pr-t-hover, 120ms) ease, background-color var(--pr-t-hover, 120ms) ease; }
+.pr-kw-chip-x { all: unset; box-sizing: border-box; flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin: 0 calc(4px * var(--space-scale, 1)) 0 2px; border-radius: 50%; cursor: pointer; opacity: 0.6;
+  transition: opacity calc(var(--pr-t-hover, 120ms) * var(--motion-speed, 1)) var(--motion-ease, ease), background-color calc(var(--pr-t-hover, 120ms) * var(--motion-speed, 1)) var(--motion-ease, ease); }
 .pr-kw-chip-x:hover { opacity: 1; background: color-mix(in srgb, var(--primary) 16%, transparent); }
 .pr-kw-chip-main:focus-visible, .pr-kw-chip-x:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 45%, transparent); outline-offset: 1px; }
 .ag-v2-toolbar-left .pr-kw-chip { margin-left: 2px; }
@@ -40,52 +40,52 @@
 /* Its popover: the done-when, the limits, a way to turn it off. The menus'
    look and motion (pr-ctx: a short fade and scale). Above the chip it hangs
    from its bottom edge, so a limit's choices open upward. */
-.pr-ctx.pr-kw-pop { width: 296px; max-width: calc(100vw - 16px); padding: 12px 12px 5px; cursor: default; }
+.pr-ctx.pr-kw-pop { width: 296px; max-width: calc(100vw - 16px); padding: calc(12px * var(--space-scale, 1)) calc(12px * var(--space-scale, 1)) calc(5px * var(--space-scale, 1)); cursor: default; }
 .pr-ctx.pr-kw-pop::before { display: none; }
-.pr-kw-pop-label { display: block; margin: 0 0 7px 1px; font: 500 12px/1.3 var(--ag-v2-font-sans); color: var(--secondary-foreground); }
-.pr-kw-pop-in { box-sizing: border-box; display: block; width: 100%; height: 32px; margin: 0; padding: 0 10px; border: 0; border-radius: 8px; outline: none; appearance: none;
-  font: 13px/1.4 var(--ag-v2-font-sans); color: var(--foreground); background: color-mix(in srgb, var(--foreground) 6%, transparent);
-  transition: box-shadow var(--pr-t-hover, 120ms) ease, background-color var(--pr-t-hover, 120ms) ease; }
+.pr-kw-pop-label { display: block; margin: 0 0 calc(7px * var(--space-scale, 1)) 1px; font: 500 calc(12px * var(--text-scale, 1))/1.3 var(--ag-v2-font-sans); color: var(--secondary-foreground); }
+.pr-kw-pop-in { box-sizing: border-box; display: block; width: 100%; height: 32px; margin: 0; padding: 0 calc(10px * var(--space-scale, 1)); border: 0; border-radius: calc(8px * var(--radius-scale, 1)); outline: none; appearance: none;
+  font: calc(13px * var(--text-scale, 1))/1.4 var(--ag-v2-font-sans); color: var(--foreground); background: color-mix(in srgb, var(--foreground) 6%, transparent);
+  transition: box-shadow calc(var(--pr-t-hover, 120ms) * var(--motion-speed, 1)) var(--motion-ease, ease), background-color calc(var(--pr-t-hover, 120ms) * var(--motion-speed, 1)) var(--motion-ease, ease); }
 .pr-kw-pop-in::placeholder { color: var(--placeholder); }
 .prism-app .pr-kw-pop-in:focus-visible { outline: none; }
-.pr-kw-pop-in:focus { background: color-mix(in srgb, var(--foreground) 4%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 50%, transparent); }
+.pr-kw-pop-in:focus { background: color-mix(in srgb, var(--foreground) 4%, transparent); box-shadow: inset 0 0 0 calc(1px * var(--line-scale, 1)) color-mix(in srgb, var(--primary) 50%, transparent); }
 .ag-v2-stage[data-theme="light"] .pr-kw-pop-in { background: rgba(15, 23, 42, 0.05); }
 .ag-v2-stage[data-theme="light"] .pr-kw-pop-in:focus { background: rgba(15, 23, 42, 0.03); }
-.pr-kw-pop-limits { margin: 8px 1px 0; font-size: 11.5px; line-height: 1.4; color: var(--placeholder); font-variant-numeric: tabular-nums; }
+.pr-kw-pop-limits { margin: calc(8px * var(--space-scale, 1)) 1px 0; font-size: calc(11.5px * var(--text-scale, 1)); line-height: 1.4; color: var(--placeholder); font-variant-numeric: tabular-nums; }
 /* The run's limits: a quiet row each (name, value, chevron), like "Turn off";
    open, its choices in a row under it (the group panel's choice buttons). */
-.pr-kw-lims { margin: 8px -6px 0; }
-.pr-kw-lims > .pr-kw-pop-limits { margin: 4px 7px 2px; }
-.pr-kw-lim-head { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 7px; border-radius: 6px; cursor: pointer;
-  font: 12.5px/1 var(--ag-v2-font-sans); color: var(--muted-foreground); transition: background-color var(--pr-t-hover, 120ms) ease, color var(--pr-t-hover, 120ms) ease; }
+.pr-kw-lims { margin: calc(8px * var(--space-scale, 1)) calc(-6px * var(--space-scale, 1)) 0; }
+.pr-kw-lims > .pr-kw-pop-limits { margin: calc(4px * var(--space-scale, 1)) calc(7px * var(--space-scale, 1)) 2px; }
+.pr-kw-lim-head { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: calc(8px * var(--space-scale, 1)); width: 100%; height: 30px; padding: 0 calc(7px * var(--space-scale, 1)); border-radius: calc(6px * var(--radius-scale, 1)); cursor: pointer;
+  font: calc(12.5px * var(--text-scale, 1))/1 var(--ag-v2-font-sans); color: var(--muted-foreground); transition: background-color calc(var(--pr-t-hover, 120ms) * var(--motion-speed, 1)) var(--motion-ease, ease), color calc(var(--pr-t-hover, 120ms) * var(--motion-speed, 1)) var(--motion-ease, ease); }
 .pr-kw-lim-head:hover, .pr-kw-lim-head:focus-visible, .pr-kw-lim[data-open="true"] > .pr-kw-lim-head { background: var(--hover-wash); color: var(--secondary-foreground); }
 .prism-app .pr-kw-lim-head:focus-visible { outline: none; }
 .pr-kw-lim-l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pr-kw-lim-v { flex: none; font-weight: 500; color: var(--foreground); font-variant-numeric: tabular-nums; }
-.pr-kw-lim-head svg { flex: none; margin-right: -1px; opacity: 0.5; transition: transform var(--pr-t-in, 220ms) var(--pr-ease-out); }
+.pr-kw-lim-head svg { flex: none; margin-right: -1px; opacity: 0.5; transition: transform calc(var(--pr-t-in, 220ms) * var(--motion-speed, 1)) var(--pr-ease-out); }
 .pr-kw-lim[data-open="true"] > .pr-kw-lim-head svg { transform: rotate(180deg); }
-.pr-kw-lim-opts { display: flex; flex-wrap: wrap; gap: 3px; padding: 5px 7px 7px; }
+.pr-kw-lim-opts { display: flex; flex-wrap: wrap; gap: calc(3px * var(--space-scale, 1)); padding: calc(5px * var(--space-scale, 1)) calc(7px * var(--space-scale, 1)) calc(7px * var(--space-scale, 1)); }
 /* Per run: the amounts on one line, 無上限 and 自訂 on the next (either language). */
-.pr-kw-lim-br { flex-basis: 100%; height: 0; margin-top: -3px; }
-.pr-kw-lim-b { all: unset; box-sizing: border-box; min-width: 34px; height: 24px; padding: 0 5px; border-radius: 7px; cursor: pointer; text-align: center; white-space: nowrap;
-  font: 500 11.5px/24px var(--ag-v2-font-sans); color: var(--secondary-foreground); font-variant-numeric: tabular-nums; transition: background-color var(--pr-t-hover, 120ms) ease, color var(--pr-t-hover, 120ms) ease; }
+.pr-kw-lim-br { flex-basis: 100%; height: 0; margin-top: calc(-3px * var(--space-scale, 1)); }
+.pr-kw-lim-b { all: unset; box-sizing: border-box; min-width: 34px; height: 24px; padding: 0 calc(5px * var(--space-scale, 1)); border-radius: calc(7px * var(--radius-scale, 1)); cursor: pointer; text-align: center; white-space: nowrap;
+  font: 500 calc(11.5px * var(--text-scale, 1))/calc(24px * var(--text-scale, 1)) var(--ag-v2-font-sans); color: var(--secondary-foreground); font-variant-numeric: tabular-nums; transition: background-color calc(var(--pr-t-hover, 120ms) * var(--motion-speed, 1)) var(--motion-ease, ease), color calc(var(--pr-t-hover, 120ms) * var(--motion-speed, 1)) var(--motion-ease, ease); }
 .pr-kw-lim-b:hover { background: var(--hover-wash); color: var(--foreground); }
-.pr-kw-lim-b[aria-checked="true"] { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 9%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched); }
+.pr-kw-lim-b[aria-checked="true"] { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 9%, transparent); box-shadow: inset 0 0 0 calc(1px * var(--line-scale, 1)) var(--border-etched); }
 .pr-kw-lim-b:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
-.pr-kw-lim-own { box-sizing: border-box; display: inline-flex; align-items: center; gap: 1px; height: 24px; padding: 0 7px; border-radius: 7px;
-  font: 500 11.5px/24px var(--ag-v2-font-sans); color: var(--muted-foreground); background: color-mix(in srgb, var(--foreground) 4%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 50%, transparent); }
+.pr-kw-lim-own { box-sizing: border-box; display: inline-flex; align-items: center; gap: 1px; height: 24px; padding: 0 calc(7px * var(--space-scale, 1)); border-radius: calc(7px * var(--radius-scale, 1));
+  font: 500 calc(11.5px * var(--text-scale, 1))/calc(24px * var(--text-scale, 1)) var(--ag-v2-font-sans); color: var(--muted-foreground); background: color-mix(in srgb, var(--foreground) 4%, transparent); box-shadow: inset 0 0 0 calc(1px * var(--line-scale, 1)) color-mix(in srgb, var(--primary) 50%, transparent); }
 .pr-kw-lim-own input { all: unset; box-sizing: border-box; width: 44px; height: 24px; font: inherit; color: var(--foreground); font-variant-numeric: tabular-nums; }
 .prism-app .pr-kw-lim-own input:focus-visible { outline: none; }
 /* A group's room: its limits are set in its panel; the way there. */
-.pr-kw-pop-link { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 3px; margin: 5px 7px 1px; padding: 1px 0; border-radius: 4px; cursor: pointer;
-  font: 500 11.5px/1.4 var(--ag-v2-font-sans); color: color-mix(in srgb, var(--primary) 72%, var(--foreground)); transition: color var(--pr-t-hover, 120ms) ease; }
-.pr-kw-pop-link svg { flex: none; opacity: 0.7; transition: transform var(--pr-t-hover, 120ms) ease; }
+.pr-kw-pop-link { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: calc(3px * var(--space-scale, 1)); margin: calc(5px * var(--space-scale, 1)) calc(7px * var(--space-scale, 1)) 1px; padding: 1px 0; border-radius: calc(4px * var(--radius-scale, 1)); cursor: pointer;
+  font: 500 calc(11.5px * var(--text-scale, 1))/1.4 var(--ag-v2-font-sans); color: color-mix(in srgb, var(--primary) 72%, var(--foreground)); transition: color calc(var(--pr-t-hover, 120ms) * var(--motion-speed, 1)) var(--motion-ease, ease); }
+.pr-kw-pop-link svg { flex: none; opacity: 0.7; transition: transform calc(var(--pr-t-hover, 120ms) * var(--motion-speed, 1)) var(--motion-ease, ease); }
 .pr-kw-pop-link:hover { color: var(--foreground); }
 .pr-kw-pop-link:hover svg { transform: translateX(1px); }
 .pr-kw-pop-link:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 45%, transparent); outline-offset: 2px; }
-.pr-kw-pop .pr-ctx-sep { margin: 10px -6px 4px; }
-.pr-kw-pop-off { all: unset; box-sizing: border-box; display: flex; align-items: center; width: calc(100% + 12px); height: 30px; margin: 0 -6px; padding: 0 7px; border-radius: 6px; cursor: pointer;
-  font: 12.5px/1 var(--ag-v2-font-sans); color: var(--muted-foreground); transition: background-color var(--pr-t-hover, 120ms) ease, color var(--pr-t-hover, 120ms) ease; }
+.pr-kw-pop .pr-ctx-sep { margin: calc(10px * var(--space-scale, 1)) calc(-6px * var(--space-scale, 1)) calc(4px * var(--space-scale, 1)); }
+.pr-kw-pop-off { all: unset; box-sizing: border-box; display: flex; align-items: center; width: calc(100% + 12px); height: 30px; margin: 0 calc(-6px * var(--space-scale, 1)); padding: 0 calc(7px * var(--space-scale, 1)); border-radius: calc(6px * var(--radius-scale, 1)); cursor: pointer;
+  font: calc(12.5px * var(--text-scale, 1))/1 var(--ag-v2-font-sans); color: var(--muted-foreground); transition: background-color calc(var(--pr-t-hover, 120ms) * var(--motion-speed, 1)) var(--motion-ease, ease), color calc(var(--pr-t-hover, 120ms) * var(--motion-speed, 1)) var(--motion-ease, ease); }
 .pr-kw-pop-off:hover, .pr-kw-pop-off:focus-visible { background: var(--hover-wash); color: var(--foreground); }
 .prism-app .pr-kw-pop-off:focus-visible { outline: none; }
 
@@ -97,30 +97,30 @@
    Neutral throughout: only "needs you" takes a colour. The box places it
    (its margins reach the box's edges; see the end of this file). */
 /* (No min-height: the lines' own heights make it 59 px, and its reveal animates the height from 0.) */
-.gp-kw-row { box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 10px 8px 10px 14px; border-bottom: 1px solid var(--border-etched); }
+.gp-kw-row { box-sizing: border-box; display: flex; align-items: center; gap: calc(12px * var(--space-scale, 1)); padding: calc(10px * var(--space-scale, 1)) calc(8px * var(--space-scale, 1)) calc(10px * var(--space-scale, 1)) calc(14px * var(--space-scale, 1)); border-bottom: calc(1px * var(--line-scale, 1)) solid var(--border-etched); }
 .gp-kw-row[data-leaving] { pointer-events: none; }
 /* A plain glyph on the order's line, over the text of the box below. */
 .gp-kw-row-ico { flex: none; align-self: flex-start; display: grid; place-items: center; width: 20px; height: 18px; color: var(--muted-foreground);
-  transition: color var(--pr-t-in, 220ms) ease; }
+  transition: color calc(var(--pr-t-in, 220ms) * var(--motion-speed, 1)) var(--motion-ease, ease); }
 .gp-kw-row-glyph { display: grid; place-items: center; }
 .gp-kw-row[data-state="working"] .gp-kw-row-ico { color: var(--foreground); }
 .gp-kw-row[data-state="needs_you"] .gp-kw-row-ico { color: var(--warning); }
 .gp-kw-row[data-state="done"] .gp-kw-row-ico { color: var(--success); }
-.gp-kw-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; container: kwrow / inline-size; }
-.gp-kw-row-order { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 13.5px/18px var(--ag-v2-font-sans); color: var(--foreground); }
-.gp-kw-row-sub { display: flex; align-items: center; gap: 6px; min-width: 0; height: 17px; font: 12px/17px var(--ag-v2-font-sans); color: var(--muted-foreground); white-space: nowrap; }
+.gp-kw-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: calc(3px * var(--space-scale, 1)); container: kwrow / inline-size; }
+.gp-kw-row-order { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 calc(13.5px * var(--text-scale, 1))/calc(18px * var(--text-scale, 1)) var(--ag-v2-font-sans); color: var(--foreground); }
+.gp-kw-row-sub { display: flex; align-items: center; gap: calc(6px * var(--space-scale, 1)); min-width: 0; height: 17px; font: calc(12px * var(--text-scale, 1))/calc(17px * var(--text-scale, 1)) var(--ag-v2-font-sans); color: var(--muted-foreground); white-space: nowrap; }
 .gp-kw-row-state { flex: none; }
 .gp-kw-row[data-state="needs_you"] .gp-kw-row-state { color: var(--warning); }
 .gp-kw-row[data-state="paused"] .gp-kw-row-state { color: var(--secondary-foreground); }
 .gp-kw-row-next { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--placeholder); }
-.gp-kw-row-next::before { content: "·"; margin-right: 6px; }
+.gp-kw-row-next::before { content: "·"; margin-right: calc(6px * var(--space-scale, 1)); }
 /* Verification (驗證中…, 修復中（第 2 次）, 審查中 …): plain words in the place of what comes next. */
 .gp-kw-row-verify { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--secondary-foreground); }
-.gp-kw-row-verify::before { content: "·"; margin-right: 6px; color: var(--placeholder); }
+.gp-kw-row-verify::before { content: "·"; margin-right: calc(6px * var(--space-scale, 1)); color: var(--placeholder); }
 .gp-kw-row[data-state="done"] .gp-kw-row-verify { flex: none; }
 /* Its limits: plain words at the end of the line ("$0.42 / $10 · 還有 23 小時"). */
-.gp-kw-row-lim { flex: none; margin-left: auto; padding-left: 14px; font-size: 11.5px; color: var(--placeholder); font-variant-numeric: tabular-nums; }
-.gp-kw-row-cash + .gp-kw-row-time::before { content: "·"; margin: 0 5px; }
+.gp-kw-row-lim { flex: none; margin-left: auto; padding-left: calc(14px * var(--space-scale, 1)); font-size: calc(11.5px * var(--text-scale, 1)); color: var(--placeholder); font-variant-numeric: tabular-nums; }
+.gp-kw-row-cash + .gp-kw-row-time::before { content: "·"; margin: 0 calc(5px * var(--space-scale, 1)); }
 /* A narrow box (a room beside its panel, a split window): the time left goes
    first where there is money to show, then the limits, then the next check;
    the order and the state stay. */
@@ -134,9 +134,9 @@
 .gp-kw-row-btn { flex: none; width: 28px; height: 28px; color: var(--muted-foreground); }
 .gp-kw-row-btn:hover { color: var(--foreground); }
 /* The named way on: review what waits; more money or time when a limit paused it. */
-.gp-kw-row-go { all: unset; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; height: 26px; margin-right: 4px; padding: 0 10px; border-radius: 8px; cursor: pointer; white-space: nowrap;
-  font: 500 12px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); box-shadow: inset 0 0 0 1px var(--border-etched);
-  transition: background-color var(--pr-t-hover, 120ms) ease, color var(--pr-t-hover, 120ms) ease; }
+.gp-kw-row-go { all: unset; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; height: 26px; margin-right: calc(4px * var(--space-scale, 1)); padding: 0 calc(10px * var(--space-scale, 1)); border-radius: calc(8px * var(--radius-scale, 1)); cursor: pointer; white-space: nowrap;
+  font: 500 calc(12px * var(--text-scale, 1))/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); box-shadow: inset 0 0 0 calc(1px * var(--line-scale, 1)) var(--border-etched);
+  transition: background-color calc(var(--pr-t-hover, 120ms) * var(--motion-speed, 1)) var(--motion-ease, ease), color calc(var(--pr-t-hover, 120ms) * var(--motion-speed, 1)) var(--motion-ease, ease); }
 .gp-kw-row-go:hover { background: var(--hover-wash); color: var(--foreground); }
 .gp-kw-row-go:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
 /* A request brought into view by "Review" takes the focus, quietly. */
@@ -144,15 +144,15 @@
 
 /* ── The pill in the room's header ───────────────────────────────────────── */
 .gp-kw-pillwrap { position: relative; flex: none; display: inline-flex; }
-.gp-kw-pill { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; height: 24px; max-width: 220px; padding: 0 10px 0 8px; margin-left: 6px; border-radius: 999px; cursor: pointer;
-  font: 500 11.5px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); box-shadow: inset 0 0 0 1px var(--border-etched); background: color-mix(in srgb, var(--foreground) 3%, transparent);
-  transition: background-color var(--pr-t-hover, 120ms) ease; }
+.gp-kw-pill { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: calc(6px * var(--space-scale, 1)); height: 24px; max-width: 220px; padding: 0 calc(10px * var(--space-scale, 1)) 0 calc(8px * var(--space-scale, 1)); margin-left: calc(6px * var(--space-scale, 1)); border-radius: 999px; cursor: pointer;
+  font: 500 calc(11.5px * var(--text-scale, 1))/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); box-shadow: inset 0 0 0 calc(1px * var(--line-scale, 1)) var(--border-etched); background: color-mix(in srgb, var(--foreground) 3%, transparent);
+  transition: background-color calc(var(--pr-t-hover, 120ms) * var(--motion-speed, 1)) var(--motion-ease, ease); }
 .gp-kw-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .gp-kw-pill svg { flex: none; color: var(--placeholder); }
 .gp-kw-pill:hover, .gp-kw-pill[aria-expanded="true"] { background: var(--hover-wash); }
 .gp-kw-pill:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
 .gp-kw-pill[data-state="working"] svg { color: var(--foreground); }
-.gp-kw-pill[data-state="needs_you"] { color: var(--warning); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 40%, transparent); background: var(--warning-soft); }
+.gp-kw-pill[data-state="needs_you"] { color: var(--warning); box-shadow: inset 0 0 0 calc(1px * var(--line-scale, 1)) color-mix(in srgb, var(--warning) 40%, transparent); background: var(--warning-soft); }
 .gp-kw-pill[data-state="needs_you"] svg { color: var(--warning); }
 .gp-kw-pill[data-state="paused"], .gp-kw-pill[data-state="stopped"], .gp-kw-pill[data-state="expired"] { color: var(--muted-foreground); }
 .gp-kw-pill[data-state="done"] svg { color: var(--success); }
@@ -164,121 +164,121 @@
 .gp-kw-menu::before { display: none; }
 /* 「驗證方式」 at its top: the checks, read-only, with their last results. */
 .pr-fm.gp-kw-menu[data-wide="true"] { width: 320px; max-width: calc(100vw - 32px); }
-.gp-kw-vlist { display: flex; flex-direction: column; gap: 1px; padding: 4px 4px 2px; }
-.gp-kw-vhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 2px 6px 5px; font-size: 11.5px; color: var(--placeholder); }
-.gp-kw-vrev { font-size: 11px; color: var(--placeholder); cursor: default; }
-.gp-kw-vrow { display: flex; align-items: flex-start; gap: 8px; padding: 4px 6px; border-radius: 6px; }
-.gp-kw-vmark { flex: none; width: 12px; text-align: center; font: 600 12px/17px var(--ag-v2-font-sans); color: var(--placeholder); }
+.gp-kw-vlist { display: flex; flex-direction: column; gap: 1px; padding: calc(4px * var(--space-scale, 1)) calc(4px * var(--space-scale, 1)) 2px; }
+.gp-kw-vhead { display: flex; align-items: baseline; justify-content: space-between; gap: calc(8px * var(--space-scale, 1)); padding: 2px calc(6px * var(--space-scale, 1)) calc(5px * var(--space-scale, 1)); font-size: calc(11.5px * var(--text-scale, 1)); color: var(--placeholder); }
+.gp-kw-vrev { font-size: calc(11px * var(--text-scale, 1)); color: var(--placeholder); cursor: default; }
+.gp-kw-vrow { display: flex; align-items: flex-start; gap: calc(8px * var(--space-scale, 1)); padding: calc(4px * var(--space-scale, 1)) calc(6px * var(--space-scale, 1)); border-radius: calc(6px * var(--radius-scale, 1)); }
+.gp-kw-vmark { flex: none; width: 12px; text-align: center; font: 600 calc(12px * var(--text-scale, 1))/calc(17px * var(--text-scale, 1)) var(--ag-v2-font-sans); color: var(--placeholder); }
 .gp-kw-vrow[data-tone="ok"] .gp-kw-vmark { color: var(--muted-foreground); }
 .gp-kw-vrow[data-tone="bad"] .gp-kw-vmark { color: var(--secondary-foreground); }
 .gp-kw-vtext { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.gp-kw-vname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; line-height: 17px; color: var(--foreground); }
-.gp-kw-vwhat { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 15px; color: var(--placeholder); }
-.gp-kw-vlast { flex: none; max-width: 92px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 17px; color: var(--placeholder); }
+.gp-kw-vname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12.5px * var(--text-scale, 1)); line-height: 17px; color: var(--foreground); }
+.gp-kw-vwhat { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(11px * var(--text-scale, 1)); line-height: 15px; color: var(--placeholder); }
+.gp-kw-vlast { flex: none; max-width: 92px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(11px * var(--text-scale, 1)); line-height: 17px; color: var(--placeholder); }
 
 /* ── The room ────────────────────────────────────────────────────────────── */
 /* A wake: a quiet line that opens to the lead's work notes. */
-.gp-kw-wake, .gp-kw-quietwrap { align-self: center; display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: min(560px, 92%); }
-.gp-kw-wake-line, .gp-kw-quiet { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-height: 24px; padding: 2px 10px; border-radius: 999px; cursor: pointer;
-  font-size: 11.5px; line-height: 1.3; color: var(--placeholder); transition: background-color var(--pr-t-hover, 120ms) ease, color var(--pr-t-hover, 120ms) ease; }
+.gp-kw-wake, .gp-kw-quietwrap { align-self: center; display: flex; flex-direction: column; align-items: center; gap: calc(6px * var(--space-scale, 1)); max-width: min(560px, 92%); }
+.gp-kw-wake-line, .gp-kw-quiet { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: calc(7px * var(--space-scale, 1)); max-width: 100%; min-height: 24px; padding: 2px calc(10px * var(--space-scale, 1)); border-radius: 999px; cursor: pointer;
+  font-size: calc(11.5px * var(--text-scale, 1)); line-height: 1.3; color: var(--placeholder); transition: background-color calc(var(--pr-t-hover, 120ms) * var(--motion-speed, 1)) var(--motion-ease, ease), color calc(var(--pr-t-hover, 120ms) * var(--motion-speed, 1)) var(--motion-ease, ease); }
 .gp-kw-wake-line:hover, .gp-kw-quiet:hover, .gp-kw-wake[data-open="true"] .gp-kw-wake-line, .gp-kw-quiet[aria-expanded="true"] { background: color-mix(in srgb, var(--foreground) 4%, transparent); color: var(--muted-foreground); }
 .gp-kw-wake-line:focus-visible, .gp-kw-quiet:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
 .gp-kw-wake-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gp-kw-wake-meta { flex: none; font-variant-numeric: tabular-nums; }
-.gp-kw-wake-meta::before { content: "·"; margin-right: 7px; }
-.gp-kw-wake-line > svg:last-child, .gp-kw-quiet > svg:last-child { flex: none; opacity: .6; transition: transform var(--pr-t-hover, 120ms) var(--pr-ease-out); }
+.gp-kw-wake-meta::before { content: "·"; margin-right: calc(7px * var(--space-scale, 1)); }
+.gp-kw-wake-line > svg:last-child, .gp-kw-quiet > svg:last-child { flex: none; opacity: .6; transition: transform calc(var(--pr-t-hover, 120ms) * var(--motion-speed, 1)) var(--pr-ease-out); }
 .gp-kw-wake[data-open="true"] .gp-kw-wake-line > svg:last-child, .gp-kw-quiet[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
 .gp-kw-tick { flex: none; width: 5px; height: 5px; border-radius: 50%; background: color-mix(in srgb, var(--foreground) 28%, transparent); }
 /* The wake that is running: its dot is solid (the status line's dot is the
    one moving thing while a run works). */
 .gp-kw-wake[data-live="true"] .gp-kw-tick { background: var(--foreground); }
-.gp-kw-notes { align-self: stretch; display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; border-radius: 12px; background: color-mix(in srgb, var(--foreground) 3%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched);
-  animation: ppIn var(--pr-t-in, 220ms) var(--pr-ease-out) both; }
-.gp-kw-notes p { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--muted-foreground); white-space: pre-wrap; overflow-wrap: anywhere; }
+.gp-kw-notes { align-self: stretch; display: flex; flex-direction: column; gap: calc(6px * var(--space-scale, 1)); padding: calc(10px * var(--space-scale, 1)) calc(14px * var(--space-scale, 1)); border-radius: calc(12px * var(--radius-scale, 1)); background: color-mix(in srgb, var(--foreground) 3%, transparent); box-shadow: inset 0 0 0 calc(1px * var(--line-scale, 1)) var(--border-etched);
+  animation: ppIn var(--motion-enter-time, calc(var(--pr-t-in, 220ms) * var(--motion-speed, 1))) var(--motion-enter-ease, var(--pr-ease-out)) both; }
+.gp-kw-notes p { margin: 0; font-size: calc(12.5px * var(--text-scale, 1)); line-height: 1.55; color: var(--muted-foreground); white-space: pre-wrap; overflow-wrap: anywhere; }
 .gp-kw-notes p.is-empty { color: var(--placeholder); }
-.gp-kw-quietrows { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.gp-kw-quietrows { display: flex; flex-direction: column; align-items: center; gap: calc(4px * var(--space-scale, 1)); }
 
 /* A rest: the moon and when it ends. */
-.gp-kw-rest { align-self: center; display: inline-flex; align-items: center; gap: 6px; max-width: 90%; font-size: 11.5px; line-height: 1.4; color: var(--placeholder); }
+.gp-kw-rest { align-self: center; display: inline-flex; align-items: center; gap: calc(6px * var(--space-scale, 1)); max-width: 90%; font-size: calc(11.5px * var(--text-scale, 1)); line-height: 1.4; color: var(--placeholder); }
 .gp-kw-rest svg { flex: none; }
 .gp-kw-rest span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Where the run started, paused, resumed, ended. */
-.gp-kw-mark { align-self: center; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; font-size: 11.5px; color: var(--muted-foreground); }
+.gp-kw-mark { align-self: center; display: inline-flex; align-items: center; gap: calc(6px * var(--space-scale, 1)); padding: calc(3px * var(--space-scale, 1)) calc(10px * var(--space-scale, 1)); font-size: calc(11.5px * var(--text-scale, 1)); color: var(--muted-foreground); }
 .gp-kw-mark svg { flex: none; color: var(--placeholder); }
 .gp-kw-mark[data-code="done"] svg { color: var(--success); }
 .gp-kw-mark[data-code="paused"] { color: var(--placeholder); }
 
 /* Posts and the finish: the lead's messages, with what they did. */
 .gp-kw-bell { display: inline-flex; color: var(--placeholder); }
-.gp-kw-evidence { display: flex; align-items: flex-start; gap: 6px; margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
-.gp-kw-evidence svg { flex: none; margin-top: 3px; color: var(--success); }
-.gp-msg[data-finish="true"] .gp-bubble { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--success) 30%, var(--border-etched)); }
+.gp-kw-evidence { display: flex; align-items: flex-start; gap: calc(6px * var(--space-scale, 1)); margin: calc(6px * var(--space-scale, 1)) 0 0; font-size: calc(12px * var(--text-scale, 1)); line-height: 1.5; color: var(--muted-foreground); }
+.gp-kw-evidence svg { flex: none; margin-top: calc(3px * var(--space-scale, 1)); color: var(--success); }
+.gp-msg[data-finish="true"] .gp-bubble { box-shadow: inset 0 0 0 calc(1px * var(--line-scale, 1)) color-mix(in srgb, var(--success) 30%, var(--border-etched)); }
 
 /* The finish card's verification: each check ✓ / ✗, the review, the repair rounds. */
-.gp-kw-fin { margin: 10px 0 0; padding: 9px 12px 8px; border-radius: 10px; background: color-mix(in srgb, var(--foreground) 3%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched); }
-.gp-kw-fin-head { margin: 0 0 5px; font-size: 11.5px; color: var(--placeholder); }
-.gp-kw-fin-checks, .gp-kw-fin-issues { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; }
-.gp-kw-fin-checks li, .gp-kw-fin-issues li { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12.5px; line-height: 1.45; color: var(--foreground); }
+.gp-kw-fin { margin: calc(10px * var(--space-scale, 1)) 0 0; padding: calc(9px * var(--space-scale, 1)) calc(12px * var(--space-scale, 1)) calc(8px * var(--space-scale, 1)); border-radius: calc(10px * var(--radius-scale, 1)); background: color-mix(in srgb, var(--foreground) 3%, transparent); box-shadow: inset 0 0 0 calc(1px * var(--line-scale, 1)) var(--border-etched); }
+.gp-kw-fin-head { margin: 0 0 calc(5px * var(--space-scale, 1)); font-size: calc(11.5px * var(--text-scale, 1)); color: var(--placeholder); }
+.gp-kw-fin-checks, .gp-kw-fin-issues { display: flex; flex-direction: column; gap: calc(3px * var(--space-scale, 1)); margin: 0; padding: 0; list-style: none; }
+.gp-kw-fin-checks li, .gp-kw-fin-issues li { display: flex; align-items: baseline; gap: calc(8px * var(--space-scale, 1)); min-width: 0; font-size: calc(12.5px * var(--text-scale, 1)); line-height: 1.45; color: var(--foreground); }
 .gp-kw-fin-mark { flex: none; width: 12px; text-align: center; font-weight: 600; color: var(--placeholder); }
 .gp-kw-fin-checks li[data-tone="ok"] .gp-kw-fin-mark { color: var(--success); }
 .gp-kw-fin-checks li[data-tone="bad"] .gp-kw-fin-mark, .gp-kw-fin-issues .gp-kw-fin-mark { color: var(--danger); }
 .gp-kw-fin-name { flex: 0 1 auto; min-width: 0; }
-.gp-kw-fin-detail { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--placeholder); }
-.gp-kw-fin-review { margin: 7px 0 0; font-size: 12px; line-height: 1.45; color: var(--muted-foreground); }
-.gp-kw-fin-issues { margin-top: 3px; }
+.gp-kw-fin-detail { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(11px * var(--text-scale, 1)); color: var(--placeholder); }
+.gp-kw-fin-review { margin: calc(7px * var(--space-scale, 1)) 0 0; font-size: calc(12px * var(--text-scale, 1)); line-height: 1.45; color: var(--muted-foreground); }
+.gp-kw-fin-issues { margin-top: calc(3px * var(--space-scale, 1)); }
 .gp-kw-fin-issues li { color: var(--secondary-foreground); }
-.gp-kw-fin-rounds { margin: 6px 0 0; font-size: 11.5px; color: var(--placeholder); }
+.gp-kw-fin-rounds { margin: calc(6px * var(--space-scale, 1)) 0 0; font-size: calc(11.5px * var(--text-scale, 1)); color: var(--placeholder); }
 
 /* Stuck on the same failure: what Prism posted (the bell, like 需要你, is the only colour). */
-.gp-kw-blocker { align-self: stretch; max-width: min(640px, 100%); margin: 2px auto; padding: 11px 14px 10px; border-radius: 12px; background: color-mix(in srgb, var(--foreground) 3%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched);
-  animation: ppIn var(--pr-t-in, 220ms) var(--pr-ease-out) both; }
+.gp-kw-blocker { align-self: stretch; max-width: min(640px, 100%); margin: 2px auto; padding: calc(11px * var(--space-scale, 1)) calc(14px * var(--space-scale, 1)) calc(10px * var(--space-scale, 1)); border-radius: calc(12px * var(--radius-scale, 1)); background: color-mix(in srgb, var(--foreground) 3%, transparent); box-shadow: inset 0 0 0 calc(1px * var(--line-scale, 1)) var(--border-etched);
+  animation: ppIn var(--motion-enter-time, calc(var(--pr-t-in, 220ms) * var(--motion-speed, 1))) var(--motion-enter-ease, var(--pr-ease-out)) both; }
 .gp-kw-blocker[data-quiet="true"] { animation: none; }
-.gp-kw-blocker-head { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--foreground); }
+.gp-kw-blocker-head { display: flex; align-items: center; gap: calc(7px * var(--space-scale, 1)); font-size: calc(13px * var(--text-scale, 1)); color: var(--foreground); }
 .gp-kw-blocker-head svg { flex: none; color: var(--warning); }
 .gp-kw-blocker-head b { font-weight: 600; }
-.gp-kw-blocker-sub { margin: 3px 0 0 19px; font-size: 12px; color: var(--muted-foreground); }
-.gp-kw-blocker-dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 9px 0 0 19px; font-size: 12.5px; line-height: 1.5; }
+.gp-kw-blocker-sub { margin: calc(3px * var(--space-scale, 1)) 0 0 calc(19px * var(--space-scale, 1)); font-size: calc(12px * var(--text-scale, 1)); color: var(--muted-foreground); }
+.gp-kw-blocker-dl { display: grid; grid-template-columns: auto 1fr; gap: calc(4px * var(--space-scale, 1)) calc(12px * var(--space-scale, 1)); margin: calc(9px * var(--space-scale, 1)) 0 0 calc(19px * var(--space-scale, 1)); font-size: calc(12.5px * var(--text-scale, 1)); line-height: 1.5; }
 .gp-kw-blocker-dl dt { color: var(--placeholder); white-space: nowrap; }
 .gp-kw-blocker-dl dd { margin: 0; min-width: 0; color: var(--secondary-foreground); overflow-wrap: anywhere; }
-.gp-kw-blocker-dl dd.pr-mono { font-size: 11.5px; }
-.gp-kw-blocker-dl ul { margin: 0; padding: 0 0 0 14px; }
+.gp-kw-blocker-dl dd.pr-mono { font-size: calc(11.5px * var(--text-scale, 1)); }
+.gp-kw-blocker-dl ul { margin: 0; padding: 0 0 0 calc(14px * var(--space-scale, 1)); }
 .gp-kw-blocker-dl li { margin: 0 0 1px; }
 
 /* Requests that wait for you. */
-.gp-kw-req-cmd { margin: 0; padding: 9px 12px 10px; border-radius: 10px; font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--foreground);
-  background: color-mix(in srgb, var(--foreground) 3.5%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched); }
-.gp-kw-req-foot { min-width: 0; padding: 0 8px; font-size: 11.5px; line-height: 1.4; color: var(--placeholder); }
+.gp-kw-req-cmd { margin: 0; padding: calc(9px * var(--space-scale, 1)) calc(12px * var(--space-scale, 1)) calc(10px * var(--space-scale, 1)); border-radius: calc(10px * var(--radius-scale, 1)); font-size: calc(13px * var(--text-scale, 1)); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--foreground);
+  background: color-mix(in srgb, var(--foreground) 3.5%, transparent); box-shadow: inset 0 0 0 calc(1px * var(--line-scale, 1)) var(--border-etched); }
+.gp-kw-req-foot { min-width: 0; padding: 0 calc(8px * var(--space-scale, 1)); font-size: calc(11.5px * var(--text-scale, 1)); line-height: 1.4; color: var(--placeholder); }
 .pr-ask-foot .gp-kw-req-foot { padding: 0; }
 
 /* What is asked, as in the approval box (approval.js), on the card itself. */
 .ag-v2-stage .pr-approve.is-inline.is-card { max-height: none; padding: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
 
 /* While you were away. */
-.gp-kw-away { display: flex; flex-direction: column; gap: 8px; margin: 4px 0; padding: 13px 14px 12px 16px; border-radius: var(--pc-radius, 16px); box-shadow: inset 0 0 0 1px var(--pc-edge), var(--pc-lift); background: var(--pc-fill);
-  animation: ppIn var(--pr-t-in, 220ms) var(--pr-ease-out) both; }
-.gp-kw-away-head { display: flex; align-items: baseline; gap: 8px; }
-.gp-kw-away-head b { font: 600 13px/1.3 var(--ag-v2-font-sans); color: var(--foreground); }
-.gp-kw-away-head span { font-size: 11.5px; color: var(--placeholder); }
-.gp-kw-away-sum { margin: 0; font-size: 13px; line-height: 1.55; color: var(--secondary-foreground); }
-.gp-kw-away-act { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.gp-kw-away-act .pp-ghost svg { margin-right: 4px; }
+.gp-kw-away { display: flex; flex-direction: column; gap: calc(8px * var(--space-scale, 1)); margin: calc(4px * var(--space-scale, 1)) 0; padding: calc(13px * var(--space-scale, 1)) calc(14px * var(--space-scale, 1)) calc(12px * var(--space-scale, 1)) calc(16px * var(--space-scale, 1)); border-radius: calc(var(--pc-radius, 16px) * var(--radius-scale, 1)); box-shadow: inset 0 0 0 calc(1px * var(--line-scale, 1)) var(--pc-edge), var(--pc-lift); background: var(--pc-fill);
+  animation: ppIn var(--motion-enter-time, calc(var(--pr-t-in, 220ms) * var(--motion-speed, 1))) var(--motion-enter-ease, var(--pr-ease-out)) both; }
+.gp-kw-away-head { display: flex; align-items: baseline; gap: calc(8px * var(--space-scale, 1)); }
+.gp-kw-away-head b { font: 600 calc(13px * var(--text-scale, 1))/1.3 var(--ag-v2-font-sans); color: var(--foreground); }
+.gp-kw-away-head span { font-size: calc(11.5px * var(--text-scale, 1)); color: var(--placeholder); }
+.gp-kw-away-sum { margin: 0; font-size: calc(13px * var(--text-scale, 1)); line-height: 1.55; color: var(--secondary-foreground); }
+.gp-kw-away-act { display: flex; align-items: center; gap: calc(6px * var(--space-scale, 1)); flex-wrap: wrap; }
+.gp-kw-away-act .pp-ghost svg { margin-right: calc(4px * var(--space-scale, 1)); }
 
 /* ── The groups list and the panel ───────────────────────────────────────── */
-.gp-kw-rowst { display: inline-flex; align-items: center; gap: 5px; }
+.gp-kw-rowst { display: inline-flex; align-items: center; gap: calc(5px * var(--space-scale, 1)); }
 .gp-kw-rowst svg { flex: none; color: var(--placeholder); }
 .gp-kw-rowst[data-kw="needs_you"] { color: var(--warning); }
 .gp-kw-rowst[data-kw="needs_you"] svg { color: var(--warning); }
 .gp-kw-all[data-stopped="true"] { color: var(--warning); }
 
 /* Limits in the panel's menu: a row of choices each. */
-.gp-kw-seg { display: flex; align-items: center; gap: 8px; padding: 5px 8px; }
-.gp-kw-seg-l { flex: none; width: 64px; font-size: 12px; color: var(--muted-foreground); }
-.gp-kw-seg-opts { display: flex; flex-wrap: wrap; gap: 3px; }
-.gp-kw-seg-b { all: unset; box-sizing: border-box; min-width: 34px; height: 24px; padding: 0 7px; border-radius: 7px; cursor: pointer; text-align: center; font: 500 11.5px/24px var(--ag-v2-font-sans); color: var(--secondary-foreground);
-  font-variant-numeric: tabular-nums; transition: background-color var(--pr-t-hover, 120ms) ease; }
+.gp-kw-seg { display: flex; align-items: center; gap: calc(8px * var(--space-scale, 1)); padding: calc(5px * var(--space-scale, 1)) calc(8px * var(--space-scale, 1)); }
+.gp-kw-seg-l { flex: none; width: 64px; font-size: calc(12px * var(--text-scale, 1)); color: var(--muted-foreground); }
+.gp-kw-seg-opts { display: flex; flex-wrap: wrap; gap: calc(3px * var(--space-scale, 1)); }
+.gp-kw-seg-b { all: unset; box-sizing: border-box; min-width: 34px; height: 24px; padding: 0 calc(7px * var(--space-scale, 1)); border-radius: calc(7px * var(--radius-scale, 1)); cursor: pointer; text-align: center; font: 500 calc(11.5px * var(--text-scale, 1))/calc(24px * var(--text-scale, 1)) var(--ag-v2-font-sans); color: var(--secondary-foreground);
+  font-variant-numeric: tabular-nums; transition: background-color calc(var(--pr-t-hover, 120ms) * var(--motion-speed, 1)) var(--motion-ease, ease); }
 .gp-kw-seg-b:hover { background: var(--hover-wash); }
-.gp-kw-seg-b[aria-checked="true"] { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 9%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched); }
+.gp-kw-seg-b[aria-checked="true"] { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 9%, transparent); box-shadow: inset 0 0 0 calc(1px * var(--line-scale, 1)) var(--border-etched); }
 .gp-kw-seg-b:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
 
 @media (prefers-reduced-motion: reduce) {
@@ -288,7 +288,7 @@
 }
 
 /* New rows enter like messages do; history comes in still (data-quiet). */
-.gp-kw-wake, .gp-kw-rest, .gp-kw-mark, .gp-kw-quietwrap { animation: ppIn var(--pr-t-in, 220ms) var(--pr-ease-out) both; }
+.gp-kw-wake, .gp-kw-rest, .gp-kw-mark, .gp-kw-quietwrap { animation: ppIn var(--motion-enter-time, calc(var(--pr-t-in, 220ms) * var(--motion-speed, 1))) var(--motion-enter-ease, var(--pr-ease-out)) both; }
 
 /* ── In a chat (one agent) ───────────────────────────────────────────────── */
 /* The same rows as the room, in the conversation's column. History comes in
@@ -297,20 +297,20 @@
 .pr-stream > .gp-kw-wake, .pr-stream > .gp-kw-quietwrap { margin: 2px 0; }
 .pr-stream > .gp-kw-rest, .pr-stream > .gp-kw-mark { margin: 0 0 2px; }
 /* An opened wake's work: set in from the column, a hairline at its left. */
-.pr-stream > .pr-kw-in { margin-left: 12px; padding-left: 14px; box-shadow: inset 1px 0 0 var(--border-etched); }
+.pr-stream > .pr-kw-in { margin-left: calc(12px * var(--space-scale, 1)); padding-left: calc(14px * var(--space-scale, 1)); box-shadow: inset 1px 0 0 var(--border-etched); }
 .pr-stream > .pr-kw-in.pr-turn-foot { box-shadow: none; }
 
 /* A post or the finish: the agent's message to you, with what it is. */
-.pr-kw-post { display: flex; flex-direction: column; gap: 6px; }
-.pr-kw-post-kind { display: inline-flex; align-items: center; gap: 4px; height: 20px; font: 500 11px/1 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.pr-kw-post { display: flex; flex-direction: column; gap: calc(6px * var(--space-scale, 1)); }
+.pr-kw-post-kind { display: inline-flex; align-items: center; gap: calc(4px * var(--space-scale, 1)); height: 20px; font: 500 calc(11px * var(--text-scale, 1))/1 var(--ag-v2-font-sans); color: var(--muted-foreground); }
 .pr-kw-post-kind svg { flex: none; color: var(--placeholder); }
 .pr-kw-post[data-finish="true"] .pr-kw-post-kind svg { color: var(--success); }
-.pr-kw-post-time { font-size: 11px; color: var(--placeholder); font-variant-numeric: tabular-nums; }
+.pr-kw-post-time { font-size: calc(11px * var(--text-scale, 1)); color: var(--placeholder); font-variant-numeric: tabular-nums; }
 .pr-kw-post-body { margin: 0; }
 .pr-kw-post .gp-kw-evidence { margin: 0; }
-.pr-kw-asks { margin: 6px 0 2px; }
+.pr-kw-asks { margin: calc(6px * var(--space-scale, 1)) 0 2px; }
 /* The room sets it in past the faces; a chat has none. */
-.pr-stream > .gp-kw-away { margin: 6px 0 2px; }
+.pr-stream > .gp-kw-away { margin: calc(6px * var(--space-scale, 1)) 0 2px; }
 
 /* No editing or rewinding while a run builds on the history. */
 #stream[data-kw="active"] :is(.pr-rewind-btn, .pr-edit-btn) { display: none; }
@@ -321,7 +321,7 @@
    edge to edge; the icon lines up with the text below it, the buttons with
    the box's send key. */
 #input-box .pr-kw-slot:empty { display: none; }
-.pr-composer .gp-kw-row { margin: -6px -8px 2px; padding: 10px 8px 10px 14px; }
+.pr-composer .gp-kw-row { margin: calc(-6px * var(--space-scale, 1)) calc(-8px * var(--space-scale, 1)) 2px; padding: calc(10px * var(--space-scale, 1)) calc(8px * var(--space-scale, 1)) calc(10px * var(--space-scale, 1)) calc(14px * var(--space-scale, 1)); }
 /* With a run in the box its row says where it stands and what it has used:
    the status line under the text keeps only the context ring (no second money
    figure, no speed beside the row's own "working"). */
@@ -329,8 +329,11 @@
 #input-box[data-kw="run"] .ag-v2-telemetry-stream :is([data-tele="speed"], [data-tele="cost"]) + .ag-v2-tele-sep { display: none; }
 
 /* The sidebar: a chat whose run rests, waits for you, is paused or works. */
-.pr-row-kw { position: relative; z-index: 2; flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: 6px; color: var(--placeholder); transition: opacity var(--pr-t-hover, 120ms) ease; }
+.pr-row-kw { position: relative; z-index: 2; flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: calc(6px * var(--space-scale, 1)); color: var(--placeholder); transition: opacity calc(var(--pr-t-hover, 120ms) * var(--motion-speed, 1)) var(--motion-ease, ease); }
 .pr-row-kw[data-kw="needs_you"] { color: var(--warning); }
 .pr-row-kw[data-kw="working"] { color: var(--muted-foreground); }
 .ag-v2-stage [data-testid="conversation-row-sidebar"]:hover .pr-row-kw { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .pr-row-kw { transition: none; } }
+
+/* The row as a theme draws it (parts.js): Prism keeps the frame and the menu. */
+.gp-kw-row.is-part { display: block; position: relative; }

@@ -12,6 +12,7 @@ import { t, onLang } from '../i18n.js';
 import { hasProviders, loadPresets, presetsNow, presetById, logoHtml } from './core.js';
 import { homeMarkHtml } from '../home-mark.js';
 import { openAddPalette, openPresetForm } from './palette.js';
+import { describe } from '../theme-hooks.js';
 
 const CLOUD = ['deepseek', 'openai', 'anthropic', 'gemini'];
 const SELF = ['ollama', 'lmstudio'];
@@ -33,6 +34,33 @@ function cardHtml() {
     <button type="button" class="pv-onb-more" data-onb-more="all">${t('onb.more')}<kbd>⌘K</kbd></button>
   </div>`;
 }
+
+/** The same card as data, for a theme's home (part `home`); null once a provider is set up. */
+export function firstRunModel() {
+  if (hasProviders()) return null;
+  const tile = (id) => ({ id, name: presetById(id)?.name || id, logo: logoHtml(presetById(id) || { logo: id === 'anthropic' ? 'claude' : id }, 22).s });
+  return {
+    title: t('onb.title'),
+    sub: t('onb.sub'),
+    presets: CLOUD.map(tile),
+    selfLabel: t('onb.self'),
+    servers: SELF.map((id) => ({ id, name: presetById(id)?.name || (id === 'ollama' ? 'Ollama' : 'LM Studio') })),
+    moreServers: t('onb.moreServers'),
+    more: t('onb.more'),
+    moreKbd: '⌘K',
+  };
+}
+export const firstRunActs = {
+  preset: (id) => openPresetForm(id),
+  moreServers: () => openAddPalette({ servers: true }),
+  moreProviders: () => openAddPalette({ servers: false }),
+};
+
+// A theme's `first-run`, the card by itself.
+describe('first-run', () => {
+  const props = firstRunModel();
+  return props && { props, act: firstRunActs };
+});
 
 function slotInner() {
   if (hasProviders()) return homeMarkHtml();

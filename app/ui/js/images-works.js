@@ -11,6 +11,7 @@ import { confirmDialog } from './dialogs.js';
 import { preview, cachedPreview, shapeOf, countText, star, removeImages, download, fileName } from './images-data.js';
 import { openViewer } from './images-viewer.js';
 import { isVideo, clock } from './images-media.js';
+import { describe, redraw } from './theme-hooks.js';
 
 const EDGE = 640;
 /** Nothing in the wall is narrower or wider than this for its height. */
@@ -56,6 +57,7 @@ export function initWorks(el) {
       drawWall();
     }
   });
+  describe('works-grid', () => ({ props: wallModel(), act: wallActs }));
   on('images-changed', () => shown() && refreshWorks());
   onLang(() => works && draw());
 }
@@ -143,20 +145,76 @@ function cellHtml({ w, cover, paths }) {
   </div>`;
 }
 
-function drawWall() {
-  const wall = $('.ig-wall', root);
-  const list = cells();
-  if (!list.length) {
-    const text = works == null ? (failed ? t('ig.worksFailed') : '') : !works.length ? t('ig.worksNone') : query.trim() ? t('ig.worksNoHit', { q: query.trim() }) : t(shows === 'stars' ? 'ig.worksNoStar' : 'ig.worksNone');
-    morph(wall, text ? html`<p class="ig-works-note" data-key="note">${text}</p>` : html``);
-    return;
-  }
+const emptyNote = () => (works == null ? (failed ? t('ig.worksFailed') : '') : !works.length ? t('ig.worksNone') : query.trim() ? t('ig.worksNoHit', { q: query.trim() }) : t(shows === 'stars' ? 'ig.worksNoStar' : 'ig.worksNone'));
+
+function byDay(list) {
   const days = [];
   for (const c of list) {
     const d = dayOf(c.w.created_at);
     if (days[days.length - 1]?.d !== d) days.push({ d, cells: [] });
     days[days.length - 1].cells.push(c);
   }
+  return days;
+}
+
+// A theme's `works-grid`. It reads pictures as it needs them (`load`).
+function wallModel() {
+  const list = cells();
+  return {
+    note: list.length ? '' : emptyNote(),
+    picking,
+    days: byDay(list).map((x) => ({
+      label: x.d,
+      cells: x.cells.map(({ w, cover, paths }) => ({
+        gen: w.id,
+        path: cover,
+        at: w.created_at,
+        src: cachedPreview(cover, EDGE) || '',
+        ratio: clampShape(shapeOf(w, w.images.indexOf(cover))),
+        prompt: w.prompt,
+        starred: !!w.starred?.includes(cover),
+        selected: picking && paths.every((p) => picked.has(p)),
+        video: isVideo(cover),
+        mark: isVideo(cover) ? clock(w.seconds || 0) : paths.length > 1 ? countText(paths.length) : '',
+      })),
+    })),
+    labels: { star: t('ig.star'), unstar: t('ig.unstar') },
+  };
+}
+
+/** Presses `what` in the cell of a picture; `box`: where the theme drew it (the viewer grows out of it). */
+function pressCell(path, gen, what, box) {
+  const el = [...root.querySelectorAll('.ig-work')].find((c) => c.dataset.path === path && c.dataset.gen === gen);
+  if (!el) return;
+  if (box) el.getBoundingClientRect = () => DOMRect.fromRect(box);
+  el.querySelector(`[data-wk="${what}"]`)?.click();
+  delete el.getBoundingClientRect;
+}
+
+const wallActs = {
+  /** The picture's address; fails when it can't be read. */
+  load: (path) => preview(path, EDGE),
+  open: (path, gen, box) => pressCell(path, gen, 'open', box),
+  star: (path, gen) => pressCell(path, gen, 'star'),
+  // Picks or unpicks one, starting to choose several if need be.
+  select: (path, gen) => {
+    if (!picking) {
+      picking = true;
+      draw();
+    }
+    pressCell(path, gen, 'open');
+  },
+};
+
+function drawWall() {
+  const wall = $('.ig-wall', root);
+  const list = cells();
+  if (!list.length) {
+    const text = emptyNote();
+    morph(wall, text ? html`<p class="ig-works-note" data-key="note">${text}</p>` : html``);
+    return;
+  }
+  const days = byDay(list);
   morph(wall, html`${days.map((x) => html`<section class="ig-day" data-key="day-${x.d}"><h2>${x.d}</h2><div class="ig-day-wall">${x.cells.map(cellHtml)}</div></section>`)}`);
   for (const el of wall.querySelectorAll('.ig-work')) if (!el.querySelector('img').getAttribute('src')) near.observe(el);
 }

@@ -13,9 +13,10 @@
 // head has the stage in words, the time, and a neutral hairline that never
 // passes 90% on its own. The images come into focus out of it, staggered.
 
+import { describe, redraw, pressOn } from './theme-hooks.js';
 import { state, emit, on } from './state.js';
 import { transport } from './transport.js';
-import { html, setHtml, morph, $, lsGet, lsSet } from './util.js';
+import { html, setHtml, morph, $, lsGet, lsSet, pace, curve } from './util.js';
 import { icon, modelLogo } from './icons.js';
 import { t, onLang } from './i18n.js';
 import { parseErr, providerLabel } from './providers/core.js';
@@ -69,6 +70,7 @@ let mode = 'image';
 let film = { model: null, tier: null, ratio: 'auto', seconds: null, audio: true };
 let starting = false; // a video is on its way to the engine
 let refs = []; // reference images in the box: { id, name, path?, w?, h? } (no path: being read)
+let dragging = false; // files are being dragged over the window
 let pop = null; // open popover of the box: 'model' | 'size' | 'more' | 'film'
 let find = ''; // what is looked for among the models
 
@@ -144,6 +146,7 @@ function learnMs(model, n, ms) {
 // ── View ────────────────────────────────────────────────────────────────────
 
 export function initImages(el) {
+  describe('image-composer', () => ({ props: composerModel(), act: composerActs }));
   root = el;
   setHtml(
     root,
@@ -188,6 +191,11 @@ export function initImages(el) {
     if (root.dataset.empty === 'true') renderFeed();
     else if (films().length) renderFeed({ stay: true });
   });
+  on('parts', () => queueMicrotask(() => { // (the icons may be the theme's; after its parts have gone)
+    if (!root.firstElementChild) return;
+    renderDock();
+    renderFeed({ stay: true });
+  }));
   // A provider added, removed or changed in Settings.
   let sig = '';
   on('config', () => {
@@ -389,7 +397,7 @@ function develop(card, img, i) {
       { opacity: 1, filter: 'blur(16px)', offset: 0.35 },
       { opacity: 1, filter: 'blur(0px)', transform: 'none' },
     ],
-    { duration: 1100, delay: 160 + d, easing: 'cubic-bezier(.23,1,.32,1)', fill: 'backwards' },
+    { duration: 1100, delay: 160 + d, easing: curve('--pr-ease-out', 'cubic-bezier(.23,1,.32,1)'), fill: 'backwards' },
   );
 }
 
@@ -493,7 +501,7 @@ function updateOne(pend) {
   if (st.dataset.k !== stage) {
     st.dataset.k = stage;
     st.textContent = t(stage);
-    if (!reduce()) st.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: 'ease-out' });
+    if (!reduce()) st.animate([{ opacity: 0 }, { opacity: 1 }], { duration: pace(240), easing: 'ease-out' });
   }
   const tm = el.querySelector('.ig-time');
   tm.textContent = timeTxt;
@@ -673,6 +681,106 @@ function filmEndHtml(m, blocked) {
     ${sendKeyHtml({ hook: 'data-ig="generate"', testid: 'image-generate', label: t('ig.generate'), title: [t('ig.generate'), ...facts, 'Enter'].join(' · '), disabled: blocked || starting })}`;
 }
 
+// ── A theme's message box (part `image-composer`) ───────────────────────────
+
+/** The choices of the size pop-overs, as data. */
+function choices() {
+  const v = filming();
+  const m = v ? filmModel() : model();
+  if (!m) return [];
+  const row = (id, label, value, options) => ({ id, label, value, options });
+  const opt = (value, label, off = '') => ({ value, label, disabled: !!off, why: off });
+  if (v) {
+    const c = m.caps;
+    const s = filmNow();
+    const { min, max, only } = lengths(c, refs.length);
+    return [
+      row('ratio', t('ig.ratio'), s.ratio, ['auto', ...c.ratios].map((r) => opt(r, r === 'auto' ? t(refs.length ? 'ig.v.asFrame' : 'ig.auto') : r))),
+      row('tier', t('ig.tier'), s.tier, c.tiers.map((x) => opt(x.id, x.id))),
+      only
+        ? row('seconds', t('ig.v.length'), s.seconds, only.map((n) => opt(n, secsText(n))))
+        : { ...row('seconds', t('ig.v.length'), s.seconds, []), min, max, text: secsText(s.seconds) },
+    ];
+  }
+  const c = caps();
+  const s = now();
+  const ratios = c.ratios.length ? [...(c.auto ? ['auto'] : []), ...c.ratios] : [];
+  return [
+    ratios.length && row('ratio', t('ig.ratio'), s.ratio, ratios.map((r) => opt(r, r === 'auto' ? t('ig.auto') : r))),
+    c.tiers.length > 1 && row('tier', t('ig.tier'), s.free ? '' : s.tier, c.tiers.map((x) => opt(x.id, x.id, s.free ? t('ig.tierFree') : x.text_only && refs.length ? t('ig.tierText', { t: x.id }) : ''))),
+    c.count > 1 && row('count', t('ig.countLabel'), s.n, Array.from({ length: c.count }, (_, i) => opt(i + 1, String(i + 1)))),
+    c.quality?.length && row('quality', t('ig.quality'), s.quality, c.quality.map((q) => opt(q, qualityText(q)))),
+  ].filter(Boolean);
+}
+
+function composerModel() {
+  const v = filming();
+  const m = v ? filmModel() : model();
+  const list = v ? state.videoModels : models;
+  const c = v ? null : caps();
+  const full = state.imagePending.size >= AT_ONCE;
+  const maxRefs = limits().max;
+  return {
+    mode: v ? 'video' : 'image',
+    modes: models.length && state.videoModels.length ? [{ value: 'image', label: t('ig.v.images') }, { value: 'video', label: t('ig.v.videos') }] : null,
+    prompt: $('.ig-input', dock)?.value || '',
+    placeholder: $('.ig-input', dock)?.placeholder || '',
+    busy: pendingFor(state.activeImage).length > 0,
+    canSend: !!m && !refProblem() && refs.every((r) => r.path) && !(v ? starting : full),
+    models: list.map((x) => ({ value: key(x), label: x.name || x.id, icon: modelLogo(x.provider, x.id, 16).s, group: providerLabel(x.provider), current: x === m })),
+    options: choices(),
+    seed: c?.seed ? { value: opts.seed } : null,
+    negative: c?.negative ? { value: opts.negative, max: c.negative } : null,
+    sound: v && m?.caps.audio ? filmNow().audio : null,
+    refs: refs.map((r, i) => ({ index: i, src: (r.path && cachedThumb(r.path)) || '', loading: !r.path })),
+    canAddRef: refs.length < maxRefs,
+    dragging,
+    problem: refProblem() || '',
+    labels: {
+      send: full ? t('ig.full', { n: AT_ONCE }) : t('ig.generate'), model: t(v ? 'ig.v.model' : 'ig.model'), setup: t('ig.setup'), addRef: t('ig.refAdd'),
+      seed: t('ig.seed'), seedAny: t('ig.seedAny'), seedRoll: t('ig.seedRoll'), seedClear: t('ig.seedClear'), negative: t('ig.negative'), negativePlaceholder: t('ig.negativePh'),
+      sound: t('ig.v.soundTip'), size: t(v ? 'ig.v.sizePop' : 'ig.sizePop'), more: t('ig.more'), drop: t(v ? 'ig.v.drop' : 'ig.drop'),
+    },
+  };
+}
+
+/** What Prism's own click handler is asked for, without its button. */
+const press = (data) => pressOn(root, data);
+
+/** The same as typing in Prism's own field. */
+function type(selector, value) {
+  const el = $(selector, dock);
+  if (!el) return false;
+  el.value = value;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  return true;
+}
+
+const composerActs = {
+  setPrompt: (text) => type('.ig-input', text),
+  send: () => generate(),
+  setMode,
+  model(value) {
+    (filming() ? film : opts).model = value;
+    saveOpts();
+    renderDock();
+  },
+  option: (id, value) => press({ ig: `pick-${id}`, v: String(value) }),
+  sound: () => press({ ig: 'sound' }),
+  seed(value) {
+    opts.seed = value === '' || value == null ? null : Math.min(2147483647, +value);
+    renderDock();
+  },
+  seedRoll: () => press({ ig: 'seed-roll' }),
+  negative(text) {
+    opts.negative = String(text);
+    renderDock();
+  },
+  addRef: () => press({ ig: 'ref-add' }),
+  removeRef: (i) => refs[i] && removeRef(refs[i].id),
+  setup: () => press({ ig: 'setup' }),
+};
+
 function renderDock() {
   if (!dock) return;
   const v = filming();
@@ -709,6 +817,7 @@ ${draft}</textarea>
       </div>`,
   );
   autosize($('.ig-input', dock));
+  redraw('image-composer');
   if (follow) scrollBottom(); // the box may have grown
   for (const r of refs) if (r.path && !cachedThumb(r.path) && !r.asked) {
     r.asked = true;
@@ -830,7 +939,12 @@ function initDrop() {
   let last = 0;
   let depth = 0;
   const here = () => state.view === 'images' && state.imagesPage !== 'works' && !noModels() && !document.querySelector('.ig-lightbox');
-  const veil = (on) => $('.ig-composer', dock)?.setAttribute('data-drop', String(!!on));
+  const veil = (on) => {
+    $('.ig-composer', dock)?.setAttribute('data-drop', String(!!on));
+    if (dragging === !!on) return;
+    dragging = !!on;
+    redraw('image-composer');
+  };
   const files = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
   const take = (add, list) => {
     if (!here() || !list.length || Date.now() - last < 600) return;
@@ -1199,7 +1313,7 @@ async function onClick(e) {
       const phrase = t(`ig.sp.${a.dataset.k}`);
       setPrompt(ta.value.trim() ? `${ta.value.trim().replace(/[，,。.]$/, '')}，${phrase}` : phrase);
       ta.setSelectionRange(0, 0);
-      a.animate([{ transform: 'scale(.96)' }, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.23,1,.32,1)' });
+      a.animate([{ transform: 'scale(.96)' }, { transform: 'none' }], { duration: pace(220), easing: curve('--pr-ease-out', 'cubic-bezier(.23,1,.32,1)') });
       break;
     }
     case 'suggest':

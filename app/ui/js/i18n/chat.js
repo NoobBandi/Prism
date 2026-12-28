@@ -2,12 +2,20 @@
 // thinking / tools and file attachments. Merged into the main dictionaries by
 // ../i18n.js; keys here override nothing that already exists there.
 export const zhTW = {
+  'chat.quote': '引用',
+  'chat.quoted': '引用的文字',
+  'chat.more': '顯示全部',
+  'chat.less': '收合',
   // ── Attachments: composer chips, the drop veil, the vision notice ──
   'att.add': '附加檔案',
   'att.addHint': '附加圖片、文字／程式碼檔、PDF 或 Word（也能拖放或貼上）',
   'att.drop': '放這裡附加檔案',
   'att.tooMany': '一次最多附加 {n} 個檔案',
   'att.remove': '移除',
+  'att.preview': '圖片預覽',
+  'att.zoomIn': '放大',
+  'att.zoomOut': '縮小',
+  'att.rotate': '旋轉',
   'att.text': '文字',
   'att.pages': '{n} 頁',
   'att.truncated': '已截斷',
@@ -38,12 +46,20 @@ export const zhTW = {
 };
 
 export const en = {
+  'chat.quote': 'Quote',
+  'chat.quoted': 'Quoted words',
+  'chat.more': 'Show all',
+  'chat.less': 'Show less',
   // ── Attachments: composer chips, the drop veil, the vision notice ──
   'att.add': 'Attach files',
   'att.addHint': 'Attach images, text / code files, PDFs or Word docs (drag-drop and paste work too)',
   'att.drop': 'Drop files here',
   'att.tooMany': 'Up to {n} files at a time',
   'att.remove': 'Remove',
+  'att.preview': 'Image preview',
+  'att.zoomIn': 'Zoom in',
+  'att.zoomOut': 'Zoom out',
+  'att.rotate': 'Rotate',
   'att.text': 'Text',
   'att.pages': '{n} pages',
   'att.truncated': 'truncated',

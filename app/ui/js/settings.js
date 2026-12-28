@@ -7,11 +7,12 @@
 
 import { state, emit, on } from './state.js';
 import { transport } from './transport.js';
-import { html, setHtml, morph, $, debounce, lsSet, settleIn } from './util.js';
+import { html, setHtml, morph, $, debounce, lsSet, settleIn, deepActive, raw, esc } from './util.js';
 import { icon } from './icons.js';
 import { brandMark } from './brand.js';
 import { t, onLang, LANGUAGES, setLang, getLang } from './i18n.js';
-import { THEMES, MOTION_TIERS, applyTheme, applyMotion, applySerif } from './theme.js';
+import { MOTION_TIERS, applyMotion, applySerif } from './theme.js';
+import { lookHtml, mountLook, onLookClick, onLookInput, onLookKey } from './look-page.js';
 import { EFFORTS } from './effort.js';
 import { toggleFeature, featuresPageHtml } from './features.js';
 import { setEnabled as setMascot, setPresence } from './mascot.js';
@@ -22,12 +23,16 @@ import {
   initProvidersPage, providersPageHtml, onProvidersOpen, onProvidersClick, onProvidersInput, onProvidersChange, onProvidersKey,
 } from './providers/page.js';
 import { initSkillsPage, loadSkills, skillsPageHtml, onSkillsClick } from './skills-page.js';
+import { initThemesPage, loadThemes, onThemesClick } from './themes-page.js';
 import { connectorsPageHtml, onConnectorsClick, resetConnectors } from './connectors-page.js';
 import { initMcpPage, loadMcp, mcpPageHtml, onMcpClick } from './mcp-page.js';
 import { initHostsPage, loadHostsPage, hostsPageHtml, onHostsClick, onHostsChange } from './hosts-page.js';
 import { updateState, checkForUpdate, installUpdate } from './updater.js';
 import { confirmDialog } from './dialogs.js';
 import { notifyOn, setNotify } from './notify.js';
+import { partControls } from './part-controls.js';
+import { describe, redraw } from './theme-hooks.js';
+import { hasPart } from './parts.js';
 import { zhOn, setZhOn } from './zh.js';
 import { promptsCardHtml, promptChange, promptClick } from './prompts.js';
 
@@ -87,6 +92,13 @@ export function initSettings(el, { reloadConfig }) {
   );
   root = layer.querySelector('#view-settings');
   navEl = layer.querySelector('.pr-set-nav');
+  partControls(root);
+  describe('settings-nav', () => ({ props: navModel(), act: navActs }));
+  describe('about-hero', () => ({ props: aboutModel(), act: aboutActs }));
+  describe('settings-dialog', () => ({
+    props: { title: t('settings.title'), open: !!state.settingsOpen, tab, tabLabel: t(`settings.${tab}`), closeLabel: t('settings.close'), clearLabel: t('sidebar.clear'), nav: navModel() },
+    act: { close: closeSettingsModal, ...navActs },
+  }));
   layer.addEventListener('click', (e) => {
     if (e.target.closest('[data-set-close]')) return closeSettingsModal();
     const item = e.target.closest('[data-set-tab]');
@@ -110,6 +122,10 @@ export function initSettings(el, { reloadConfig }) {
   root.addEventListener('click', async (e) => {
     if (tab === 'providers' && (await onProvidersClick(e))) return;
     if (tab === 'skills' && (await onSkillsClick(e))) return;
+    if (tab === 'appearance') {
+      if (onLookClick(e)) return render();
+      if (await onThemesClick(e)) return;
+    }
     if (tab === 'connectors' && (await onConnectorsClick(e))) return;
     if (tab === 'mcp' && (await onMcpClick(e))) return;
     if (tab === 'hosts' && (await onHostsClick(e, cfg()))) return;
@@ -123,7 +139,10 @@ export function initSettings(el, { reloadConfig }) {
     if (e.target.closest('[data-action="about-logs"]')) return revealData(state.paths?.logs);
     onClick(e, reloadConfig);
   });
-  root.addEventListener('input', (e) => tab === 'providers' && onProvidersInput(e));
+  root.addEventListener('input', (e) => {
+    if (tab === 'providers') onProvidersInput(e);
+    else if (tab === 'appearance') onLookInput(e);
+  });
   root.addEventListener('change', (e) => {
     if (tab === 'providers') {
       onProvidersChange(e);
@@ -132,25 +151,38 @@ export function initSettings(el, { reloadConfig }) {
     if (tab === 'hosts' && onHostsChange(e, cfg())) return;
     onChange(e, reloadConfig);
   });
-  root.addEventListener('keydown', (e) => tab === 'providers' && onProvidersKey(e));
+  root.addEventListener('keydown', (e) => {
+    if (tab === 'providers') onProvidersKey(e);
+    else if (tab === 'appearance') onLookKey(e);
+  });
   initProvidersPage(() => render());
   initSkillsPage(() => render());
+  initThemesPage(() => render());
   initMcpPage(() => render());
   initHostsPage(() => render());
   on('config', render);
   on('models', render);
-  on('update', () => tab === 'about' && render());
-  onLang(() => {
+  on('update', () => {
+    if (tab !== 'about') return;
+    render();
+    redraw('about-hero');
+  });
+  // The theme now on screen (also after the system went light or dark), and its parts.
+  on('theme', () => tab === 'appearance' && render());
+  const all = () => {
     renderChrome();
     renderNav();
     render();
-  });
+  };
+  on('parts', () => queueMicrotask(all)); // (the icons may be the theme's; after its parts have gone)
+  onLang(all);
 }
 
 /** Load what a section shows when it is opened. */
 function onTabOpen(id) {
   if (id === 'providers') onProvidersOpen();
   if (id === 'skills') loadSkills();
+  if (id === 'appearance') loadThemes();
   if (id === 'mcp' || id === 'connectors') loadMcp();
   if (id === 'connectors') resetConnectors();
   if (id === 'hosts') loadHostsPage();
@@ -192,7 +224,7 @@ export function openSettingsModal(id) {
     return;
   }
   state.settingsOpen = true;
-  lastFocus = document.activeElement;
+  lastFocus = deepActive();
   // Custom subagent types depend on the open conversation's folder: read them again.
   agentList = null;
   agentListErr = '';
@@ -205,6 +237,8 @@ export function openSettingsModal(id) {
   layer.hidden = false;
   setInert(true);
   onTabOpen(tab);
+  // Themes are read again whichever section opens (onTabOpen did for Appearance).
+  if (tab !== 'appearance') loadThemes();
   renderChrome();
   renderNav();
   render();
@@ -231,7 +265,10 @@ export function closeSettingsModal() {
 function onEscape(e) {
   if (!state.settingsOpen || e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
   // A dialog, the add-provider palette or a menu over Settings closes first.
-  if (document.querySelector('.pr-modal-layer:not([hidden]), .pr-ctx, .pr-qo-layer, .pr-lightbox, .ig-lightbox')) return;
+  if (document.querySelector('.pr-modal-layer:not([hidden]), .pr-ctx, .pr-ctx-part, .pr-qo-layer, .pr-lightbox, .ig-lightbox')) return;
+  // So does an open list of a theme's control (inside its shadow root).
+  const path = e.composedPath();
+  if (path.some((n) => n.dataset?.partControl) && path[0].getAttribute?.('aria-expanded') === 'true') return;
   e.preventDefault();
   e.stopPropagation();
   const input = e.target.closest?.('[data-set-search]');
@@ -248,6 +285,7 @@ function onEscape(e) {
 function renderChrome() {
   if (!layer) return;
   layer.querySelector('.pr-set-dtitle').textContent = t('settings.title');
+  layer.querySelector('.pr-set-dialog').setAttribute('aria-label', t('settings.title'));
   const x = layer.querySelector('.pr-set-x');
   x.setAttribute('aria-label', t('settings.close'));
   x.title = `${t('settings.close')} (Esc)`;
@@ -325,6 +363,32 @@ function navHtml() {
     </div>`;
 }
 
+// A theme's section list (part `settings-nav`): the same, as data.
+function navModel() {
+  const q = query.trim().toLowerCase();
+  const hits = q ? matchingTabs(q) : null;
+  return {
+    query,
+    groups: NAV_GROUPS.map((g) => g.filter((id) => !hits || hits.includes(id))
+      .map((id) => ({ id, label: t(`settings.${id}`), icon: icon(SETTINGS_TABS.find((x) => x.id === id).icon, 15).s, active: tab === id })))
+      .filter((g) => g.length),
+    empty: hits && !hits.length ? t('settings.noMatch', { q: query.trim() }) : '',
+    links: [{ label: t('settings.docs'), url: DOCS_URL }, { label: t('settings.issues'), url: ISSUES_URL }],
+    labels: { search: t('settings.search') },
+  };
+}
+
+const navActs = {
+  select: (id) => selectTab(id),
+  search: (text) => onSearch(text),
+  // Enter in the search box.
+  first: () => {
+    const first = navEl.querySelector('[data-set-tab]');
+    if (first) selectTab(first.dataset.setTab);
+  },
+  link: (url) => navEl.querySelector(`a[href="${CSS.escape(url)}"]`)?.click(),
+};
+
 function renderNav() {
   if (navEl && state.settingsOpen) morph(navEl, navHtml());
 }
@@ -357,7 +421,8 @@ const saveConfig = async (next, reloadConfig, { quiet = false } = {}) => {
     delete clean.key_source;
     const res = await transport.call('save_config', { config: clean });
     await reloadConfig();
-    const warns = res?.warnings || [];
+    // A note about a provider's address is on its own page, not at every change here.
+    const warns = (res?.warnings || []).filter((w) => !w.provider || w.field === 'default' || w.field === 'translator');
     if (warns.length) emit('toast', { level: 'warning', text: warns.map((w) => (t(`pwarn.${w.code}`) !== `pwarn.${w.code}` ? t(`pwarn.${w.code}`) : w.message)).join(' ') });
     else if (!quiet) emit('toast', { level: 'success', text: t('settings.saved') });
     return true;
@@ -396,9 +461,10 @@ async function onChange(e, reloadConfig) {
     case 'default_provider': {
       if (!el.value) return;
       const p = next.providers?.[el.value];
-      const model = enabledOf(p)[0] || state.models.get(el.value)?.models?.[0]?.id;
+      // Its models may not have been asked for yet.
+      const model = enabledOf(p)[0] || (await loadModels(el.value))?.models?.[0]?.id;
       if (!model) {
-        loadModels(el.value).then(() => render());
+        render();
         emit('toast', { level: 'info', text: t('gen.pickModelFirst') });
         return;
       }
@@ -529,11 +595,6 @@ async function onClick(e, reloadConfig) {
       saveConfig(next, reloadConfig, { quiet: true });
       break;
     }
-    case 'theme':
-      applyTheme(a.dataset.value);
-      rippleInvalidate();
-      render();
-      break;
     case 'motion':
       applyMotion(a.dataset.value);
       render();
@@ -804,9 +865,10 @@ function agentsCardHtml(c) {
 }
 const switchBtn = (action, on) => html`<button type="button" class="ag-v2-switch pr-switch" data-action="${action}" data-on="${!!on}" aria-pressed="${!!on}"></button>`;
 
-function select(field, value, options) {
-  return html`<select class="pr-select" data-field="${field}">${options.map(
-    (o) => html`<option value="${o.value}" ${o.value === (value ?? '') ? 'selected' : ''}>${o.label}</option>`,
+/** `kind` ('provider', 'model', 'language') tells a theme what is listed (part-controls.js). */
+function select(field, value, options, { kind = '', provider = '' } = {}) {
+  return html`<select class="pr-select" data-field="${field}" ${kind ? html`data-kind="${kind}"` : ''} ${provider ? html`data-provider="${provider}"` : ''}>${options.map(
+    (o) => html`<option value="${o.value}" ${o.detail ? html`data-name="${o.name}" data-detail="${o.detail}"` : ''} ${o.value === (value ?? '') ? 'selected' : ''}>${o.label}</option>`,
   )}</select>`;
 }
 
@@ -819,11 +881,16 @@ function modelOptions(pid, cur, { none = true } = {}) {
   if (cur) ids.add(cur);
   const name = (id) => fetched.find((m) => m.id === id)?.name;
   const label = (id) => (name(id) && name(id) !== id ? `${name(id)} · ${id}` : id);
-  return [...(none ? [{ value: '', label: t('gen.none') }] : []), ...Array.from(ids).map((id) => ({ value: id, label: label(id) }))];
+  return [...(none ? [{ value: '', label: t('gen.none') }] : []), ...Array.from(ids).map((id) => ({ value: id, label: label(id), ...(name(id) && name(id) !== id ? { name: name(id), detail: id } : {}) }))];
 }
 
+/** A row's switch or select is called what the row says. */
+const named = (label, control) => (/^\s*<(?:button[^>]*\bpr-switch\b|select\b)(?![^>]*aria-label)/.test(control?.s ?? '')
+  ? raw(control.s.replace(/<(button|select)/, (tag) => `${tag} aria-label="${esc(label)}"`))
+  : control);
+
 function row(label, desc, control) {
-  return html`<div class="pr-set-row"><div class="pr-set-copy"><div class="pr-set-label">${label}</div>${desc ? html`<div class="pr-set-desc">${desc}</div>` : ''}</div><div class="pr-set-ctrl">${control}</div></div>`;
+  return html`<div class="pr-set-row"><div class="pr-set-copy"><div class="pr-set-label">${label}</div>${desc ? html`<div class="pr-set-desc">${desc}</div>` : ''}</div><div class="pr-set-ctrl">${named(label, control)}</div></div>`;
 }
 
 /** A row that depends on another setting: always in the page, folding open or
@@ -842,10 +909,10 @@ function generalHtml() {
   return html`
     <section class="pr-set-card">
       <div class="pr-set-card-title">${icon('cpu', 14)}<span>${t('gen.defaultModel')}</span></div>
-      ${row(t('gen.provider'), t('gen.defaultModelDesc'), select('default_provider', d.provider || '', provOpts))}
-      ${row(t('gen.model'), '', select('default_model', d.model || '', modelOptions(d.provider, d.model, { none: !d.model })))}
+      ${row(t('gen.provider'), t('gen.defaultModelDesc'), select('default_provider', d.provider || '', d.provider ? provOpts.slice(1) : provOpts, { kind: 'provider' }))}
+      ${row(t('gen.model'), '', select('default_model', d.model || '', modelOptions(d.provider, d.model, { none: !d.model }), { kind: 'model', provider: d.provider }))}
       ${row(t('gen.effort'), '', select('effort', c.effort || 'medium', EFFORTS.map((e) => ({ value: e, label: t(`effort.${e}`) }))))}
-      ${row(t('gen.mode'), '', select('mode', c.mode || 'build', [{ value: 'build', label: `${t('mode.build')} — ${t('mode.buildDesc')}` }, { value: 'plan', label: `${t('mode.plan')} — ${t('mode.planDesc')}` }]))}
+      ${row(t('gen.mode'), '', select('mode', c.mode || 'build', [...['build', 'plan'].map((m) => ({ value: m, name: t(`mode.${m}`), detail: t(`mode.${m}Desc`), label: `${t(`mode.${m}`)} — ${t(`mode.${m}Desc`)}` }))]))}
       ${row(t('gen.maxSteps'), '', html`<input class="pr-input-field is-num" type="number" min="1" max="500" data-field="max_steps" value="${c.max_steps ?? 50}" />`)}
     </section>
     ${promptsCardHtml(c)}
@@ -883,11 +950,11 @@ function generalHtml() {
     </section>
     <section class="pr-set-card">
       <div class="pr-set-card-title">${icon('languages', 14)}<span>${t('gen.language')} · ${t('gen.translator')}</span></div>
-      ${row(t('gen.language'), '', select('language', getLang(), LANGUAGES.map((l) => ({ value: l.id, label: l.label }))))}
+      ${row(t('gen.language'), '', select('language', getLang(), LANGUAGES.map((l) => ({ value: l.id, label: l.label })), { kind: 'language' }))}
       ${row(t('zh.setting'), t('zh.settingDesc'), switchBtn('toggle-zh', zhOn()))}
-      ${row(t('gen.translator'), t('gen.translatorDesc'), select('translator_provider', tr.provider || '', provOpts))}
-      ${revealRow(tr.provider, t('gen.model'), '', select('translator_model', tr.model, modelOptions(tr.provider, tr.model)))}
-      ${revealRow(tr.provider, t('gen.translatorTarget'), '', select('translator_target', tr.target_language || 'zh-TW', [{ value: 'zh-TW', label: '繁體中文' }, { value: 'en', label: 'English' }, { value: 'ja', label: '日本語' }, { value: 'zh-CN', label: '简体中文' }]))}
+      ${row(t('gen.translator'), t('gen.translatorDesc'), select('translator_provider', tr.provider || '', provOpts, { kind: 'provider' }))}
+      ${revealRow(tr.provider, t('gen.model'), '', select('translator_model', tr.model, modelOptions(tr.provider, tr.model), { kind: 'model', provider: tr.provider }))}
+      ${revealRow(tr.provider, t('gen.translatorTarget'), '', select('translator_target', tr.target_language || 'zh-TW', [{ value: 'zh-TW', label: '繁體中文' }, { value: 'en', label: 'English' }, { value: 'ja', label: '日本語' }, { value: 'zh-CN', label: '简体中文' }], { kind: 'language' }))}
     </section>`;
 }
 
@@ -895,25 +962,13 @@ function appearanceHtml() {
   const p = state.prefs;
   const toggle = (action, on) => html`<button type="button" class="ag-v2-switch pr-switch" data-action="${action}" data-on="${!!on}" aria-pressed="${!!on}"></button>`;
   return html`
-    <section class="pr-set-card">
-      <div class="pr-set-card-title">${icon('palette', 14)}<span>${t('app.theme')}</span></div>
-      <div class="pr-theme-grid">
-        ${THEMES.map(
-          (th) => html`<button type="button" class="pr-theme-card" data-action="theme" data-value="${th.id}" data-selected="${p.theme === th.id}">
-            <span class="pr-theme-preview" style="background:${th.swatch[0]}">
-              <i style="background:${th.swatch[1]}"></i><i style="background:${th.swatch[1]}"></i><b style="background:${th.swatch[2]}"></b>
-            </span>
-            <span class="pr-theme-name">${t(`theme.${th.id}`)}</span>
-          </button>`,
-        )}
-      </div>
-    </section>
+    ${lookHtml()}
     <section class="pr-set-card">
       <div class="pr-set-card-title">${icon('sparkle', 14)}<span>${t('app.motion')}</span><span class="pr-set-card-sub">${t('app.motionDesc')}</span></div>
-      <div class="pr-seg is-wide">${MOTION_TIERS.map((m) => html`<button type="button" data-action="motion" data-value="${m}" data-active="${p.motion === m}">${t(`motion.${m}`)}</button>`)}</div>
+      <div class="pr-set-wide"><div class="pr-seg is-wide">${MOTION_TIERS.map((m) => html`<button type="button" data-action="motion" data-value="${m}" data-active="${p.motion === m}">${t(`motion.${m}`)}</button>`)}</div></div>
       ${row(t('app.mascot'), t('app.mascotDesc'), toggle('toggle-mascot', p.mascot))}
       ${revealRow(p.mascot, t('pets.place'), t('pets.placeDesc'), html`<div class="pr-seg is-wide">${['composer', 'roam'].map((m) => html`<button type="button" data-action="presence" data-value="${m}" data-active="${p.petPresence === m}">${t(`pets.place.${m}`)}</button>`)}</div>`)}
-      ${row(t('app.ripple'), '', toggle('toggle-ripple', p.ripple))}
+      ${/* A theme that draws the home itself has no letter field behind it. */ hasPart('home') ? '' : row(t('app.ripple'), '', toggle('toggle-ripple', p.ripple))}
       ${row(t('power.saver'), t('power.saverDesc'), toggle('toggle-power', p.powerSaver))}
       ${row(t('app.serif'), '', toggle('toggle-serif', p.serif))}
       ${row(t('rs.setting'), t('rs.settingDesc'), toggle('toggle-reply-stats', p.replyStats !== false))}
@@ -948,6 +1003,29 @@ function updateButton() {
   const install = u.info && ['available', 'error'].includes(u.status);
   return html`<button type="button" class="pr-btn ${install ? 'is-primary' : ''}" data-action="${install ? 'about-update-install' : 'about-update-check'}" data-testid="about-update" ${busy ? 'disabled' : ''}>${busy ? html`<span class="pr-spin is-xs"></span>` : icon(install ? 'download' : 'refresh', 13)}<span>${install ? t('upd.install') : t('upd.check')}</span></button>`;
 }
+
+/** The About page's top, as data for a theme's part. */
+function aboutModel() {
+  const u = updateState();
+  const button = root.querySelector('[data-testid="about-update"]');
+  return {
+    app: 'Prism',
+    tagline: t('app.tagline'),
+    logo: brandMark(136).s,
+    version: `v${state.appVersion}`,
+    status: updateStatus(),
+    update: {
+      label: button?.textContent.trim() || '',
+      busy: ['checking', 'downloading', 'installing', 'restarting'].includes(u.status),
+      install: button?.dataset.action === 'about-update-install',
+    },
+    releases: t('about.releases'),
+  };
+}
+const aboutActs = {
+  update: () => root.querySelector('[data-testid="about-update"]')?.click(),
+  releases: () => root.querySelector('.pr-ab-link')?.click(),
+};
 
 async function revealData(dir = state.paths?.home) {
   if (!dir) return;
@@ -1031,4 +1109,5 @@ export function render() {
     if (switching) settleIn($('.pr-set-inner', root));
   }
   markHits();
+  if (tab === 'appearance' && !mountLook(root)) render();
 }

@@ -32,14 +32,15 @@
 
 import { state, activeView, emit, on, getView } from './state.js';
 import { transport } from './transport.js';
-import { html, setHtml, showHidden, $, reveal, stopReveal, easeSize, settleIn } from './util.js';
+import { html, setHtml, showHidden, $, reveal, stopReveal, easeSize, settleIn, deepActive, curve } from './util.js';
 import { icon } from './icons.js';
 import { t, getLang } from './i18n.js';
-import { diffHtml } from './diff.js';
+import { diffHtml, parseUnifiedDiff, filesOf } from './diff.js';
 import { moreBelow } from './more-below.js';
 import { titleOf as noteTitle } from './docs/tree.js';
 import { hostById } from './hosts.js';
 import { isActive } from './persist.js';
+import { hasPart, drawPart, updatePart, dropPart, partQuery } from './parts.js';
 
 let root;
 let shownId = null;
@@ -55,7 +56,7 @@ const hints = new Map();
 
 // An even curve (no sharp middle), its length from the height: the box opens
 // without a large step between two frames. Folding is quicker.
-const EASE_OPEN = 'cubic-bezier(0.3, 0.1, 0.3, 1)';
+const easeOpen = () => curve('--motion-open-ease', 'cubic-bezier(0.3, 0.1, 0.3, 1)');
 const openMs = (h) => Math.round(Math.min(520, Math.max(280, h * 1.8)));
 const foldMs = (h) => Math.round(Math.min(260, Math.max(170, h * 0.7)));
 
@@ -66,12 +67,14 @@ export function initApproval() {
   root.hidden = true;
   root.setAttribute('data-persist', '');
   root.addEventListener('click', onClick);
-  root.addEventListener('keydown', onKey);
+  // Before a theme's box sees the key: one answer to one key (it skips what was handled).
+  root.addEventListener('keydown', onKey, true);
   document.addEventListener('keydown', onOuterKey, true);
   // In a room the box sits outside the composer, so the composer's "jump to
   // latest" pill rises with it (the chat's pill already sits above it).
   new ResizeObserver(lift).observe(root);
   on('active', () => syncApproval());
+  on('parts', redraw);
   on('blocks', (id) => {
     if (hints.has(id) && userCount(getView(id)) !== hints.get(id).users) {
       hints.delete(id);
@@ -141,11 +144,12 @@ function pinRoom(ms) {
   pinUntil = feed && feed.scrollHeight - feed.scrollTop - feed.clientHeight < 90 ? performance.now() + ms : 0;
 }
 
-const composerOf = (place) => (place === 'room' ? $('#view-groups .gp-composer') : $('#composer-wrap .pr-composer'));
-const isEmpty = (box) => !!box && [...box.querySelectorAll('textarea')].every((x) => !x.value.trim());
+const composerOf = (place) => (place === 'room' ? $('#view-groups .gp-composer') : $('#input-box'));
+const isEmpty = (box) => !!box && partQuery(box, 'textarea').every((x) => !x.value.trim());
 
 function focusComposer(place) {
-  const ta = [...(composerOf(place)?.querySelectorAll('textarea') || [])].at(-1);
+  const box = composerOf(place);
+  const ta = box && partQuery(box, 'textarea').at(-1);
   if (!ta) return;
   ta.focus({ preventScroll: true });
   const n = ta.value.length;
@@ -154,10 +158,12 @@ function focusComposer(place) {
 
 /** Someone is typing (a composer with words in it, or any other field): the box doesn't take the focus. */
 function typing() {
-  const a = document.activeElement;
-  if (!a || a === document.body || root.contains(a)) return false;
+  if (root.contains(document.activeElement)) return false;
+  const a = deepActive();
+  if (!a || a === document.body) return false;
   if (!a.matches?.('textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), select, [contenteditable="true"]')) return false;
-  const box = a.closest('.pr-composer, .gp-composer');
+  // (A theme's box is a shadow root: from its host.)
+  const box = (a.getRootNode().host || a).closest('.pr-composer, .gp-composer, #input-box');
   return !(box && isEmpty(box));
 }
 
@@ -167,7 +173,10 @@ function popupOpen() {
     if (root.contains(el) || el.closest('[data-leaving]') || el.closest('[hidden]')) continue;
     if (el.getClientRects().length) return true;
   }
-  return false;
+  // (A theme's menu lives outside the page's tree, a list of its box inside it.)
+  const own = document.getElementById('input-box');
+  if (own && partQuery(own, '[role="listbox"], [role="menu"]').length) return true;
+  return !!document.querySelector('.pr-ctx-part');
 }
 
 // ── Answering ────────────────────────────────────────────────────────────────
@@ -214,7 +223,11 @@ async function decide(decision, { tell = false, stop = false } = {}) {
   }
 }
 
-const opts = () => [...root.querySelectorAll('.pr-ap-opt')];
+// The answers: Prism's buttons, or those of a theme's box (parts.js).
+const opts = () => partQuery(root, '[data-decision], .pr-ap-opt');
+// The element an event began at, also inside a part's shadow root.
+const origin = (e) => e.composedPath()[0];
+const optOf = (e) => origin(e).closest?.('[data-decision], .pr-ap-opt');
 
 function pick(btn) {
   if (!btn?.dataset.decision || leaving) return;
@@ -225,6 +238,8 @@ function select(i, { focus = true } = {}) {
   const list = opts();
   if (!list.length) return;
   sel = Math.max(0, Math.min(list.length - 1, i));
+  const part = root.firstElementChild;
+  if (part?.dataset.part) updatePart(part, partProps());
   list.forEach((b, j) => {
     b.dataset.selected = String(j === sel);
     b.tabIndex = j === sel ? 0 : -1;
@@ -233,9 +248,9 @@ function select(i, { focus = true } = {}) {
 }
 
 function onClick(e) {
-  const tog = e.target.closest('[data-ap-toggle]');
+  const tog = origin(e).closest('[data-ap-toggle]');
   if (tog) return toggle(tog);
-  const btn = e.target.closest('.pr-ap-opt');
+  const btn = optOf(e);
   if (btn) pick(btn);
 }
 
@@ -261,8 +276,8 @@ function onKey(e) {
   if (composing(e) || leaving) return;
   const list = opts();
   if (!list.length) return;
-  const at = Math.max(0, list.indexOf(e.target.closest('.pr-ap-opt')));
-  const onOpt = !!e.target.closest('.pr-ap-opt');
+  const at = Math.max(0, list.indexOf(optOf(e)));
+  const onOpt = !!optOf(e);
   const k = e.key;
   if (k === 'Escape') {
     e.preventDefault();
@@ -301,10 +316,10 @@ function onOuterKey(e) {
   if (root.hidden || leaving || composing(e) || root.contains(e.target)) return;
   if (e.key !== 'Escape' && e.key !== 'ArrowUp') return;
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-  const box = e.target.closest?.('.pr-composer, .gp-composer');
+  const box = e.target.closest?.('.pr-composer, .gp-composer, #input-box');
   const here = box && box === composerOf(root.dataset.place);
   const body = e.target === document.body || e.target === document.documentElement;
-  if (!(here && isEmpty(box) && e.target.matches('textarea')) && !(body && e.key === 'Escape')) return;
+  if (!(here && isEmpty(box) && origin(e).matches('textarea')) && !(body && e.key === 'Escape')) return;
   if (popupOpen()) return;
   e.preventDefault();
   e.stopPropagation();
@@ -438,6 +453,55 @@ function bodyHtml(req, folds = true) {
   return html`<div class="pr-ap-inset pr-approve-other">${a.description || JSON.stringify(a)}</div>`;
 }
 
+/** What `bodyHtml` shows, as data, for a theme that draws it: `code` is what is
+ *  asked about, whole and exact. */
+function detailOf(req) {
+  const a = req.approval || {};
+  const notes = [];
+  const note = (text, warn = false) => notes.push({ text, warn });
+  const host = a.host ? { label: a.host_label || a.host, prod: !!hostById(a.host)?.production } : null;
+  const below = { more: t('approval.belowMore'), end: t('approval.belowEnd') };
+  const out = { code: '', below, file: null, denied: null, host, target: a.target || '', cwd: '', site: '', notes };
+  const file = (path, diff) => {
+    const { rows, stats } = parseUnifiedDiff(diff);
+    const files = filesOf(rows);
+    // Several files: a row with the name comes before each one's changes.
+    const named = new Map(files.length > 1 ? files.map((f) => [f.row, { type: 'file', text: f.name, note: f.note ? t(f.note) : '', add: f.add, del: f.del, lines: t('approval.diffLines', { n: f.lines }) }]) : []);
+    out.file = { path, add: stats.add, del: stats.del, rows: rows.filter((r) => r.type !== 'file' || named.has(r)).map((r) => named.get(r) || r), empty: t('approval.emptyDiff'), hide: t('approval.hideDiff'), show: t('approval.showDiff'),
+      labels: { lineCount: t('approval.diffLines', { n: rows.length }), scrollRegion: path, scrollHorizontally: '', addedLine: t('approval.added'), removedLine: t('approval.removed') },
+    };
+  };
+  if (a.kind === 'command') {
+    out.code = a.command;
+    out.cwd = tilde(a.cwd);
+    if (a.sandbox_denied) {
+      out.denied = { title: t('sandbox.blocked'), text: a.sandbox_denied };
+      note(t('sandbox.rerunHint'));
+    } else if (a.ssh) note(t('approval.sshLocal'), true);
+  } else if (a.kind === 'remote_command') {
+    out.code = a.command;
+    out.cwd = a.cwd;
+    note(t('approval.remoteNote'));
+  } else if (a.kind === 'remote_file_read') {
+    out.code = a.path;
+    note(t('approval.sensitiveNote'), true);
+  } else if (a.kind === 'remote_file_change') {
+    file(a.path, a.diff);
+    note(t('approval.remoteFileNote'));
+  } else if (a.kind === 'file_change') file(a.path, a.diff);
+  else if (a.kind === 'mcp_tool') {
+    const args = String(a.arguments || '').trim();
+    out.site = `${a.server} · ${a.tool}`;
+    out.code = args && args !== '{}' ? args : '';
+    if (!out.code) note(t('approval.noArgs'));
+  } else if (req.tool === 'web_fetch') {
+    const { url, host: site } = webOf(a);
+    out.site = site;
+    out.code = url;
+  } else out.code = a.description || JSON.stringify(a);
+  return out;
+}
+
 /** One plain question, like Claude Desktop and Codex ask it. */
 function titleOf(req) {
   const a = req.approval || {};
@@ -471,8 +535,11 @@ export function askedHtml(approval, tool) {
   return html`<div class="pr-approve is-inline is-card">${bodyHtml({ tool, approval: readable(approval) }, false)}</div>`;
 }
 
-function boxHtml(view, asked) {
-  const req = { ...readable(asked), request_id: asked.request_id };
+/** The same as data, for a theme that draws such a card itself. */
+export const askedDetail = (approval, tool) => detailOf({ tool, approval: readable(approval) });
+
+/** What the box of this request shows besides its body. */
+function factsOf(view, req) {
   const a = req.approval || {};
   const kind = a.kind;
   const web = req.tool === 'web_fetch';
@@ -482,11 +549,19 @@ function boxHtml(view, asked) {
   if (sessionOk(req)) choices.push({ d: 'approve_for_session', label: REMOTE.has(kind) ? t('approval.allowSessionHost', { host: a.host_label || a.host }) : t('approval.allowSession') });
   choices.push({ d: 'deny', label: t('approval.denyTell'), tell: true, stop: stops(view) });
   const more = view.approvals.length - 1;
+  const from = !req.subagent ? '' : view.group ? req.subagent.label.split(' · ')[0] : t('agents.askedBy', { label: req.subagent.label });
+  return { choices, glyph, prod, from, more };
+}
+
+function boxHtml(view, asked) {
+  const req = { ...readable(asked), request_id: asked.request_id };
+  const kind = req.approval?.kind;
+  const { choices, glyph, prod, from, more } = factsOf(view, req);
   return html`<section class="pr-approve is-inline" role="group" aria-labelledby="pr-approve-title" data-kind="${kind}" data-prod="${prod}" data-request="${req.request_id}" data-testid="approval-box">
     <div class="pr-ap-head">
       <span class="pr-approve-glyph" aria-hidden="true">${icon(glyph, 15)}</span>
       <div class="pr-approve-title" id="pr-approve-title">
-        ${req.subagent ? html`<span class="pr-approve-from">${icon('agents', 12)}${view.group ? req.subagent.label.split(' · ')[0] : t('agents.askedBy', { label: req.subagent.label })}</span>` : ''}
+        ${from ? html`<span class="pr-approve-from">${icon('agents', 12)}${from}</span>` : ''}
         ${titleOf(req)}
       </div>
       ${queueHtml(more)}
@@ -502,10 +577,66 @@ function boxHtml(view, asked) {
   </section>`;
 }
 
+/** The box as data, for a theme that draws it. `body`: Prism's own markup of what is asked. */
+function partProps() {
+  const cur = current();
+  if (!cur) return null;
+  const { view } = cur;
+  // What a theme is told is as readable as what Prism shows.
+  const req = { ...readable(cur.req), request_id: cur.req.request_id };
+  const a = req.approval || {};
+  const { choices, glyph, prod, from, more } = factsOf(view, req);
+  return {
+    title: titleOf(req),
+    glyph: icon(glyph, 15).s,
+    from,
+    prod: prod ? a.host_label || a.host : '',
+    prodTitle: prod ? t('approval.prodTag', { host: a.host_label || a.host }) : '',
+    prodNote: prod ? t('approval.prodNote', { host: a.host_label || a.host }) : '',
+    tool: a.kind === 'mcp_tool' ? a.tool : req.tool,
+    waiting: t('tool.awaiting'),
+    queue: more > 0 ? t('approval.queue', { n: more }) : '',
+    more,
+    detail: detailOf(req),
+    body: html`<div class="pr-approve is-inline is-slot" data-kind="${a.kind}" data-prod="${prod}"><div class="pr-ap-body">${bodyHtml(req)}</div>${moreBelow(false)}</div>`.s,
+    choicesLabel: t('approval.choices'),
+    choices: choices.map((o) => ({ decision: o.d, label: o.label, note: o.stop ? t('approval.stopNote') : '', key: o.tell ? 'esc' : '↵', tell: !!o.tell, stop: !!o.stop })),
+    selected: sel,
+  };
+}
+
+/** Puts the box for this request into the layer: the theme's, else Prism's own. */
+function draw(view, req) {
+  const el = hasPart('approval') && drawPart('approval', partProps());
+  if (el) {
+    el.dataset.testid = 'approval-box';
+    el.dataset.request = req.request_id;
+    el.className = 'pr-ap-part';
+    root.replaceChildren(el);
+    // It came up without its answers (it failed while drawing): Prism's own.
+    if (partQuery(root, '[data-decision]').length === factsOf(view, req).choices.length) return;
+    dropPart(el);
+  }
+  setHtml(root, boxHtml(view, req));
+}
+
+/** The theme changed: the open box again, with what was chosen and focused. */
+function redraw() {
+  const cur = current();
+  if (!cur || root.hidden || leaving || shownId !== cur.req.request_id) return;
+  const had = root.contains(document.activeElement);
+  draw(cur.view, cur.req);
+  if (had) select(sel);
+  else select(sel, { focus: false });
+  lift();
+}
+
 const queueHtml = (more) => (more > 0 ? html`<span class="pr-approve-queue" data-testid="approval-queue">${t('approval.queue', { n: more })}</span>` : '');
 
 /** The same request, more (or fewer) waiting behind it: only its quiet count changes. */
 function syncQueue(view) {
+  const part = root.firstElementChild;
+  if (part?.dataset.part) return void updatePart(part, partProps());
   const head = $('.pr-ap-head', root);
   if (!head) return;
   const more = view.approvals.length - 1;
@@ -548,14 +679,14 @@ function sync({ focus = null } = {}) {
   leaving = false;
   delete root.dataset.leaving;
   root.hidden = false;
-  setHtml(root, boxHtml(view, req));
+  draw(view, req);
   if (wasOpen) {
     easeSize(root, from, { ms: 220 });
     settleIn(root.firstElementChild, { y: 0, ms: 160 });
   } else if (swap) {
     stopReveal(root);
   } else {
-    reveal(root, true, { ms: [openMs(root.offsetHeight), 180], ease: EASE_OPEN });
+    reveal(root, true, { ms: [openMs(root.offsetHeight), 180], ease: easeOpen() });
   }
   lift();
   if (take) select(0);
@@ -579,7 +710,7 @@ function fold(instant = false) {
   };
   // Answered: nothing in it offers a choice any more, and it is hidden for
   // the e2e's `:not([hidden])` at once (CSS keeps it drawn while it folds).
-  for (const b of root.querySelectorAll('[data-decision]')) b.removeAttribute('data-decision');
+  for (const b of partQuery(root, '[data-decision]')) b.removeAttribute('data-decision');
   leaving = true;
   root.dataset.leaving = 'true';
   root.hidden = true;
@@ -589,5 +720,5 @@ function fold(instant = false) {
     done();
     return;
   }
-  reveal(root, false, { ms: [320, foldMs(root.offsetHeight)], ease: EASE_OPEN, done });
+  reveal(root, false, { ms: [320, foldMs(root.offsetHeight)], ease: easeOpen(), done });
 }

@@ -52,7 +52,7 @@ export function parseUnifiedDiff(diff) {
 }
 
 /** The files of a diff, each with its name, what happens to it and its own counts. */
-function filesOf(rows) {
+export function filesOf(rows) {
   const files = [];
   let was = '';
   for (const r of rows) {
@@ -60,8 +60,11 @@ function filesOf(rows) {
     else if (r.type === 'file') {
       const now = r.text.slice(4);
       const gone = now === '/dev/null';
-      files.push({ row: r, name: (gone ? was : now).replace(/^[ab]\//, ''), note: gone ? 'approval.goneFile' : was === '/dev/null' ? 'approval.newFile' : '', add: 0, del: 0 });
-    } else if (files.length && (r.type === 'add' || r.type === 'del')) files.at(-1)[r.type]++;
+      files.push({ row: r, name: (gone ? was : now).replace(/^[ab]\//, ''), note: gone ? 'approval.goneFile' : was === '/dev/null' ? 'approval.newFile' : '', add: 0, del: 0, lines: 0 });
+    } else if (files.length) {
+      files.at(-1).lines++;
+      if (r.type === 'add' || r.type === 'del') files.at(-1)[r.type]++;
+    }
   }
   return files;
 }

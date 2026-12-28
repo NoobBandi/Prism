@@ -14,7 +14,8 @@
 // (js/power.js). A logo must not cost power: check with a page left alone that it asks
 // for no frames.
 
-import { raw, prefersReducedMotion } from './util.js';
+import { currentTheme } from './theme.js';
+import { raw, prefersReducedMotion, toNode } from './util.js';
 import { state, on } from './state.js';
 import { isFocused, powerSaver } from './power.js';
 import { bookCanvas, drawBook, PX, VIEW } from './home-book.js';
@@ -72,12 +73,24 @@ const quick = () => time < ARRIVE || queue.length > 0 || leaves.some((l) => Math
   || [tilt.x - tilt.tx, tilt.y - tilt.ty, tilt.vx, tilt.vy].some((v) => Math.abs(v) > 0.004);
 
 export function homeMarkHtml() {
+  // A theme's own picture.
+  const own = currentTheme().user?.home;
+  if (own) return raw(`<span class="pr-home-mark is-still" data-testid="home-mark"><img src="${own}" alt="" draggable="false"></span>`);
   // Drawn again in place (another language): it carries on, it does not come in again.
   if (!document.querySelector('.pr-home-mark')) { time = 0; breath = 1; still(); stir(ARRIVE); }
   queueMicrotask(watch);
   setTimeout(watch);
   return raw('<span class="pr-home-mark" data-testid="home-mark" data-morph="skip" role="img" aria-label="Prism"></span>');
 }
+
+// Another theme, or one read only now: its own picture comes, or goes.
+let picture = '';
+on('theme', (th) => {
+  const now = th.user?.home || '';
+  if (now === picture) return;
+  picture = now;
+  document.querySelector('.pr-home-mark')?.replaceWith(toNode(homeMarkHtml()));
+});
 
 /** The logo's own spread, nothing under way. */
 function still() {
@@ -260,7 +273,7 @@ document.addEventListener('visibilitychange', sync);
 for (const ev of ['power', 'motion']) on(ev, () => { stir(); sync(); });
 
 document.addEventListener('input', (e) => {
-  if (e.target.id !== 'composer-input' || !shown || time < READY || resting()) return;
+  if (!e.target.closest?.('#input-box') || !shown || time < READY || resting()) return;
   // Quick typing runs together rather than flicker.
   if (!pulses.length || time - pulses.at(-1) > 0.09) pulses.push(time);
   wake();

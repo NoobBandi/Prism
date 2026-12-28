@@ -44,6 +44,22 @@ export function samplingButtonHtml(pid, m, o) {
 
 const shown = (v) => (v === null || v === undefined ? '' : String(v));
 
+/** The button and the panel as data, for a theme that draws them. */
+export function samplingModel(pid, m, o) {
+  const n = settingsCount(o);
+  const s = o?.sampling || {};
+  return {
+    open: open.has(keyOf(pid, m)),
+    label: t('samp.title'),
+    tip: t('samp.tip'),
+    count: n ? t('samp.count', { n }) : '',
+    fields: open.has(keyOf(pid, m)) ? FIELDS.map((f) => ({ key: f.k, label: t(`samp.${f.k}`), desc: t(`samp.${f.k}.d`), value: shown(s[f.k]), inputMode: f.kind === 'int' ? 'numeric' : 'decimal', placeholder: t('samp.default') })) : [],
+    prompt: { label: t('samp.prompt'), desc: t('samp.prompt.d'), value: o?.system_prompt || '', placeholder: t('samp.promptPh') },
+    note: t('samp.note'),
+    clear: n ? t('samp.clear') : '',
+  };
+}
+
 /** The panel under the row (nothing while folded). */
 export function samplingPanelHtml(pid, m, o) {
   if (!open.has(keyOf(pid, m))) return '';

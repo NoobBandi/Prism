@@ -4,6 +4,7 @@
 import { html } from '../util.js';
 import { icon } from '../icons.js';
 import { t } from '../i18n.js';
+import { closestOf, partQuery } from '../parts.js';
 import { notAClick } from './carry.js';
 import { titleOf, dirOf } from './tree.js';
 
@@ -42,10 +43,13 @@ export function settleRow(root) {
   else if (b.right > a.right) row.scrollLeft += b.right - a.right;
 }
 
+/** The tabs that are seen, in the order they stand in: Prism's own, or a theme's (`[data-tab]`). */
+export const tabsIn = (root) => partQuery(root, '[data-tab]:not(.ds)').filter((x, i, all) => x.offsetWidth && !x.matches('.dv-tab *') && all.findIndex((y) => y.offsetWidth && y.dataset.tab === x.dataset.tab) === i);
+
 /** Drags a tab along the row. `move(id, to)`: it is the `to`-th one now. */
 export function dragTabs(root, move) {
   root.addEventListener('pointerdown', (e) => {
-    const tab = e.button === 0 && !e.target.closest('.dv-tab-x') && e.target.closest('.dv-tab');
+    const tab = e.button === 0 && !closestOf(e, '.dv-tab-x, [data-tab-x]') && closestOf(e, '[data-tab]:not(.ds)');
     if (!tab) return;
     const id = tab.dataset.tab;
     let dragging = false;
@@ -59,9 +63,10 @@ export function dragTabs(root, move) {
       if (m.clientX < a.left + 20) row.scrollLeft -= 12;
       else if (m.clientX > a.right - 20) row.scrollLeft += 12;
       // Its place: behind every other tab whose middle the pointer has passed.
-      const rest = [...row.children].filter((x) => x.dataset.tab !== id);
+      const all = tabsIn(root);
+      const rest = all.filter((x) => x.dataset.tab !== id);
       const to = rest.filter((x) => { const r = x.getBoundingClientRect(); return r.left + r.width / 2 < m.clientX; }).length;
-      if ([...row.children].findIndex((x) => x.dataset.tab === id) !== to) move(id, to);
+      if (all.findIndex((x) => x.dataset.tab === id) !== to) move(id, to);
     };
     const end = () => {
       window.removeEventListener('pointermove', over);

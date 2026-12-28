@@ -169,7 +169,8 @@ fn cache_reuses_unchanged_files_and_sees_edits() {
 async fn map_of_this_repository() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let started = Instant::now();
-    let c = map(&root, json!({"max_tokens": 4096})).await.content;
+    // (Room for a repository that grows: what is asked for below must be in it.)
+    let c = map(&root, json!({"max_tokens": 6144})).await.content;
     eprintln!("repo map of Prism in {:?}", started.elapsed());
     for s in ["crates/engine/src/tools/mod.rs:", "pub trait Tool", "pub struct ToolRegistry", "pub struct Engine", "pub trait Provider", "pub struct ThreadRecord"] {
         assert!(c.contains(s), "missing {s:?} in\n{c}");

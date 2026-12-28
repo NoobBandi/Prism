@@ -13,6 +13,11 @@ import { html, setHtml } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
 import { on } from './state.js';
+import { describe, redraw } from './theme-hooks.js';
+
+// A theme's `browser-bar`: each tab says what its bar shows.
+const bars = new WeakMap(); // bar → () => ({ props, act })
+describe('browser-bar', (el) => bars.get(el)?.());
 
 const tauri = () => window.__TAURI__;
 const isNative = () => !!tauri()?.core?.invoke;
@@ -40,7 +45,7 @@ function listen() {
   tauri().event.listen('prism://browser', (e) => tabsById.get(e.payload?.id)?.(e.payload));
 }
 
-const OVERLAYS = '.pr-modal-layer, .pr-qo-layer, .pr-ctx, .ag-v2-popover, .pr-toast, .pr-tip:not([hidden])';
+const OVERLAYS = '.pr-modal-layer, .pr-qo-layer, .pr-ctx, .pr-ctx-part [data-part], .ag-v2-popover, .pr-toast, .pr-toasts.is-part, .pr-tip:not([hidden])';
 
 export function mountBrowser(el, tb, { onChange } = {}) {
   setHtml(el, html`<div class="pr-br">
@@ -66,6 +71,7 @@ export function mountBrowser(el, tb, { onChange } = {}) {
   const setLoading = (v) => {
     tb.loading = v;
     progress.hidden = !v;
+    queueMicrotask(() => redraw('browser-bar'));
     const r = el.querySelector('.pr-br-reload');
     r.dataset.br = v ? 'stop' : 'reload';
     r.dataset.tip = v ? t('br.stop') : t('br.reload');
@@ -74,6 +80,7 @@ export function mountBrowser(el, tb, { onChange } = {}) {
   const setUrl = (u) => {
     tb.url = u;
     if (document.activeElement !== input) input.value = u === 'about:blank' ? '' : u;
+    redraw('browser-bar');
     onChange?.();
   };
 
@@ -185,6 +192,17 @@ export function mountBrowser(el, tb, { onChange } = {}) {
       if (a === 'reload') frame.src = tb.url;
     }
   });
+
+  const bar = el.querySelector('.pr-br-bar');
+  const press = (which) => () => bar.querySelector(`[data-br="${which}"]`)?.click();
+  bars.set(bar, () => ({
+    props: {
+      url: !tb.url || tb.url === 'about:blank' ? '' : tb.url,
+      loading: !!tb.loading,
+      labels: { back: t('br.back'), forward: t('br.forward'), reload: t('br.reload'), stop: t('br.stop'), external: t('br.external'), placeholder: t('br.placeholder') },
+    },
+    act: { back: press('back'), forward: press('forward'), reload: press('reload'), stop: press('stop'), external: press('external'), go: navigate },
+  }));
 
   // Anything that may move or cover the placeholder.
   const ro = new ResizeObserver(schedule);

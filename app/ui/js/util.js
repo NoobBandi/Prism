@@ -52,6 +52,13 @@ export function toNode(tpl) {
   return t.content.firstElementChild;
 }
 
+/** What has the focus, also inside a shadow root (a theme's part). */
+export function deepActive() {
+  let a = document.activeElement;
+  while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
+  return a;
+}
+
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
@@ -150,16 +157,35 @@ export function prefersReducedMotion() {
  */
 export function settleIn(el, { y = 4, ms = 220 } = {}) {
   if (!el?.animate || stillNow()) return;
-  el.animate([{ opacity: 0, transform: `translateY(${y}px)` }, { opacity: 1, transform: 'none' }], { duration: ms, easing: EASE_OUT });
+  const own = themed('--motion-enter-from'); // as the style sheets' entrances (motion.css)
+  const from = { opacity: 0, transform: own || `translateY(${y}px)`, ...(own && { filter: themed('--motion-enter-filter') || 'none' }) };
+  const time = millis(themed('--motion-enter-time'));
+  el.animate([from, { opacity: 1, transform: 'none', ...(own && { filter: 'none' }) }], { duration: Number.isFinite(time) ? time : pace(ms), easing: easeOut() });
 }
 
-// motion.css tokens: --pr-ease-out (settle in), --pr-ease-resize (expand /
-// collapse), --pr-t-expand, --pr-t-in, --pr-t-out.
-const EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)';
-const EASE_RESIZE = 'cubic-bezier(0.4, 0, 0.1, 1)';
 const T_EXPAND = 320;
 const T_IN = 220;
 const T_OUT = 130;
+
+const themed = (name) => getComputedStyle(document.getElementById('stage')).getPropertyValue(name).trim();
+const millis = (v) => (v.endsWith('ms') ? parseFloat(v) : parseFloat(v) * 1000);
+
+/** `ms` at the speed of the theme in use, and never longer than it allows
+ *  (--motion-speed and --motion-longest, as in the style sheets). */
+export function pace(ms) {
+  const n = parseFloat(themed('--motion-speed'));
+  const most = millis(themed('--motion-longest'));
+  return Math.min(Number.isFinite(n) ? ms * n : ms, Number.isFinite(most) ? most : Infinity);
+}
+
+/** A curve of the theme in use, by its variable: '--pr-ease-out' (settle in), '--pr-ease-resize' (expand, collapse),
+ *  '--motion-open-ease' (a card that asks, a title that changes). */
+export function curve(name, own) {
+  const v = themed(name);
+  return v && (!globalThis.CSS?.supports || CSS.supports('transition-timing-function', v)) ? v : own;
+}
+const easeOut = () => curve('--pr-ease-out', 'cubic-bezier(0.23, 1, 0.32, 1)');
+const easeResize = () => curve('--pr-ease-resize', 'cubic-bezier(0.4, 0, 0.1, 1)');
 
 let quiet = 0;
 const stillNow = () => quiet > 0 || prefersReducedMotion() || document.getElementById('stage')?.dataset.motion === 'off';
@@ -190,7 +216,7 @@ export function still(fn) {
  * element isn't laid out (a hidden view).
  */
 const reveals = new WeakMap();
-export function reveal(el, open, { axis = 'y', fade = true, ms = null, ease = EASE_RESIZE, done = null } = {}) {
+export function reveal(el, open, { axis = 'y', fade = true, ms = null, ease = easeResize(), done = null } = {}) {
   if (!el) return;
   const cur = reveals.get(el);
   if (cur && cur.open === open) {
@@ -211,7 +237,7 @@ export function reveal(el, open, { axis = 'y', fade = true, ms = null, ease = EA
   const overflow = el.style.overflow;
   el.style.overflow = 'hidden';
   const anim = el.animate([from || (open ? zero : full), open ? full : zero], {
-    duration: (ms || (axis === 'y' ? [T_EXPAND, 180] : [T_IN, T_OUT]))[open ? 0 : 1],
+    duration: pace((ms || (axis === 'y' ? [T_EXPAND, 180] : [T_IN, T_OUT]))[open ? 0 : 1]),
     easing: ease,
     fill: open ? 'none' : 'forwards',
   });
@@ -236,7 +262,7 @@ export function easeSize(el, from, { axis = 'y', ms = 180 } = {}) {
   if (Math.abs(to - from) < 2) return;
   const overflow = el.style.overflow;
   el.style.overflow = 'hidden';
-  const anim = el.animate([{ [dim]: `${from}px` }, { [dim]: `${to}px` }], { duration: ms, easing: EASE_RESIZE });
+  const anim = el.animate([{ [dim]: `${from}px` }, { [dim]: `${to}px` }], { duration: pace(ms), easing: easeResize() });
   anim.onfinish = anim.oncancel = () => {
     el.style.overflow = overflow;
   };
@@ -350,8 +376,12 @@ function patchNode(a, b) {
   }
   if (b.getAttribute('data-morph') === 'skip' && a.getAttribute('data-morph') === 'skip') return;
   const keepStyle = a.hasAttribute('data-keep-style');
+  // (A node reused as another thing gives up the place it was put in.)
+  const samePiece = a.getAttribute('class') === b.getAttribute('class');
   for (const { name } of Array.from(a.attributes)) {
-    if (!b.hasAttribute(name) && !(keepStyle && name === 'style')) a.removeAttribute(name);
+    // (`data-ui…` and `data-parted`: theme-hooks.js's, not the markup's. Taken away and put back at each render, they
+    // would change the page's height in between, and with it where it is scrolled to.)
+    if (!b.hasAttribute(name) && !name.startsWith('data-ui') && name !== 'data-parted' && !(name === 'slot' && samePiece && a.parentElement?.hasAttribute('data-ui')) && !(keepStyle && name === 'style')) a.removeAttribute(name);
   }
   for (const { name, value } of Array.from(b.attributes)) {
     if (a.getAttribute(name) !== value) a.setAttribute(name, value);

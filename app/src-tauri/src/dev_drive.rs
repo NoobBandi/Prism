@@ -14,6 +14,13 @@
 //! - `{"do":"autostart","on":true}`: the login item
 //! - `{"do":"tray","hold_ms":800,"pick":"全部暫停"}`: open the menu-bar menu,
 //!   list it, choose an item (optional), close it
+//! - `{"do":"front"}`: the window comes forward; answers its number (for `screencapture -l`)
+//! - `{"do":"behind"}`: the window goes under all others, and works on; answers its number
+//! - `{"do":"eval","js":"1 + 1"}`: in the page; answers its value as JSON text
+//! - `{"do":"mouse","kind":"down","x":10,"y":20,"button":"left","clicks":1}`: `move`, `down`,
+//!   `drag` or `up` at a point of the page, as the system sends it
+//! - `{"do":"key","text":"\r","code":36,"cmd":false,"shift":false}`: a key goes down and up
+//! - `{"do":"insert","text":"修改"}`: words from an input method; `"marked":true` while they are composed
 //! - `{"do":"press","title":"取消"}`: a button of a native dialog; answers whether there was one
 
 use std::ffi::c_void;
@@ -24,7 +31,7 @@ use std::time::Duration;
 
 use objc2::msg_send;
 use objc2::runtime::AnyObject;
-use objc2_foundation::NSString;
+use objc2_foundation::{NSPoint, NSProcessInfo, NSRange, NSString};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
@@ -33,7 +40,7 @@ use crate::keep::{self, Keep};
 pub fn start(app: AppHandle) {
     let Some(dir) = std::env::var_os("PRISM_DEV_DRIVE").map(PathBuf::from) else { return };
     std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(10));
         let file = dir.join("cmd.json");
         let Ok(text) = std::fs::read_to_string(&file) else { continue };
         let _ = std::fs::remove_file(&file);
@@ -70,7 +77,7 @@ fn run(app: &AppHandle, c: &Value) -> Result<Value, String> {
         }
         "state" => on_main(app, state),
         "close" => on_main(app, |a| {
-            if let Some(w) = a.get_webview_window("main").and_then(|w| w.ns_window().ok()) {
+            if let Some(w) = keep::main_window(a).and_then(|w| w.ns_window().ok()) {
                 // SAFETY: the main window's NSWindow, on the main thread.
                 unsafe {
                     let _: () = msg_send![w as *mut AnyObject, performClose: std::ptr::null::<AnyObject>()];
@@ -91,7 +98,7 @@ fn run(app: &AppHandle, c: &Value) -> Result<Value, String> {
             Ok(json!(true))
         }
         "fullscreen" => on_main(app, move |a| {
-            if let Some(w) = a.get_webview_window("main") {
+            if let Some(w) = keep::main_window(a) {
                 let _ = w.set_fullscreen(on);
             }
             json!(true)
@@ -105,6 +112,18 @@ fn run(app: &AppHandle, c: &Value) -> Result<Value, String> {
             std::thread::sleep(Duration::from_millis(400));
             Ok(json!(done.load(Ordering::SeqCst)))
         }
+        "front" | "behind" | "mouse" | "key" | "insert" => input(app, c.clone()),
+        "eval" => {
+            // (The window's own page: a browser tab is another one in it.)
+            let w = app.get_webview("main").ok_or("no window")?;
+            let (tx, rx) = mpsc::channel();
+            let js = c.get("js").and_then(Value::as_str).unwrap_or("").to_owned();
+            w.eval_with_callback(js, move |v| {
+                let _ = tx.send(v);
+            })
+            .map_err(|e| e.to_string())?;
+            rx.recv_timeout(Duration::from_secs(20)).map(Value::String).map_err(|e| e.to_string())
+        }
         "autostart" => keep::autostart(on),
         "tray" => tray(app, c.get("hold_ms").and_then(Value::as_u64).unwrap_or(800), c.get("pick").and_then(Value::as_str).map(str::to_owned)),
         other => Err(format!("unknown: {other}")),
@@ -112,7 +131,7 @@ fn run(app: &AppHandle, c: &Value) -> Result<Value, String> {
 }
 
 fn state(app: &AppHandle) -> Value {
-    let window = app.get_webview_window("main").map(|w| {
+    let window = keep::main_window(app).map(|w| {
         json!({
             "visible": w.is_visible().unwrap_or(false),
             "focused": w.is_focused().unwrap_or(false),
@@ -134,6 +153,97 @@ fn state(app: &AppHandle) -> Value {
     });
     let keep = app.state::<Arc<Keep>>();
     json!({ "window": window, "tray": tray, "hidden": keep.hidden.load(Ordering::SeqCst), "working": keep.working(), "active": keep.active() })
+}
+
+/// Sends the page's view what the system would: the page can't tell the difference.
+fn input(app: &AppHandle, c: Value) -> Result<Value, String> {
+    let w = app.get_webview("main").ok_or("no window")?;
+    let window = w.window();
+    let (tx, rx) = mpsc::channel();
+    w.with_webview(move |view| {
+        let text = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+        let on = |k: &str| c.get(k).and_then(Value::as_bool).unwrap_or(false);
+        let number = |k: &str| c.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+        let view = view.inner() as *mut AnyObject;
+        // SAFETY: the main window's NSWindow and WKWebView, on the main thread; documented selectors and types.
+        unsafe {
+            let ns: *mut AnyObject = msg_send![view, window];
+            let id: isize = msg_send![ns, windowNumber];
+            let now = NSProcessInfo::processInfo().systemUptime();
+            let class = objc2::class!(NSEvent);
+            let nil = std::ptr::null_mut::<AnyObject>();
+            match text("do").as_str() {
+                "behind" => {
+                    // Under every other window, and no app of its own in the Dock: whoever works here is not disturbed.
+                    // WebKit lets a page that nobody sees sleep; not this one.
+                    let ns_app: *mut AnyObject = msg_send![objc2::class!(NSApplication), sharedApplication];
+                    let _: bool = msg_send![ns_app, setActivationPolicy: 1isize];
+                    let _: () = msg_send![view, _setWindowOcclusionDetectionEnabled: false];
+                    let _: () = msg_send![ns, orderBack: nil];
+                    let _: bool = msg_send![ns, makeFirstResponder: view];
+                }
+                "front" => {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                    let _: bool = msg_send![ns, makeFirstResponder: view];
+                }
+                "mouse" => {
+                    let at: NSPoint = msg_send![view, convertPoint: NSPoint::new(number("x"), number("y")), toView: nil];
+                    let right = text("button") == "right";
+                    let kind: usize = match (text("kind").as_str(), right) {
+                        ("down", false) => 1,
+                        ("up", false) => 2,
+                        ("down", true) => 3,
+                        ("up", true) => 4,
+                        ("drag", _) => 6,
+                        _ => 5,
+                    };
+                    let flags: usize = if on("cmd") { 1 << 20 } else { 0 };
+                    let pressure: f32 = if kind == 1 || kind == 6 { 1.0 } else { 0.0 };
+                    let e: *mut AnyObject = msg_send![class, mouseEventWithType: kind, location: at, modifierFlags: flags, timestamp: now, windowNumber: id, context: nil, eventNumber: 0isize, clickCount: number("clicks").max(1.0) as isize, pressure: pressure];
+                    match kind {
+                        1 => { let _: () = msg_send![view, mouseDown: e]; }
+                        2 => { let _: () = msg_send![view, mouseUp: e]; }
+                        3 => { let _: () = msg_send![view, rightMouseDown: e]; }
+                        4 => { let _: () = msg_send![view, rightMouseUp: e]; }
+                        6 => { let _: () = msg_send![view, mouseDragged: e]; }
+                        _ => { let _: () = msg_send![view, mouseMoved: e]; }
+                    }
+                }
+                "key" => {
+                    let flags = (usize::from(on("shift")) << 17) | (usize::from(on("alt")) << 19) | (usize::from(on("cmd")) << 20);
+                    let said = NSString::from_str(&text("text"));
+                    for kind in [10usize, 11] {
+                        let e: *mut AnyObject = msg_send![class, keyEventWithType: kind, location: NSPoint::new(0.0, 0.0), modifierFlags: flags, timestamp: now, windowNumber: id, context: nil, characters: &*said, charactersIgnoringModifiers: &*said, isARepeat: false, keyCode: number("code") as u16];
+                        if kind == 11 {
+                            let _: () = msg_send![view, keyUp: e];
+                            continue;
+                        }
+                        // A shortcut goes the whole way: the page and the menus are offered it.
+                        if on("cmd") {
+                            let app: *mut AnyObject = msg_send![objc2::class!(NSApplication), sharedApplication];
+                            let _: () = msg_send![app, sendEvent: e];
+                        } else {
+                            let _: () = msg_send![view, keyDown: e];
+                        }
+                    }
+                }
+                _ => {
+                    let said = NSString::from_str(&text("text"));
+                    let none = NSRange::new(isize::MAX as usize, 0);
+                    if on("marked") {
+                        let end = NSRange::new(said.length(), 0);
+                        let _: () = msg_send![view, setMarkedText: &*said, selectedRange: end, replacementRange: none];
+                    } else {
+                        let _: () = msg_send![view, insertText: &*said, replacementRange: none];
+                    }
+                }
+            }
+            let _ = tx.send(json!(id));
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    rx.recv_timeout(Duration::from_secs(20)).map_err(|e| e.to_string())
 }
 
 extern "C" {

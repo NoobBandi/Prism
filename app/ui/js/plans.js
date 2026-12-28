@@ -9,6 +9,8 @@
 // new plan. Times come from live block timestamps; for reloaded threads they
 // fall back to the checkpoint of that turn.
 
+import { t } from './i18n.js';
+
 function parseItems(args) {
   let a = args;
   if (typeof a === 'string') {
@@ -91,6 +93,32 @@ export function planHistory(view) {
     if (g.state === 'done' && g === last && view.running) g.endedAt = g.endedAt || Date.now();
   }
   return groups;
+}
+
+/** The steps as data, for a theme that draws them (parts.js). `state`: the plan's. */
+export function planRows(items, state) {
+  const going = state === 'live' || state === 'active';
+  return items.map((i) => {
+    if (i.status === 'completed') return { label: i.step, status: 'done', note: '' };
+    if (i.status !== 'in_progress') return { label: i.step, status: 'pending', note: '' };
+    const status = going ? 'running' : state === 'paused' ? 'paused' : 'stopped';
+    return { label: i.step, status, note: going ? '' : t(`plan.state.${status}`) };
+  });
+}
+
+export function planLabels(items, state) {
+  const done = items.filter((i) => i.status === 'completed').length;
+  return {
+    title: t('plan.title'),
+    count: `${done}/${items.length}`,
+    pending: t('plan.state.pending'),
+    running: t('plan.state.active'),
+    done: t('plan.state.done'),
+    steps: t('plan.steps', { n: items.length }),
+    stoppedAfter: t(state === 'paused' ? 'plan.pausedAfter' : 'plan.stoppedAfter', { done, total: items.length }),
+    // (`{d}`: the time, as the component counts it.)
+    finishedIn: t('plan.finishedIn'),
+  };
 }
 
 export const planDone = (g) => g.items.filter((i) => i.status === 'completed').length;

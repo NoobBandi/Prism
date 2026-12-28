@@ -18,8 +18,24 @@ import { html, setHtml, morph } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
 import { on } from './state.js';
+import { describe } from './theme-hooks.js';
 
 const oneLine = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+
+// A theme's `keep-chip`: the box's chip, or the pill in a group's header.
+describe('keep-chip', (el) => {
+  const said = (sel) => {
+    const at = el.querySelector(sel);
+    return at && !at.hidden ? at.textContent.trim() : '';
+  };
+  if (el.matches('.gp-kw-pill')) {
+    const props = { kind: 'pill', state: el.dataset.state || '', text: said('[data-kw-text]'), icon: el.querySelector('svg')?.outerHTML || '', open: el.getAttribute('aria-expanded') === 'true' };
+    return { props, act: {} };
+  }
+  const press = (sel) => () => el.querySelector(sel)?.click();
+  const props = { kind: 'chip', label: said('.pr-kw-chip-name'), done: said('.pr-kw-chip-done'), limits: said('.pr-kw-chip-lim'), open: el.dataset.open === 'true', offLabel: t('kw.off'), tip: el.querySelector('[data-gp="kw-chip"]')?.title || '' };
+  return { props, act: { open: press('[data-gp="kw-chip"]'), off: press('[data-gp="kw-off"]') } };
+});
 
 // ── Limits ──────────────────────────────────────────────────────────────────
 
@@ -27,9 +43,9 @@ const oneLine = (s) => String(s || '').replace(/\s+/g, ' ').trim();
  *  sets one; the popover doesn't offer it). `no_spend_limit`: 無上限, only
  *  ever an explicit choice (the engine lifts the run's money and token caps). */
 const LIMIT_DEFAULTS = { max_cost_usd: 10, deadline_hours: 24, no_spend_limit: false };
-const MONEY = [1, 3, 5, 10, 20];
+export const MONEY = [1, 3, 5, 10, 20];
 /** How long a run may go: up to 7 days (the engine's renewable maximum). */
-const HOURS = [6, 12, 24, 48, 72, 168];
+export const HOURS = [6, 12, 24, 48, 72, 168];
 const MAX_HOURS = 168;
 
 /** "$3", "$2.5", "$10": whole dollars stay whole. */
@@ -81,6 +97,64 @@ const chipTitle = (d, lim = '') => (d || lim ? [t('kw.toggle'), d, lim].filter(B
 let pop = null; // the open popover element
 // { owner, anchor, onInput, onOff, onDone, onLimits, hint, edit, lim, def, free, open, own }
 let cfg = null;
+
+// A theme's `keep-popover`.
+describe('keep-popover', (el) => el === pop && { props: popModel(), act: popActs });
+
+function popModel() {
+  const l = cfg.lim;
+  const none = !!l && !cfg.free && !!l.no_spend_limit;
+  const money = l && !cfg.free && {
+    id: 'cost',
+    label: t('kw.p.cost'),
+    value: none ? t('kw.lim.none') : dollars(l.max_cost_usd),
+    options: [...MONEY.map((v) => ({ value: v, label: dollars(v), checked: !none && l.max_cost_usd === v })), { value: 'none', label: t('kw.lim.none'), checked: none }],
+    custom: { label: t('kw.lim.custom'), aria: t('kw.lim.customAria'), value: none || MONEY.includes(l.max_cost_usd) ? null : l.max_cost_usd },
+  };
+  const time = l && {
+    id: 'time',
+    label: t('kw.lim.time'),
+    value: hoursLabel(l.deadline_hours),
+    options: HOURS.map((h) => ({ value: h, label: hoursLabel(h), checked: l.deadline_hours === h })),
+    custom: null,
+  };
+  return {
+    label: t('kw.pop.label'),
+    value: pop.querySelector('#kw-done-in')?.value || '',
+    placeholder: t('kw.pop.ph'),
+    rows: [money, time].filter(Boolean),
+    notes: [l && cfg.free ? t('kw.lim.free') : '', none ? t('kw.lim.noneNote') : ''].filter(Boolean),
+    hint: l ? '' : cfg.hint,
+    editLabel: l ? '' : cfg.edit?.label || '',
+    offLabel: t('kw.off'),
+  };
+}
+
+const popActs = {
+  type(text) {
+    const input = pop?.querySelector('#kw-done-in');
+    if (!input) return;
+    input.value = text;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  },
+  set(row, value) {
+    const quiet = { refocus: false };
+    if (value === 'none') setNoLimit(quiet);
+    else setLimit(row === 'cost' ? 'max_cost_usd' : 'deadline_hours', +value, quiet);
+  },
+  custom(amount) {
+    if (!cfg) return;
+    cfg.own = 'max_cost_usd';
+    commitOwn(cfg.own, amount, { refocus: false });
+  },
+  edit() {
+    pop?.querySelector('[data-lim-edit]')?.click();
+  },
+  off() {
+    pop?.querySelector('.pr-kw-pop-off')?.click();
+  },
+  close: () => closeKeepPop({ refocus: true }),
+};
 
 /** Whether the popover is open (for `owner` — 'chat' | 'group' — when given). */
 export function isKeepPopOpen(owner) {
@@ -346,7 +420,7 @@ function onKey(e) {
     if (e.isComposing || e.keyCode === 229) return;
     e.preventDefault();
     closeKeepPop({ refocus: true });
-  } else if (e.key === 'Tab') {
+  } else if (e.key === 'Tab' && !pop.shadowRoot?.querySelector('[data-part]')) {
     // Around the popover's own stops: the field, the limits and their choices, "Turn off".
     e.preventDefault();
     const stops = [...pop.querySelectorAll('input, button')].filter((x) => !x.closest('[data-leaving]'));

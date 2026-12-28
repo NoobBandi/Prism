@@ -12,6 +12,8 @@ import { extractMath, insertMath } from './math.js';
 import { decorateTables } from './tables.js';
 import { zhFragment } from './zh.js';
 import { markNotes } from './docs/names.js';
+import { drawPart, hasPart } from './parts.js';
+import { emit, on } from './state.js';
 
 const marked = new Marked({ gfm: true, breaks: false });
 
@@ -34,7 +36,7 @@ DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
 // Line numbers are CSS counters, so copying never picks them up.
 const NO_NUMBERS = new Set(['shell', 'text', 'diff', 'markdown']);
 
-function codeCard(pre) {
+function codeCard(pre, i, done) {
   const code = pre.querySelector('code');
   const m = code && /language-([\w+#.-]+)/.exec(code.getAttribute('class') || '');
   const lang = normLang(m ? m[1] : 'text');
@@ -55,20 +57,87 @@ function codeCard(pre) {
       </button>
     </div>
     <div class="pr-code-body"><pre class="pr-code-pre"><code>${lines.join('')}</code></pre></div>`;
+  // A theme's block (the `codeBlock` part) takes a finished one: drawn once it is on the page (mountCode).
+  if (done && hasPart('codeBlock')) {
+    card._code = { src: src.replace(/\n$/, ''), lang, numbered, native: card.innerHTML };
+    card.classList.add('pr-code-part');
+    card.dataset.morph = 'skip';
+    card.dataset.key = `code-${i}-${lang}-${hash(src)}`;
+    card.innerHTML = '';
+  }
   return card;
 }
+
+function hash(s) {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}
+
+/** A block's highlighted lines for a theme: the markup of each, and what a diff's line is. */
+function codeLines(src, lang) {
+  if (lang === 'diff') {
+    return src.split('\n').map((l) => {
+      const kind = /^(\+\+\+|---)\s/.test(l) ? 'context' : l[0] === '+' ? 'add' : l[0] === '-' ? 'remove' : 'context';
+      return { kind, html: esc(kind === 'context' ? l : l.slice(1)) };
+    });
+  }
+  return highlightLines(src, lang).map((h) => ({ kind: 'context', html: h.slice(h.indexOf('>') + 1, -'</span>'.length) }));
+}
+
+function drawCode(card) {
+  const { src, lang, numbered, native } = card._code;
+  const lines = codeLines(src, lang);
+  const el = drawPart('codeBlock', {
+    code: src,
+    name: langName(lang),
+    numbered,
+    lines,
+    labels: {
+      copy: t('common.copy'),
+      copied: t('common.copied'),
+      lines: t('code.lines', { n: lines.length }),
+      scroll: t('code.scroll'),
+      failed: t('code.copyFailed'),
+      added: t('code.added'),
+      removed: t('code.removed'),
+    },
+  }, { copied: () => emit('mascot', { event: 'code-copied' }) });
+  if (el) card.replaceChildren(el);
+  else {
+    card.classList.remove('pr-code-part');
+    delete card.dataset.morph;
+    card.innerHTML = native;
+  }
+}
+
+/** Draws the theme's blocks that are not drawn yet. */
+function mountCode(el) {
+  for (const card of el.querySelectorAll('.pr-code-part')) if (card._code && !card.firstChild) drawCode(card);
+}
+
+// Blocks that stay on the page over a change of theme (a file in the workbench).
+on('parts', () => {
+  for (const card of document.querySelectorAll('.pr-code-part')) if (card._code) drawCode(card);
+});
+
+/** `html` made safe, as this document's own nodes. (DOMPurify's are another document's: what is given its `innerHTML`
+ *  and then put among those comes back empty from WebKit the next time the same HTML is set.) */
+const clean = (html, how) => document.adoptNode(DOMPurify.sanitize(html, how));
 
 /** Render markdown into `el` (replacing its content). `zh`: show its prose in
  *  台灣繁體 (zh.js; code, paths, URLs and commands untouched). */
 export function renderMarkdown(el, text, { streaming = false, zh = false } = {}) {
   let src = text || '';
   // Close an unterminated code fence while streaming so the tail renders as code.
-  if (streaming && (src.match(/^```/gm) || []).length % 2 === 1) src += '\n```';
+  const open = streaming && (src.match(/^```/gm) || []).length % 2 === 1;
+  if (open) src += '\n```';
   const { src: md, math } = extractMath(src);
   const htmlStr = marked.parse(md);
-  const frag = DOMPurify.sanitize(htmlStr, PURIFY);
+  const frag = clean(htmlStr, PURIFY);
   insertMath(frag, math);
-  frag.querySelectorAll('pre').forEach((pre) => pre.replaceWith(codeCard(pre)));
+  // (The block still arriving is Prism's own until it ends.)
+  frag.querySelectorAll('pre').forEach((pre, i, all) => pre.replaceWith(codeCard(pre, i, !open || i < all.length - 1)));
   decorateTables(frag);
   markNotes(frag);
   if (zh) zhFragment(frag);
@@ -92,6 +161,7 @@ export function renderMarkdown(el, text, { streaming = false, zh = false } = {})
   // Patch in place: earlier paragraphs keep their nodes, so streaming does not
   // flash, text selection survives, and code-card hover state is kept.
   morphNodes(el, frag);
+  mountCode(el);
 }
 
 /** The line of code or the cell of a table that text is arriving in, when `el` is one of those. */
@@ -155,9 +225,9 @@ function slug(text) {
  */
 export function renderMarkdownDoc(el, text, { image, name = '' } = {}) {
   const { src: md, math } = extractMath(text || '');
-  const frag = DOMPurify.sanitize(marked.parse(md), PURIFY_DOC);
+  const frag = clean(marked.parse(md), PURIFY_DOC);
   insertMath(frag, math);
-  frag.querySelectorAll('pre').forEach((pre) => pre.replaceWith(codeCard(pre)));
+  frag.querySelectorAll('pre').forEach((pre, i) => pre.replaceWith(codeCard(pre, i, true)));
   decorateTables(frag, { name });
   frag.querySelectorAll('blockquote').forEach((q) => q.classList.add('ag-v2-md-quote'));
   frag.querySelectorAll('input').forEach((i) => {
@@ -209,6 +279,7 @@ export function renderMarkdownDoc(el, text, { image, name = '' } = {}) {
     else missing(img, src);
   });
   morphNodes(el, frag);
+  mountCode(el);
   for (const [src, p] of pending) {
     p.then((url) => {
       el.querySelectorAll('img[data-md-src]').forEach((img) => {

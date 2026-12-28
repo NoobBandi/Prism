@@ -153,7 +153,7 @@ export function iconRowHtml(it, g, models, prev = null) {
     if (it.newest) {
       foot = html`${chip(html`data-gp="icon-again" data-ask="${forOf(it.icon).ask}" data-testid="group-icon-again"`, t('grp.icon.redraw'))}
         ${STYLES.filter((k) => k !== forOf(it.icon).style).map((k) => chip(html`data-gp="icon-again" data-ask="${forOf(it.icon).ask}" data-style="${k}"`, t(`grp.icon.style.${k}`)))}
-        ${can.length > 1 ? html`<label class="gp-ic-model"><select aria-label="${t('grp.icon.model')}" data-testid="group-icon-model" data-ask="${forOf(it.icon).ask}">${can.map((m) => html`<option value="${m.provider}::${m.id}" ${m.provider === gen.provider && m.id === gen.model ? 'selected' : ''}>${m.name || m.id}</option>`)}</select>${icon('chevron-down', 12)}</label>` : ''}`;
+        ${can.length > 1 ? html`<label class="gp-ic-model"><select aria-label="${t('grp.icon.model')}" data-kind="model" data-testid="group-icon-model" data-ask="${forOf(it.icon).ask}">${can.map((m) => html`<option value="${m.provider}::${m.id}" data-provider="${m.provider}" data-model="${m.id}" ${m.provider === gen.provider && m.id === gen.model ? 'selected' : ''}>${m.name || m.id}</option>`)}</select>${icon('chevron-down', 12)}</label>` : ''}`;
     }
   }
   return html`<div class="gp-msg is-member gp-ic" data-key="${it.key}" data-first="${first}" data-quiet="${it.quiet}" data-state="${gen?.status || 'none'}" data-by="${by ? by.id : ''}" data-testid="group-icon-card">

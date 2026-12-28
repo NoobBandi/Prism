@@ -5,6 +5,12 @@ import { html, setHtml } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
 import { secretName } from './mcp-target.js';
+import { describe } from './theme-hooks.js';
+import { formData } from './form-data.js';
+
+// A theme may draw the dialog from its data (form-data.js).
+const models = new WeakMap(); // layer → () => ({ props, act })
+describe('form-layer', (el) => models.get(el)?.());
 
 /**
  * `onSubmit(form, submitter)` returns an error text to show, '' to close, or
@@ -12,10 +18,11 @@ import { secretName } from './mcp-target.js';
  */
 export function formModal(inner, { onSubmit, testid, wide = false }) {
   const layer = document.createElement('div');
-  layer.className = 'pr-modal-layer pv-layer';
+  layer.className = 'pr-modal-layer pv-layer pr-form-data';
   layer.dataset.testid = testid;
   setHtml(layer, html`<div class="pr-modal-scrim" data-close></div><form class="pv-pal pr-mcp-form pr-host-form ${wide ? 'is-wide' : ''}" data-step="form" role="dialog" aria-modal="true" tabindex="-1" novalidate>${inner}</form>`);
   document.getElementById('stage').appendChild(layer);
+  models.set(layer, formData(layer));
   const close = () => {
     layer.dataset.closing = '1';
     setTimeout(() => layer.remove(), 150);
@@ -25,6 +32,7 @@ export function formModal(inner, { onSubmit, testid, wide = false }) {
   });
   layer.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !e.isComposing) {
+      if (e.composedPath().some((n) => ['listbox', 'menu'].includes(n.getAttribute?.('role')))) return;
       e.preventDefault();
       e.stopPropagation();
       close();

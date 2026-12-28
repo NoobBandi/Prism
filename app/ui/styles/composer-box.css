@@ -17,26 +17,26 @@
   --pc-edge-focus: color-mix(in srgb, var(--foreground) 22%, var(--border));
   --pc-edge-busy: var(--border-strong);
   --pc-lift: 0 8px 24px -18px rgba(0, 0, 0, .55);
-  --pc-pad: 6px 8px 8px;
-  --pc-in-pad: 10px 8px 6px;
-  --pc-in-font: 400 15px/1.6 var(--ag-v2-font-sans);
+  --pc-pad: calc(6px * var(--space-scale, 1)) calc(8px * var(--space-scale, 1)) calc(8px * var(--space-scale, 1));
+  --pc-in-pad: calc(10px * var(--space-scale, 1)) calc(8px * var(--space-scale, 1)) calc(6px * var(--space-scale, 1));
+  --pc-in-font: 400 calc(15px * var(--text-scale, 1))/1.6 var(--ag-v2-font-sans);
   --pc-key: 30px;
 }
 .ag-v2-stage[data-theme="light"] { --pc-fill: #fff; --pc-lift: 0 8px 24px -18px rgba(20, 22, 30, .22); }
 
 /* ── The box ─────────────────────────────────────────────────────────────── */
 .ag-v2-stage .pr-composer {
-  position: relative; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;
-  padding: var(--pc-pad); border: 0; border-radius: var(--pc-radius);
+  position: relative; box-sizing: border-box; display: flex; flex-direction: column; gap: calc(4px * var(--space-scale, 1));
+  padding: var(--pc-pad); border: 0; border-radius: calc(var(--pc-radius) * var(--radius-scale, 1));
   background: var(--pc-fill); -webkit-backdrop-filter: none; backdrop-filter: none;
-  box-shadow: inset 0 0 0 1px var(--pc-edge), var(--pc-lift);
-  transition: box-shadow 160ms ease;
+  box-shadow: inset 0 0 0 calc(1px * var(--line-scale, 1)) var(--pc-edge), var(--pc-lift);
+  transition: box-shadow calc(160ms * var(--motion-speed, 1)) var(--motion-ease, ease);
 }
-.ag-v2-stage .pr-composer:focus-within { box-shadow: inset 0 0 0 1px var(--pc-edge-focus), var(--pc-lift); }
+.ag-v2-stage .pr-composer:focus-within { box-shadow: inset 0 0 0 calc(1px * var(--line-scale, 1)) var(--pc-edge-focus), var(--pc-lift); }
 /* Working (the agent, the room, a generation): one steady, slightly stronger edge; nothing moves. */
-.ag-v2-stage .pr-composer[data-busy="true"]:not(:focus-within) { box-shadow: inset 0 0 0 1px var(--pc-edge-busy), var(--pc-lift); }
+.ag-v2-stage .pr-composer[data-busy="true"]:not(:focus-within) { box-shadow: inset 0 0 0 calc(1px * var(--line-scale, 1)) var(--pc-edge-busy), var(--pc-lift); }
 /* Files held over it: the same hairline, stronger (no colour). */
-.ag-v2-stage .pr-composer[data-drop="true"] { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--foreground) 45%, transparent), var(--pc-lift); }
+.ag-v2-stage .pr-composer[data-drop="true"] { box-shadow: inset 0 0 0 calc(1.5px * var(--line-scale, 1)) color-mix(in srgb, var(--foreground) 45%, transparent), var(--pc-lift); }
 /* No rim of any kind (the old spectral .ag-prism-rim::before stays off). */
 .ag-v2-stage .pr-composer::before, .ag-v2-stage .pr-composer::after { display: none; }
 
@@ -51,48 +51,48 @@
 /* A group's @ highlights are drawn under its text: the same box, type and padding. */
 .ag-v2-stage .pr-composer .gp-mirror { padding: var(--pc-in-pad); font: var(--pc-in-font); }
 /* Files and a reference picture sit above the text, lined up with it. */
-.ag-v2-stage .pr-composer .pr-attach-row { padding: 6px 4px 0; margin: 0; }
+.ag-v2-stage .pr-composer .pr-attach-row { padding: calc(6px * var(--space-scale, 1)) calc(4px * var(--space-scale, 1)) 0; margin: 0; }
 
 /* ── The bar ─────────────────────────────────────────────────────────────── */
-.ag-v2-stage .pr-composer__bar { display: flex; align-items: center; gap: 6px; min-height: 32px; }
+.ag-v2-stage .pr-composer__bar { display: flex; align-items: center; gap: calc(6px * var(--space-scale, 1)); min-height: 32px; }
 .ag-v2-stage .pr-composer__end { display: flex; align-items: center; gap: 2px; margin-left: auto; }
-.ag-v2-stage .pr-composer__hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11.5px/1.3 var(--ag-v2-font-sans); color: var(--placeholder); }
+.ag-v2-stage .pr-composer__hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: calc(11.5px * var(--text-scale, 1))/1.3 var(--ag-v2-font-sans); color: var(--placeholder); }
 /* A bar that opens with words (no + key): they line up with the text above. */
-.ag-v2-stage .pr-composer__bar > .pr-composer__hint:first-child { padding-left: 8px; }
+.ag-v2-stage .pr-composer__bar > .pr-composer__hint:first-child { padding-left: calc(8px * var(--space-scale, 1)); }
 
 /* The + key: round, quietly filled. */
 .ag-v2-stage .pr-composer__plus {
   all: unset; box-sizing: border-box; flex: none; display: grid; place-items: center; width: var(--pc-key); height: var(--pc-key); border-radius: 50%; cursor: pointer;
   color: var(--secondary-foreground); background: color-mix(in srgb, var(--foreground) 6%, transparent);
-  transition: background-color 140ms ease, color 140ms ease;
+  transition: background-color calc(140ms * var(--motion-speed, 1)) var(--motion-ease, ease), color calc(140ms * var(--motion-speed, 1)) var(--motion-ease, ease);
 }
 .ag-v2-stage .pr-composer__plus:hover, .ag-v2-stage .pr-composer__plus[aria-expanded="true"] { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 11%, transparent); }
 .ag-v2-stage .pr-composer__plus:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 2px; }
-.ag-v2-stage .pr-composer__plus svg { transition: transform 200ms var(--pr-ease-out); }
+.ag-v2-stage .pr-composer__plus svg { transition: transform calc(200ms * var(--motion-speed, 1)) var(--pr-ease-out); }
 .ag-v2-stage .pr-composer__plus[aria-expanded="true"] svg { transform: rotate(45deg); }
 
 /* A choice in the bar: plain words with a small icon (an image's count and
    ratio), or a pill (an image's model); a group of them as one pill
    (Build / Plan). */
 .ag-v2-stage .pr-composer__chip {
-  all: unset; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; gap: 6px; height: var(--pc-key); padding: 0 9px; border-radius: 999px; cursor: pointer;
-  font: 500 12.5px/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); font-variant-numeric: tabular-nums; white-space: nowrap;
-  transition: background-color 120ms ease, color 120ms ease;
+  all: unset; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; gap: calc(6px * var(--space-scale, 1)); height: var(--pc-key); padding: 0 calc(9px * var(--space-scale, 1)); border-radius: 999px; cursor: pointer;
+  font: 500 calc(12.5px * var(--text-scale, 1))/1 var(--ag-v2-font-sans); color: var(--secondary-foreground); font-variant-numeric: tabular-nums; white-space: nowrap;
+  transition: background-color calc(120ms * var(--motion-speed, 1)) var(--motion-ease, ease), color calc(120ms * var(--motion-speed, 1)) var(--motion-ease, ease);
 }
 .ag-v2-stage .pr-composer__chip:hover, .ag-v2-stage .pr-composer__chip[aria-expanded="true"] { color: var(--foreground); background: var(--hover-wash); }
 .ag-v2-stage .pr-composer__chip:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: 1px; }
 .ag-v2-stage .pr-composer__chip[disabled] { opacity: .5; cursor: default; }
 .ag-v2-stage .pr-composer__chip > svg:last-child:not(:first-child) { color: var(--placeholder); }
-.ag-v2-stage .pr-composer__chip.is-pill { padding: 0 10px 0 8px; color: var(--foreground); background: color-mix(in srgb, var(--foreground) 5%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched); }
+.ag-v2-stage .pr-composer__chip.is-pill { padding: 0 calc(10px * var(--space-scale, 1)) 0 calc(8px * var(--space-scale, 1)); color: var(--foreground); background: color-mix(in srgb, var(--foreground) 5%, transparent); box-shadow: inset 0 0 0 calc(1px * var(--line-scale, 1)) var(--border-etched); }
 .ag-v2-stage .pr-composer__chip.is-pill:hover, .ag-v2-stage .pr-composer__chip.is-pill[aria-expanded="true"] { background: color-mix(in srgb, var(--foreground) 9%, transparent); }
 
 /* The send key: round, an arrow; ink when there is something to send, a
    quiet well when there isn't; while working, a well with its stop (or
    pause) glyph. */
 .ag-v2-stage .pr-composer__send {
-  all: unset; box-sizing: border-box; position: relative; flex: none; display: grid; place-items: center; width: var(--pc-key); height: var(--pc-key); margin-left: 4px; border-radius: 50%; cursor: pointer;
+  all: unset; box-sizing: border-box; position: relative; flex: none; display: grid; place-items: center; width: var(--pc-key); height: var(--pc-key); margin-left: calc(4px * var(--space-scale, 1)); border-radius: 50%; cursor: pointer;
   color: var(--background); background: var(--foreground);
-  transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease, transform 140ms var(--pr-ease-out);
+  transition: background-color calc(160ms * var(--motion-speed, 1)) var(--motion-ease, ease), color calc(160ms * var(--motion-speed, 1)) var(--motion-ease, ease), box-shadow calc(160ms * var(--motion-speed, 1)) var(--motion-ease, ease), transform calc(140ms * var(--motion-speed, 1)) var(--pr-ease-out);
 }
 /* At the end of the bar (a view whose bar holds it directly: a group's). */
 .ag-v2-stage .pr-composer__bar > .pr-composer__send { margin-left: auto; }
@@ -103,7 +103,7 @@
 .ag-v2-stage :is(.gp-composer, .ig-composer):not(:has(.pr-composer__input:not(:placeholder-shown))):not([data-files="true"]) .pr-composer__send:not(.is-running) {
   color: var(--placeholder); background: color-mix(in srgb, var(--foreground) 7%, transparent); cursor: default;
 }
-.ag-v2-stage .pr-composer__send.is-running { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 10%, transparent); box-shadow: inset 0 0 0 1px var(--border-etched); cursor: pointer; }
+.ag-v2-stage .pr-composer__send.is-running { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 10%, transparent); box-shadow: inset 0 0 0 calc(1px * var(--line-scale, 1)) var(--border-etched); cursor: pointer; }
 .ag-v2-stage .pr-composer__send.is-running:not(:disabled):hover { background: color-mix(in srgb, var(--foreground) 15%, transparent); }
 .ag-v2-stage .pr-composer__send.is-running:disabled { cursor: progress; }
 .pr-sk-glyph { display: grid; place-items: center; }

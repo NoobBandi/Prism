@@ -51,7 +51,7 @@ export function faceHtml(m, opts = {}) {
   const size = opts.size || 28;
   // Small faces (in rows of text) stay plain; the marks would only be noise.
   const badge = size < 24 ? '' : opts.lead ? 'lead' : m?.kind === 'image' && (size >= 40 || opts.mark) ? 'image' : '';
-  return html`<span class="gf" data-c="${memberColor(m)}" data-state="${opts.state || ''}" style="--gf:${size}px" title="${opts.title ?? m?.name ?? ''}" aria-hidden="true">
+  return html`<span class="gf" data-id="${m?.id || ''}" data-c="${memberColor(m)}" data-state="${opts.state || ''}" style="--gf:${size}px" title="${opts.title ?? m?.name ?? ''}" aria-hidden="true">
     <span class="gf-i">${initial(m?.name)}</span>${badge ? html`<span class="gf-b" data-b="${badge}">${badge === 'lead' ? LEAD_MARK : IMAGE_MARK}</span>` : ''}
   </span>`;
 }

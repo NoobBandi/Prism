@@ -1,6 +1,7 @@
 // Icons: Prism's animated icon set (vendor/prism/animated-icons.js) where it has
 // the glyph, plus a few extra line icons in the same 24px / 1.8 stroke style.
 
+import { themeLogo, themeIcon } from './parts.js';
 import { raw, modelBrand } from './util.js';
 import { LOGOS } from './logos.js';
 
@@ -106,6 +107,8 @@ const EXTRA = {
 
 /** Returns an html raw() SVG string. */
 export function icon(name, size = 14, cls = '') {
+  const own = themeIcon({ name, size, cls });
+  if (own) return raw(own);
   const lib = globalThis.__agAnimatedIcons;
   if (!EXTRA[name] && lib && typeof lib.renderIcon === 'function') {
     try {
@@ -121,6 +124,8 @@ export function icon(name, size = 14, cls = '') {
 
 /** Small brand glyph for a model family (used on the model pill / tiles). */
 export function modelGlyph(brand, size = 14) {
+  const own = themeLogo({ kind: 'model', names: [brand], size }) || themeIcon({ name: 'cube', size, cls: 'pr-glyph' });
+  if (own) return raw(own);
   const colors = {
     claude: '#e07d5b',
     gemini: '#669df6',
@@ -277,6 +282,8 @@ export function modelFamily(modelId) {
 /** The family's logo as inline SVG; Prism's sparkle when the family is unknown. */
 export function modelLogo(provider, modelId, size = 14) {
   const fam = modelFamily(modelId);
+  const own = themeLogo({ kind: 'model', names: [modelId, fam === 'other' ? '' : fam, splitModelId(modelId).vendor, provider], label: shortModelName(modelId), size });
+  if (own) return raw(own);
   const l = LOGOS[fam];
   if (!l) return modelGlyph(modelBrand(provider, modelId), size);
   return raw(

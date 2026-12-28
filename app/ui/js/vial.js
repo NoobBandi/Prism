@@ -1,13 +1,15 @@
 // Context meter (composer ring) + context vial popover.
 // Popover layout adapted from Obsidian Prism workbench/app.js
 // (buildDashboardPanelHtml / mountVials), GPL-3.0, re-wired to TokenUsage.
-// Modified for the Prism desktop app (changed from the Obsidian Prism original): 2026-11-28 to 2026-12-05.
+// Modified for the Prism desktop app (changed from the Obsidian Prism original): 2026-11-28 to 2026-12-26.
 
 import { state, activeView, emit, on } from './state.js';
 import { transport } from './transport.js';
 import { html, setHtml, fmtTokens, fmtUsd, prefersReducedMotion, modelBrand, mascotCamp } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
+import { describe, redraw } from './theme-hooks.js';
+import { surface } from './parts.js';
 
 const CIRC = 34.5575;
 
@@ -16,6 +18,7 @@ function pctText(p) {
   return `${Math.round(p)}%`;
 }
 let pop = null;
+let shown = null; // the pop-over's surface: the theme's content, or Prism's
 let vialInst = null;
 let raf = 0;
 let lastT = 0;
@@ -34,8 +37,14 @@ export function usageSnapshot(view) {
 }
 
 /** Composer ring + percentage markup. */
+// A theme's `context-meter`: what the ring shows.
+let ringed = null;
+describe('context-meter', () => ringed && { props: ringed, act: {} });
+
 export function ctxTriggerHtml(view) {
   const s = usageSnapshot(view);
+  ringed = { used: s.used, limit: s.win, percent: s.win ? Math.round(s.pct) : null, warn: s.pct >= 80, label: t('composer.ctxTip', { used: fmtTokens(s.used), max: s.win ? fmtTokens(s.win) : '?' }) };
+  queueMicrotask(() => redraw('context-meter'));
   const off = (CIRC * (1 - s.pct / 100)).toFixed(2);
   const warn = s.pct >= 80;
   return html`
@@ -47,6 +56,36 @@ export function ctxTriggerHtml(view) {
       <span>${s.win ? pctText(s.pct) : fmtTokens(s.used)}</span>
       <span class="ag-v2-ctx-tooltip">${t('composer.ctxTip', { used: fmtTokens(s.used), max: s.win ? fmtTokens(s.win) : '?' })}</span>
     </button>`;
+}
+
+/** The pop-over as data, for a theme that draws it (parts.js). */
+function usageProps() {
+  const view = activeView();
+  const s = usageSnapshot(view);
+  const sess = view?.session || {};
+  const total = s.total || {};
+  return {
+    provider: sess.provider || '—',
+    effort: (sess.effort || 'medium').toUpperCase(),
+    model: sess.model || '—',
+    speedText: `TPS ${s.rate ? s.rate.toFixed(1) : '—'}`,
+    costText: `${t('usage.cost')} ${fmtUsd(s.cost)}`,
+    costOnly: fmtUsd(s.cost),
+    // The numbers themselves, for a panel that formats them its own way (null: not known).
+    numbers: { used: s.used, window: s.win, cached: s.parts.cached, input: s.parts.inp, output: s.parts.out, total: s.total, costUsd: s.cost ?? null, rate: s.rate ?? null },
+    pct: s.pct,
+    pctText: s.win ? `${s.pct.toFixed(1)}%` : '—',
+    warn: s.pct >= 80,
+    contextText: t('usage.context'),
+    usedText: `${fmtTokens(s.used)} / ${s.win ? fmtTokens(s.win) : '?'}`,
+    total: s.win || s.used || 1,
+    parts: [['cached', s.parts.cached], ['input', s.parts.inp], ['output', s.parts.out]].map(([k, v]) => ({ label: t(`usage.${k}`), value: v, text: fmtTokens(v) })),
+    totalText: t('usage.total'),
+    totals: [['input', total.input_tokens], ['output', total.output_tokens], ['cached', total.cached_input_tokens], ['reasoning', total.reasoning_tokens]].map(([k, v]) => ({ label: t(`usage.${k}`), value: fmtTokens(v) })),
+    note: view ? '' : t('usage.unknown'),
+    compactText: t('usage.compact'),
+    canCompact: !!view && !view.running,
+  };
 }
 
 function popHtml(view) {
@@ -182,25 +221,43 @@ export function toggleVial(anchorWrap) {
   pop.className = 'ag-v2-popover ag-v2-dash-popover ag-v2-popover-docked is-right pr-vial-pop';
   pop.dataset.vialMode = 'vial';
   pop.dataset.testid = 'quota-radar-popover';
-  setHtml(pop, popHtml(activeView()));
   anchorWrap.appendChild(pop);
-  pop.addEventListener('click', async (e) => {
-    if (e.target.closest('[data-action="compact"]')) {
-      const v = activeView();
-      if (v) await transport.call('submit', { thread_id: v.id, op: { type: 'compact' } }).catch(() => {});
-    }
+  const compact = async () => {
+    const v = activeView();
+    if (v) await transport.call('submit', { thread_id: v.id, op: { type: 'compact' } }).catch(() => {});
+  };
+  pop.addEventListener('click', (e) => {
+    if (e.target.closest('[data-action="compact"]')) compact();
   });
-  mountVial();
+  const box = pop;
+  shown = surface(box, 'contextUsage', {
+    props: usageProps,
+    act: { compact },
+    native: () => {
+      setHtml(box, popHtml(activeView()));
+      mountVial();
+    },
+  });
   emit('mascot', { event: 'vial-opened' });
   emit('vial-toggle', true);
 }
 
-export function closeVial() {
-  if (!pop) return;
+function stopVial() {
   cancelAnimationFrame(raf);
   raf = 0;
   try { vialInst?.dispose?.(); } catch {}
   vialInst = null;
+}
+// The theme took over, or gave back: the liquid goes with Prism's drawing.
+on('parts', stopVial);
+
+export function closeVial() {
+  if (!pop) return;
+  stopVial();
+  // (The part stays drawn while the pop-over leaves.)
+  const was = shown;
+  shown = null;
+  setTimeout(() => was?.end(), 160);
   const el = pop;
   pop = null;
   el.classList.add('is-closing');
@@ -214,7 +271,7 @@ export function isVialOpen() {
 
 /** Refresh popover numbers on usage updates (keeps the vial canvas). */
 export function refreshVial() {
-  if (!pop) return;
+  if (!pop || shown?.update()) return;
   const view = activeView();
   const right = pop.querySelector('.ag-v2-radar-right');
   const tmp = document.createElement('div');

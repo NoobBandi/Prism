@@ -8,10 +8,12 @@
 // With no groups yet the page is the create form.
 // Same building blocks as the Projects page (pp-* styles in projects.css).
 
+import { partControls, choicesOf } from './part-controls.js';
+import { describe, redraw as redrawPlace, pressOn } from './theme-hooks.js';
 import { state, emit, on, getView } from './state.js';
 import { transport } from './transport.js';
-import { html, morph, morphElement, toNode, $, basename, fmtDate, prefersReducedMotion, still } from './util.js';
-import { icon } from './icons.js';
+import { html, morph, morphElement, toNode, $, basename, fmtDate, prefersReducedMotion, still, pace, curve } from './util.js';
+import { icon, modelLogo } from './icons.js';
 import { t, onLang, getLang } from './i18n.js';
 import { chooseGroupIcon } from './group-icon.js';
 import { initGroupIcons, withIcons, iconCommand, drawIcon, redraw, takeIcon, keepPath } from './group-icon-chat.js';
@@ -23,7 +25,7 @@ import { folderLabel, projectFor, recentFolders, shortPath, isScratch } from './
 import { roomRows, roomFeedHtml, fillRoom, WINDOW, toggleOpen } from './group-room.js';
 
 import { exportGroup } from './export.js';
-import { KW_ICON, kwMenuHtml, keepRowHtml, rowRunOf, reviewPending } from './persist-rows.js';
+import { KW_ICON, kwMenuHtml, kwEntries, keepRowHtml, rowRunOf, reviewPending } from './persist-rows.js';
 import { plusKeyHtml, sendKeyHtml } from './composer-parts.js';
 import { runOf, isActive, statusOf, pauseAll, openPending, awaySummary, dismissAway, anyActive, groupRun, kwAct as sharedKwAct, answerReq } from './persist.js';
 import { pending, readFile, readPath, compose, fileChipHtml, imageChipHtml, openLightbox, clipIcon, MAX_FILES } from './attachments.js';
@@ -31,7 +33,10 @@ import { togglePlusMenu, ATTACH_KEYS } from './plus-menu.js';
 import { keepChipHtml, openKeepPop, closeKeepPop, isKeepPopOpen, syncKeepPop, hoursLabel } from './keep-chip.js';
 import { syncMirror, syncNotes, updateMenu, closeMenu, menuKey, callable } from './group-mention.js';
 import { bindQuestions } from './groups.js';
+import { closestOf, drawPart, updatePart, hasPart, partQuery } from './parts.js';
+import { roomProps, keepData, loadConnectors, setServer } from './composer-part.js';
 import { syncApproval, approvalHint } from './approval.js';
+import { openMenuAt } from './contextmenu.js';
 import { isFocused } from './power.js';
 
 let root;
@@ -40,6 +45,9 @@ let page = { mode: 'list', id: null };
 let form = null; // { group, error, busy, from }
 let imageModels = null;
 let folderOpen = false; // the work-folder menu on a group's page
+let roomEl = null; // the room's box, when the theme draws it (the `composer` part)
+let keepAsked = 0; // counts openings of Keep working's pop-over there
+let dragging = false; // files are being dragged over the window
 let tick = 0; // a second's timer while the room's conversation runs
 let rafPending = false;
 let need = 0; // what the next frame repaints: 1 = the room's live thread only, 2 = the whole page
@@ -81,6 +89,8 @@ export function initGroupsView(el, actions) {
   root = el;
   acts = actions;
   bindQuestions(root, (card, a) => answerReq(card.dataset.thread, card.dataset.request, a ? { text: a.note, picks: a.picks } : {}));
+  describeGroups();
+  partControls(root);
   root.addEventListener('click', onClick);
   root.addEventListener('change', onChange);
   root.addEventListener('submit', (e) => {
@@ -128,7 +138,7 @@ export function initGroupsView(el, actions) {
       folderOpen = false;
       render();
     }
-    if (kwPop && !e.target.closest('.gp-kw-menu, [data-gp="kw-pop"]')) {
+    if (kwPop && !closestOf(e, '.gp-kw-menu, [data-gp="kw-pop"]')) {
       kwPop = null;
       render();
     }
@@ -163,6 +173,13 @@ export function initGroupsView(el, actions) {
   on('attention', rerender);
   addEventListener('focus', () => state.view === 'groups' && !form && schedule());
   on('group', (id) => state.view === 'groups' && !form && schedule());
+  on('parts', () => {
+    // The old theme's box was let go of: its element goes too.
+    roomEl?.remove();
+    roomEl = null;
+    if (state.view === 'groups' && !form) schedule();
+  });
+  on('mcp-changed', () => roomEl?.isConnected && loadConnectors().then(drawRoomBox));
   // The room's conversation streams in like a chat: one paint per frame, and
   // only its live thread (the list, header, panel and composer stay).
   on('blocks', (id) => state.view === 'groups' && !form && id === state.activeId && schedule(1));
@@ -484,6 +501,7 @@ function render() {
     fillRoom(sc, tl.rows.slice(tl.from), room, (id) => state.views.get(id));
     if (sc) noteTyping(room, sc);
     watchEarlier(room);
+    drawRoomBox();
     const ta = $('.gp-composer .pp-start-input', root);
     if (ta) {
       syncMirror(ta, room);
@@ -500,6 +518,7 @@ function render() {
   }
   // The approval box docks above the room's composer (a new room has a new one).
   syncApproval();
+  for (const name of ['groups-list', 'room-header', 'room-rail', 'group-create']) redrawPlace(name);
   // Keep working's popover follows its chip (and closes with it).
   syncKeepPop('group', room ? $('.gp-composer .pr-kw-chip', root) : null);
   // The typing line's clock (the live thread alone), while the room can be seen.
@@ -557,6 +576,240 @@ function when(iso) {
 }
 
 // ── the list of groups (left) ───────────────────────────────────────────────
+
+// ── A theme's list, room header and rail (parts of those names) ─────────────
+
+/** What Prism's own click handler is asked for, without its button. */
+const press = (data) => pressOn(root, data);
+
+const current = () => byId(page.id);
+const faceOf = (m, lead, state = '') => ({ id: m.id, name: m.name, color: memberColor(m), role: kindLabel(m), lead: m.id === lead, working: state === 'working', face: faceHtml(m, { size: 32, lead: m.id === lead, state }).s });
+
+/** What a group's row says under its name: who needs you, works, or spoke last. */
+function previewOf(g, last) {
+  const need = needOf(g, last);
+  if (need) return { kind: 'need', need, text: t(`notify.${need}`) };
+  const run = groupRun(threadsOf(g)).run;
+  const st = run && !['stopped', 'expired', 'done'].includes(run.status) ? statusOf(run) : null;
+  if (st && st.state !== 'working') return { kind: 'keep', state: st.state, text: st.text, icon: icon(KW_ICON[st.state], 11).s };
+  const work = workingOf(g);
+  const who = work.ids.size ? g.members.find((m) => work.ids.has(m.id)) : null;
+  if (who) return { kind: 'working', text: t('grp.isWorking', { name: who.name }) };
+  const said = last ? lastSaid(g, last.id) : null;
+  if (said) return { kind: 'said', from: said.name, text: said.text };
+  if (last) return { kind: 'said', from: t('grp.you'), text: last.title };
+  return { kind: 'about', text: g.description || t('grp.nMembers', { n: g.members.length }) };
+}
+
+function listModel() {
+  const stopped = !!state.persist?.stopped;
+  return {
+    title: t('grp.section'),
+    groups: (state.groups || []).map((g) => {
+      const last = latestOf(g);
+      return {
+        id: g.id,
+        name: g.name,
+        description: g.description || '',
+        active: g.id === page.id,
+        time: last ? when(last.updated_at || last.created_at) : '',
+        preview: previewOf(g, last),
+        avatar: clusterHtml(g.members, { size: 40, lead: g.lead, icon: g.icon }).s,
+        members: g.members.length,
+        // The members, lead first, for a theme that draws faces of its own.
+        faces: [...g.members].sort((a, b) => (b.id === g.lead) - (a.id === g.lead)).map((m) => ({ id: m.id, name: m.name, color: memberColor(m) })),
+      };
+    }),
+    pauseAll: anyActive() || stopped ? { stopped, label: t(stopped ? 'kw.resumeAll' : 'kw.pauseAll'), tip: t(stopped ? 'kw.resumeAllTip' : 'kw.pauseAllTip') } : null,
+    labels: { new: t('grp.new') },
+  };
+}
+
+const listActs = {
+  open: (id) => press({ gp: 'open', id }),
+  create: () => press({ gp: 'new' }),
+  pauseAll: () => press({ gp: 'kw-all', stopped: String(!!state.persist?.stopped) }),
+};
+
+function headerModel(g) {
+  const work = workingOf(g);
+  const who = work.ids.size ? g.members.find((m) => work.ids.has(m.id)) : null;
+  const latest = latestOf(g);
+  const run = latest ? runOf(getView(latest.id)) : null;
+  const st = run && statusOf(run);
+  return {
+    title: g.name,
+    sub: who ? t('grp.isWorking', { name: who.name }) : g.description || t('grp.nMembers', { n: g.members.length }),
+    live: !!who,
+    avatar: g.icon ? clusterHtml(g.members, { size: 30, icon: g.icon }).s : '',
+    members: g.members.map((m) => faceOf(m, g.lead, work.ids.has(m.id) ? 'working' : '')),
+    keep: st ? { state: st.state, text: st.text, icon: icon(KW_ICON[st.state], 12).s } : null,
+    panelOpen: panelOpen(),
+    canExport: !!latest,
+    labels: { info: t('grp.info'), export: t('exp.conversation'), settings: t('grp.settings'), members: t('grp.nMembers', { n: g.members.length }) },
+  };
+}
+
+const headerActs = (g) => ({
+  panel: () => press({ gp: 'panel' }),
+  export: () => press({ gp: 'export', gid: g.id }),
+  settings: () => press({ gp: 'edit', gid: g.id }),
+  keep: () => press({ gp: 'kw-pop', which: 'pill' }),
+});
+
+/** The rail's "how it works" rows, each with what can be picked. */
+function settingsOf(g) {
+  const b = g.budgets || {};
+  const { path } = groupFolder(g);
+  const none = !path || isScratch(path);
+  const cur = none ? '' : path;
+  const reply = g.reply || 'auto';
+  const keep = { always_on: false, max_cost_usd: 10, deadline_hours: 24, ...(g.persistent || {}) };
+  const folders = new Map([['', { value: '', label: t('grp.scratch'), sub: t('grp.scratchSub') }]]);
+  for (const pr of state.projects || []) folders.set(pr.cwd, { value: pr.cwd, label: pr.name, sub: pr.cwd });
+  for (const r of recentFolders()) if (!folders.has(r.path)) folders.set(r.path, { value: r.path, label: basename(r.path) || r.path, sub: r.path });
+  if (cur && !folders.has(cur)) folders.set(cur, { value: cur, label: basename(cur) || cur, sub: cur });
+  const row = (id, iconName, label, value, text, options, extra) => ({ id, icon: icon(iconName, 13).s, label, value, text, options, saved: saved === id, asked: pop === id, ...extra });
+  return [
+    row('folder', 'folder', t('grp.folderRow'), cur, none ? t('grp.scratch') : folderLabel(path), [...folders.values()], { other: t('folder.open'), tip: none ? t('grp.scratchSub') : path }),
+    groupFree(g) ? null : row('cost', 'coins', t('grp.costRow'), +b.max_cost_usd || 0, money(b.max_cost_usd), COST_PRESETS.map((n) => ({ value: n, label: money(n) })), { hint: t('grp.costHint'), custom: { label: t('grp.p.customCost'), set: t('grp.p.set'), min: 0.01 } }),
+    row('reply', 'message', t('grp.reply.label'), reply, t(`grp.reply.${reply}`), REPLY_MODES.map((v) => ({ value: v, label: t(`grp.reply.${v}`), sub: t(`grp.reply.${v}Desc`) })), { hint: t('grp.reply.atAlways') }),
+    row('approval', 'shield', t('grp.approvals'), g.approval_policy, t(`policy.${g.approval_policy}`), POLICIES.map((v) => ({ value: v, label: t(`policy.${v}`), sub: t(`policy.${v}Desc`) })), { hint: t('grp.approvalsHint') }),
+    row('keep', 'infinity', t('kw.p.row'), keep.always_on ? 'always' : 'manual', t(keep.always_on ? 'kw.p.always' : 'kw.p.manual'), [
+      { value: 'always', label: t('kw.p.always'), sub: t('kw.p.alwaysDesc') },
+      { value: 'manual', label: t('kw.p.manual'), sub: t('kw.p.manualDesc') },
+    ], {
+      limits: [
+        groupFree(g) ? null : { id: 'keep-cost', label: t('kw.p.cost'), value: +keep.max_cost_usd, options: KW_COST.map((v) => ({ value: v, label: money(v) })) },
+        { id: 'keep-deadline', label: t('kw.lim.time'), value: +keep.deadline_hours, options: KW_HOURS.map((v) => ({ value: v, label: hoursLabel(v) })) },
+      ].filter(Boolean),
+      hint: t(groupFree(g) ? 'kw.lim.free' : 'kw.p.foot'),
+    }),
+  ].filter(Boolean);
+}
+
+function modelsFor(m) {
+  const list = m.kind === 'image' ? (imageModels || []).map((x) => [x.provider, x.id, x.name]) : chatModels();
+  return list.map(([provider, id, name]) => ({ value: JSON.stringify([provider, id]), label: name || modelLabel(provider, id), icon: modelLogo(provider, id, 16).s, group: providerLabel(provider), current: provider === m.provider && id === m.model }));
+}
+
+function railModel(g) {
+  const work = workingOf(g);
+  return {
+    title: g.name,
+    description: g.description || '',
+    avatar: clusterHtml(g.members, { size: 64, lead: g.lead, icon: g.icon }).s,
+    hasIcon: !!g.icon,
+    peek,
+    canAdd: g.members.length < 12,
+    members: g.members.map((m, i) => ({ index: i, ...faceOf(m, g.lead, work.ids.has(m.id) ? 'working' : ''), model: modelLabel(m.provider, m.model), modelTip: `${t('grp.p.changeModel')} · ${m.provider} · ${m.model}`, models: modelsFor(m) })),
+    settings: settingsOf(g),
+    labels: {
+      info: t('grp.info'), close: t('common.close'), rename: t('grp.p.rename'), editDesc: t('grp.p.editDesc'), addDesc: t('grp.p.addDesc'), name: t('grp.f.groupName'), desc: t('grp.f.desc'),
+      count: t('grp.nMembers', { n: g.members.length }), members: t('grp.members'), addMember: t('grp.addMember'), editMember: t('grp.editMember'), lead: t('grp.lead'), changeModel: t('grp.p.changeModel'),
+      how: t('grp.howItWorks'), note: t('grp.autoLimits'), delete: t('grp.delete'),
+      icon: t('grp.icon.change'), iconPick: t('grp.icon.other'), iconAi: t('grp.icon.aiItem'), iconFaces: t('grp.icon.faces'),
+    },
+  };
+}
+
+const railActs = (g) => {
+  const rename = (which, value) => {
+    const v = String(value).trim();
+    const now = current();
+    if (!now || (which === 'name' ? !v || v === now.name : v === (now.description || ''))) return;
+    if (which === 'name') patch(now.id, 'name', (n) => (n.name = v), t('grp.f.groupName'), v);
+    else patch(now.id, 'desc', (n) => (n.description = v), t('grp.f.desc'), v);
+  };
+  return {
+    close: () => press({ pp: 'peek-close' }),
+    setName: (v) => rename('name', v),
+    setDescription: (v) => rename('desc', v),
+    // `id` of a settings row (or of one of its limits), or `model:<index>`.
+    pick: (id, value) => (id === 'folder' ? folderPicked(String(value), false) : pick(id, String(value))),
+    chooseFolder: folderOther,
+    icon: (how) => pick('icon', how),
+    addMember: () => press({ gp: 'add-member', gid: g.id }),
+    editMember: (i) => press({ gp: 'member', gid: g.id, i: String(i) }),
+    delete: () => press({ gp: 'delete', gid: g.id }),
+  };
+};
+
+function describeGroups() {
+  describe('groups-list', () => ({ props: listModel(), act: listActs }));
+  describe('room-header', () => {
+    const g = current();
+    return g && { props: headerModel(g), act: headerActs(g) };
+  });
+  describe('room-rail', () => {
+    const g = current();
+    return g && { props: railModel(g), act: railActs(g) };
+  });
+  describe('group-create', () => form && { props: createModel(), act: createActs });
+  describe('group-member', () => memberPart && { props: memberPart.props(), act: memberPart.act });
+}
+
+// ── the forms as data (theme parts) ─────────────────────────────────────────
+// The page's own fields stay the truth: an action writes into them and they
+// answer as they would to a hand.
+
+/** The open member dialog's, while there is one. */
+let memberPart = null;
+
+const OTHER_FOLDER = '\u0001open';
+
+function createModel() {
+  const g = form.group;
+  const first = !(state.groups || []).length;
+  const path = form.folder && !isScratch(form.folder) ? form.folder : '';
+  const seen = new Set();
+  const option = (value, label, sub, group) => {
+    seen.add(value);
+    return { value, label, sub, group };
+  };
+  const projects = (state.projects || []).map((pr) => option(pr.cwd, pr.name, `${shortPath(pr.cwd)}/${basename(pr.cwd)}`, t('folder.projects')));
+  const recent = recentFolders().filter((r) => !seen.has(r.path)).map((r) => option(r.path, basename(r.path) || r.path, shortPath(r.path), t('folder.recent')));
+  const extra = path && !seen.has(path) ? [option(path, folderLabel(path), shortPath(path))] : [];
+  return {
+    step: t('grp.step', { n: 1 }),
+    steps: [t('grp.create'), t('grp.step2Title')],
+    current: 0,
+    title: first ? t('grp.firstTitle') : t('grp.createTitle'),
+    sub: t('grp.c.step1Sub'),
+    groupName: { label: t('grp.f.groupName'), value: g.name, placeholder: t('grp.namePh') },
+    description: { label: t('grp.f.desc'), note: t('proj.optional'), value: g.description, placeholder: t('grp.descPh') },
+    folder: {
+      label: t('grp.folderRow'),
+      hint: t('grp.c.folderHint'),
+      value: path,
+      options: [{ value: '', label: t('grp.scratch'), sub: t('grp.scratchSub') }, ...extra, ...projects, ...recent, { value: OTHER_FOLDER, label: t('folder.open') }],
+    },
+    from: { label: t('grp.startFrom'), value: form.from, options: ['team', 'lead'].map((v) => ({ value: v, title: t(`grp.from.${v}`), desc: t(`grp.from.${v}Desc`) })) },
+    error: form.error,
+    cancel: first ? '' : t('common.cancel'),
+    next: t('grp.next'),
+    busy: !!form.busy,
+  };
+}
+
+const createActs = {
+  set(name, value) {
+    const input = $(`.gp-form [name="${name}"]`, root);
+    if (input) input.value = value;
+    if (form) form.group[name] = value;
+  },
+  from: (value) => $(`.gp-form input[name="from"][value="${value}"]`, root)?.click(),
+  folder(value) {
+    capture();
+    if (value === OTHER_FOLDER) {
+      pop = 'create-folder';
+      folderOther();
+    } else folderPicked(value, true);
+    render();
+  },
+  next: () => $('.gp-form', root)?.requestSubmit(),
+  back: () => $('.gp-form [data-gp="back"]', root)?.click(),
+};
 
 function listHtml(groups, selId) {
   return html`<nav class="gp-list" aria-label="${t('grp.section')}">
@@ -699,7 +952,7 @@ function introHtml(g) {
       <div class="gp-msg-who"><b>${lead.name}</b>${lead.title ? html`<span>${lead.title}</span>` : ''}</div>
       <p class="gp-bubble">${text}</p>
       ${others.length
-        ? html`<div class="gp-team">${others.map((m) => html`<button type="button" class="gp-team-chip" data-gp="member" data-gid="${g.id}" data-i="${g.members.indexOf(m)}" title="${modelLabel(m.provider, m.model)}">
+        ? html`<div class="gp-team">${others.map((m) => html`<button type="button" class="gp-team-chip" data-face="${m.id}" data-tint="${m.color || ''}" data-gp="member" data-gid="${g.id}" data-i="${g.members.indexOf(m)}" title="${modelLabel(m.provider, m.model)}">
             ${faceHtml(m, { size: 18 })}<span>${m.name}</span>${m.title ? html`<small>${m.title}</small>` : ''}
           </button>`)}</div>`
         : ''}
@@ -708,7 +961,7 @@ function introHtml(g) {
 }
 
 function step2Html() {
-  return html`<div class="gp-step2" data-testid="group-step2">
+  return html`<div class="gp-step2" data-testid="group-step2" data-first="${t('grp.create')}">
     <div class="gp-step2-text">
       <span class="gp-step">${t('grp.step', { n: 2 })}</span>
       <b>${t('grp.step2Title')}</b>
@@ -732,9 +985,20 @@ function composerHtml(g, view, tl, stick) {
   const missed = st?.missed != null ? Math.max(0, countSaid(tl.rows) - st.missed) : 0;
   // While Keep working is on, its chip says so (the limits are in its popover).
   const hint = going ? t('kw.hintRun') : keep ? '' : running ? t('grp.room.interjectHint') : t(`grp.reply.hint.${g.reply || 'auto'}`);
+  const jump = html`<button type="button" class="pr-jump gp-jump" data-gp="jump" data-key="jump" data-show="${!stick}" data-fresh="${missed > 0}" data-testid="group-jump" aria-label="${t('chat.jump')}">${icon('chevron-down', 13)}<span>${t('chat.jump')}</span>${missed ? html`<span class="pr-jump-n">${missed}</span>` : ''}</button>`;
+  const fileInput = html`<input type="file" class="gp-file" multiple hidden tabindex="-1" aria-hidden="true" data-morph="skip" />`;
+  if (hasPart('composer')) {
+    return html`<form class="gp-composer pr-composer-own" data-gp-start data-id="${g.id}" data-running="${running}" data-keep="${keep}" data-run="${run?.status || ''}" data-testid="group-composer">
+      ${rowRun ? keepRowHtml(view, rowRun, kwPop, { free: groupFree(g) }) : ''}
+      ${jump}
+      <div class="pr-drop-veil gp-drop-veil" aria-hidden="true"><span>${clipIcon(15)}${t('att.drop')}</span></div>
+      <div class="gp-box" data-key="box" data-morph="skip"></div>
+      ${fileInput}
+    </form>`;
+  }
   return html`<form class="gp-composer pr-composer" data-gp-start data-id="${g.id}" data-running="${running}" data-busy="${running}" data-keep="${keep}" data-run="${run?.status || ''}" data-files="${files.some((f) => f.status === 'ready')}" data-testid="group-composer">
     ${rowRun ? keepRowHtml(view, rowRun, kwPop, { free: groupFree(g) }) : ''}
-    <button type="button" class="pr-jump gp-jump" data-gp="jump" data-key="jump" data-show="${!stick}" data-fresh="${missed > 0}" data-testid="group-jump" aria-label="${t('chat.jump')}">${icon('chevron-down', 13)}<span>${t('chat.jump')}</span>${missed ? html`<span class="pr-jump-n">${missed}</span>` : ''}</button>
+    ${jump}
     <div class="pr-drop-veil gp-drop-veil" aria-hidden="true"><span>${clipIcon(15)}${t('att.drop')}</span></div>
     ${files.length
       ? html`<div class="pr-attach-row gp-attach-row" data-key="attach" data-reveal data-testid="group-attach-row">${files.map((f) => (f.cat === 'image' ? imageChipHtml(f, { removable: true }) : fileChipHtml(f, { removable: true })))}</div>`
@@ -753,9 +1017,119 @@ function composerHtml(g, view, tl, stick) {
         ? sendKeyHtml({ face: going ? 'pause' : 'stop', hook: `data-gp="stop" data-pauses="${going}"`, testid: 'group-stop', label: t(going ? 'kw.act.pause' : 'composer.stop'), title: t(going ? 'kw.foot.pauseHint' : 'composer.stop'), cls: 'gp-send is-stop' })
         : sendKeyHtml({ type: 'submit', hook: '', testid: 'group-start', label: t('composer.send'), cls: 'gp-send' })}
     </div>
-    <input type="file" class="gp-file" multiple hidden tabindex="-1" aria-hidden="true" data-morph="skip" />
+    ${fileInput}
   </form>`;
 }
+
+// ── The theme's box ───────────────────────────────────────────────────────
+
+/** Draws it into the room's form (nothing when Prism's own is there). */
+function drawRoomBox() {
+  const slot = $('.gp-composer .gp-box', root);
+  const g = shownRoom();
+  if (!slot || !g) return;
+  const props = roomBoxProps(g);
+  if (!roomEl || !updatePart(roomEl, props, roomAct)) {
+    roomEl = drawPart('composer', props, roomAct);
+    if (!roomEl) return schedule(); // it failed: Prism's own from now on
+    loadConnectors().then(drawRoomBox);
+  }
+  if (roomEl.parentElement !== slot) slot.append(roomEl);
+}
+
+function roomBoxProps(g) {
+  const latest = latestOf(g);
+  const view = latest ? getView(latest.id) : null;
+  const running = !!view?.running;
+  const run = runOf(view);
+  const going = isActive(run) || run?.status === 'paused';
+  const keep = !going && keepWanted(g);
+  // What stands beside Prism's own send key: the same words.
+  const said = going ? t('kw.hintRun') : keep ? '' : running ? t('grp.room.interjectHint') : t(`grp.reply.hint.${g.reply || 'auto'}`);
+  const hint = said && callable(g).length > 1 ? `${said} · ${t(running && !going ? 'grp.room.atHintLive' : 'grp.room.atHint')}` : said;
+  const command = (id, ico, label) => ({ id, label: `/${id}`, description: t(label), icon: icon(ico, 14).s, insertText: id === 'icon' ? '/icon ' : '' });
+  return roomProps({
+    value: drafts[g.id] || '',
+    placeholder: approvalHint(view?.id) || (keep ? t('kw.orderPh', { name: g.name }) : t(view ? 'grp.room.replyPh' : 'grp.startPh', { name: g.name })),
+    running,
+    pauses: running && going,
+    files: filesOf(g),
+    hint,
+    mentions: callable(g).length > 1 ? [{ id: t('grp.at.all'), desc: t('grp.at.allSub') }, ...callable(g).map((m) => ({ id: m.name, desc: [m.title, modelLabel(m.provider, m.model)].filter(Boolean).join(' · ') }))] : [],
+    commands: [command('icon', 'palette', 'grp.icon.cmd'), command('skills', 'sparkle', 'cmp.cmd.roomSkills')],
+    keepOffered: !runGoing(g) && !keepWanted(g),
+    keep: keep ? keepData({ done: keepDone[g.id], hint: groupLimits(g), edit: true, asked: keepAsked }) : null,
+    dragging,
+  });
+}
+
+const roomTextarea = () => partQuery($('.gp-composer', root) || root, 'textarea')[0];
+const focusRoomBox = () => roomTextarea()?.focus({ preventScroll: true });
+
+const roomAct = {
+  type(v) {
+    const g = shownRoom();
+    if (!g) return;
+    drafts[g.id] = v;
+    drawRoomBox();
+  },
+  send: () => start($('.gp-composer', root)),
+  stop: () => acts.stop?.(),
+  focus: focusRoomBox,
+  recall() {},
+  files(list) {
+    const g = shownRoom();
+    if (g) addFiles(g, list);
+  },
+  remove(id) {
+    const g = shownRoom();
+    if (!g) return;
+    roomFiles.set(g.id, filesOf(g).filter((f) => f.id !== id));
+    render();
+  },
+  open(id) {
+    const g = shownRoom();
+    const f = g && filesOf(g).find((x) => x.id === id);
+    if (f?.data) openLightbox(`data:${f.mime};base64,${f.data}`, f.name);
+  },
+  command(id) {
+    if (id !== 'skills') return;
+    // Once the box has taken the "/word" away and given the focus back.
+    setTimeout(() => togglePlusMenu(roomEl, { onAttach: () => $('.gp-composer .gp-file', root)?.click(), hosts: false }), 0);
+  },
+  tool() {
+    const g = shownRoom();
+    // Its pop-over takes the focus: after the menu has given it back.
+    if (g) setTimeout(() => setKeep(g, true), 250);
+  },
+  async connector(id, on) {
+    const name = id.slice(id.indexOf(':') + 1);
+    setServer(name, on);
+    drawRoomBox();
+    try {
+      await transport.call('mcp_set_enabled', { name, enabled: on });
+    } catch (e) {
+      emit('toast', { level: 'error', text: t('err.generic', { e: e?.message || e }) });
+    }
+    emit('mcp-changed');
+  },
+  connect: () => emit('open-settings', 'mcp'),
+  manage: () => emit('open-settings', 'mcp'),
+  keepDone(v) {
+    const g = shownRoom();
+    if (!g) return;
+    keepDone[g.id] = v;
+    drawRoomBox();
+  },
+  keepOff() {
+    const g = shownRoom();
+    if (g) setKeep(g, false);
+  },
+  keepEdit() {
+    const g = shownRoom();
+    if (g) openKeepRow(g);
+  },
+};
 
 // ── Keep working: the chip, the pill, the row above the box ───────────────
 // Calm on purpose: one quiet chip in the box while it is on, then a small pill
@@ -797,12 +1171,17 @@ function setKeep(g, on) {
   if (!on) closeKeepPop();
   render();
   if (on) openDonePop(g);
+  else if (roomEl?.isConnected) focusRoomBox();
   else $('.gp-composer .pp-start-input', root)?.focus();
 }
 
 /** The chip's popover: done-when (optional), the group's limits (set in its
  *  panel, the way there below them), "Turn off". */
 function openDonePop(g) {
+  if (roomEl?.isConnected) {
+    keepAsked++;
+    return drawRoomBox();
+  }
   const chip = $('.gp-composer .pr-kw-chip', root);
   if (!chip) return;
   openKeepPop(chip, {
@@ -1005,7 +1384,7 @@ const shownRoom = () => (state.view === 'groups' && !form && page.mode === 'deta
 function initRoomInput() {
   root.addEventListener('paste', (e) => {
     const g = shownRoom();
-    if (!g || !e.target.closest?.('.gp-composer')) return;
+    if (e.defaultPrevented || !g || !e.target.closest?.('.gp-composer')) return;
     const list = [...(e.clipboardData?.files || [])];
     if (!list.length) return;
     e.preventDefault();
@@ -1044,6 +1423,9 @@ function initRoomInput() {
   const veil = (on) => {
     const f = $('.gp-composer', root);
     if (f) f.dataset.drop = String(!!on);
+    if (dragging === !!on) return;
+    dragging = !!on;
+    if (roomEl?.isConnected) drawRoomBox();
   };
   const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
   let depth = 0;
@@ -1068,9 +1450,11 @@ function initRoomInput() {
   });
   root.addEventListener('drop', (e) => {
     if (!hasFiles(e)) return;
+    const taken = e.defaultPrevented && roomEl && e.composedPath().includes(roomEl);
     e.preventDefault();
     depth = 0;
     veil(false);
+    if (taken) return;
     const g = shownRoom();
     if (g) addFiles(g, [...e.dataTransfer.files]);
   });
@@ -1136,7 +1520,7 @@ const motionOff = () => prefersReducedMotion() || document.getElementById('stage
 function panelIn() {
   const el = $('.gp-panel:not([data-leaving])', root);
   if (!el?.animate || motionOff()) return;
-  el.animate([{ opacity: 0, transform: 'translateX(10px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
+  el.animate([{ opacity: 0, transform: 'translateX(10px)' }, { opacity: 1, transform: 'none' }], { duration: pace(220), easing: curve('--pr-ease-out', 'cubic-bezier(0.23, 1, 0.32, 1)') });
 }
 
 /**
@@ -1385,7 +1769,7 @@ function askIcon(id) {
   drafts[id] = '/icon ';
   render();
   const ta = $('.gp-composer .pp-start-input', root);
-  if (!ta) return;
+  if (!ta) return focusRoomBox();
   ta.value = drafts[id];
   ta.focus();
   ta.setSelectionRange(ta.value.length, ta.value.length);
@@ -1594,10 +1978,10 @@ function modelOptions(m) {
   }
   const known = list.some(([pid, id]) => pid === m.provider && id === m.model);
   return html`
-    ${!known && m.model ? html`<option value="${cur}" selected>${providerLabel(m.provider)} · ${m.model}</option>` : ''}
+    ${!known && m.model ? html`<option value="${cur}" data-provider="${m.provider}" data-model="${m.model}" selected>${providerLabel(m.provider)} · ${m.model}</option>` : ''}
     ${!m.model ? html`<option value="" selected disabled>${t('grp.pickModel')}</option>` : ''}
     ${[...groups].map(([pid, ids]) => html`<optgroup label="${providerLabel(pid)}">${ids.map(
-      ([id, name]) => html`<option value="${JSON.stringify([pid, id])}" ${pid === m.provider && id === m.model ? 'selected' : ''}>${name || modelLabel(pid, id)}</option>`,
+      ([id, name]) => html`<option value="${JSON.stringify([pid, id])}" data-provider="${pid}" data-model="${id}" ${pid === m.provider && id === m.model ? 'selected' : ''}>${name || modelLabel(pid, id)}</option>`,
     )}</optgroup>`)}`;
 }
 
@@ -1774,7 +2158,7 @@ function memberDialog(g, i, opts = {}) {
   let error = '';
   let busy = false;
   const el = document.createElement('div');
-  el.className = 'pr-modal-layer';
+  el.className = 'pr-modal-layer gp-mlayer';
   document.getElementById('stage').appendChild(el);
 
   const seg = (name, value, options, label) => html`<div class="gp-seg" role="radiogroup" aria-label="${label}">${options.map(([v, text]) => html`<label class="gp-seg-opt" data-on="${value === v}"><input type="radio" name="${name}" value="${v}" ${value === v ? 'checked' : ''} /><span>${text}</span></label>`)}</div>`;
@@ -1799,7 +2183,7 @@ function memberDialog(g, i, opts = {}) {
       <label class="pp-field"><span class="pp-label">${t('grp.f.title')}</span><input class="pp-input" data-f="title" type="text" value="${d.title || ''}" maxlength="60" placeholder="${chat ? t('grp.ask.titlePh') : t('grp.ask.titleImagePh')}" spellcheck="false" autocomplete="off" data-testid="group-member-title" />
         ${chat ? html`<span class="pp-hint">${t('grp.m.titleHint')}</span>` : ''}</label>
       <div class="pp-field"><span class="pp-label">${t('grp.f.model')}</span>
-        <div class="gp-mf-model">${asLead ? '' : seg('kind', d.kind, [['chat', t('grp.kind.chat')], ['image', t('grp.kind.image')]], t('grp.f.kind'))}<select class="pp-input gp-select gp-model" data-f="model" aria-label="${t('grp.f.model')}" data-testid="group-member-modelsel">${modelOptions(d)}</select></div>
+        <div class="gp-mf-model">${asLead ? '' : seg('kind', d.kind, [['chat', t('grp.kind.chat')], ['image', t('grp.kind.image')]], t('grp.f.kind'))}<select class="pp-input gp-select gp-model" data-f="model" data-kind="model" aria-label="${t('grp.f.model')}" data-testid="group-member-modelsel">${modelOptions(d)}</select></div>
       </div>
       ${chat
         ? html`<div class="pp-field"><span class="pp-label">${t('grp.m.work')}</span>
@@ -1844,11 +2228,14 @@ function memberDialog(g, i, opts = {}) {
   };
   const close = () => {
     document.removeEventListener('keydown', onKey, true);
+    memberPart = null;
     el.dataset.closing = '1';
     setTimeout(() => el.remove(), 150);
   };
   const onKey = (e) => {
     if (e.isComposing || e.keyCode === 229) return;
+    // An open list of a theme's takes its own Escape.
+    if (e.composedPath().some((n) => ['listbox', 'menu'].includes(n.getAttribute?.('role')))) return;
     if (e.key === 'Escape') {
       e.stopPropagation();
       close();
@@ -1960,6 +2347,57 @@ function memberDialog(g, i, opts = {}) {
     else if (wasLead && d.kind !== 'chat') next.lead = '';
     commit(next);
   });
+  memberPart = {
+    props() {
+      const chat = d.kind === 'chat';
+      const select = $('[data-f="model"]', el);
+      const lead = chat && !asLead;
+      return {
+        title: asLead ? t('grp.setupLead') : isNew ? t('grp.addMember') : t('grp.editMember'),
+        intro: asLead ? t('grp.m.leadIntro', { group: g.name }) : '',
+        seed: d.id || d.name || '?',
+        member: { label: t('grp.f.name'), value: d.name, placeholder: t('grp.f.namePh') },
+        color: { label: t('grp.color'), value: memberColor(d), options: COLORS },
+        roles: isNew && !asLead ? { label: t('grp.m.starter'), note: t('proj.optional'), value: role, options: ROLES.map((r) => ({ value: r.key, label: t(`grp.tpl.${r.key}Name`) })) } : null,
+        position: { label: t('grp.f.title'), value: d.title || '', placeholder: chat ? t('grp.ask.titlePh') : t('grp.ask.titleImagePh'), hint: chat ? t('grp.m.titleHint') : '' },
+        kind: asLead ? null : { label: t('grp.f.kind'), value: d.kind, options: [{ value: 'chat', label: t('grp.kind.chat') }, { value: 'image', label: t('grp.kind.image') }] },
+        model: {
+          label: t('grp.f.model'),
+          value: select?.value || '',
+          options: select ? choicesOf(select) : [],
+        },
+        perm: chat ? {
+          label: t('grp.m.work'),
+          value: d.permission === 'writer' ? 'writer' : 'reviewer',
+          options: [{ value: 'writer', label: t('grp.canEdit') }, { value: 'reviewer', label: t('grp.readOnly') }],
+          hint: t(d.permission === 'writer' ? 'grp.m.canEditDesc' : 'grp.m.readOnlyDesc'),
+        } : null,
+        persona: { label: chat ? t('grp.m.expertise') : t('grp.f.style'), note: t('proj.optional'), value: d.persona, placeholder: chat ? t('grp.f.personaPh') : t('grp.f.stylePh'), hint: chat ? '' : t('grp.role.image') },
+        lead: lead && !wasLead ? { label: t('grp.makeLead'), desc: t('grp.makeLeadDesc'), checked: makeLead } : null,
+        leadNote: lead && wasLead ? t('grp.isLead') : '',
+        error,
+        busy,
+        remove: isNew ? null : { label: t('grp.removeMember'), disabled: g.members.length < 2 },
+        cancel: t('common.cancel'),
+        close: t('common.close'),
+        save: asLead ? t('grp.create') : isNew ? t('grp.m.add') : t('proj.save'),
+      };
+    },
+    act: {
+      set(field, value) {
+        const at = field === 'lead' || field === 'model' || ['name', 'title', 'persona'].includes(field) ? $(`[data-f="${field}"]`, el) : $(`input[name="${field}"][value="${value}"]`, el);
+        if (!at) return;
+        if (at.type === 'radio') return void at.click();
+        if (at.type === 'checkbox') return void (at.checked !== value && at.click());
+        at.value = value;
+        at.dispatchEvent(new Event(field === 'model' ? 'change' : 'input', { bubbles: true }));
+      },
+      role: (key) => $(`[data-role="${key}"]`, el)?.click(),
+      remove: () => $('[data-remove]', el)?.click(),
+      close: () => $('.pr-modal-scrim', el)?.click(),
+      save: () => el.querySelector('form')?.requestSubmit(),
+    },
+  };
   document.addEventListener('keydown', onKey, true);
   paint();
   // Not away from a field someone is in already (a busy computer draws late).
@@ -1977,10 +2415,11 @@ function folderMoved(g, th) {
 }
 
 function clearBox(g, ta) {
-  ta.value = '';
-  ta.style.height = '';
   drafts[g.id] = '';
   closeMenu();
+  if (!ta) return drawRoomBox();
+  ta.value = '';
+  ta.style.height = '';
   syncMirror(ta, g);
   syncNotes(ta);
 }
@@ -1995,8 +2434,8 @@ function scrollDown() {
 async function start(f) {
   const g = byId(f?.dataset.id);
   const ta = $('.pp-start-input', f);
-  if (!g || !ta) return;
-  const prompt = ta.value.trim();
+  if (!g || (!ta && !f.querySelector('.gp-box'))) return;
+  const prompt = (ta ? ta.value : drafts[g.id] || '').trim();
   const files = filesOf(g);
   if (files.some((x) => x.status === 'loading')) return;
   const ready = files.filter((x) => x.status === 'ready');
@@ -2031,11 +2470,12 @@ async function start(f) {
     await acts.startGroup(g, msg.text, { stay: true, images: msg.images, meta });
   }
   schedule();
-  $('.pp-start-input', root)?.focus();
+  if (roomEl?.isConnected) focusRoomBox();
+  else $('.pp-start-input', root)?.focus();
 }
 
 async function onClick(e) {
-  const a = e.target.closest('[data-gp]');
+  const a = closestOf(e, '[data-gp]');
   if (!a) return;
   // data-gid: buttons that act on a group (several per group, so not a key);
   // data-id: a group's own row.
@@ -2114,11 +2554,19 @@ async function onClick(e) {
       if (g) setKeep(g, false);
       break;
     }
-    case 'kw-pop':
+    case 'kw-pop': {
+      // The theme's own menu, where it has one.
+      const g = current();
+      const view = g && latestOf(g) && getView(latestOf(g).id);
+      if (view && runOf(view) && hasPart('menu')) {
+        openMenuAt(a, kwEntries(runOf(view), { free: groupFree(g) }, (act) => kwAct(view.id, act)), { focus: true });
+        break;
+      }
       kwPop = kwPop === a.dataset.which ? null : a.dataset.which;
       render();
       $('.gp-kw-menu [role="menuitem"]', root)?.focus({ preventScroll: true });
       break;
+    }
     case 'kw-act':
       // The menu closes as the choice is made (End asks first, over a closed menu).
       kwPop = null;

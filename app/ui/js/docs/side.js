@@ -5,6 +5,8 @@ import { html, setHtml, $, debounce, lsGet, lsSet } from '../util.js';
 import { t, onLang } from '../i18n.js';
 import { createGraph } from './graph.js';
 import { around } from './graph-data.js';
+import { closestOf, partQuery } from '../parts.js';
+import { describe, redraw } from '../theme-hooks.js';
 
 /**
  * `load()`: the shaped graph; `headings()`: `[{ level, text, line }]` of the note;
@@ -43,6 +45,7 @@ export function createSide({ load, headings, topLine, goTo, onOpen, onMenu, onMa
     $('.ds-far', el).setAttribute('aria-label', t('ds.farLabel'));
     setHtml($('.ds-far', el), html`${t('ds.far')}${[1, 2, 3].map((n) => html`<button type="button" class="ds-word" data-far="${n}" aria-pressed="${n === far}" title="${t('ds.farN', { n })}">${n}</button>`)}`);
     graph.canvas.setAttribute('aria-label', t('ds.label'));
+    for (const name of ['docs-side-tabs', 'docs-near']) redraw(name);
   }
   onLang(() => {
     words();
@@ -57,6 +60,7 @@ export function createSide({ load, headings, topLine, goTo, onOpen, onMenu, onMa
     setHtml($('.ds-outline', el), list.length
       ? html`<ul>${list.map((h, i) => html`<li><button type="button" class="ds-head" data-i="${i}" style="--in:${h.level - least}" title="${h.text}">${h.text || '—'}</button></li>`)}</ul>`
       : html`<p class="ds-none">${t('ds.noHeads')}</p>`);
+    redraw('docs-outline');
     follow();
   }
   /** Marks the part that is being read. */
@@ -70,6 +74,7 @@ export function createSide({ load, headings, topLine, goTo, onOpen, onMenu, onMa
     here = now;
     rows[here]?.setAttribute('aria-current', 'true');
     rows[here]?.scrollIntoView({ block: 'nearest' });
+    redraw('docs-outline');
   }
   let asked = 0;
   const scrolled = () => (asked ||= requestAnimationFrame(() => {
@@ -104,28 +109,41 @@ export function createSide({ load, headings, topLine, goTo, onOpen, onMenu, onMa
     }
   }
 
+  const choose = (k) => {
+    if (k === tab) return;
+    tab = k;
+    remember();
+    words();
+    show();
+  };
+  const reach = (n) => {
+    far = n;
+    remember();
+    words();
+    settle();
+  };
+  // (A theme's own row of the outline carries `data-i` as Prism's does.)
+  describe('docs-side-tabs', () => ({ props: { value: tab, options: ['outline', 'graph'].map((k) => ({ value: k, label: t(`ds.${k}`) })) }, act: { choose } }));
+  describe('docs-outline', () => {
+    const least = Math.min(...list.map((h) => h.level));
+    return { props: { none: list.length ? '' : t('ds.noHeads'), rows: list.map((h, i) => ({ i, text: h.text || '—', depth: h.level - least, current: i === here })) }, act: {} };
+  });
+  describe('docs-near', () => ({ props: { label: t('ds.far'), about: t('ds.farLabel'), value: far, map: t('ds.map') }, act: { far: reach, map: onMap } }));
+
   el.addEventListener('click', (e) => {
-    const b = e.target.closest('button');
+    const b = closestOf(e, 'button, [data-i]');
     if (!b) return;
     if (b.dataset.i) goTo(list[+b.dataset.i].line);
     else if (b.dataset.far) {
-      far = +b.dataset.far;
-      remember();
-      words();
+      reach(+b.dataset.far);
       $(`[data-far="${far}"]`, el).focus();
-      settle();
     } else if (b.dataset.ds === 'map') onMap();
-    else if (b.dataset.ds !== tab) {
-      tab = b.dataset.ds;
-      remember();
-      words();
-      show();
-    }
+    else if (b.dataset.ds) choose(b.dataset.ds);
   });
   el.addEventListener('keydown', (e) => {
     const tabs = [...el.querySelectorAll('.ds-tab')];
-    const heads = [...el.querySelectorAll('.ds-head')];
-    const row = e.target.closest('.ds-head');
+    const heads = partQuery(el, '.ds-head, [data-i]').filter((x) => x.offsetWidth);
+    const row = closestOf(e, '.ds-head, [data-i]');
     if (e.target.closest('.ds-tab') && /^Arrow(Left|Right)$/.test(e.key)) {
       const other = tabs.find((b) => b !== e.target);
       other.click();

@@ -8,9 +8,10 @@
 import { html, showHidden, fmtTime, prefersReducedMotion } from './util.js';
 import { icon } from './icons.js';
 import { t, getLang } from './i18n.js';
-import { money, when, whyWord, openPending, statusOf, isActive, span } from './persist.js';
+import { money, when, whyWord, openPending, statusOf, isActive, span, answerReq } from './persist.js';
 import { isStructured, askCardBody } from './ask-card.js';
-import { focusApproval, askedHtml } from './approval.js';
+import { focusApproval, askedDetail, askedHtml } from './approval.js';
+import { hasPart, partSlot, partQuery } from './parts.js';
 
 const clip = (s, n) => {
   const one = String(s || '').replace(/\s+/g, ' ').trim();
@@ -42,6 +43,18 @@ export function wakeHtml(it, active, { notes = true } = {}) {
   const kind = log?.why?.kind || (live ? active.persistent.waking?.kind : '') || 'timer';
   const why = t(`kw.wake.w.${kind}`) === `kw.wake.w.${kind}` ? t('kw.wake.w.timer') : t(`kw.wake.w.${kind}`);
   const open = openWakes.has(it.key);
+  if (hasPart('keepLine')) {
+    const shownMeta = log ? [log.steps ? t('kw.wake.steps', { n: log.steps }) : '', log.cost_usd > 0.0005 ? money(log.cost_usd) : ''].filter(Boolean).join(' · ') : '';
+    return lineSlot(it.key, {
+      text: t('kw.wake.row', { t: hhmm(it.t || Date.now()), why }),
+      meta: shownMeta,
+      open,
+      live,
+      data: { 'data-gp': 'kw-wake', 'data-k': it.key },
+      notes: open && notes ? (it.notes.length ? it.notes.map((n) => clip(n, 600)) : [t('kw.wake.noNotes')]) : null,
+      testid: 'kw-wake',
+    });
+  }
   const meta = log ? [log.steps ? t('kw.wake.steps', { n: log.steps }) : '', log.cost_usd > 0.0005 ? money(log.cost_usd) : ''].filter(Boolean).join(' · ') : '';
   return html`<div class="gp-kw-wake" data-key="${it.key}" data-open="${open}" data-live="${live}" data-quiet="${it.quiet}" data-testid="kw-wake">
     <button type="button" class="gp-kw-wake-line" data-gp="kw-wake" data-k="${it.key}" aria-expanded="${open}">
@@ -60,12 +73,19 @@ export function wakeHtml(it, active, { notes = true } = {}) {
 export function restHtml(it) {
   const why = clip(it.reason, 90);
   const text = it.until ? t('kw.rest.row', { t: when(it.until), why }) : t('kw.rest.rowOpen', { why });
+  if (hasPart('keepLine')) return lineSlot(it.key, { text, icon: icon('moon', 11).s, testid: 'kw-rest' });
   return html`<div class="gp-kw-rest" data-key="${it.key}" data-quiet="${it.quiet}" data-testid="kw-rest">${icon('moon', 11)}<span>${text}</span></div>`;
 }
 
 /** Quiet checks folded into one row ("9 checks, nothing new · 01:10–07:40"). */
 export function quietHtml(it, active, opts = {}) {
   const range = it.until && hhmm(it.until) !== hhmm(it.t) ? `${hhmm(it.t)}–${hhmm(it.until)}` : hhmm(it.t);
+  if (hasPart('keepLine')) {
+    const head = lineSlot(it.key, { text: `${t('kw.quiet', { n: it.quietN })} · ${range}`, icon: icon('moon', 11).s, open: it.open, data: { 'data-gp': 'kw-quiet', 'data-k': it.key }, testid: 'kw-quiet' });
+    return html`<div class="gp-kw-quietwrap" data-key="${it.key}" data-quiet="${it.quiet}">${head}
+      ${it.open ? html`<div class="gp-kw-quietrows">${it.items.map((x) => (x.wake ? wakeHtml(x, active, opts) : restHtml(x)))}</div>` : ''}
+    </div>`;
+  }
   return html`<div class="gp-kw-quietwrap" data-key="${it.key}" data-quiet="${it.quiet}">
     <button type="button" class="gp-kw-quiet" data-gp="kw-quiet" data-k="${it.key}" aria-expanded="${it.open}" data-testid="kw-quiet">
       ${icon('moon', 11)}<span>${t('kw.quiet', { n: it.quietN })} · ${range}</span>${icon('chevron-down', 11)}
@@ -80,6 +100,7 @@ export function persistMarkHtml(it) {
   if (code === 'blocker') return blockerHtml(it);
   const text = code === 'paused' ? t('kw.notice.paused', { why: whyWord(why) || t('kw.st.paused') }) : t(`kw.notice.${code}`);
   const ico = code === 'started' || code === 'resumed' ? 'infinity' : code === 'done' ? 'check' : code === 'paused' ? 'pause' : 'circle';
+  if (hasPart('keepLine')) return lineSlot(it.key, { text, icon: icon(ico, 11).s, testid: 'kw-mark' });
   return html`<div class="gp-kw-mark" data-key="${it.key}" data-code="${code}" data-quiet="${it.quiet}" data-testid="kw-mark">${icon(ico, 11)}<span>${text}</span></div>`;
 }
 
@@ -150,6 +171,9 @@ export function verificationFor(run, summary) {
   return f && f.verification && f.summary === summary ? f.verification : null;
 }
 
+// Tells finish cards apart.
+const summaryKey = (v) => JSON.stringify(v);
+
 /** On the finish card: each check ✓ / ✗, the review (passed, or its unresolved
  *  issues), and how many repair rounds it took. */
 export function verificationHtml(v) {
@@ -157,6 +181,12 @@ export function verificationHtml(v) {
   const unresolved = v.unresolved || [];
   const review = v.reviewed ? true : unresolved.length ? false : null;
   const line = v.reviewed ? t('kw.fin.reviewed') : unresolved.length ? t('kw.fin.unresolved', { n: unresolved.length }) : v.note ? t('kw.fin.notReviewed', { why: v.note }) : '';
+  if (hasPart('verification')) {
+    const checks = (v.checks || []).map((c) => ({ name: c.name, tone: checkTone(c, review), detail: c.kind === 'judgement' ? t('kw.v.judged') : c.last?.detail || '' }));
+    const rounds = unresolved.length ? (v.repairs ? t('kw.fin.roundsTried', { n: v.repairs }) : '') : v.repairs ? t('kw.fin.rounds', { n: v.repairs }) : t('kw.fin.firstTry');
+    const props = { title: t('kw.fin.title'), checks, review: line, reviewed: !!v.reviewed, issues: unresolved, rounds, labels: { pending: t('plan.state.pending'), done: t('kw.fin.passed'), failed: t('tool.error') } };
+    return partSlot('verification', `${summaryKey(v)}:${getLang()}`, props, {});
+  }
   return html`<div class="gp-kw-fin" data-testid="kw-fin">
     <div class="gp-kw-fin-head">${t('kw.fin.title')}</div>
     <ul class="gp-kw-fin-checks">
@@ -186,6 +216,10 @@ function blockerHtml(it) {
   const goal = pick('Trying to:');
   const fails = pick('Fails at:');
   const tried = lines.filter((l) => l.startsWith('- ')).map((l) => l.slice(2).replace(/^attempt \d+:\s*/, ''));
+  if (hasPart('keepBlocker')) {
+    const facts = [goal ? { head: t('kw.blocker.goal'), lines: [goal] } : null, fails ? { head: t('kw.blocker.fails'), lines: [fails], mono: true } : null, tried.length ? { head: t('kw.blocker.tried'), lines: tried } : null].filter(Boolean);
+    return partSlot('keepBlocker', `${it.key}:${getLang()}`, { title: t('kw.blocker.title'), sub: t('kw.blocker.sub'), icon: icon('bell', 14).s, facts }, {});
+  }
   return html`<section class="gp-kw-blocker" data-key="${it.key}" data-quiet="${it.quiet}" data-testid="kw-blocker">
     <div class="gp-kw-blocker-head">${icon('bell', 12)}<b>${t('kw.blocker.title')}</b></div>
     <p class="gp-kw-blocker-sub">${t('kw.blocker.sub')}</p>
@@ -207,6 +241,21 @@ export function pendingHtml(view, nameOf) {
   return html`${pend.map((p) => {
     const exp = Date.parse(p.expires_at || '') || 0;
     const foot = html`<span class="gp-kw-req-foot">${t('kw.req.queued')}${exp ? html` · ${t('kw.req.expires', { t: when(exp) })}` : ''}</span>`;
+    const answer = (text) => answerReq(view.id, p.id, { text: text || null });
+    if (p.kind === 'approval' && hasPart('request')) {
+      return partSlot('request', `kw:${view.id}:${p.id}:${getLang()}`, {
+        icon: icon('shield-alert', 15).s,
+        title: t(/command$/.test(p.approval?.kind || '') ? 'kw.req.command' : 'kw.req.approval', { name: nameOf(p.from) }),
+        // What is asked about, whole, as Prism's own card shows it.
+        body: (p.approval ? askedHtml(p.approval, p.tool) : html`<pre class="gp-kw-req-cmd pr-mono pr-selectable">${showHidden(p.summary)}</pre>`).s,
+        detail: p.approval ? askedDetail(p.approval, p.tool) : null,
+        code: p.approval ? '' : showHidden(p.summary),
+        waiting: t('tool.awaiting'),
+        choicesLabel: t('approval.choices'),
+        choices: [{ id: 'approve', label: t('approval.allow'), testid: 'kw-approve' }, { id: 'deny', label: t('approval.deny'), testid: 'kw-deny' }],
+        extra: foot.s,
+      }, { choose: (id) => answerReq(view.id, p.id, { approve: id === 'approve' }) });
+    }
     if (p.kind === 'approval') {
       return html`<section class="pr-ask gp-kw-req" data-req="${p.id}" data-key="req-${p.id}" data-testid="kw-request">
         <div class="pr-ask-head">${icon('shield-alert', 15)}<span class="pr-ask-title">${t(/command$/.test(p.approval?.kind || '') ? 'kw.req.command' : 'kw.req.approval', { name: nameOf(p.from) })}</span></div>
@@ -227,6 +276,18 @@ export function pendingHtml(view, nameOf) {
         ${askCardBody(`kw:${view.id}:${p.id}`, p, { kind: 'kw', request: p.id, thread: view.id, scope: 'room', foot })}
       </section>`;
     }
+    if (hasPart('request')) {
+      return partSlot('request', `kw:${view.id}:${p.id}:${getLang()}`, {
+        icon: icon('message', 15).s,
+        title: t('kw.req.question', { name: nameOf(p.from) }),
+        tag: p.category ? t(`grp.cat.${p.category}`) : '',
+        text: p.summary,
+        choicesLabel: t('approval.choices'),
+        choices: p.default ? [{ id: 'default', label: p.default, note: t('ask.def') }] : [],
+        input: { placeholder: t('kw.req.answerPh'), send: t('kw.req.answer') },
+        extra: foot.s,
+      }, { choose: () => answer(p.default), answer });
+    }
     return html`<section class="pr-ask gp-kw-req" data-req="${p.id}" data-key="req-${p.id}" data-testid="kw-request">
       ${head}
       <p class="pr-ask-q">${p.summary}</p>
@@ -242,6 +303,9 @@ export function pendingHtml(view, nameOf) {
   })}`;
 }
 
+/** A line about the run (a wake, a rest, quiet checks, a mark), by the theme. */
+const lineSlot = (key, props) => partSlot('keepLine', `${key}:${getLang()}`, props, {});
+
 /** "While you were away": what happened, and the way back. `key`: what a
  *  dismissal is kept under (the group's id, the chat's id). */
 export function awayHtml(a, view, key) {
@@ -252,6 +316,15 @@ export function awayHtml(a, view, key) {
     a.spent > 0.004 ? t('kw.away.spent', { n: money(a.spent) }) : '',
     a.pending ? t('kw.away.pending', { n: a.pending }) : '',
   ].filter(Boolean);
+  if (hasPart('keepAway')) {
+    return partSlot('keepAway', `${key}:${getLang()}`, {
+      title: t('kw.away.title'),
+      since: t('kw.away.since', { t: when(a.since) }),
+      summary: bits.join(' · '),
+      undo: a.checkpoint ? { label: t('kw.away.undo'), icon: icon('undo', 12).s, data: { 'data-gp': 'kw-undo', 'data-cp': a.checkpoint, 'data-thread': view.id } } : null,
+      dismiss: { label: t('kw.away.dismiss'), data: { 'data-gp': 'kw-away-ok', 'data-gid': key } },
+    }, {});
+  }
   return html`<section class="gp-kw-away" data-key="away" data-testid="kw-away">
     <div class="gp-kw-away-head"><b>${t('kw.away.title')}</b><span>${t('kw.away.since', { t: when(a.since) })}</span></div>
     <p class="gp-kw-away-sum">${bits.join(' · ')}</p>
@@ -344,7 +417,7 @@ export function rowRunOf(run, again, now = Date.now()) {
  *  card taking the focus, not its buttons, so an Enter never approves by itself. */
 export function reviewPending(scope) {
   if (focusApproval()) return true;
-  const card = scope?.querySelector('[data-testid="kw-request"]');
+  const card = scope && partQuery(scope, '[data-testid="kw-request"]')[0];
   if (!card) return false;
   card.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
   if (!card.hasAttribute('tabindex')) card.setAttribute('tabindex', '-1');
@@ -363,27 +436,48 @@ const timeMaxed = (run) => (Date.parse(run.deadline_at) || 0) >= (Date.parse(run
  *  (a chat has no groups list to do it from). `free`: every model the run
  *  is on is self-hosted (the view decides, as the engine does: a chat's
  *  model, or every member of a group), so money doesn't bound it. */
-export function kwMenuHtml(run, threadId, pop, { all = null, free = false } = {}) {
+/** The menu's choices for a run: `[act, icon, words]` or 'sep'; [] for none. */
+function kwChoices(run, { all = null, free = false } = {}) {
   // 無上限 (no spending limit chosen): no money to add either.
   const noMoney = free || !!run.budget?.no_spend_limit;
-  const item = (act, ico, label) => html`<button type="button" class="pr-fm-item is-action" role="menuitem" data-gp="kw-act" data-act="${act}" data-thread="${threadId}" data-testid="kw-act-${act}">
-      <span class="pr-fm-ico">${icon(ico, 14)}</span><span class="pr-fm-text"><span class="pr-fm-name">${label}</span></span></button>`;
-  const allItem = all ? html`<div class="pr-fm-sep"></div>${item('all', all === 'resume' ? 'play' : 'pause', t(all === 'resume' ? 'kw.resumeAll' : 'kw.pauseAll'))}` : '';
-  let items;
+  const item = (act, ico, label) => [act, ico, label];
+  const allItem = all ? ['sep', item('all', all === 'resume' ? 'play' : 'pause', t(all === 'resume' ? 'kw.resumeAll' : 'kw.pauseAll'))] : [];
   if (run.status === 'paused') {
     const why = run.paused?.reason || '';
-    items = html`${item('resume', 'play', t('kw.act.resume'))}
-      ${!noMoney && /^(cost|cost_day|global_cap)$/.test(why) ? item('resume-cost', 'coins', t('kw.act.resumeCost')) : ''}
-      ${why === 'deadline' && !timeMaxed(run) ? item('resume-time', 'history', t('kw.act.resumeTime')) : ''}
-      <div class="pr-fm-sep"></div>${item('stop', 'x', t('kw.act.stop'))}${allItem}`;
-  } else if (isActive(run)) {
-    items = html`${item('pause', 'pause', t('kw.act.pause'))}
-      ${run.status !== 'working' ? item('wake', 'bolt', t('kw.act.wake')) : ''}
-      ${timeMaxed(run) ? '' : item('extend-time', 'history', t('kw.act.extendTime'))}
-      ${noMoney ? '' : item('extend-cost', 'coins', t('kw.act.extendCost'))}
-      <div class="pr-fm-sep"></div>${item('stop', 'x', t('kw.act.stop'))}${allItem}`;
-  } else return '';
+    return [item('resume', 'play', t('kw.act.resume')),
+      !noMoney && /^(cost|cost_day|global_cap)$/.test(why) && item('resume-cost', 'coins', t('kw.act.resumeCost')),
+      why === 'deadline' && !timeMaxed(run) && item('resume-time', 'history', t('kw.act.resumeTime')),
+      'sep', item('stop', 'x', t('kw.act.stop')), ...allItem].filter(Boolean);
+  }
+  if (!isActive(run)) return [];
+  return [item('pause', 'pause', t('kw.act.pause')),
+    run.status !== 'working' && item('wake', 'bolt', t('kw.act.wake')),
+    !timeMaxed(run) && item('extend-time', 'history', t('kw.act.extendTime')),
+    !noMoney && item('extend-cost', 'coins', t('kw.act.extendCost')),
+    'sep', item('stop', 'x', t('kw.act.stop')), ...allItem].filter(Boolean);
+}
+
+export function kwMenuHtml(run, threadId, pop, opts = {}) {
+  const choices = kwChoices(run, opts);
+  if (!choices.length) return '';
+  const items = choices.map((c) => (c === 'sep' ? html`<div class="pr-fm-sep"></div>` : html`<button type="button" class="pr-fm-item is-action" role="menuitem" data-gp="kw-act" data-act="${c[0]}" data-thread="${threadId}" data-testid="kw-act-${c[0]}">
+      <span class="pr-fm-ico">${icon(c[1], 14)}</span><span class="pr-fm-text"><span class="pr-fm-name">${c[2]}</span></span></button>`));
   return html`<div class="pr-fm gp-pop gp-kw-menu" role="menu" data-exit data-key="kw-menu-${pop}" data-at="${pop}" data-wide="${!!run.checks?.length}" data-testid="kw-menu">${checksMenuHtml(run)}${items}</div>`;
+}
+
+/** The same menu for a theme's own (openMenuAt): what the finish is checked
+ *  against as lines that can't be picked, then the choices; `act(name)`. */
+export function kwEntries(run, opts, act) {
+  const choices = kwChoices(run, opts);
+  if (!choices.length) return [];
+  const review = (run.reviews || []).at(-1);
+  const checks = (run.checks || []).map((c, i) => {
+    const tone = checkTone(c, review ? review.passed && !review.unavailable : null);
+    const detail = c.last?.pending ? t('kw.v.waiting') : c.last?.detail || '';
+    return { id: `check-${i}`, label: c.name, desc: [checkWhat(c), clip(detail, 40)].filter(Boolean).join(' · '), icon: { ok: 'check', bad: 'x' }[tone] || 'circle', disabled: true };
+  });
+  const rows = choices.map((c) => (c === 'sep' ? c : { id: c[0], label: c[2], icon: c[1], run: () => act(c[0]) }));
+  return [...checks, ...(checks.length ? ['sep'] : []), ...rows];
 }
 
 /** What follows the state on the row's second line: the next check (resting),
@@ -433,6 +527,28 @@ export function keepRowHtml(view, run, pop, opts = {}) {
       ? html`<button type="button" class="gp-kw-row-go" data-gp="kw-act" data-act="${fix.act}" data-key="go-${fix.act}" data-reveal="x" data-thread="${view.id}" data-testid="kw-row-${fix.act}">${fix.label}</button>`
       : '';
   const toggle = t(paused ? 'kw.act.resume' : 'kw.act.pause');
+  if (hasPart('keepRow')) {
+    const thread = { 'data-thread': view.id };
+    const props = {
+      state: st.state,
+      icon: icon(KW_ICON[st.state], 16).s,
+      order: run.order.split('\n')[0],
+      orderFull: run.order,
+      stateText: st.text,
+      verify: ver || '',
+      next: next && !(ver && !done) ? next : '',
+      money: cash || '',
+      time: time || '',
+      moneyTip: kwMoneyTip(run, free),
+      go: run.status === 'needs_you'
+        ? { label: t('kw.row.review'), testid: 'kw-row-review', data: { 'data-gp': 'kw-review', ...thread } }
+        : fix ? { label: fix.label, testid: `kw-row-${fix.act}`, data: { 'data-gp': 'kw-act', 'data-act': fix.act, ...thread } } : null,
+      toggle: done ? null : { title: toggle, icon: icon(paused ? 'play' : 'pause', 14).s, testid: `kw-row-${paused ? 'resume' : 'pause'}`, data: { 'data-gp': 'kw-act', 'data-act': paused ? 'resume' : 'pause', ...thread } },
+      more: done ? null : { title: t('kw.act.more'), icon: icon('more', 14).s, open: pop === 'row', data: { 'data-gp': 'kw-pop', 'data-which': 'row' } },
+    };
+    // The menu stays Prism's, next to the part (it opens over it).
+    return html`<div class="gp-kw-row is-part" data-state="${st.state}" data-key="kw-row" data-reveal>${partSlot('keepRow', view.id, props, {})}${pop === 'row' && !done ? kwMenuHtml(run, view.id, pop, opts) : ''}</div>`;
+  }
   return html`<div class="gp-kw-row" data-state="${st.state}" data-key="kw-row" data-reveal data-testid="kw-row">
     <span class="gp-kw-row-ico" aria-hidden="true"><span class="gp-kw-row-glyph" data-key="ico-${st.state}" data-reveal="fade">${icon(KW_ICON[st.state], 16)}</span></span>
     <div class="gp-kw-row-main">

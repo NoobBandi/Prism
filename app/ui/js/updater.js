@@ -51,7 +51,7 @@ export async function installUpdate() {
   if (!st.info || ['downloading', 'installing', 'restarting'].includes(st.status)) return;
   // A build made on this computer: the release replaces it, local changes and all.
   if (st.info.local) {
-    const yes = await confirmDialog({ title: t('upd.localTitle', { v: st.info.version }), body: t('upd.localBody', { current: st.info.current || '', v: st.info.version }), confirm: t('upd.localGo') });
+    const yes = await confirmDialog({ title: t('upd.localTitle', { v: st.info.version }), body: t('upd.localBody', { current: st.info.current || '', v: st.info.version }), confirm: t('upd.localGo'), level: 'warning' });
     if (!yes) return;
   }
   set({ status: 'downloading', got: 0, total: null, error: '' });

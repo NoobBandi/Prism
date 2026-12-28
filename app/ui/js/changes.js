@@ -6,6 +6,8 @@ import { icon } from './icons.js';
 import { t } from './i18n.js';
 import { labelOf } from './hosts.js';
 import { titleOf } from './docs/tree.js';
+import { hasPart, partSlot } from './parts.js';
+import { on, state } from './state.js';
 
 const KEPT = 500;
 const restored = new Set(lsGet('restored', []));
@@ -104,9 +106,68 @@ function dirName(p) {
   return i < 0 ? '' : s.slice(0, i + 1);
 }
 
-/** The end-of-turn card. `open` shows every file instead of the first three. */
-export function changesCardHtml(files, open) {
+/** The workbench shows this file now. */
+const lookedAt = (p) => {
+  const [open, path] = [state.wbFile || '', p].map((x) => x.replace(/\\/g, '/'));
+  return !!open && (open === path || open.endsWith(`/${path}`));
+};
+
+// The cards a theme draws are told when another file is looked at.
+const cards = new Map(); // key → () => told again
+on('wb-file', () => { for (const [key, tell] of cards) if (document.querySelector(`[data-slot="${CSS.escape(`changes:${key}`)}"]`)) tell(); else cards.delete(key); });
+
+/** The card as data, for a theme that draws it (parts.js). */
+function changesProps(files, open) {
+  const rest = files.length - SHOWN;
+  const all = files.map((f) => ({
+      key: `${f.host || ''}:${f.path}`,
+      icon: icon(f.host ? 'server' : f.note ? 'file' : 'code', 13).s,
+      dir: dirName(f.path),
+      base: f.note ? titleOf(f.path) : baseName(f.path),
+      note: !!f.note,
+      gone: f.kind === 'deleted',
+      kind: ['created', 'deleted'].includes(f.kind) ? f.kind : 'modified',
+      active: !f.host && !f.note && lookedAt(f.path),
+      host: f.host ? labelOf(f.host) : '',
+      tag: f.kind === 'created' ? t(f.note ? 'nt.new' : 'chg.kind.created') : f.note?.from ? t('nt.moved') : f.kind === 'deleted' ? t('chg.kind.deleted') : '',
+      added: f.added || 0,
+      removed: f.removed || 0,
+      title: f.diffs?.length && !f.note ? t('chg.openDiff', { p: f.path }) : t('chg.open', { p: f.path }),
+      disabled: (f.kind === 'deleted' || !!f.host) && !f.diffs?.length,
+      restore: f.note ? (restoredBackups.has(noteKey(f)) ? 'done' : 'can') : f.host && f.backup ? (restoredBackups.has(f.backup) ? 'done' : 'can') : '',
+  }));
+  return {
+    headline: headline(files),
+    open: !!open,
+    active: files.some((f) => !f.host && lookedAt(f.path)),
+    files: open ? all : all.slice(0, SHOWN),
+    others: open ? [] : all.slice(SHOWN),
+    restoreLabel: t('chg.restore'),
+    restoreIcon: icon('undo', 12).s,
+    restoredIcon: icon('check', 12).s,
+    restoredLabel: t('chg.restored', { f: '' }).trim(),
+    more: rest > 0 ? (open ? t('chg.less') : t('chg.more', { n: rest })) : '',
+    less: t('chg.less'),
+    total: files.length > 1 ? { label: t('chg.total'), ...totals(files) } : null,
+  };
+}
+
+/** The end-of-turn card. `open` shows every file instead of the first three.
+ *  A theme's card (`key` tells the turns apart) calls `act(dataset)` with what
+ *  Prism's own buttons carry. */
+export function changesCardHtml(files, open, key, act) {
   if (!files.length) return '';
+  if (hasPart('changes')) {
+    const file = (i) => files[i];
+    const acts = {
+      open: (i) => act({ action: file(i).note ? 'open-note' : file(i).diffs?.length ? 'open-diff' : 'open-file', path: file(i).path, host: file(i).host || '' }),
+      restore: (i) => act(file(i).note ? { action: 'undo-note', path: file(i).path } : { action: 'restore-remote', backup: file(i).backup, host: file(i).host, path: file(i).path }),
+      toggle: () => act({ action: 'toggle-changes' }),
+    };
+    const tell = () => partSlot('changes', key, changesProps(files, open), acts);
+    cards.set(key, tell);
+    return tell();
+  }
   const shown = open ? files : files.slice(0, SHOWN);
   const rest = files.length - SHOWN;
   const sum = totals(files);

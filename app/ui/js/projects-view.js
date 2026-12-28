@@ -18,6 +18,8 @@ import { promptDialog } from './dialogs.js';
 import { resetDraftFromConfig } from './session.js';
 import { featureOn } from './features.js';
 import { runStatusOf } from './persist.js';
+import { hasPart } from './parts.js';
+import { describe, redraw, anchorAt, pressOn } from './theme-hooks.js';
 
 /** The search box shows from this many projects on. */
 const SEARCH_FROM = 6;
@@ -94,7 +96,13 @@ export function initProjectsView(el, actions) {
   const rerender = () => state.view === 'projects' && render();
   for (const ev of ['projects', 'threads', 'running', 'hosts', 'features', 'persist-summary']) on(ev, rerender);
   on('attention', rerender);
+  on('parts', rerender);
   onLang(rerender);
+  describe('projects-page', () => ({ props: listModel(), act: listActs }));
+  describe('project-page', () => {
+    const p = byId(page.pid);
+    return p && { props: detailModel(p), act: detailActs(p) };
+  });
 }
 
 /** Shows a page: {mode:'list'} | {mode:'detail', pid}. {mode:'create', cwd}
@@ -122,12 +130,17 @@ function render() {
   if (!p) page = { mode: 'list', pid: null };
   const moved = (state.projectPage || null) !== page.pid;
   if (moved) takeBox(page.pid);
-  morph(root, html`<div class="pp-scroll ag-v2-scroll"><div class="pp-page" data-mode="${page.mode}" data-key="${page.mode}-${page.pid || ''}">${p ? detailHtml(p) : listHtml()}</div></div>`);
+  // A theme's page holds the message box beside its own drawing, so it is the page's own child there.
+  const own = !!p && hasPart('project-page');
+  const dock = box(); // held: the morph may take the place it is in away
+  morph(root, html`<div class="pp-scroll ag-v2-scroll"><div class="pp-page" data-mode="${page.mode}" data-key="${page.mode}-${page.pid || ''}">${own ? html`<div class="pp-composer" data-key="pp-own-composer" data-morph="skip" data-testid="project-composer"></div>` : ''}${p ? detailHtml(p, own) : listHtml()}</div></div>`);
+  const holder = p && $('.pp-composer', root);
+  if (holder && !holder.contains(dock)) holder.append(dock);
   if (moved) {
-    if (p) $('.pp-composer', root).append(box());
     emit('project-page');
     emit('session');
   }
+  redraw(p ? 'project-page' : 'projects-page');
   emit('projects-title');
 }
 
@@ -166,16 +179,133 @@ function followMenus() {
 }
 const MENUS = '.ag-v2-popover, .pr-menu, .pr-fm-card, .pr-slash';
 
-function listHtml() {
-  const projects = state.projects || [];
+/** The projects the search leaves, pinned first, then as sorted. */
+function listed() {
   const q = query.trim().toLowerCase();
-  const rows = projects
+  return (state.projects || [])
     .filter((p) => !q || `${p.name} ${p.cwd} ${p.description || ''}`.toLowerCase().includes(q))
     .map((p) => {
       const chats = chatsIn(p);
       return { p, chats, at: (chats[0] && at(chats[0])) || p.created_at || '' };
     })
     .sort((a, b) => !!b.p.pinned - !!a.p.pinned || (sort === 'name' ? a.p.name.localeCompare(b.p.name, getLang()) : b.at.localeCompare(a.at)));
+}
+
+// ── A theme's pages (parts `projects-page`, `project-page`) ─────────────────
+
+const chatModel = (th) => {
+  const work = workOf(th);
+  return { id: th.id, title: th.title || t('sidebar.untitled'), group: !!th.group_id, work, workLabel: work ? t(work === 'waiting' ? 'pp.waiting' : 'pp.runningNow') : '', ago: ago(at(th)) };
+};
+
+function statusOf(chats) {
+  const work = chats.map(workOf);
+  for (const [tone, one, many] of [['waiting', 'pp.waiting1', 'pp.waitingN'], ['running', 'pp.running1', 'pp.runningN']]) {
+    const n = work.filter((w) => w === tone).length;
+    if (n) return { tone, text: t(n === 1 ? one : many, { n }) };
+  }
+  return null;
+}
+
+function listModel() {
+  const all = state.projects || [];
+  const q = query.trim();
+  const rows = listed();
+  return {
+    title: t('proj.section'),
+    search: { show: all.length >= SEARCH_FROM, query },
+    sort: all.length > 1 ? { value: sort, options: [{ value: 'recent', label: t('pp.sortRecent') }, { value: 'name', label: t('pp.sortName') }] } : null,
+    projects: rows.map(({ p, chats, at: last }) => ({
+      id: p.id,
+      name: p.name,
+      description: p.description || '',
+      pinned: !!p.pinned,
+      path: place(p.cwd),
+      tip: p.cwd,
+      branch: branchOf(p.cwd),
+      status: statusOf(chats),
+      count: chats.length,
+      countText: chats.length ? count(chats.length) : '',
+      ago: last ? ago(last) : '',
+      chats: [...chats].sort(byWork).slice(0, 2).map(chatModel),
+    })),
+    recent: (q ? [] : recentFolders(6)).map((r) => ({ path: r.path, name: basename(r.path) || r.path, place: place(r.path), meta: `${count(r.n)} · ${ago(r.at)}` })),
+    empty: all.length ? null : { title: t('pp.emptyTitle'), body: t('pp.emptyBody') },
+    noMatch: all.length && !rows.length ? t('pp.noMatch', { q }) : '',
+    labels: { new: t('pp.new'), sort: t('pp.sort'), search: t('pp.search'), clear: t('sidebar.clear'), recent: t('pp.recentTitle'), add: t('pp.addThis'), newChat: t('proj.newChat'), more: t('proj.more'), pinned: t('pp.pinned'), noChats: t('proj.empty') },
+  };
+}
+
+function detailModel(p) {
+  const chats = chatsIn(p);
+  const hosts = hostState.list || [];
+  const on = new Set(p.ssh_hosts || []);
+  return {
+    id: p.id,
+    title: p.name,
+    description: p.description || '',
+    path: place(p.cwd),
+    tip: p.cwd,
+    branch: branchOf(p.cwd),
+    pinned: !!p.pinned,
+    instructions: (p.instructions || '').trim(),
+    active: chats.filter(workOf).sort(byWork).map(chatModel),
+    chats: chats.filter((th) => !workOf(th)).map(chatModel),
+    preview: PREVIEW,
+    showAll: allChats,
+    hosts: hosts.map((h) => ({ id: h.id, label: h.label, target: h.target, on: on.has(h.id), tone: toneOf(h.id) })),
+    labels: {
+      back: t('pp.all'), pin: t(p.pinned ? 'pp.unpin' : 'pp.pin'), more: t('proj.more'), active: t('pp.active'), chats: t('proj.chats'),
+      showAll: t('proj.showAll', { n: chats.filter((th) => !workOf(th)).length }), showLess: t('proj.showLess'), noChats: t('pp.noChats'),
+      instructions: t('proj.instructions'), editInstructions: t((p.instructions || '').trim() ? 'pp.editShort' : 'pp.add'), noInstructions: t('pp.instrEmpty'), agentsHint: t('pp.agentsHint'),
+      hosts: t('pp.hosts'), manageHosts: t('pp.manageHosts'), hostsHint: t('pp.hostsHint'),
+    },
+  };
+}
+
+/** What Prism's own click handler is asked for, without its button. */
+const press = (data) => pressOn(root, data);
+
+const menuAt = (pid, x, y) => {
+  const p = byId(pid);
+  if (p) openMenuAt(anchorAt(x, y), projectMenu(p));
+};
+
+const listActs = {
+  add: () => press({ pp: 'add' }),
+  sort(value) {
+    sort = value;
+    lsSet('projSort', value);
+    render();
+  },
+  search(text) {
+    query = text;
+    render();
+  },
+  open: (pid) => press({ pp: 'open', pid }),
+  newChat: (pid) => press({ pp: 'chat', pid }),
+  menu: menuAt,
+  openThread: (id) => press({ pp: 'thread', id }),
+  use: (path) => press({ pp: 'use', path }),
+};
+
+const detailActs = (p) => ({
+  back: () => press({ pp: 'back' }),
+  pin: () => press({ pp: 'pin', pid: p.id }),
+  menu: (x, y) => menuAt(p.id, x, y),
+  editInstructions: () => press({ pp: 'edit-instr', pid: p.id }),
+  openThread: (id) => press({ pp: 'thread', id }),
+  toggleChats: () => press({ pp: 'all-chats' }),
+  toggleHost: (host) => press({ pp: 'host', pid: p.id, host }),
+  manageHosts: () => press({ pp: 'manage-hosts' }),
+});
+
+// ── The list, as Prism draws it ─────────────────────────────────────────────
+
+function listHtml() {
+  const projects = state.projects || [];
+  const q = query.trim().toLowerCase();
+  const rows = listed();
   const recent = q ? [] : recentFolders(6);
   return html`
     <header class="pp-head">
@@ -262,7 +392,7 @@ function chatHtml(th) {
   </button>`;
 }
 
-function detailHtml(p) {
+function detailHtml(p, boxOutside = false) {
   const chats = chatsIn(p);
   const active = chats.filter(workOf).sort(byWork);
   const rest = chats.filter((th) => !workOf(th));
@@ -281,7 +411,7 @@ function detailHtml(p) {
     </header>
     <div class="pp-detail">
       <div class="pp-main">
-        <div class="pp-composer" data-morph="skip" data-testid="project-composer"></div>
+        ${boxOutside ? '' : html`<div class="pp-composer" data-morph="skip" data-testid="project-composer"></div>`}
         ${active.length
           ? html`<section class="pp-chats" data-testid="project-active"><h2 class="pp-h2">${t('pp.active')}</h2><div class="pp-chat-list">${active.map(chatHtml)}</div></section>`
           : ''}

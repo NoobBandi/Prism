@@ -326,6 +326,8 @@ pub fn run() {
             // stays hidden (the window is made hidden, so it never flashes).
             if background {
                 keep.hidden.store(true, std::sync::atomic::Ordering::SeqCst);
+            } else if cfg!(all(debug_assertions, target_os = "macos")) && std::env::var_os("PRISM_DEV_DRIVE").is_some() {
+                // (A script shows it: dev_drive.rs, `behind` or `front`.)
             } else if let Some(w) = app.get_webview_window("main") {
                 let _ = w.show();
                 let _ = w.set_focus();

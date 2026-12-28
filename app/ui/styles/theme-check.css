@@ -1,0 +1,49 @@
+/* The theme checker's report and the theme preview (theme-check.js, theme-preview.js). */
+.pr-tool-stage { display: contents; }
+
+.pr-ck { position: fixed; inset: 0; z-index: 320; display: flex; align-items: center; justify-content: center; padding: 24px; font: 13px/1.5 var(--ag-v2-font-sans); color: var(--foreground); }
+.pr-ck-scrim { position: absolute; inset: 0; background: rgba(4, 5, 8, 0.48); }
+.pr-ck-panel { position: relative; display: flex; flex-direction: column; gap: 8px; width: min(600px, 100%); max-height: 100%; padding: 16px; border-radius: 16px; background: var(--surface-1); box-shadow: var(--elevation-2), inset 0 0 0 1px var(--border); }
+.pr-ck-head { display: flex; align-items: center; gap: 8px; }
+.pr-ck-head strong { flex: 1; min-width: 0; font-size: 15px; overflow-wrap: anywhere; }
+.pr-ck p { margin: 0; }
+.pr-ck-sum span { color: var(--muted-foreground); }
+.pr-ck-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.pr-ck-list h4 { margin: 8px 0 2px; font-size: 12px; font-weight: 600; color: var(--muted-foreground); }
+.pr-ck-item { border-top: 1px solid var(--border-subtle); }
+.pr-ck-item summary { display: flex; align-items: baseline; gap: 8px; min-height: 24px; padding: 6px 0; cursor: pointer; list-style: none; }
+.pr-ck-item summary::-webkit-details-marker { display: none; }
+.pr-ck-item summary i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted-foreground); }
+.pr-ck-list [data-severity="error"] summary i { background: var(--danger); }
+.pr-ck-list [data-severity="warning"] summary i { background: var(--warning); }
+.pr-ck-what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pr-ck-where { flex: none; max-width: 45%; font-size: 11px; color: var(--muted-foreground); text-align: right; overflow-wrap: anywhere; }
+.pr-ck-item p { padding: 0 0 6px 15px; color: var(--secondary-foreground); overflow-wrap: anywhere; }
+.pr-ck-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.pr-ck-live { display: flex; align-items: center; gap: 6px; min-height: 24px; margin-right: auto; }
+/* Live: beside the app, which stays usable. */
+.pr-ck[data-live] { left: auto; width: min(400px, 100%); padding: 44px 8px 8px; align-items: stretch; pointer-events: none; }
+.pr-ck[data-live] .pr-ck-scrim { display: none; }
+.pr-ck[data-live] .pr-ck-panel { pointer-events: auto; }
+
+.pr-tp { position: fixed; inset: 0; z-index: 330; display: flex; flex-direction: column; background: var(--background); color: var(--foreground); font: 13px/1.5 var(--ag-v2-font-sans); }
+/* (The window is dragged by its title bar, which this covers.) */
+.pr-tp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 36px 16px 10px; border-bottom: 1px solid var(--border); }
+.pr-tp-head strong { font-size: 15px; }
+.pr-tp-head label { display: flex; align-items: center; gap: 6px; min-height: 28px; }
+.pr-tp-head select { min-height: 28px; max-width: 200px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-1); color: inherit; font: inherit; }
+.pr-tp-head .pr-icon-btn { margin-left: auto; }
+.pr-tp-body { flex: 1; min-height: 0; overflow: auto; padding: 0 16px 24px; }
+.pr-tp-scene h3 { margin: 18px 0 6px; font-size: 14px; }
+.pr-tp-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.pr-tp figure { margin: 0; min-width: 0; }
+.pr-tp figcaption { font-size: 11px; color: var(--muted-foreground); margin-bottom: 4px; }
+.pr-tp-view { --pv-scale: 0.5; position: relative; overflow: hidden; width: 100%; aspect-ratio: 11 / 7; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--border); }
+.pr-tp-view iframe { position: absolute; top: 0; left: 0; border: 0; transform: scale(var(--pv-scale)); transform-origin: 0 0; }
+.pr-tp[data-full] .pr-tp-row { grid-template-columns: repeat(2, 1100px); }
+.pr-tp[data-full] .pr-tp-view { width: 1100px; }
+/* Frames measured: behind the app, but on screen (a browser slows the timers of
+   a frame it takes to be out of sight). */
+.pr-tp-measure { position: fixed; left: 0; top: 0; z-index: -1; pointer-events: none; }
+.pr-tp-measure iframe { position: absolute; left: 0; top: 0; border: 0; }
+.pr-tp-body:focus { outline: none; }

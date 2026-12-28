@@ -8,6 +8,19 @@ import { confirmDialog } from './dialogs.js';
 import { writeClipboard } from './contextmenu.js';
 import { CONNECTORS, serverOf as findServer, connectorLogo } from './connectors.js';
 import { mcp } from './mcp-page.js';
+import { describe } from './theme-hooks.js';
+
+// A service's own page as data, for a theme that draws it: its buttons press
+// the page's own.
+describe('connector-page', (el) => {
+  const c = CONNECTORS.find((x) => x.id === el.dataset.cn);
+  const l = c && look(c);
+  if (!l?.s) return null;
+  return {
+    props: detailModel(c, l),
+    act: { press: (what, tool) => el.querySelector(`[data-cnact="${what}"]${tool ? `[data-tool="${CSS.escape(tool)}"]` : ''}`)?.click() },
+  };
+});
 
 let shown = null; // the service whose own page is open
 
@@ -104,6 +117,37 @@ function detailHtml(c, l) {
     ${toolsHtml(c, t('cn.reads'), t('cn.readsDesc'), tools.filter((x) => x.read_only))}
     ${toolsHtml(c, t('cn.writes'), t('cn.writesDesc'), tools.filter((x) => !x.read_only))}
   </div>`;
+}
+
+function detailModel(c, l) {
+  const tools = l.s.status?.tools || [];
+  const access = l.at === 'on' && !l.busy && (l.going || l.s.status?.wants_more) ? accessModel(c, l) : null;
+  const section = (title, desc, list) => ({ title, desc, tools: list.map((x) => ({ name: x.name, said: said(x.name, c.id), desc: x.description || '', on: x.enabled !== false })) });
+  return {
+    logo: connectorLogo(c.id, 40).s,
+    heading: c.label,
+    desc: t(`cn.s.${c.id}`),
+    back: t('settings.connectors'),
+    disconnect: t('cn.disconnect'),
+    on: l.s.config.enabled !== false,
+    useLabel: t('cn.use', { name: c.label }),
+    access,
+    paused: l.at === 'paused' ? t('cn.pausedNote', { name: c.label }) : '',
+    sections: [section(t('cn.reads'), t('cn.readsDesc'), tools.filter((x) => x.read_only)), section(t('cn.writes'), t('cn.writesDesc'), tools.filter((x) => !x.read_only))].filter((x) => x.tools.length),
+  };
+}
+
+/** More access asked for, or being signed in for: the words and the buttons. */
+function accessModel(c, l) {
+  const err = mcp.signErr.get(l.s.name);
+  const g = l.going;
+  return {
+    code: g?.code || '',
+    text: g?.code ? t('cn.typeCode', { name: c.label }) : g ? t(g.url ? 'cn.browser' : 'cn.opening') : err ? errText(err) : t('cn.wantsMore', { name: c.label }),
+    actions: g
+      ? [...(g.code ? [{ do: 'code', label: t('mcp.copyOpen'), main: true }] : g.url ? [{ do: 'copy', label: t('cg.copyLink') }] : []), { do: 'cancel', label: t('common.cancel') }]
+      : [{ do: 'more', label: t(err ? 'mcp.retry' : 'cn.allowMore'), main: true }],
+  };
 }
 
 export function connectorsPageHtml() {

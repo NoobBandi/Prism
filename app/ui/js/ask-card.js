@@ -13,7 +13,8 @@
 
 import { html } from './util.js';
 import { icon } from './icons.js';
-import { t } from './i18n.js';
+import { t, getLang } from './i18n.js';
+import { hasPart, partSlot } from './parts.js';
 
 /** The value of an item's "其他…" input. */
 const OTHER = '…other';
@@ -97,6 +98,7 @@ const CIRCLED = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', 
  * working's "queued" line).
  */
 export function askCardBody(key, q, { kind, request, thread = '', scope = 'room', foot = '' }) {
+  if (hasPart('askCard')) return partCard({ key, q, kind, request, thread, scope, foot });
   const d = draftOf(key, q.items);
   const mod = isMac() ? '⌘' : 'Ctrl';
   const tabbed = q.items.length > 1;
@@ -115,6 +117,122 @@ export function askCardBody(key, q, { kind, request, thread = '', scope = 'room'
       </div>
     </div>
   </div>`;
+}
+
+// ── A theme's card (parts.js) ────────────────────────────────────────────────
+// The same card as data and actions, on the same drafts. `bound` is the send of
+// bindAskCards, for a card's kind.
+
+const places = new Map(); // `scope:key` -> what draws it
+let bound = null;
+
+function partProps({ key, q, foot }) {
+  const d = draftOf(key, q.items);
+  const tabbed = q.items.length > 1;
+  const mod = isMac() ? '⌘' : 'Ctrl';
+  return {
+    sent: !!d.sent,
+    tab: tabbed ? Math.min(d.tab, q.items.length - 1) : 0,
+    items: q.items.map((it, i) => {
+      const st = d.items[i];
+      return {
+        i,
+        header: it.header,
+        question: it.question,
+        multi: !!it.multi,
+        options: it.options.map((o) => ({ value: o.label, label: o.label, description: o.description || '', rec: (it.default || []).includes(o.label) })),
+        on: [...st.on],
+        otherValue: OTHER,
+        other: st.other,
+        otherOn: st.other,
+        text: st.text,
+        missing: !!st.missing,
+        done: !!(st.seen && (st.on.size > 0 || (st.other && st.text.trim()))),
+      };
+    }),
+    note: d.note,
+    defaultTip: q.default || '',
+    extra: String(foot?.s ?? foot),
+    labels: {
+      tabs: t('ask.tabs'), many: t('ask.many'), rec: t('ask.rec'), other: t('ask.other'), otherPh: t('ask.otherPh'), needOther: t('ask.needOther'),
+      note: t('ask.notePh'), noteLabel: t('ask.note'), back: t('ask.back'), defaults: t('ask.useDefaults'), next: t('ask.next'), send: t('grp.answer'), sendTip: t('ask.sendTip', { k: `${mod}↩` }),
+    },
+  };
+}
+
+function partCard(card) {
+  const id = `${card.scope}:${card.key}`;
+  places.set(id, card);
+  return slotOf(id);
+}
+
+function slotOf(id) {
+  const card = places.get(id);
+  const { key, q } = card;
+  const draft = () => draftOf(key, q.items);
+  // Every place that shows this question, drawn again from its draft.
+  const again = () => {
+    rev++;
+    for (const [other, c] of places) if (c.key === key) slotOf(other);
+  };
+  const show = (i) => {
+    const d = draft();
+    d.tab = Math.max(0, Math.min(q.items.length - 1, i));
+    d.items[d.tab].seen = true;
+    again();
+  };
+  const advance = (i) => {
+    if (i >= q.items.length - 1) return;
+    setTimeout(() => draft().tab === i && !draft().sent && show(i + 1), 180);
+  };
+  const set = (i, fn) => {
+    const st = draft().items[i];
+    fn(st);
+    if (!st.other) st.missing = false;
+    again();
+  };
+  const fire = (answer) => {
+    draft().sent = true;
+    again();
+    drafts.delete(key);
+    places.delete(id);
+    bound?.({ dataset: { askCard: key, kind: card.kind, request: card.request, thread: card.thread } }, answer);
+  };
+  return partSlot('askCard', `${id}:${getLang()}`, partProps(card), {
+    tab: show,
+    next: () => show(draft().tab + 1),
+    pick: (i, value, arrowed) => {
+      set(i, (st) => {
+        st.other = value === OTHER;
+        st.on = new Set(st.other ? [] : [value]);
+      });
+      if (!arrowed && value !== OTHER) advance(i);
+    },
+    confirm: (i, value) => value !== OTHER && advance(i),
+    check: (i, value, on) => set(i, (st) => {
+      if (value === OTHER) st.other = on;
+      else if (on) st.on.add(value);
+      else st.on.delete(value);
+    }),
+    text: (i, value) => set(i, (st) => {
+      st.text = value;
+      st.missing = false;
+    }),
+    note: (value) => {
+      draft().note = value;
+      again();
+    },
+    defaults: () => fire(null),
+    send: () => {
+      const d = draft();
+      const missing = d.items.findIndex((st) => st.other && !st.text.trim());
+      if (missing >= 0) {
+        d.items[missing].missing = true;
+        return show(missing);
+      }
+      fire(collect({ dataset: { askCard: key } }, q.items));
+    },
+  });
 }
 
 // ── Interaction ──────────────────────────────────────────────────────────────
@@ -272,6 +390,7 @@ function stopOf(item) {
  * `send(card, answer)` sends `{ picks, note }`, or null for the defaults.
  */
 export function bindAskCards(root, itemsOf, send) {
+  bound = send;
   const fire = (card, answer) => {
     drafts.delete(card.dataset.askCard);
     card.setAttribute('data-sent', '');
@@ -463,6 +582,11 @@ export function answerRows(body) {
 
 /** A short summary of an answered structured question. */
 export function answeredHtml({ key, who, rows, note, when = '' }) {
+  if (hasPart('askAnswered')) {
+    const list = rows.map((r) => ({ head: r.head, val: r.val, marks: [r.def ? t('ask.def') : '', r.own ? t('ask.own') : ''].filter(Boolean) }));
+    if (note) list.push({ head: t('ask.note'), val: note, marks: [] });
+    return partSlot('askAnswered', `${key}:${getLang()}`, { title: t('ask.answered', { who }), when, rows: list });
+  }
   return html`<section class="gp-answered" data-key="${key}" data-testid="group-answered">
     <div class="gp-answered-head">${icon('check', 12)}<span>${t('ask.answered', { who })}</span>${when ? html`<time>${when}</time>` : ''}</div>
     <div class="gp-answered-rows">${rows.map(

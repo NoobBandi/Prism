@@ -107,6 +107,7 @@ export function sweep(el) {
 export function freezeTransitions(fn) {
   const root = document.documentElement;
   root.classList.add('pr-theme-switching');
-  fn();
+  const out = fn();
   requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('pr-theme-switching')));
+  return out;
 }

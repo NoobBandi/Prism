@@ -1,0 +1,8 @@
+/* A start for a theme of your own: copy the folder, change the id, the name and the colours.
+   Everything here goes by a place's name (app/ui/themes/README.md, "Places"). */
+
+/* The conversation is a sheet on the window. */
+[data-ui="composer-area"] { border-radius: 16px; }
+
+/* The chosen row of a list says so by its accent, not by a ground. */
+[data-ui="conversation-row"][data-active="true"] { box-shadow: inset 2px 0 0 var(--primary); }

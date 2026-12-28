@@ -20,14 +20,14 @@
 // appended as fenced text), so the engine and transcripts stay plain text.
 // Files are kept apart (`files()`); the composer serialises them.
 
-import { html, setHtml, morph, reveal, still, $ } from './util.js';
+import { html, setHtml, morph, reveal, still, $, pace, curve } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
 import { paintNotes, markSelected, noteKey, snapNotes, keyDir } from './docs/chips.js';
 import { fileChipHtml, imageChipHtml, openLightbox } from './attachments.js';
 
-const LONG_CHARS = 2400;
-const LONG_LINES = 40;
+export const LONG_CHARS = 2400;
+export const LONG_LINES = 40;
 
 // ── Language detection ──────────────────────────────────────────────────────
 
@@ -76,6 +76,24 @@ export function detectLang(text) {
   if (has(/^\s*\[[\w.-]+\]\s*$/m) && has(/^\s*[\w-]+\s*=\s*\S/m)) return 'toml';
   if (has(/^\s*[\w-]+:\s*(\S.*)?$/m) && !has(/[;{}]/)) return 'yaml';
   return '';
+}
+
+/** What a paste becomes: a code block ({ code, lang }), a chip of its own
+ *  ({ long }), or null to paste it as it is. */
+export function pasteKind(cd) {
+  const text = (cd?.getData('text/plain') || '').replace(/\r\n?/g, '\n');
+  if (!text) return null;
+  let vsLang = null;
+  try {
+    const meta = cd.getData('vscode-editor-data');
+    if (meta) vsLang = JSON.parse(meta).mode || '';
+  } catch {}
+  const lines = text.split('\n').length;
+  const multi = lines >= 3 || (vsLang != null && lines >= 2);
+  if (multi && (vsLang != null || looksLikeCode(text))) {
+    return { text, code: true, lang: vsLang != null ? (VSCODE_LANG[vsLang] ?? vsLang) : detectLang(text) };
+  }
+  return text.length > LONG_CHARS || lines > LONG_LINES ? { text, long: true } : null;
 }
 
 // ── Markdown (de)serialisation ──────────────────────────────────────────────
@@ -232,7 +250,7 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
       code.after(tx);
       next = tx;
     }
-    if (pasted) code.animate([{ opacity: 0, transform: 'translateY(4px) scale(.99)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.23,1,.32,1)' });
+    if (pasted) code.animate([{ opacity: 0, transform: 'translateY(4px) scale(.99)' }, { opacity: 1, transform: 'none' }], { duration: pace(220), easing: curve('--pr-ease-out', 'cubic-bezier(.23,1,.32,1)') });
     sizeAll();
     const ta = $('.pr-code-input', code);
     if (focus) {
@@ -329,7 +347,7 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
   }
 
   // ── serialisation ──
-  function value() {
+  function value({ chips = true } = {}) {
     const parts = [];
     for (const s of segs()) {
       if (isCode(s)) {
@@ -338,7 +356,7 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
         if (body) parts.push(`\`\`\`${lang}\n${body}\n\`\`\``);
       } else if (s.value.trim()) parts.push(s.value.replace(/\s+$/, ''));
     }
-    for (const a of attachments) parts.push(`\`\`\`text\n${a.text.replace(/\s+$/, '')}\n\`\`\``);
+    for (const a of chips ? attachments : []) parts.push(`\`\`\`text\n${a.text.replace(/\s+$/, '')}\n\`\`\``);
     return parts.join('\n\n').trim();
   }
   const isEmpty = () => !value();
@@ -702,33 +720,23 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
       return;
     }
     if (ta.matches('.pr-code-input')) return;
-    const text = (cd?.getData('text/plain') || '').replace(/\r\n?/g, '\n');
-    if (!text) return;
-    let vsLang = null;
-    try {
-      const meta = cd.getData('vscode-editor-data');
-      if (meta) vsLang = JSON.parse(meta).mode || '';
-    } catch {}
-    const lines = text.split('\n').length;
-    const multi = lines >= 3 || (vsLang != null && lines >= 2);
-    if (multi && (vsLang != null || looksLikeCode(text))) {
-      e.preventDefault();
-      const lang = vsLang != null ? (VSCODE_LANG[vsLang] ?? vsLang) : detectLang(text);
+    const paste = pasteKind(cd);
+    if (!paste) return;
+    e.preventDefault();
+    const { text } = paste;
+    if (paste.code) {
       const v = ta.value;
       const s = ta.selectionStart;
       const before = v.slice(0, s).replace(/\n$/, '');
       const after = v.slice(ta.selectionEnd).replace(/^\n/, '');
       ta.value = before;
       autosize(ta);
-      insertCode(ta, lang, text.replace(/\s+$/, ''), { after, pasted: true });
+      insertCode(ta, paste.lang, text.replace(/\s+$/, ''), { after, pasted: true });
       return;
     }
-    if (text.length > LONG_CHARS || lines > LONG_LINES) {
-      e.preventDefault();
-      attachments.push({ id: `a${++attachSeq}`, text });
-      renderAttach();
-      changed();
-    }
+    attachments.push({ id: `a${++attachSeq}`, text });
+    renderAttach();
+    changed();
   });
 
   host.parentElement.addEventListener('click', (e) => {
@@ -796,6 +804,14 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
       insertCode(last, '', '');
     },
     setHistory: (fn) => (getHistory = fn),
+    // ── the pasted chips apart, for a theme change ──
+    text: () => value({ chips: false }),
+    pasted: () => attachments.map(({ id, text }) => ({ id, text })),
+    setPasted: (list) => {
+      attachments.splice(0, attachments.length, ...list.map((a) => ({ id: `a${++attachSeq}`, text: a.text })));
+      still(renderAttach);
+      changed();
+    },
     // ── files ──
     files: () => files.slice(),
     /** Replace the file list (per-conversation drafts): no animation. */

@@ -7,6 +7,7 @@ import { state, emit } from '../state.js';
 import { transport } from '../transport.js';
 import { html, raw, fmtTokens } from '../util.js';
 import { icon } from '../icons.js';
+import { themeLogo, themeIcon } from '../parts.js';
 import { LOGOS } from '../logos.js';
 import { t } from '../i18n.js';
 
@@ -346,6 +347,8 @@ const LOCAL_ICONS = {
 
 export function picon(name, size = 13, cls = '') {
   const body = LOCAL_ICONS[name];
+  const own = body && themeIcon({ name, size, cls });
+  if (own) return raw(own);
   if (!body) return icon(name, size, cls);
   return raw(`<svg class="pr-ico ${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`);
 }
@@ -357,6 +360,9 @@ export function logoHtml(src, size = 16) {
   // Self-hosted servers other than Ollama use the neutral server glyph (the
   // mockup's look); a model-family logo (llama.cpp → Meta) would mislead.
   const key = server === 'ollama' ? 'ollama' : server ? null : preset?.logo || null;
+  // (A theme may know the servers too. A custom endpoint is only known by its name.)
+  const own = themeLogo({ kind: 'provider', names: preset?.custom ? [src?.name] : [server, preset?.id, preset?.logo, src?.name].filter(Boolean), label: src?.name || preset?.name || '', size });
+  if (own) return raw(`<span class="pv-logo">${own}</span>`);
   const l = key && LOGOS[key];
   if (l) {
     return raw(`<span class="pv-logo" data-logo="${key}"><svg class="pr-logo" data-mono="${l.mono}" width="${size}" height="${size}" viewBox="${l.vb}"${l.mono ? ` fill="currentColor"${l.fr}` : ''} aria-hidden="true">${l.body}</svg></span>`);

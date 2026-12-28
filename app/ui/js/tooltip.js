@@ -4,6 +4,8 @@
 // edge. One shared element, shown after a short delay; moving to the next
 // control while a tip is up switches it immediately.
 
+import { describe, redraw } from './theme-hooks.js';
+
 let tip = null;
 let target = null;
 let timer = 0;
@@ -11,6 +13,24 @@ let lastHide = 0;
 let watcher = null;
 let fadeT = 0;
 const FADE_MS = 120; // .pr-tip's opacity transition
+
+// A theme's tooltip: the words, and the control's place for it to stand by.
+describe('tooltip', () => {
+  const r = target?.getBoundingClientRect();
+  const desc = target?.dataset.tipDesc || '';
+  const rows = target?.dataset.tipRows !== undefined;
+  return {
+    props: {
+      shown: !!target,
+      title: target?.dataset.tip || '',
+      desc: rows ? '' : desc,
+      rows: rows ? desc.split('\n').map((line) => line.split('\t')) : [],
+      side: tip?.dataset.side || 'top',
+      box: r ? { x: r.left, y: r.top, width: r.width, height: r.height } : null,
+    },
+    act: {},
+  };
+});
 
 function ensure() {
   if (tip) return tip;
@@ -81,6 +101,7 @@ function show(el) {
     place(el);
   });
   watcher.observe(el, { attributes: true, attributeFilter: ['data-tip', 'data-tip-desc'] });
+  redraw('tooltip');
 }
 
 /** Hides the tip: at once (a click, a key, the next control), or fading out
@@ -93,6 +114,7 @@ export function hide(fade = false) {
   if (target) lastHide = performance.now();
   const was = target;
   target = null;
+  redraw('tooltip');
   if (!tip) return;
   tip.classList.remove('is-on');
   if (fade && was) fadeT = setTimeout(() => { if (!target) tip.hidden = true; }, FADE_MS);

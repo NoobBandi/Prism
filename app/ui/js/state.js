@@ -68,12 +68,16 @@ export const state = {
   /** Settings for the next new thread. */
   draft: { provider: null, model: null, effort: 'medium', mode: 'build', approval_policy: 'always_ask' },
   prefs: {
-    theme: lsGet('theme', 'obsidian-dark'),
+    /** The theme (its design), light or dark, and each theme's colour style and accent (theme.js). */
+    theme: lsGet('theme', 'prism'),
+    mode: lsGet('mode', 'dark'),
+    looks: lsGet('looks', {}),
     motion: lsGet('motion', 'ultra'),
     mascot: lsGet('mascot', true),
     petPresence: lsGet('petPresence', 'roam'),
     /** Settings › Features: what is switched off, by id (features.js). */
     features: lsGet('features', {}),
+    shownIn: lsGet('shownIn', {}), // theme → the features shown although it leaves them out
     ripple: lsGet('ripple', true),
     powerSaver: lsGet('powerSaver', false),
     serif: lsGet('serif', true),
@@ -433,6 +437,7 @@ export function applyEvent(view, ev) {
         context_tokens: ev.context_tokens,
         context_window: ev.context_window ?? view.session?.context_window ?? null,
         cost_usd: ev.cost_usd,
+        breakdown: ev.breakdown ?? undefined,
       };
       hint.usage = true;
       if (!ev.reply) hint.blocks = false;
@@ -440,7 +445,8 @@ export function applyEvent(view, ev) {
     }
     case 'compacted':
       view.blocks.push(block('notice', { level: 'info', key: 'notice.compacted', vars: { before: ev.tokens_before, after: ev.tokens_after } }));
-      if (view.usage) view.usage.context_tokens = ev.tokens_after;
+      // What it is made of comes with the usage event that follows.
+      if (view.usage) Object.assign(view.usage, { context_tokens: ev.tokens_after, breakdown: undefined });
       hint.usage = true;
       break;
     case 'checkpoint_created':
@@ -642,6 +648,7 @@ export function loadRecord(view, rec, opts = {}) {
     context_tokens: rec.context_tokens,
     context_window: view.session.context_window,
     cost_usd: null,
+    breakdown: rec.context_breakdown ?? undefined,
   };
   const blocks = [];
   const tools = new Map();

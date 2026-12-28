@@ -6,6 +6,8 @@ import { icon } from './icons.js';
 import { t } from './i18n.js';
 import { statHtml, totals } from './changes.js';
 import { jobState } from './background.js';
+import { hasPart, partSlot } from './parts.js';
+import { emit } from './state.js';
 import { labelOf, hostById } from './hosts.js';
 import { exitOnly } from './state.js';
 import { titleOf } from './docs/tree.js';
@@ -219,7 +221,7 @@ export function noteTarget(b) {
 const hostOf = (u) => { try { return new URL(u).host.replace(/^www\./, ''); } catch { return u; } };
 
 /** Web pages a finished web_search / web_fetch row links to. */
-function webSources(b) {
+export function webSources(b) {
   if (b.status !== 'ok') return [];
   if (b.name === 'web_fetch') {
     const u = /^URL: (https?:\S+)/m.exec(b.output || '')?.[1] || b.args?.url;
@@ -232,6 +234,17 @@ function webSources(b) {
 }
 
 function sourcesHtml(b, list) {
+  if (hasPart('webSources') && (list.length || b.name === 'web_search')) {
+    const fetched = b.name === 'web_fetch';
+    const props = {
+      single: fetched,
+      label: fetched ? t('web.openTab', { host: hostOf(list[0].url) }) : list.length ? t('web.sources', { n: list.length }) : t('web.noSources'),
+      icon: icon('globe', 12).s,
+      // (No icons of the sites: Prism asks no service for them.)
+      sources: list.map((s, i) => ({ id: String(i), name: s.title || s.url, href: s.url, domain: hostOf(s.url) })),
+    };
+    return partSlot('webSources', b.id, props, { open: (url) => emit('open-url', { url }) });
+  }
   if (b.name === 'web_fetch') {
     return html`<div class="pr-tool-open"><button type="button" class="pr-tool-open-btn" data-action="open-url" data-url="${list[0].url}">${icon('globe', 12)}<span>${t('web.openTab', { host: hostOf(list[0].url) })}</span></button></div>`;
   }
@@ -248,6 +261,37 @@ function slotIcon(b, exit) {
   if (b.status === 'error' && exit == null) return icon('x-circle', 13);
   if (b.status === 'denied') return icon('ban', 13);
   return icon(toolIcon(b.name), 13);
+}
+
+/** One tool call as data, for a theme that draws it (parts.js). `extra`: what
+ *  Prism adds inside an open call (files to open, a background job, sources). */
+export function toolProps(b) {
+  const exit = b.status === 'error' ? exitOnly(b.name, b.output || '') : null;
+  const ended = b.status !== 'running' && b.status !== 'awaiting';
+  const web = b.name === 'web_search' || b.name === 'web_fetch';
+  const sources = web ? webSources(b) : [];
+  const files = openTargets(b);
+  const sum = b.changes?.length ? totals(b.changes) : null;
+  return {
+    id: b.id,
+    name: b.name,
+    label: toolVerb(b.name),
+    target: argsSummary(b.name, b.args),
+    status: exit == null ? b.status : 'exit', // running | awaiting | ok | denied | error | exit
+    statusText: exit == null ? statusLabel(b.status) : t('tool.exit', { n: exit }),
+    icon: icon(toolIcon(b.name), 16).s,
+    host: REMOTE_TOOLS.has(b.name) && b.args?.host ? labelOf(b.args.host) : '',
+    added: sum?.added || 0,
+    removed: sum?.removed || 0,
+    sources: sources.length ? t('web.sources', { n: sources.length }) : '',
+    job: b.job ? jobState(b.job).text : '',
+    duration: b.duration_ms != null ? fmtDuration(b.duration_ms) : '',
+    open: !!b.open,
+    input: prettyArgs(b.args),
+    output: ended ? b.output || t('tool.noOutput') : '',
+    truncated: !!b.truncated,
+    extra: html`${files.length ? html`<div class="pr-tool-open">${files.map((p) => html`<button type="button" class="pr-tool-open-btn" data-action="open-file" data-path="${p}">${icon('file-code', 12)}<span>${t('wb.openIn', { name: p.split('/').pop() })}</span></button>`)}</div>` : ''}${b.job ? jobHtml(b) : ''}${web && b.status === 'ok' && sources.length ? sourcesHtml(b, sources) : ''}`.s.trim(),
+  };
 }
 
 /** One tool call as a compact row (beautifului ToolChips): glyph slot that

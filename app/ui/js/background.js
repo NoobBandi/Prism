@@ -8,9 +8,10 @@ import { state, emit, attachJobs } from './state.js';
 import { transport } from './transport.js';
 import { html, timeAgo, fmtDuration } from './util.js';
 import { icon } from './icons.js';
-import { t } from './i18n.js';
+import { getLang, t } from './i18n.js';
 import { isSpawn, agentLabel } from './agents.js';
 import { labelOf } from './hosts.js';
+import { hasPart, partSlot } from './parts.js';
 
 /** The open conversation's processes, oldest first. */
 export function conversationJobs() {
@@ -164,16 +165,80 @@ function jobRowHtml(j) {
   </div>`;
 }
 
+// Asked to stop from a theme's row and not yet answered (an event may have
+// replaced the job's record, and its `stopping` with it).
+const stoppingNow = new Set();
+
+/** A process as data, for a theme that draws the tab (parts.js). */
+function jobProps(j) {
+  const st = jobState(j);
+  const live = j.status === 'running';
+  const ms = live ? Date.now() - Date.parse(j.started_at || '') : Date.parse(j.ended_at || '') - Date.parse(j.started_at || '');
+  return {
+    kind: 'job',
+    id: j.id,
+    name: String(j.command || '').trim().replace(/\s+/g, ' '),
+    tip: t('bg.openOutput'),
+    status: live ? 'running' : st.tone === 'ok' ? 'done' : st.tone === 'bad' ? 'failed' : 'cancelled',
+    text: live ? secs(ms) : st.text,
+    stoppable: live && !j.stopping && !stoppingNow.has(j.id),
+    stopping: live && (!!j.stopping || stoppingNow.has(j.id)),
+    stopLabel: t('bg.stop'),
+    stoppingText: t('bg.stopping'),
+    host: j.host ? labelOf(j.host) : '',
+    hostTip: j.host ? t('bg.onHost', { host: labelOf(j.host) }) : '',
+    url: live ? j.url || '' : '',
+    urlLabel: live && j.url ? j.url.replace(/^https?:\/\//, '') : '',
+    tail: !j.url && j.tail?.length && (live || st.tone === 'bad') ? j.tail[j.tail.length - 1] : '',
+  };
+}
+
+function agentProps(b) {
+  const a = b.args && typeof b.args === 'object' ? b.args : {};
+  const type = a.agent || a.subagent_type || 'general';
+  const live = b.status === 'running' || b.status === 'awaiting';
+  const ms = live ? Date.now() - (b.startedAt || Date.now()) : b.duration_ms || 0;
+  return {
+    kind: 'agent',
+    id: b.id,
+    name: a.description || a.title || String(a.prompt || a.task || '').slice(0, 60) || t('agents.untitled'),
+    tip: t('bg.jumpAgent'),
+    status: b.status === 'awaiting' ? 'waiting' : live ? 'running' : b.status === 'error' ? 'failed' : b.status === 'denied' ? 'cancelled' : 'done',
+    text: b.status === 'awaiting' ? t('tool.awaiting') : secs(ms),
+    kindLabel: type !== 'general' ? agentLabel(type) : '',
+  };
+}
+
+const partActions = {
+  open: (j) => (j.kind === 'agent' ? emit('jump-agent', +j.id) : openJob(j.id)),
+  stop: (id) => {
+    stoppingNow.add(id);
+    stopJob(id).finally(() => stoppingNow.delete(id));
+  },
+  url: (id) => {
+    const url = state.jobs.get(id)?.url || conversationJobs().find((j) => j.id === id)?.url;
+    if (url) emit('open-url', { url });
+  },
+};
+
 /** The Background tab's content for `view`. */
 export function backgroundTabHtml(view) {
   const agents = conversationAgents(view);
   const jobs = [...(view?.jobs?.values() || [])].sort((a, b) => (a.status === 'running') - (b.status === 'running') || String(b.started_at).localeCompare(String(a.started_at))).reverse();
   if (!agents.length && !jobs.length) {
+    if (hasPart('emptyState')) return partSlot('emptyState', `background:${getLang()}`, { icon: icon('terminal', 16).s, title: t('bg.empty'), hint: t('bg.hint') }, {});
     return html`<div class="pr-insp-empty">${icon('terminal', 20)}<span>${t('bg.empty')}</span><small>${t('bg.hint')}</small></div>`;
   }
   const head = (label, list, live) => html`<div class="pr-bgp-head"><span>${label}</span><em>${live ? t('bg.nRunning', { n: live }) : list.length}</em></div>`;
   const liveAgents = agents.filter((b) => b.status === 'running' || b.status === 'awaiting').length;
   const liveJobs = jobs.filter((j) => j.status === 'running').length;
+  if (hasPart('backgroundJobs')) {
+    const section = (label, list, live, props) => ({ label, count: live ? t('bg.nRunning', { n: live }) : list.length, rows: list.map(props) });
+    const sections = [];
+    if (agents.length) sections.push(section(t('bg.agents'), agents, liveAgents, agentProps));
+    if (jobs.length) sections.push(section(t('bg.processes'), jobs, liveJobs, jobProps));
+    return partSlot('backgroundJobs', view.id, { sections }, partActions);
+  }
   return html`<div class="pr-bgp" data-testid="background-panel">
     ${agents.length ? html`<section class="pr-bgp-sec">${head(t('bg.agents'), agents, liveAgents)}${agents.map(agentRowHtml)}</section>` : ''}
     ${jobs.length ? html`<section class="pr-bgp-sec">${head(t('bg.processes'), jobs, liveJobs)}${jobs.map(jobRowHtml)}</section>` : ''}

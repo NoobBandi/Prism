@@ -1,10 +1,11 @@
 // Home-screen ASCII glyph ripple + brand horizon glow.
 // Adapted from Obsidian Prism workbench/app.js `mountRipples` (GPL-3.0),
 // trimmed to a single stage and self-driven animation loop.
-// Modified for the Prism desktop app (changed from the Obsidian Prism original): 2026-11-28 to 2026-12-25.
+// Modified for the Prism desktop app (changed from the Obsidian Prism original): 2026-11-28 to 2026-12-26.
 
 import { state } from './state.js';
 import { prefersReducedMotion } from './util.js';
+import { rgb } from './theme-colors.js';
 
 let ctrl = null;
 
@@ -24,6 +25,63 @@ function palette(stageEl, aura) {
   };
 }
 
+// The glow's two colours, when a theme or an accent gives them (--glow-1, --glow-2).
+function glowTones(stageEl) {
+  const cs = getComputedStyle(stageEl);
+  const [a, b] = ['--glow-1', '--glow-2'].map((name) => cs.getPropertyValue(name).trim());
+  return a || b ? [a || b, b || a].map((c) => [...rgb(c)].slice(0, 3)) : null;
+}
+
+/** The glow's canvas for ripple-core.js, whose spectrum becomes the two colours
+ *  of `tones()` when there are any: the shader takes them as uniforms. */
+function tinted(canvas, tones) {
+  // The shader's colour pairs, and the switches from its spectrum to them.
+  const first = new Set(['uBaseA', 'uPrismA', 'uLightA', 'uSurgeLead', 'uChimeLead', 'uHotAnchor']);
+  const second = new Set(['uBaseB', 'uPrismB', 'uLightB']);
+  const names = new Map();
+  let shown;
+  const own = {
+    getUniformLocation(gl, program, name) {
+      const at = gl.getUniformLocation(program, name);
+      if (at) names.set(at, name);
+      return at;
+    },
+    uniform3f(gl, at, ...rgb) {
+      const c = tones();
+      const name = names.get(at);
+      const use = c && (first.has(name) ? c[0] : second.has(name) ? c[1] : null);
+      gl.uniform3f(at, ...(use ? use.map((x) => x / 255) : rgb));
+    },
+    uniform4f(gl, at, ...v) {
+      gl.uniform4f(at, ...(tones() && names.get(at) === 'uSpecModes' ? [1, 1, 1, 0] : v));
+    },
+  };
+  return new Proxy(canvas, {
+    get(el, key) {
+      if (key === 'getContext') {
+        return (kind, options) => {
+          const gl = el.getContext(kind, options);
+          if (!gl || kind !== 'webgl2') return gl;
+          shown ||= new Proxy(gl, {
+            get(_, k) {
+              if (own[k]) return (...args) => own[k](gl, ...args);
+              const v = gl[k];
+              return typeof v === 'function' ? v.bind(gl) : v;
+            },
+          });
+          return shown;
+        };
+      }
+      const v = el[key];
+      return typeof v === 'function' ? v.bind(el) : v;
+    },
+    set(el, key, value) {
+      el[key] = value;
+      return true;
+    },
+  });
+}
+
 export function initRipple(backdropEl, listenEl) {
   const core = globalThis.__agCsRippleCore;
   if (!core) return;
@@ -31,7 +89,8 @@ export function initRipple(backdropEl, listenEl) {
   const glowCanvas = backdropEl.querySelector('.ag-cs-brand-glow');
   const stageEl = document.getElementById('stage');
   const { RIPPLE, createWaveField, createGlyphField } = core;
-  const glow = glowCanvas && core.mountBrandHorizonGlow ? core.mountBrandHorizonGlow(glowCanvas) : null;
+  let tones; // the theme's (null: none); read again after invalidate()
+  const glow = glowCanvas && core.mountBrandHorizonGlow ? core.mountBrandHorizonGlow(tinted(glowCanvas, () => tones)) : null;
   let waves = null;
   let field = null;
   let columns = 0;
@@ -43,7 +102,8 @@ export function initRipple(backdropEl, listenEl) {
   let mountedAt = performance.now();
   const aura = { x: 0, y: 0, active: false };
 
-  const dormant = () => backdropEl.dataset.dormant === 'true' || !state.prefs.ripple;
+  // (A theme may hide the field: nothing is drawn then either.)
+  const dormant = () => backdropEl.dataset.dormant === 'true' || !state.prefs.ripple || !canvas.clientWidth;
 
   const calm = () => {
     if (!field || typeof field.setCalmZones !== 'function') return;
@@ -105,6 +165,7 @@ export function initRipple(backdropEl, listenEl) {
     const dt = Math.min(0.05, Math.max(0.001, (now - lastStep) / 1000));
     lastStep = now;
     const dark = stageEl.getAttribute('data-theme') !== 'light';
+    if (tones === undefined) tones = glowTones(stageEl);
     if (glow) glow.draw(now, { dark, still: prefersReducedMotion(), prismStrength: 1 });
     if (waves.active()) waves.advance(dt);
     if (!drawnStatic || field.needsDraw(now, false)) {
@@ -179,6 +240,7 @@ export function initRipple(backdropEl, listenEl) {
       drawnStatic = false;
       field?.invalidate();
       glow?.invalidate?.();
+      tones = undefined;
       requestAnimationFrame(calm);
       wake();
     },

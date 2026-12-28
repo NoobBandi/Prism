@@ -39,6 +39,8 @@ class MoreBelow extends HTMLElement {
     // Folded on purpose: the row that unfolds it says how long it is.
     const long = box.scrollHeight - box.clientHeight > SLACK && getComputedStyle(box).overflowY !== 'hidden';
     this.hidden = !long;
+    // (WebKit leaves a table as wide as it was before the scroll bar came, and the bar over its end.)
+    box.style.scrollbarGutter = long ? 'stable' : '';
     if (!long) return;
     const rest = box.scrollHeight - box.clientHeight - box.scrollTop;
     const line = parseFloat(getComputedStyle(box.querySelector('.pr-diff-code') || box).lineHeight) || 20;

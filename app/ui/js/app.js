@@ -4,16 +4,17 @@ import { swapTitle } from './title-swap.js';
 import { transport } from './transport.js';
 import './errlog.js';
 import { state, on, emit, getView, activeView, applyEvent, addUserBlock, loadRecord } from './state.js';
-import { html, raw, setHtml, morph, $, basename, fmtUsd, debounce, prefersReducedMotion } from './util.js';
+import { html, raw, setHtml, morph, $, basename, fmtUsd, debounce, prefersReducedMotion, deepActive, pace, curve } from './util.js';
 import { icon } from './icons.js';
 import { t, setLang, onLang } from './i18n.js';
 import { plainLinks, noteTitle } from './docs/names.js';
-import { applyTheme, applyMotion, applySerif } from './theme.js';
-import { initChat, scrollToBottom, renderPlanDock } from './chat.js';
-import { initComposer, focusComposer, setComposerText } from './composer.js';
+import { applyTheme, applyMotion, applySerif, loadUserThemes } from './theme.js';
+import { initChat, scrollToBottom, renderPlanDock, stepTurn } from './chat.js';
+import { initComposer, focusComposer, setComposerText, askUsage } from './composer.js';
+import { hasPart } from './parts.js';
 import { initSidebar } from './sidebar.js';
 import { initSettings, openSettingsModal, closeSettingsModal } from './settings.js';
-import { initInspector, setInspectorOpen } from './inspector.js';
+import { initInspector, setInspectorOpen, inspectorShown, inspectorOffered, paneOffered } from './inspector.js';
 import { initApproval, syncApproval } from './approval.js';
 import { initMascot } from './mascot.js';
 import { initRipple, rippleInvalidate, rippleBurst } from './ripple.js';
@@ -35,7 +36,6 @@ import { initPower } from './power.js';
 import { initNotify } from './notify.js';
 import { initPersist, cameBackFrom, setAway } from './persist.js';
 import { initContextMenu } from './contextmenu.js';
-import { initScrollBar } from './scrollbar.js';
 import { initTooltips } from './tooltip.js';
 import { initTables } from './tables.js';
 import { initExport } from './export.js';
@@ -47,8 +47,13 @@ import { initDocsView, showDocs } from './docs-view.js';
 import { initNotes } from './docs/chat.js';
 import { groupStatusOf } from './state.js';
 import { openSearch } from './search.js';
+import { partChips } from './part-controls.js';
+import { initThemeHooks, describe, redraw } from './theme-hooks.js';
 import { attachReplies, syncReplies } from './regen.js';
 import { revealFind } from './chat.js';
+import { initPreviewFrame } from './preview-frame.js';
+import { openThemePreview } from './theme-preview.js';
+import { initScrollBar } from './scrollbar.js';
 
 const stage = document.getElementById('stage');
 if (transport.kind === 'tauri') document.documentElement.dataset.shell = 'tauri';
@@ -56,12 +61,15 @@ if (transport.kind === 'tauri') document.documentElement.dataset.shell = 'tauri'
 // No composer carries the old pointer-following prism rim any more (one calm
 // box, composer-box.css), so nothing tracks the pointer for it.
 
+initScrollBar();
 initGlide();
 initContextMenu();
-initScrollBar();
+initThemeHooks();
 initTooltips();
 initTables();
 applyTheme();
+// Not waited for: only a theme of the person's own needs it, and that one is kept from last time.
+loadUserThemes().catch((e) => console.error('[prism] themes', e));
 applyMotion();
 initPower();
 applySerif();
@@ -119,6 +127,7 @@ initPersist();
 
 on('toast', toast);
 on('models', () => normalizeEffort());
+on('theme', rippleInvalidate);
 on('active', () => normalizeEffort());
 on('pick-folder', pickFolder);
 on('set-folder', setFolder);
@@ -132,6 +141,8 @@ on('suggest', (text) => setComposerText(text));
 on('new-chat', () => newLooseChat());
 // A feature switched off while its place is open (behind Settings): home.
 on('features', (id) => {
+  if (id === 'workbench' && !featureOn(id)) toggleWorkbench(false);
+  if (id === 'workbench' || id.startsWith('inspector')) return renderTitlebar();
   if (featureOn(id) || state.view !== id) return;
   state.activeId = null;
   resetDraftFromConfig();
@@ -177,7 +188,7 @@ function glideComposer(box, before) {
   const dx = before.left + before.width / 2 - (now.left + now.width / 2);
   if (Math.abs(by) <= 2) return;
   // Held at its end until it is let go: WebKit now and then showed the first frame again there.
-  const glide = box.animate([{ transform: `translate(${dx}px, ${by}px)` }, { transform: 'none' }], { duration: 560, easing: 'cubic-bezier(.45, .05, .15, 1)', fill: 'forwards' });
+  const glide = box.animate([{ transform: `translate(${dx}px, ${by}px)` }, { transform: 'none' }], { duration: pace(560), easing: curve('--motion-open-ease', 'cubic-bezier(.45, .05, .15, 1)'), fill: 'forwards' });
   glide.onfinish = () => glide.cancel();
 }
 
@@ -226,13 +237,18 @@ titlebar.addEventListener('click', (e) => {
     if (p) openProjectsView({ mode: 'detail', pid: p.id });
   } else if (act === 'tb-search') openSearch({ openThread, openImage });
   else if (panelsOff() && (act === 'inspector' || act === 'workbench' || act === 'usage')) return;
-  else if (act === 'inspector') setInspectorOpen(!state.prefs.inspectorOpen);
+  else if (act === 'inspector') setInspectorOpen(!inspectorShown());
   else if (act === 'workbench') toggleWorkbench();
   else if (act === 'usage') {
+    if (!usageInPanel()) return askUsage();
     state.prefs.inspectorTab = 'usage';
     setInspectorOpen(true);
   }
 });
+
+// What a conversation used: in the inspector, or (`inspector.usage` left out) in the theme's own message box.
+const usageInPanel = () => inspectorOffered() && paneOffered('usage');
+const usageOffered = () => usageInPanel() || hasPart('composer');
 
 /** The groups and the documents show neither the inspector nor the workbench (nor open them). */
 function panelsOff() {
@@ -244,6 +260,7 @@ let bgRunning = 0;
 /** The title bar's last markup (renderTitlebar skips a patch that changes nothing). */
 let titlebarHtml = '';
 
+on('parts', () => renderTitlebar());
 function renderTitlebar() {
   const v = activeView();
   const title = state.view === 'images' ? currentImageTitle() : state.view === 'projects' ? projectsTitle() : state.view === 'groups' ? groupsTitle() : state.view === 'docs' ? t('dv.nav') : v ? v.title || state.threads.find((x) => x.id === v.id)?.title || t('sidebar.untitled') : t('sidebar.new');
@@ -267,23 +284,62 @@ function renderTitlebar() {
         ${state.mock ? html`<span class="pr-pill is-warn" title="prism-devserver --mock">${t('conn.mock')}</span>` : ''}
         ${conn !== 'open' ? html`<span class="pr-pill is-danger">${conn === 'closed' ? t('conn.closed') : t('conn.connecting')}</span>` : ''}
         <span class="pr-tb-panels" data-hide="${!panels}" ${panels ? '' : raw('inert')}>
-        ${v?.usage ? html`<button type="button" class="ag-v2-icon-btn" data-action="usage">${icon('coins', 12)}<span>${fmtUsd(v.usage.cost_usd)}</span></button>` : ''}
-        <button type="button" class="ag-v2-icon-btn pr-tb-wb" data-action="workbench" data-testid="workbench-toggle" data-active="${$('#stage')?.dataset.wb === 'open' || $('#stage')?.dataset.wb === 'max'}" data-tip="${t('wb.toggle')}" data-tip-desc="${t('wb.toggleDesc')}">${icon('panel-split', 12)}<span>${t('wb.title')}</span></button>
-        <button type="button" class="ag-v2-icon-btn" data-action="inspector" data-testid="inspector-toggle" data-active="${state.prefs.inspectorOpen}" title="${bgRunning ? t('bg.badgeTip', { n: bgRunning }) : t('inspector.toggle')}">${icon('panel-right', 12)}<span>${t('inspector.toggle')}</span>${bgRunning ? html`<em class="pr-tb-count" data-testid="background-count">${bgRunning}</em>` : ''}</button>
+        ${v?.usage && usageOffered() ? html`<button type="button" class="ag-v2-icon-btn" data-action="usage">${icon('coins', 12)}<span>${fmtUsd(v.usage.cost_usd)}</span></button>` : ''}
+        ${featureOn('workbench') ? html`<button type="button" class="ag-v2-icon-btn pr-tb-wb" data-action="workbench" data-testid="workbench-toggle" data-active="${$('#stage')?.dataset.wb === 'open' || $('#stage')?.dataset.wb === 'max'}" data-tip="${t('wb.toggle')}" data-tip-desc="${t('wb.toggleDesc')}">${icon('panel-split', 12)}<span>${t('wb.title')}</span></button>` : ''}
+        ${inspectorOffered() ? html`<button type="button" class="ag-v2-icon-btn" data-action="inspector" data-testid="inspector-toggle" data-active="${inspectorShown()}" title="${bgRunning ? t('bg.badgeTip', { n: bgRunning }) : t('inspector.toggle')}">${icon('panel-right', 12)}<span>${t('inspector.toggle')}</span>${bgRunning ? html`<em class="pr-tb-count" data-testid="background-count">${bgRunning}</em>` : ''}</button>` : ''}
         </span>
       </div>`;
   // Many events ask for this; most change nothing, so nothing is patched then.
   if (tpl.s === titlebarHtml) return;
   titlebarHtml = tpl.s;
   morph(titlebar, tpl);
+  redraw('title-bar');
 }
+
+// A theme's title bar (part `title-bar`): what is said above, as plain data.
+// It drags the window where its own elements carry `data-tauri-drag-region`.
+function titlebarModel() {
+  const q = (s) => titlebar.querySelector(s);
+  const control = (action, iconName) => {
+    const b = q(`[data-action="${action}"]`);
+    return b && { label: b.getAttribute('aria-label') || b.querySelector('span')?.textContent || b.dataset.tip || '', tip: b.title || b.dataset.tip || '', icon: icon(iconName, 15).s, active: b.dataset.active === 'true' };
+  };
+  const v = activeView();
+  return {
+    collapsed: !!state.prefs.sidebarCollapsed,
+    toggleSidebar: control('sidebar-toggle', 'panel-left'),
+    search: control('tb-search', 'search'),
+    project: q('.pr-tb-proj') && { label: q('.pr-tb-proj').textContent.trim(), tip: q('.pr-tb-proj').title, icon: icon('folder', 13).s },
+    title: q('.ag-v2-session-title')?.textContent || '',
+    conversationId: q('.ag-v2-session-title')?.dataset.titleOf || '',
+    running: q('.pr-run-chip') ? t('tb.running') : '',
+    pills: [...titlebar.querySelectorAll('.pr-pill')].map((p) => ({ text: p.textContent, tip: p.title, level: p.classList.contains('is-danger') ? 'danger' : 'warning' })),
+    panels: !q('.pr-tb-panels[inert]'),
+    cost: v?.usage ? { text: fmtUsd(v.usage.cost_usd), icon: icon('coins', 12).s } : null,
+    workbench: control('workbench', 'panel-split'),
+    inspector: control('inspector', 'panel-right') && { ...control('inspector', 'panel-right'), badge: q('.pr-tb-count')?.textContent || '' },
+  };
+}
+
+const pressTitle = (action) => () => titlebar.querySelector(`[data-action="${action}"]`)?.click();
+const titlebarActs = {
+  toggleSidebar: pressTitle('sidebar-toggle'),
+  search: pressTitle('tb-search'),
+  project: pressTitle('tb-project'),
+  usage: pressTitle('usage'),
+  workbench: pressTitle('workbench'),
+  inspector: pressTitle('inspector'),
+};
+describe('title-bar', () => ({ props: titlebarModel(), act: titlebarActs }));
 on('active', renderTitlebar);
 // The inspector button counts the conversation's running processes and
 // subagents; it re-renders only when that number changes.
 const syncBgCount = () => {
   const n = backgroundCount();
   if (n !== bgRunning) {
+    const first = !n !== !bgRunning;
     bgRunning = n;
+    if (first) emit('features', 'inspector'); // (left out by the theme, it is there while something runs)
     renderTitlebar();
   }
 };
@@ -792,9 +848,18 @@ async function stop() {
   }
 }
 
+// File chips, wherever they are drawn.
+partChips(document.getElementById('stage'));
+
 // ── Keyboard shortcuts ──────────────────────────────────────────────────────
 document.addEventListener('keydown', (e) => {
   const mod = e.metaKey || e.ctrlKey;
+  // Alt with an arrow: between one's own messages (not while something is typed: there it moves the caret).
+  if (e.altKey && !mod && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && state.view === 'chat' && !state.settingsOpen && !e.composedPath()[0].closest?.('textarea, input, select, [contenteditable="true"], [role="menu"], [role="listbox"]')) {
+    e.preventDefault();
+    stepTurn(e.key === 'ArrowUp' ? -1 : 1);
+    return;
+  }
   if (!mod) return;
   if ((e.key === 'k' || e.key === 'K') && !e.shiftKey && !e.altKey && !state.settingsOpen) {
     // ⌘K searches chats; in Settings it stays "Add provider" (palette.js).
@@ -809,7 +874,7 @@ document.addEventListener('keydown', (e) => {
     openSettings();
   } else if (e.key === 'i') {
     e.preventDefault();
-    if (!panelsOff()) setInspectorOpen(!state.prefs.inspectorOpen);
+    if (!panelsOff() && inspectorOffered()) setInspectorOpen(!inspectorShown());
   } else if (e.key === '.') {
     e.preventDefault();
     stop();
@@ -822,7 +887,7 @@ document.addEventListener('keydown', (e) => {
 // conversation, the image thread, …) — never the whole app chrome.
 const SELECT_SCOPES = '#stream, #view-images, #view-settings, #view-projects, #view-groups, #view-docs, #inspector';
 function selectAllScoped(e) {
-  const el = document.activeElement;
+  const el = deepActive();
   if (el?.matches?.('input, textarea, [contenteditable="true"], [contenteditable=""]')) return;
   e.preventDefault();
   const sel = window.getSelection();
@@ -847,3 +912,8 @@ function selectAllScoped(e) {
 
 // Debug / test hook.
 window.__prismApp = { state, newChat, openThread, openSettings, send, setView, persist: { cameBackFrom, setAway } };
+
+// The theme preview: a frame of it, or (`?theme-preview`, `=<theme>&compare=<theme>`) the page.
+const asked = new URLSearchParams(location.search);
+if (window.__prismPreview) initPreviewFrame();
+else if (asked.has('theme-preview')) openThemePreview({ id: asked.get('theme-preview') || undefined, compare: asked.get('compare') || undefined });

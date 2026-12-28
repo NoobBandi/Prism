@@ -25,7 +25,9 @@ import { createMap } from './docs/map.js';
 import { createSide } from './docs/side.js';
 import { createProps } from './docs/props.js';
 import { shape } from './docs/graph-data.js';
-import { group, treeHtml, recentHtml, foundHtml, hitsHtml, linksHtml, isNote, isPicture, titleOf, nameOf, dirOf } from './docs/tree.js';
+import { closestOf, partQuery } from './parts.js';
+import { describe, redraw } from './theme-hooks.js';
+import { group, rowData, treeHtml, treeData, recentHtml, foundHtml, foundData, hitsHtml, hitsData, linksHtml, linksData, isNote, isPicture, titleOf, nameOf, dirOf } from './docs/tree.js';
 
 const RECENT = 5;
 const GRAPH = ':graph'; // the graph's tab among the paths that are remembered; no file is called that
@@ -99,7 +101,7 @@ export function initDocsView(el, fns) {
   ({ ask } = fns);
   root.addEventListener('click', onClick);
   root.addEventListener('auxclick', onAuxClick);
-  root.addEventListener('mousedown', (e) => e.button === 1 && e.target.closest('.dv-row-hit, .dv-tab') && e.preventDefault());
+  root.addEventListener('mousedown', (e) => e.button === 1 && closestOf(e, '.dv-row-hit, [data-dv-hit], [data-tab]:not(.ds)') && e.preventDefault());
   side = createSide({
     load: () => loadGraph(),
     headings: () => editor?.headings() || [],
@@ -151,9 +153,10 @@ export function initDocsView(el, fns) {
   root.addEventListener('focusout', onLeaveField);
   root.addEventListener('compositionend', (e) => {
     composing = performance.now();
-    if (e.target.matches?.('[data-dv-q]')) search();
+    if (closestOf(e, '[data-dv-q]')) search();
   });
   listenForDrops();
+  tellThemes();
   on('view', (v) => v !== 'docs' && keeper.save());
   // The AI changed one, or a change by it was taken back.
   on('notes-changed', async () => {
@@ -448,6 +451,7 @@ async function lookAround() {
 function drawLinks() {
   const el = root && $('.dv-links', root);
   if (el) setHtml(el, about ? linksHtml(about, openNames) : '');
+  redraw('docs-links');
 }
 
 /** Opens a note or a picture: where it already is, else in the tab in front or in a new one. */
@@ -1012,6 +1016,84 @@ function mainHtml() {
   </section>${note && side.open ? html`<aside class="dv-side" data-key="side" data-morph="skip" aria-label="${t('ds.toggle')}"></aside>` : ''}`;
 }
 
+// ── What a theme is told ────────────────────────────────────────────────────
+// Its rows, tabs and buttons carry what Prism's own do (`data-dv`, `data-path`, `data-tab`; ui/themes/README.md):
+// clicks, keys, menus and dragging are the page's, for both.
+
+const tool = (dv, label, ico, more = {}) => ({ dv, label, icon: icon(ico, 16).s, path: '', menu: false, pressed: false, id: '', ...more });
+
+function tellThemes() {
+  const ifHere = (props) => () => (where ? { props: props(), act: {} } : null);
+  describe('docs-start', () => {
+    if (!where || where.exists) return null;
+    const at = !!where.folder;
+    const short = (p) => String(p || '').replace(/^\/(Users|home)\/[^/]+/, '~');
+    return { props: {
+      heading: t(at ? 'dv.gone' : 'dv.startTitle'),
+      body: at ? t('dv.goneBody', { path: short(where.folder) }) : t('dv.startBody'),
+      choices: [
+        at ? { dv: 'look', label: t('dv.retry'), desc: '', icon: icon('refresh', 18).s } : { dv: 'start-new', label: t('dv.startNew'), desc: short(where.suggested), icon: icon('folder-plus', 18).s },
+        { dv: 'change', label: t('dv.startOpen'), desc: t('dv.startOpenDesc'), icon: icon('folder', 18).s },
+      ],
+    }, act: {} };
+  });
+  describe('docs-head', ifHere(() => ({
+    heading: t('dv.nav'),
+    tools: [
+      tool('map', t('dg.title'), 'graph', { pressed: shown?.kind === 'graph', id: 'docs-graph' }), tool('new', t('dv.new'), 'file-edit', { id: 'docs-new' }),
+      tool('new-folder', t('dv.newFolder'), 'folder-plus', { id: 'docs-new-folder' }), tool('place-menu', t('dv.more'), 'more', { menu: true }),
+    ],
+  })));
+  describe('docs-search', (el) => (el.matches('.dg-search') ? map?.search() || null : where ? { props: { note: '', query, placeholder: t('dv.search'), clear: t('dv.clear') }, act: {
+    clear() {
+      query = '';
+      hits = [];
+      draw();
+    },
+  } } : null));
+  describe('docs-rows', ifHere(() => {
+    const q = query.trim();
+    const here = shown?.path || '';
+    const late = recent.filter((p) => entryOf(p)).slice(0, RECENT);
+    const found = q ? [...hitsData(hits, here), ...foundData(entries, q, here, new Set(hits.map((h) => h.path)))] : [];
+    return {
+      none: q && !found.length ? t('dv.none', { q }) : '',
+      moreLabel: t('dv.more'),
+      groups: q ? [{ id: 'found', label: '', rows: found }] : [
+        ...(late.length ? [{ id: 'recent', label: t('dv.recent'), rows: late.map((path) => rowData({ path }, { key: 'r' })) }] : []),
+        ...(entries.length ? [{ id: 'files', label: t('dv.files'), rows: treeData(tree, { opened, current: here, more }) }] : []),
+      ],
+    };
+  }));
+  describe('docs-bar', (el) => {
+    if (!where || !tabs.length) return null;
+    const note = shown?.kind === 'note';
+    const state = $('.dv-state', el);
+    return { props: {
+      label: t('dv.tabs'),
+      tabs: tabs.map((x) => ({ id: x.id, name: tabName(x), icon: icon(tabIcon(x), 14).s, title: x.path, where: x.path && tabs.some((y) => y !== x && y.path && titleOf(y.path) === titleOf(x.path)) ? dirOf(x.path) || t('dv.top') : '', active: x === shown, unsaved: x === shown && keeper.note?.status === 'unsaved', closeLabel: t('dv.closeTab', { name: tabName(x) }) })),
+      newTab: t('dv.newTab'),
+      state: state?.textContent || '',
+      warn: state?.dataset.tone === 'warn',
+      tools: [
+        ...(note && !keeper.note?.readonly ? [tool('table', t('dv.table'), 'table', { id: 'docs-table' })] : []),
+        ...(shown?.path || shown?.kind === 'graph' ? [tool(shown.path ? 'menu' : 'graph-menu', t('dv.more'), 'more', { path: shown.path, menu: true, id: 'docs-more' })] : []),
+        ...(note ? [tool('side', t('ds.toggle'), 'panel-right', { pressed: side.open, id: 'docs-side' })] : []),
+      ],
+    }, act: {
+      tab: (id) => show(tabs.find((x) => x.id === id)),
+      close: (id) => closeTab(tabs.find((x) => x.id === id)),
+    } };
+  });
+  describe('docs-empty', ifHere(() => ({ icon: icon('book', 28).s, body: t('dv.pick'), action: t('dv.new') })));
+  describe('docs-alert', (el) => ({ props: {
+    heading: $('b', el)?.textContent || '',
+    body: $('div > span', el)?.textContent || '',
+    acts: [...el.querySelectorAll('button[data-dv]')].map((b) => ({ dv: b.dataset.dv, label: b.textContent, main: b.classList.contains('pp-ink') })),
+  }, act: {} }));
+  describe('docs-links', () => (about && (about.backlinks.length || about.unlinked.length) ? { props: linksData(about, openNames), act: {} } : null));
+}
+
 function draw() {
   if (!root) return;
   morph(root, where.exists ? html`<div class="dv" data-key="dv">${listHtml()}${mainHtml()}</div>` : startHtml());
@@ -1027,6 +1109,7 @@ function draw() {
     if (fresh) map.refresh().catch(fail);
   }
   drawSide();
+  for (const name of ['docs-start', 'docs-head', 'docs-search', 'docs-rows', 'docs-empty']) redraw(name);
 }
 
 /** The panel waits for the editor: it reads the outline from it. */
@@ -1058,6 +1141,7 @@ function drawState() {
     settleRow(root); // it is wider or narrower now
   }
   el.dataset.tone = n?.error || n?.problem ? 'warn' : '';
+  redraw('docs-bar');
   const slot = $('.dv-alert-slot', root);
   const kind = n?.problem || (n?.error ? `error-${n.error}` : '');
   if (slot.dataset.kind === kind) return;
@@ -1074,7 +1158,7 @@ function drawState() {
 // ── Events ──────────────────────────────────────────────────────────────────
 
 async function onClick(e) {
-  const a = e.target.closest('[data-dv]');
+  const a = closestOf(e, '[data-dv]');
   if (!a) {
     // The empty part of the sheet belongs to the text.
     if (e.target.matches?.('.dv-page, .dv-sheet, .dv-props')) editor?.focus();
@@ -1129,8 +1213,8 @@ async function onClick(e) {
 
 function onAuxClick(e) {
   if (e.button !== 1) return;
-  const tab = e.target.closest('.dv-tab');
-  const row = e.target.closest('.dv-row-hit[data-dv="open"]');
+  const tab = closestOf(e, '[data-tab]:not(.ds)');
+  const row = closestOf(e, '.dv-row-hit[data-dv="open"], [data-dv-hit][data-dv="open"]');
   if (tab) closeTab(tabs.find((x) => x.id === tab.dataset.tab));
   else if (row) open(row.dataset.path, { newTab: true });
   else return;
@@ -1151,7 +1235,7 @@ function onTabKey(e) {
 }
 
 function onContext(e) {
-  const tab = e.target.closest('.dv-tab');
+  const tab = closestOf(e, '[data-tab]:not(.ds)');
   if (tab) {
     e.preventDefault();
     e.stopPropagation();
@@ -1159,14 +1243,14 @@ function onContext(e) {
     return;
   }
   // Beside the rows: something new at the top.
-  const free = !e.target.closest('.dv-row') && e.target.closest('.dv-rows');
+  const free = !closestOf(e, '.dv-row') && e.target.closest('.dv-rows');
   if (free) {
     e.preventDefault();
     e.stopPropagation();
     openMenuAtPoint(e.clientX, e.clientY, [...addItems(''), ...sortItem('')]);
     return;
   }
-  const b = e.target.closest('.dv-row')?.querySelector('[data-dv="menu"]');
+  const b = closestOf(e, '.dv-row')?.querySelector('[data-dv="menu"]');
   if (!b) return;
   e.preventDefault();
   e.stopPropagation();
@@ -1175,8 +1259,8 @@ function onContext(e) {
 
 function onInput(e) {
   if (e.target.matches('.dv-title')) fit(e.target);
-  else if (e.target.matches('[data-dv-q]')) {
-    query = e.target.value;
+  else if (closestOf(e, '[data-dv-q]')) {
+    query = closestOf(e, '[data-dv-q]').value;
     // The list is redrawn around the box, never under a composition.
     if (!e.isComposing) search();
   }
@@ -1193,6 +1277,9 @@ const search = debounce(async () => {
 
 /** Enter while a word is being composed belongs to the input method (WebKit sends it just after the end). */
 const composes = (e) => e.isComposing || e.keyCode === 229 || performance.now() - composing < 100;
+
+/** The rows that are seen: Prism's own, or a theme's (`[data-dv-hit]`). */
+const rowsIn = () => partQuery(root, '.dv-row-hit, [data-dv-hit]').filter((x) => x.offsetWidth);
 
 function onKey(e) {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && !e.defaultPrevented) {
@@ -1212,16 +1299,16 @@ function onKey(e) {
     }
     return;
   }
-  if (e.target.matches('[data-dv-q]')) {
+  if (closestOf(e, '[data-dv-q]')) {
     if (composes(e)) return;
     if (e.key === 'Escape' && query) {
       e.preventDefault();
       query = '';
       hits = [];
-      e.target.value = '';
+      closestOf(e, '[data-dv-q]').value = '';
       draw();
-    } else if (e.key === 'Enter') $('.dv-rows .dv-row-hit', root)?.click();
-    else if (e.key === 'ArrowDown') { e.preventDefault(); $('.dv-rows .dv-row-hit', root)?.focus(); }
+    } else if (e.key === 'Enter') rowsIn()[0]?.click();
+    else if (e.key === 'ArrowDown') { e.preventDefault(); rowsIn()[0]?.focus(); }
     return;
   }
   const hit = e.target.closest?.('.dv-tab-hit');
@@ -1231,7 +1318,7 @@ function onKey(e) {
     e.preventDefault();
     return;
   }
-  const row = e.target.closest?.('.dv-row-hit');
+  const row = closestOf(e, '.dv-row-hit, [data-dv-hit]');
   if (!row) return;
   if (e.key === 'Backspace' && e.metaKey) {
     e.preventDefault();
@@ -1248,7 +1335,7 @@ function onKey(e) {
     return;
   }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
-  const rows = [...root.querySelectorAll('.dv-row-hit')];
+  const rows = rowsIn();
   const at = rows.indexOf(row);
   const go = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[e.key];
   const dir = row.dataset.dv === 'toggle' ? row.dataset.path : null;

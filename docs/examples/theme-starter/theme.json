@@ -1,0 +1,54 @@
+{
+  "id": "starter",
+  "name": {
+    "en": "Starter",
+    "zh-TW": "起步"
+  },
+  "author": "Prism",
+  "version": "1.0.0",
+  "styles": ["theme.css"],
+  "palettes": [
+    {
+      "id": "blue",
+      "name": {
+        "en": "Blue",
+        "zh-TW": "藍"
+      },
+      "dark": {
+        "colors": {
+          "background": "#14171d",
+          "text": "#e6e8ee",
+          "accent": "#7aa2f7"
+        }
+      },
+      "light": {
+        "colors": {
+          "background": "#fbfbfc",
+          "text": "#1d2129",
+          "accent": "#2f5fd0"
+        }
+      }
+    },
+    {
+      "id": "green",
+      "name": {
+        "en": "Green",
+        "zh-TW": "綠"
+      },
+      "dark": {
+        "colors": {
+          "background": "#131816",
+          "text": "#e4eae6",
+          "accent": "#5fbf8f"
+        }
+      },
+      "light": {
+        "colors": {
+          "background": "#fafbfa",
+          "text": "#1c2420",
+          "accent": "#1f7a4d"
+        }
+      }
+    }
+  ]
+}

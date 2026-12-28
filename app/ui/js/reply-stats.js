@@ -44,6 +44,26 @@ function parts(s, compact = false) {
   return out;
 }
 
+/**
+ * The same line as data, for a theme that draws it (parts.js); null when there
+ * is nothing to show. `live`: the speed so far, while the reply streams.
+ *   live      still streaming
+ *   rate      tokens a second (null: not shown); rateText: the same, translated
+ *   timeMs    total time (null: not shown); timeText: the same, translated
+ *   tools, cont  tool calls and 「已自動續寫」, as words ('' for none)
+ *   extra     those two as Prism's markup
+ */
+export function replyStatsProps(s, { live = null } = {}) {
+  const on = statsOn();
+  if (live != null) return on ? { live: true, rate: live, rateText: t('rs.liveRate', { n: rate(live) }), timeMs: null, timeText: '', tools: '', cont: '', extra: '' } : null;
+  if (!s) return null;
+  const by = Object.fromEntries((on ? parts(s) : []).map((p) => [p.k, p.text]));
+  const cont = s.continuations ? t('rs.cont', { n: s.continuations }) : '';
+  if (!by.rate && !by.time && !by.tools && !cont) return null;
+  const extra = html`${by.tools ? html`${by.rate || by.time ? html`<i aria-hidden="true">·</i>` : ''}<span data-k="tools">${by.tools}</span>` : ''}${cont ? html`<span class="pr-rstats-cont" data-testid="reply-continued">${cont}</span>` : ''}`.s;
+  return { live: false, rate: by.rate ? s.tokens_per_sec : null, rateText: by.rate || '', timeMs: by.time ? s.total_ms : null, timeText: by.time || '', tools: by.tools || '', cont, extra };
+}
+
 /** The tooltip's rows: a name and a number each (a tab between them). */
 export function statsTip(s) {
   const rows = parts(s).map((p) => `${p.label}\t${p.k === 'tools' ? t('rs.times', { n: s.tool_calls }) : p.text}`);

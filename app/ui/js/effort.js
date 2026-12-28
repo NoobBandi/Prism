@@ -2,10 +2,12 @@
 // (vendor/prism/effort-slider.js, originally LLYSH-HANNARI, MIT, absorbed into
 // Obsidian Prism) with a "seat" adapter wired to Op::SetEffort.
 // Falls back to a segmented control if the slider module is unavailable.
-// Modified for the Prism desktop app (changed from the Obsidian Prism original): 2026-11-28 to 2026-12-05.
+// Modified for the Prism desktop app (changed from the Obsidian Prism original): 2026-11-28 to 2026-12-26.
 
 import { html, setHtml } from './util.js';
 import { t } from './i18n.js';
+import { on } from './state.js';
+import { surface } from './parts.js';
 import { ALL_LEVELS, GENERIC_LEVELS, isToggle } from './reasoning.js';
 
 /** Every level (settings' default-effort select). */
@@ -36,6 +38,52 @@ export function reasoningMode(levels, info = null) {
  * @param {{ get: () => string, set: (e: string) => void, brand: () => string, name: () => string, levels?: () => string[] }} api
  */
 export function mountEffortSlider(container, api) {
+  // A theme may draw it (the `effort` part), with the setting's name and value
+  // itself: Prism's own two are hidden then.
+  let own = null;
+  const others = () => [...(container.parentElement?.children || [])].filter((el) => el.matches('.pr-effort-label, .ces-ag-effort-value'));
+  const levels = () => (api.levels && api.levels()) || GENERIC_LEVELS;
+  const shown = surface(container, 'effort', {
+    props: () => {
+      const lv = levels();
+      return {
+        label: lv.includes('off') ? t('effort.title') : `${t('effort.title')} · ${t('effort.fixedOn')}`,
+        steps: lv.map((e) => ({ value: e, label: effortLabel(e, lv) })),
+        value: lv.includes(api.get()) ? api.get() : lv[0],
+      };
+    },
+    act: {
+      change: (e) => {
+        api.set(e);
+        shown.update();
+      },
+    },
+    native: () => {
+      own = mountNative(container, api);
+    },
+  });
+  const hideOthers = () => others().forEach((el) => { el.style.display = shown.parted ? 'none' : ''; });
+  hideOthers();
+  const off = on('parts', () => {
+    if (shown.parted) {
+      own?.unmount();
+      own = null;
+    }
+    hideOthers();
+  });
+  return {
+    refresh() {
+      if (!shown.update()) own?.refresh();
+    },
+    unmount() {
+      off();
+      if (!shown.parted) own?.unmount();
+      shown.end();
+    },
+  };
+}
+
+function mountNative(container, api) {
   const LEVELS = (api.levels && api.levels()) || GENERIC_LEVELS;
   const mod = globalThis.AntigravityCodexEffortSlider;
   const listeners = new Set();

@@ -26,6 +26,7 @@ import { parseMessage, fileChipHtml, imageChipHtml } from './attachments.js';
 import { folderLabel, isScratch } from './projects.js';
 import { openPending } from './persist.js';
 import { parseAnswer, answerRows, answeredHtml } from './ask-card.js';
+import { partsGen } from './parts.js';
 import { statsLine } from './reply-stats.js';
 import { iconRowHtml, fillIcons } from './group-icon-chat.js';
 import { openQuiet, openSig, restUntil, wakeHtml, restHtml, quietHtml, persistMarkHtml, pendingHtml, awayHtml, verificationFor, verificationHtml } from './persist-rows.js';
@@ -256,7 +257,7 @@ export function roomRows(segs, g) {
   return segs.flatMap((seg, i) => {
     const v = seg.view;
     const prev = segs[i - 1];
-    const sig = v?.loaded && !v.running ? `${v.blocks.length}|${v.assignments?.size || 0}|${v.questions?.length || 0}|${v.persistent?.wakes?.length || 0}|${v.persistent?.status || ''}|${openSig()}|${seg.th.cwd || ''}|${prev?.th.cwd ?? '-'}|${seg.th.created_at || ''}|${gs}` : '';
+    const sig = v?.loaded && !v.running ? `${v.blocks.length}|${v.assignments?.size || 0}|${v.questions?.length || 0}|${v.persistent?.wakes?.length || 0}|${v.persistent?.status || ''}|${openSig()}|${seg.th.cwd || ''}|${prev?.th.cwd ?? '-'}|${seg.th.created_at || ''}|${gs}|${partsGen}` : '';
     const hit = sig && rowCache.get(v);
     if (hit && hit.sig === sig) return hit.rows;
     const rows = threadRows(seg, prev, g);

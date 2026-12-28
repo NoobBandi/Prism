@@ -4,26 +4,31 @@
 // (https://github.com/RMvdesi/obsidian-prism, Copyright (C) 2026 RMvdesi, GPL-3.0);
 // modified for the Prism desktop app, 2026-11-28 to 2026-12-26.
 
+import { splitQuote, initQuoteBar } from './quote.js';
+import { quoteInComposer } from './composer.js';
 import { state, activeView, emit, on, addUserBlock, guardEdit, findBlock, attachJobs, exitOnly } from './state.js';
 import { transport } from './transport.js';
-import { html, raw, setHtml, toNode, morph, morphElement, $, fmtDuration, fmtTime, modelBrand, reveal, stopReveal } from './util.js';
+import { html, raw, setHtml, toNode, morph, morphElement, $, fmtDuration, fmtTime, modelBrand, reveal, stopReveal, deepActive } from './util.js';
 import { icon, modelGlyph, modelLogo } from './icons.js';
 import { t, getLang, onLang } from './i18n.js';
 import { renderMarkdown } from './markdown.js';
 import { exportMessage } from './export.js';
-import { toolCardHtml, toolVerb, argsSummary } from './tools.js';
 import { featureOn } from './features.js';
 import { convTitle } from './save.js';
 import { noteText } from './docs/names.js';
 import { tagBox } from './docs/chips.js';
 import { openNote, undoNote, saveNote } from './docs/chat.js';
+import { toolCardHtml, toolProps, toolVerb, argsSummary, webSources } from './tools.js';
+import { drawPart, updatePart, hasPart, closestOf, partsGen } from './parts.js';
+import { planHistory, planRows, planLabels } from './plans.js';
 import { aggregate, changesCardHtml, statHtml, totals, restoredBackups, noteKey } from './changes.js';
 import { restoreRemote, labelOf as hostLabel } from './hosts.js';
 import { restoreCheckpoint } from './inspector.js';
 import { modelLabel } from './picker.js';
 import { parseFences } from './editor.js';
-import { parseMessage, withPrompt, fileChipHtml, imageChipHtml, openLightbox } from './attachments.js';
-import { homeSlotHtml } from './providers/onboard.js';
+import { parseMessage, withPrompt, fileChipHtml, imageChipHtml, openLightbox, attachmentData } from './attachments.js';
+import { homeSlotHtml, firstRunModel, firstRunActs } from './providers/onboard.js';
+import { describe } from './theme-hooks.js';
 import { isFocused } from './power.js';
 import { isSpawn, agentsHtml, agentsKey, fillReports, runningLabel } from './agents.js';
 import { faceHtml } from './faces.js';
@@ -33,9 +38,9 @@ import { isActive, openPending, awaySummary, dismissAway, answerReq } from './pe
 import { openWakes, openQuiet, toggleOpen, restUntil, wakeHtml, restHtml, quietHtml, persistMarkHtml, pendingHtml, awayHtml, verificationFor, verificationHtml } from './persist-rows.js';
 import { parseAnswer, answerRows, answeredHtml, askRevision } from './ask-card.js';
 import { confirmDialog } from './dialogs.js';
-import { canRegen, regenerate, openAdjustMenu, versionInfo, stepVersion, adjustNote } from './regen.js';
+import { canRegen, regenerate, openAdjustMenu, versionInfo, versionsProps, stepVersion, adjustNote } from './regen.js';
 import { zhOn, zhReady, loadZh, blockSimplified, zhMarkdown, zhProse } from './zh.js';
-import { statsLine, liveRate } from './reply-stats.js';
+import { statsLine, statsTip, replyStatsProps, liveRate } from './reply-stats.js';
 
 let scrollEl;
 let streamEl;
@@ -119,7 +124,7 @@ export function initChat(els) {
     showBlock(v, id);
     schedule();
     requestAnimationFrame(() => requestAnimationFrame(() => {
-      const el = document.querySelector(`#stream [data-block="${id}"]`);
+      const el = blockElement(id);
       if (!el) return;
       stopFollowing();
       el.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'center' });
@@ -175,6 +180,14 @@ export function initChat(els) {
   onLang(() => {
     rendered = { viewId: null, els: new Map(), segs: new Map() };
     schedule();
+    renderPlanDock();
+  });
+  // The theme draws other parts itself now (parts.js): all of the conversation again.
+  on('parts', () => {
+    rendered = { viewId: null, els: new Map(), segs: new Map() };
+    schedule();
+    // (A hidden one isn't drawn again.)
+    if (planDock.firstElementChild?.dataset.part) planDock.replaceChildren();
     renderPlanDock();
   });
   // 台灣繁體 display: the setting changed or the converter arrived — answers and thinking draw again.
@@ -251,7 +264,9 @@ export function schedule() {
 const TOGGLES = new Set(['toggle-trace', 'toggle-changes', 'toggle-agents', 'toggle-agent', 'toggle-thinking', 'toggle-tool', 'toggle-handoff']);
 function holdPosition(el, view) {
   if (!follow) return;
-  const seg = el.closest('#stream > *');
+  const seg = (el.getRootNode().host || el).closest('#stream > *');
+  // A whole reply is one element: only a toggle near its end is at the live end.
+  if (seg?.dataset.part === 'reply' && el.getBoundingClientRect().bottom < seg.getBoundingClientRect().bottom - 200) return setFollow(false);
   const kids = [...streamEl.children].filter((k) => !k.classList.contains('pr-run-status'));
   if (view?.running && seg && kids.indexOf(seg) >= kids.length - 2) return;
   setFollow(false);
@@ -292,12 +307,52 @@ async function onKeepClick(el, v) {
   }
 }
 
+/** A click in a turn's files card: `data` is what its button carries, `key`
+ *  the turn's foot. (A theme's card calls it too: changes.js.) */
+function onChanges(data, key, button = {}) {
+  const v = activeView();
+  if (data.action === 'toggle-changes' && key) {
+    if (openChanges.has(key)) openChanges.delete(key);
+    else openChanges.add(key);
+    schedule();
+  }
+  if (data.action === 'open-file') emit('open-file', { path: data.path, cwd: v?.session?.cwd || '' });
+  if (data.action === 'restore-remote' && v) {
+    const b = data.backup;
+    button.disabled = true;
+    restoreRemote(v.id, b).then((ok) => {
+      if (ok) restoredBackups.add(b);
+      button.disabled = false;
+      schedule();
+    });
+  }
+  if (data.action === 'open-note') return openNote(data.path);
+  if (data.action === 'undo-note' && v) {
+    const f = segmentsOf(v).find((s) => s.key === key)?.files?.find((x) => x.note && x.path === data.path);
+    if (!f) return;
+    button.disabled = true;
+    undoNote(f).then(() => {
+      button.disabled = false;
+      schedule();
+    });
+    return;
+  }
+  if (data.action === 'open-diff' && v) {
+    const host = data.host || '';
+    const f = segmentsOf(v).find((s) => s.key === key)?.files?.find((x) => x.path === data.path && !x.note && (x.host || '') === host);
+    // A file on a host opens as its diff only, named by host and path.
+    if (f?.host) return emit('open-diff', { ...f, path: `${hostLabel(f.host)}:${f.path}`, cwd: '' });
+    if (f) return emit('open-diff', { ...f, cwd: v.session?.cwd || '' });
+    return emit('open-file', { path: data.path, cwd: v.session?.cwd || '' });
+  }
+}
+
 function onStreamClick(e) {
   const v = activeView();
   const target = e.target;
-  const kw = target.closest('[data-gp^="kw-"]');
+  const kw = closestOf(e, '[data-gp^="kw-"]');
   if (kw && v) return void onKeepClick(kw, v);
-  const act = target.closest('[data-action]');
+  const act = closestOf(e, '[data-action]');
   if (act && TOGGLES.has(act.dataset.action)) holdPosition(act, v);
   if (act?.dataset.action === 'pick-folder') return emit('pick-folder');
   if (act?.dataset.action === 'load-earlier') return loadEarlier();
@@ -310,50 +365,12 @@ function onStreamClick(e) {
     }
     return;
   }
-  if (act?.dataset.action === 'toggle-changes') {
-    const key = act.closest('[data-foot]')?.dataset.foot;
-    if (key) {
-      if (openChanges.has(key)) openChanges.delete(key);
-      else openChanges.add(key);
-      schedule();
-    }
-    return;
-  }
+  if (['toggle-changes', 'restore-remote', 'undo-note', 'open-diff'].includes(act?.dataset.action)) return onChanges(act.dataset, act.closest('[data-foot]')?.dataset.foot, act);
   if (act?.dataset.action === 'open-url') return emit('open-url', { url: act.dataset.url });
   if (act?.dataset.action === 'open-file') return emit('open-file', { path: act.dataset.path, cwd: v?.session?.cwd || '' });
   if (act?.dataset.action === 'open-job') return openJob(act.dataset.id);
   if (act?.dataset.action === 'stop-job') return stopJob(act.dataset.id);
-  if (act?.dataset.action === 'restore-remote' && v) {
-    const b = act.dataset.backup;
-    act.disabled = true;
-    restoreRemote(v.id, b).then((ok) => {
-      if (ok) restoredBackups.add(b);
-      act.disabled = false;
-      schedule();
-    });
-    return;
-  }
   if (act?.dataset.action === 'open-note') return openNote(act.dataset.path);
-  if (act?.dataset.action === 'undo-note' && v) {
-    const key = act.closest('[data-foot]')?.dataset.foot;
-    const f = segmentsOf(v).find((s) => s.key === key)?.files?.find((x) => x.note && x.path === act.dataset.path);
-    if (!f) return;
-    act.disabled = true;
-    undoNote(f).then(() => {
-      act.disabled = false;
-      schedule();
-    });
-    return;
-  }
-  if (act?.dataset.action === 'open-diff' && v) {
-    const key = act.closest('[data-foot]')?.dataset.foot;
-    const host = act.dataset.host || '';
-    const f = segmentsOf(v).find((s) => s.key === key)?.files?.find((x) => x.path === act.dataset.path && !x.note && (x.host || '') === host);
-    // A file on a host opens as its diff only, named by host and path.
-    if (f?.host) return emit('open-diff', { ...f, path: `${hostLabel(f.host)}:${f.path}`, cwd: '' });
-    if (f) return emit('open-diff', { ...f, cwd: v.session?.cwd || '' });
-    return emit('open-file', { path: act.dataset.path, cwd: v.session?.cwd || '' });
-  }
   const img = target.closest('[data-att="view"]');
   if (img) return openLightbox(img.getAttribute('src'), img.getAttribute('alt') || '');
   if (!act || !v) return;
@@ -382,11 +399,7 @@ function onStreamClick(e) {
     case 'toggle-tool':
     case 'toggle-agent':
       if (b) {
-        if (b.kind === 'reasoning') b.userToggled = true;
-        b.open = !b.open;
-        b.rev++;
-        if (found.parent) found.parent.rev++;
-        schedule();
+        toggleBlock(b, found.parent);
       }
       break;
     case 'copy-code': {
@@ -427,18 +440,10 @@ function onStreamClick(e) {
     }
     case 'zh-orig':
     case 'zh-conv': {
-      // The turn's answers, shown as written or in 台灣繁體.
-      const orig = act.dataset.action === 'zh-orig';
-      for (const x of turnBlocksOf(v, act)) {
-        if (!!x.zhOrig !== orig) {
-          x.zhOrig = orig;
-          x.rev++;
-        }
-      }
+      setZh(turnBlocksOf(v, act), act.dataset.action === 'zh-orig');
       // The foot's key follows the blocks: draw it again.
       const foot = act.closest('[data-foot]');
       if (foot) foot.dataset.k = '';
-      schedule();
       break;
     }
     case 'zh-think':
@@ -456,10 +461,7 @@ function onStreamClick(e) {
       break;
     case 'edit-user':
       if (b && !v.running) {
-        for (const x of v.blocks) if (x.editing && x !== b) { x.editing = false; x.rev++; }
-        b.editing = true;
-        b.rev++;
-        schedule();
+        startEdit(v, b);
         requestAnimationFrame(() => {
           const ta = streamEl.querySelector(`[data-block="${b.id}"] .pr-edit-input`);
           if (!ta) return;
@@ -474,11 +476,7 @@ function onStreamClick(e) {
       if (b && !v.running) rewindTo(v, b);
       break;
     case 'edit-cancel':
-      if (b) {
-        b.editing = false;
-        b.rev++;
-        schedule();
-      }
+      if (b) stopEdit(b);
       break;
     case 'edit-save':
       if (b) {
@@ -602,9 +600,22 @@ async function saveEdited(view, b, value) {
   emit('toast', { level: 'success', text: t('msg.saved') });
 }
 
+/** The turn's answers, shown as written or in 台灣繁體. */
+function setZh(blocks, orig) {
+  for (const x of blocks) {
+    if (!!x.zhOrig !== orig) {
+      x.zhOrig = orig;
+      x.rev++;
+    }
+  }
+  schedule();
+}
+
+const textOf = (blocks) => blocks.map((x) => x.text.trim()).filter(Boolean).join('\n\n');
+
 /** The answer a turn's foot stands under: its text blocks' Markdown. */
 function turnText(v, act) {
-  return turnBlocksOf(v, act).map((x) => x.text.trim()).filter(Boolean).join('\n\n');
+  return textOf(turnBlocksOf(v, act));
 }
 
 /** The prompt a turn's foot answers (its user block). */
@@ -645,11 +656,13 @@ async function copyText(text, btn) {
     document.execCommand('copy');
     ta.remove();
   }
+  emit('mascot', { event: 'code-copied' });
+  // (A theme's button shows that it copied itself.)
+  if (!btn) return;
   btn.dataset.copied = 'true';
   const label = btn.querySelector('.ag-v2-copy-label');
   if (label) label.textContent = t('common.copied');
   if (btn.dataset.tip) btn.dataset.tip = t('msg.copied');
-  emit('mascot', { event: 'code-copied' });
   setTimeout(() => {
     btn.dataset.copied = 'false';
     if (label) label.textContent = t('common.copy');
@@ -759,10 +772,107 @@ function thinkParas(text) {
     .filter(Boolean);
 }
 
+/** The translate / 原文 buttons under finished thinking. */
+function thinkActionsHtml(b, showTr, simp) {
+  return html`<div class="pr-think-actions">
+                  <button type="button" class="pr-mini-btn" data-action="${b.translation ? 'show-original' : 'translate'}" ${b.translating ? raw('disabled') : ''}>
+                    ${icon('languages', 12)}<span>${b.translating ? t('think.translating') : showTr ? t('think.original') : b.translation ? t('think.translated') : t('think.translate')}</span>
+                  </button>
+                  ${showTr ? html`<span class="pr-pill">${t('think.translated')}</span>` : ''}
+                  ${simp ? html`<button type="button" class="pr-mini-btn pr-zh-think" data-action="zh-think" aria-pressed="${!b.zhOrig}" data-tip="${t('zh.toggleTip')}">${icon('languages', 12)}<span>${b.zhOrig ? t('zh.converted') : t('zh.original')}</span></button>` : ''}
+                </div>`;
+}
+
+function thinkLabel(b) {
+  const secs = reasoningSeconds(b);
+  return b.done ? (secs ? t('think.done', { s: t('think.secs', { n: secs }) }) : t('think.doneShort')) : secs ? t('think.live', { n: secs }) : t('think.streaming');
+}
+
+/** Thinking as data, for a theme that draws it (parts.js). */
+function reasoningProps(b) {
+  const showTr = !!(b.translation && b.showTranslation);
+  const simp = !showTr && zhOn() && blockSimplified(b);
+  const text = showTr ? b.translation : simp && showsZh(b) ? zhMarkdown(b.text) : b.text;
+  return { id: b.id, streaming: !b.done, label: thinkLabel(b), text, open: !!b.open, extra: b.done && text.trim() ? thinkActionsHtml(b, showTr, simp).s : '' };
+}
+
+/** The blocks a theme can draw: the part's name, its data and its actions. */
+const BLOCK_PARTS = {
+  reasoning: ['reasoning', reasoningProps, (b) => blockActs(b)],
+  tool: ['tool', toolProps, (b) => blockActs(b)],
+  checkpoint: ['checkpoint', checkpointProps, (b) => blockActs(b)],
+  user: ['message', messageProps, (b) => messageActs(b)],
+};
+
+/** The person's message as data, for a theme that draws it (parts.js). */
+function messageProps(b) {
+  const parsed = parseMessage(b.text);
+  const { quote, rest } = splitQuote(parsed.prompt);
+  return {
+    quote,
+    id: b.id,
+    editing: !!b.editing,
+    locked: isActive(activeView()?.persistent),
+    prompt: parsed.prompt,
+    body: html`${promptBody(rest)}`.s,
+    attachments: attachmentData(b, parsed),
+    labels: {
+      quote: t('chat.quoted'),
+      more: t('chat.more'),
+      less: t('chat.less'),
+      attachments: t('msg.attachments'),
+      open: t('att.preview'),
+      rewind: t('msg.rewind'),
+      edit: t('msg.edit'),
+      copy: t('msg.copy'),
+      copied: t('msg.copied'),
+      editor: { field: t('msg.edit'), save: t('msg.saveRerun'), saveOnly: t('msg.saveOnly'), cancel: t('msg.cancel') },
+      hint: t('msg.editHint2'),
+    },
+  };
+}
+
+function messageActs(b) {
+  const v = () => activeView();
+  return {
+    rewind: () => !v().running && rewindTo(v(), b),
+    edit: () => startEdit(v(), b),
+    cancel: () => stopEdit(b),
+    resend: (text) => resendEdited(v(), b, text),
+    saveOnly: (text) => saveEdited(v(), b, text),
+    copy: () => copyText(b.text),
+    open: (i) => {
+      const a = attachmentData(b, parseMessage(b.text))[i];
+      if (a?.src) openLightbox(a.src, a.name);
+    },
+  };
+}
+
+function startEdit(v, b) {
+  if (!v || v.running) return;
+  for (const x of v.blocks) if (x.editing && x !== b) { x.editing = false; x.rev++; }
+  b.editing = true;
+  b.rev++;
+  schedule();
+}
+
+function stopEdit(b) {
+  b.editing = false;
+  b.rev++;
+  schedule();
+}
+
+function toggleBlock(b, parent) {
+  if (b.kind === 'reasoning') b.userToggled = true;
+  b.open = !b.open;
+  b.rev++;
+  if (parent) parent.rev++;
+  schedule();
+}
+
 function reasoningHtml(b, view) {
   const streaming = !b.done;
-  const secs = reasoningSeconds(b);
-  const label = streaming ? (secs ? t('think.live', { n: secs }) : t('think.streaming')) : secs ? t('think.done', { s: t('think.secs', { n: secs }) }) : t('think.doneShort');
+  const label = thinkLabel(b);
   const brand = modelBrand(view.session?.provider, view.session?.model);
   const showTr = b.translation && b.showTranslation;
   // Thinking in Simplified Chinese: shown in 台灣繁體 too (its own toggle below).
@@ -793,13 +903,7 @@ function reasoningHtml(b, view) {
               ${paras.map((p, i) => html`<p class="pr-think-row" style="--i:${i < seen ? 0 : Math.min(i - seen, 4)}">${p}</p>`)}
             </div>
             ${b.done && paras.length
-              ? html`<div class="pr-think-actions">
-                  <button type="button" class="pr-mini-btn" data-action="${b.translation ? 'show-original' : 'translate'}" ${b.translating ? raw('disabled') : ''}>
-                    ${icon('languages', 12)}<span>${b.translating ? t('think.translating') : showTr ? t('think.original') : b.translation ? t('think.translated') : t('think.translate')}</span>
-                  </button>
-                  ${showTr ? html`<span class="pr-pill">${t('think.translated')}</span>` : ''}
-                  ${simp ? html`<button type="button" class="pr-mini-btn pr-zh-think" data-action="zh-think" aria-pressed="${!b.zhOrig}" data-tip="${t('zh.toggleTip')}">${icon('languages', 12)}<span>${b.zhOrig ? t('zh.converted') : t('zh.original')}</span></button>` : ''}
-                </div>`
+              ? thinkActionsHtml(b, showTr, simp)
               : ''}
           </div>
         </div>
@@ -899,6 +1003,18 @@ function noticeHtml(b) {
   return html`<div class="pr-notice" data-level="${b.level}" data-block="${b.id}">${icon(ico, 13)}<span>${text}</span></div>`;
 }
 
+/** A checkpoint's chip as data, for a theme that draws it (parts.js). */
+function checkpointProps(b) {
+  const cp = b.checkpoint;
+  return { label: `${t('notice.checkpoint')} · ${cp.label}`, time: fmtTime(cp.created_at, getLang()), icon: icon('git-branch', 12).s, restoreIcon: icon('undo', 12).s, restoreLabel: t('notice.restore') };
+}
+
+/** What a block's part can do. */
+const blockActs = (b) => ({
+  toggle: () => toggleBlock(b),
+  restore: () => restoreCheckpoint(activeView(), b.checkpoint),
+});
+
 function checkpointHtml(b) {
   const cp = b.checkpoint;
   return html`
@@ -912,6 +1028,15 @@ function checkpointHtml(b) {
 }
 
 function blockNode(b, view) {
+  const [name, props, acts] = BLOCK_PARTS[b.kind] || [];
+  if (name && hasPart(name)) {
+    const el = drawPart(name, props(b), acts(b));
+    if (el) {
+      el.dataset.block = b.id;
+      if (b.kind === 'user') el.dataset.testid = 'user-message';
+      return el;
+    }
+  }
   switch (b.kind) {
     case 'user':
       return toNode(userHtml(b));
@@ -940,6 +1065,13 @@ function blockNode(b, view) {
 }
 
 function updateNode(el, b, view) {
+  if (el.dataset.part) {
+    const [, props, acts] = BLOCK_PARTS[b.kind];
+    if (updatePart(el, props(b), acts(b))) return el;
+    const next = blockNode(b, view);
+    el.replaceWith(next);
+    return next;
+  }
   if (b.kind === 'text') {
     const now = performance.now();
     const last = lastMdRender.get(b.id) || 0;
@@ -981,6 +1113,55 @@ function updateNode(el, b, view) {
   return next;
 }
 
+// ── Parts beside a reply ────────────────────────────────────────────────────
+
+/** A theme's element (parts.js) takes over the attributes of the native one it stands for. */
+function dress(el, native) {
+  for (const { name } of [...el.attributes]) if (name !== 'data-part' && name !== 'data-morph' && !native.hasAttribute(name)) el.removeAttribute(name);
+  for (const { name, value } of native.attributes) el.setAttribute(name, value);
+}
+
+/** The stats line under a reply: the theme's (drawn again in `old`), else Prism's own. */
+function statsNode(old, line, stats, live) {
+  const native = line ? toNode(line.tpl) : document.createElement('div');
+  if (!line) native.className = 'pr-rstats is-empty';
+  const props = line && hasPart('replyStats') ? replyStatsProps(stats, { live }) : null;
+  if (!props) return native;
+  const el = old?.dataset.part && updatePart(old, props) ? old : drawPart('replyStats', props);
+  if (!el) return native;
+  dress(el, native);
+  return el;
+}
+
+/**
+ * The version switcher of a foot, when the theme draws it. The element is the
+ * prompt's, not the foot's: switching makes a new foot, and it moves there.
+ * Returns what had the focus inside it, to give it back.
+ */
+function mountVersions(foot, seg, view) {
+  const slot = foot.querySelector('.pr-ver');
+  if (!slot || !hasPart('versions')) return null;
+  const u = seg.user;
+  const props = versionsProps(u, { disabled: view.running });
+  let el = rendered.vers.get(u.id);
+  const focus = el?.contains(document.activeElement) ? deepActive() : null;
+  const act = {
+    change: (i) => {
+      holdPosition(el, view);
+      stepVersion(view, u, i - versionsProps(u).index);
+    },
+  };
+  if (!el || !updatePart(el, props, act)) el = drawPart('versions', props, act);
+  if (!el) return null;
+  rendered.vers.set(u.id, el);
+  dress(el, slot);
+  // The component is a group of its own.
+  el.removeAttribute('role');
+  el.removeAttribute('aria-label');
+  slot.replaceWith(el);
+  return focus;
+}
+
 // ── Home ────────────────────────────────────────────────────────────────────
 
 function greeting() {
@@ -991,6 +1172,17 @@ function greeting() {
   if (h < 23) return t('greet.evening');
   return t('greet.night');
 }
+
+// A theme's home (part `home`). The logo, or the first-run card, is the `mark` piece.
+describe('home', (el) => ({
+  props: {
+    greeting: el.querySelector('.pr-home-greet')?.textContent || '',
+    sub: t('home.sub'),
+    mark: 'assets/logo.webp',
+    firstRun: firstRunModel(),
+  },
+  act: firstRunActs,
+}));
 
 function homeHtml() {
   return html`
@@ -1003,7 +1195,7 @@ function homeHtml() {
 
 // ── Render ──────────────────────────────────────────────────────────────────
 
-function runStatusHtml(view) {
+function runStatus(view) {
   const last = view.blocks[view.blocks.length - 1];
   let label = t('think.streaming');
   if (isSpawn(last) && runningLabel(view)) label = runningLabel(view);
@@ -1013,7 +1205,22 @@ function runStatusHtml(view) {
   else if (last?.kind === 'tool' && last.status === 'awaiting') label = t('tool.awaiting');
   else if (last?.kind === 'text' && !last.done) label = '…';
   const secs = Math.round((Date.now() - view.turnStartedAt) / 1000);
-  return html`<span class="ag-v2-live-dot" data-tone="live"></span><span class="pr-run-label">${label}</span><span class="pr-run-time">${fmtDuration(secs * 1000)}</span>`;
+  const waits = view.questions?.length || (last?.kind === 'tool' && last.status === 'awaiting');
+  const phase = waits ? 'waiting' : last?.kind === 'tool' && last.status === 'running' ? 'acting' : last?.kind === 'text' && !last.done ? 'responding' : 'thinking';
+  return { label, phase, elapsed: fmtDuration(secs * 1000) };
+}
+
+/** Draws the status line `status`: by the theme (parts.js), else Prism's own. */
+function drawRunStatus(status, view) {
+  const p = runStatus(view);
+  let el = status.firstElementChild?.dataset.part ? status.firstElementChild : null;
+  if (hasPart('runStatus')) {
+    if (el && updatePart(el, p)) return;
+    el = drawPart('runStatus', p);
+    if (el) return status.replaceChildren(el);
+  }
+  if (status.firstElementChild?.dataset.part) status.replaceChildren();
+  morph(status, html`<span class="ag-v2-live-dot" data-tone="live"></span><span class="pr-run-label">${p.label}</span><span class="pr-run-time">${p.elapsed}</span>`);
 }
 
 // Blocks are laid out as segments: a user bubble, an assistant header, a plain
@@ -1264,7 +1471,7 @@ function footHtml(seg, view) {
   // An earlier turn's other answer is for reading: the conversation went on from another.
   const viewOnly = ver && !seg.again && ver.live && ver.i !== ver.live && !isLatestFoot(seg, view);
   return html`<div class="pr-turn-foot" data-foot="${seg.key}">
-    ${changesCardHtml(seg.files || [], openChanges.has(seg.key))}
+    ${changesCardHtml(seg.files || [], openChanges.has(seg.key), seg.key, (data) => onChanges(data, seg.key))}
     ${seg.blocks.length || seg.again || ver
       ? html`<div class="pr-msg-actions is-ai" data-user="${seg.user?.id ?? ''}" data-blocks="${ids}">
           ${seg.blocks.length
@@ -1363,7 +1570,8 @@ function groupState(seg, view, isLast) {
 
 const secsSince = (t0) => (t0 ? Math.max(0, Math.round((Date.now() - t0) / 1000)) : 0);
 
-function traceHeadHtml(seg, st) {
+/** What a run's head says: its title, how many steps failed, lines changed. */
+function traceFacts(seg, st) {
   // A command that ran and exited non-zero isn't a failure here either (its row shows the code).
   const failed = st.tools.filter((b) => b.status === 'error' && exitOnly(b.name, b.output) == null).length;
   let title;
@@ -1383,14 +1591,51 @@ function traceHeadHtml(seg, st) {
     const thinks = seg.blocks.filter((b) => b.kind === 'reasoning').length;
     title = t('trace.tools', { n: st.tools.length }) + (thinks ? ` · ${t('trace.thoughts', { n: thinks })}` : '');
   }
+  const { added, removed } = st.live ? { added: 0, removed: 0 } : totals(st.tools.flatMap((b) => b.changes || []));
+  return { title, failed, added, removed };
+}
+
+function traceHeadHtml(seg, st) {
+  const { title, failed, added, removed } = traceFacts(seg, st);
   return html`
     ${icon('chevron-down', 12, 'pr-trace-chev')}
     <span class="pr-trace-title" data-key="${st.live ? 'live' : 'done'}" data-live="${st.live}">${title}</span>
     ${failed ? html`<span class="pr-trace-bad">· ${t('trace.failed', { n: failed })}</span>` : ''}
-    ${st.live ? '' : (() => {
-      const sum = totals(st.tools.flatMap((b) => b.changes || []));
-      return statHtml(sum.added, sum.removed, 'pr-trace-stat');
-    })()}`;
+    ${statHtml(added, removed, 'pr-trace-stat')}`;
+}
+
+/** A run's head and folding as the theme draws them (parts.js), Prism's rows
+ *  inside; false: Prism's own. */
+function drawSteps(node, seg, st, view) {
+  const list = node.querySelector('.pr-act-list');
+  const el = node.firstChild.dataset.part ? node.firstChild : null;
+  let props = null;
+  if (!st.lite && hasPart('steps')) {
+    const { title, failed, added, removed } = traceFacts(seg, st);
+    props = { label: title, open: st.open, live: st.live, awaiting: st.awaiting, failed: failed ? t('trace.failed', { n: failed }) : '', added, removed };
+  }
+  const act = {
+    toggle: () => {
+      holdPosition(node, view);
+      seg.blocks[0].traceOpen = node.dataset.open !== 'true';
+      schedule();
+    },
+  };
+  if (props && el && updatePart(el, props, act)) return true;
+  const next = props && drawPart('steps', props, act);
+  if (next) {
+    list.slot = 'body';
+    next.partBody.append(list);
+    node.replaceChildren(next);
+    return true;
+  }
+  if (el) {
+    const shell = groupShell(seg);
+    list.removeAttribute('slot');
+    shell.querySelector('.pr-act-list').replaceWith(list);
+    node.replaceChildren(...shell.childNodes);
+  }
+  return false;
 }
 
 /** Enter animation for nodes created after the view's first paint. */
@@ -1403,18 +1648,23 @@ function enter(node, isUser) {
 
 function ensureBlock(els, b, view) {
   let entry = els.get(b.id);
+  // A theme's message also follows the run: no editing while Keep working goes.
+  const rev = b.kind === 'user' && hasPart('message') ? `${b.rev}|${isActive(view.persistent)}` : b.rev;
   if (!entry) {
-    entry = { el: enter(blockNode(b, view), b.kind === 'user'), rev: b.rev };
+    entry = { el: enter(blockNode(b, view), b.kind === 'user'), rev };
     els.set(b.id, entry);
-  } else if (entry.rev !== b.rev) {
+  } else if (entry.rev !== rev) {
     entry.el = updateNode(entry.el, b, view);
-    entry.rev = b.rev;
+    entry.rev = rev;
   }
   return entry.el;
 }
 
 function placeAfter(parent, prev, node) {
-  const want = prev ? prev.nextSibling : parent.firstChild;
+  let want = prev ? prev.nextSibling : parent.firstChild;
+  // What a theme draws of the one before stands between (theme-hooks.js): taken for a stranger, it would have every
+  // element after it moved, on every frame.
+  while (want && want !== node && want.dataset?.persist !== undefined) [prev, want] = [want, want.nextSibling];
   if (want !== node) {
     if (prev) prev.after(node);
     else parent.prepend(node);
@@ -1483,9 +1733,151 @@ function syncEarlier(on) {
     earlierIO = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && requestAnimationFrame(loadEarlier), { root: scrollEl, rootMargin: '800px 0px 0px 0px' });
     earlierIO.observe(earlierEl);
   }
-  earlierEl.textContent = t('chat.earlier');
+  if (earlierEl.textContent !== t('chat.earlier')) earlierEl.textContent = t('chat.earlier');
   if (streamEl.firstChild !== earlierEl) streamEl.prepend(earlierEl);
   return earlierEl;
+}
+
+/** The element of one segment, made or brought up to date. */
+function segNode(seg, { view, els, segs, seenBlocks, seenSegs }, isLast) {
+  seenSegs.add(seg.key);
+  let node;
+  if (seg.block) {
+    seenBlocks.add(seg.block.id);
+    node = ensureBlock(els, seg.block, view);
+  } else if (seg.head) {
+    const s = view.session || {};
+    const k = `${s.provider}|${s.model}|${modelLabel(s.provider, s.model)}|${leadName(view)}`;
+    node = segs.get(seg.key);
+    if (!node || node.dataset.k !== k) {
+      const next = toNode(headHtml(view));
+      next.dataset.k = k;
+      if (node) node.replaceWith(next);
+      else enter(next);
+      node = next;
+      segs.set(seg.key, node);
+    }
+  } else if (seg.foot) {
+    const files = seg.files || [];
+    const k = `${seg.blocks.map((b) => b.id).join(',')}|${files.map((f) => `${f.host || ''}:${f.path}:${f.added}:${f.removed}:${(f.backup && restoredBackups.has(f.backup)) || (f.note && restoredBackups.has(noteKey(f))) ? 'r' : ''}`).join(',')}|${openChanges.has(seg.key)}|${featureOn('docs')}|${getLang()}|${footKey(seg, view)}`;
+    node = segs.get(seg.key);
+    if (!node || node.dataset.k !== k) {
+      const next = toNode(footHtml(seg, view));
+      next.dataset.k = k;
+      rendered.refocus = mountVersions(next, seg, view) || rendered.refocus;
+      if (node) node.replaceWith(next);
+      else enter(next);
+      node = next;
+      segs.set(seg.key, node);
+    }
+  } else if (seg.kw) {
+    node = segs.get(seg.key);
+    // History comes in still; a row keeps how it came in (a re-patch never replays it).
+    const quiet = node ? node.dataset.quiet === 'true' : !rendered.ready;
+    const { tpl, k } = kwSeg(seg, view, quiet);
+    if (!node || node.dataset.k !== k) {
+      const next = toNode(tpl);
+      if (node && node.tagName === next.tagName && node.className === next.className) morphElement(node, next);
+      else {
+        if (node) node.replaceWith(next);
+        else if (seg.kw === 'post' || seg.kw === 'finish' || seg.kw === 'answered' || seg.kw === 'pending' || seg.kw === 'away') enter(next);
+        node = next;
+      }
+      node.dataset.k = k;
+      node.dataset.quiet = String(quiet);
+      segs.set(seg.key, node);
+    }
+    // The post's Markdown (its body is skipped by the patch).
+    const md = (seg.kw === 'post' || seg.kw === 'finish') && node.querySelector('[data-md]');
+    if (md) {
+      const text = String(seg.kw === 'finish' ? seg.b.args.summary : seg.b.args.text);
+      if (md._text !== text) {
+        renderMarkdown(md, text, { streaming: false });
+        md._text = text;
+      }
+    }
+  } else if (seg.rstats) {
+    node = segs.get(seg.key);
+    const live = !seg.b.stats ? liveRate(view) : null;
+    const line = seg.b.stats ? statsLine(seg.b.stats, { latest: seg.latest }) : live != null ? statsLine(null, { live }) : null;
+    const k = line ? line.k : 'none';
+    if (!node || node.dataset.k !== k) {
+      const next = statsNode(node, line, seg.b.stats, live);
+      next.dataset.k = k;
+      if (node && node !== next) node.replaceWith(next);
+      node = next;
+      segs.set(seg.key, node);
+    }
+  } else if (seg.handoff || seg.questions) {
+    node = segs.get(seg.key);
+    if (!node) {
+      node = document.createElement('section');
+      node.className = seg.handoff ? 'pr-agents pr-handoffs' : 'pr-asks';
+      enter(node);
+      segs.set(seg.key, node);
+    }
+    const k = `${seg.handoff ? handoffKey(seg, view) : questionsKey(view)}|${getLang()}`;
+    if (node.dataset.k !== k) {
+      morph(node, seg.handoff ? handoffHtml(seg, view) : questionsHtml(view));
+      node.dataset.k = k;
+    }
+    if (seg.handoff) {
+      fillHandoff(node, seg, view);
+      for (const b of seg.blocks) seenBlocks.add(b.id);
+    }
+  } else if (seg.agents) {
+    node = segs.get(seg.key);
+    if (!node) {
+      node = document.createElement('section');
+      node.className = 'pr-agents';
+      node.dataset.agents = seg.key;
+      enter(node);
+      segs.set(seg.key, node);
+    }
+    const k = `${agentsKey(seg)}|${getLang()}`;
+    if (node.dataset.k !== k) {
+      morph(node, agentsHtml(seg));
+      node.dataset.k = k;
+      fillReports(node, seg);
+    }
+    for (const b of seg.blocks) seenBlocks.add(b.id);
+  } else {
+    node = segs.get(seg.key);
+    if (!node) {
+      node = enter(groupShell(seg));
+      segs.set(seg.key, node);
+    }
+    const st = groupState(seg, view, isLast);
+    node.dataset.live = String(st.live);
+    node.dataset.lite = String(st.lite);
+    node.dataset.open = String(st.open || st.lite);
+    const parted = drawSteps(node, seg, st, view);
+    if (!parted && !st.lite) {
+      node.firstChild.setAttribute('aria-expanded', String(st.open));
+      morph(node.firstChild, traceHeadHtml(seg, st));
+    }
+    const list = node.querySelector('.pr-act-list');
+    const shown = st.open || st.lite || st.live;
+    if (!parted) node.querySelector('.pr-trace-body').toggleAttribute('inert', !st.open && !st.lite);
+    // A folded run's rows are built when it first opens: in a long
+    // conversation they are most of the page, and every resize (sidebar,
+    // inspector, workbench) would lay them out again. Rows already built
+    // stay, so folding animates and reopening is instant.
+    if (shown || list.firstChild) {
+      let p = null;
+      for (const b of seg.blocks) {
+        seenBlocks.add(b.id);
+        if (!shown && !els.has(b.id)) continue;
+        const child = ensureBlock(els, b, view);
+        placeAfter(list, p, child);
+        p = child;
+      }
+    } else {
+      for (const b of seg.blocks) seenBlocks.add(b.id);
+    }
+  }
+  node?.classList?.toggle('pr-kw-in', !!seg.inWake);
+  return node;
 }
 
 function render() {
@@ -1507,6 +1899,8 @@ function render() {
     streamEl.classList.add('pr-stream-swap');
   }
   const { els, segs } = rendered;
+  rendered.vers ||= new Map();
+  rendered.refocus = null;
   // A Keep-working run builds on the history: no editing or rewinding while it goes.
   streamEl.dataset.kw = isActive(view.persistent) ? 'active' : '';
   const all = segmentsOf(view);
@@ -1518,148 +1912,29 @@ function render() {
   // The live end of the turn: before the cards that wait for the person.
   let lastWork = segments.length - 1;
   while (lastWork > 0 && (segments[lastWork].questions || segments[lastWork].kw === 'pending' || segments[lastWork].kw === 'away')) lastWork--;
-  segments.forEach((seg, i) => {
-    seenSegs.add(seg.key);
-    let node;
-    if (seg.block) {
-      seenBlocks.add(seg.block.id);
-      node = ensureBlock(els, seg.block, view);
-    } else if (seg.head) {
-      const s = view.session || {};
-      const k = `${s.provider}|${s.model}|${modelLabel(s.provider, s.model)}|${leadName(view)}`;
-      node = segs.get(seg.key);
-      if (!node || node.dataset.k !== k) {
-        const next = toNode(headHtml(view));
-        next.dataset.k = k;
-        if (node) node.replaceWith(next);
-        else enter(next);
-        node = next;
-        segs.set(seg.key, node);
-      }
-    } else if (seg.foot) {
-      const files = seg.files || [];
-      const k = `${seg.blocks.map((b) => b.id).join(',')}|${files.map((f) => `${f.host || ''}:${f.path}:${f.added}:${f.removed}:${(f.backup && restoredBackups.has(f.backup)) || (f.note && restoredBackups.has(noteKey(f))) ? 'r' : ''}`).join(',')}|${openChanges.has(seg.key)}|${featureOn('docs')}|${getLang()}|${footKey(seg, view)}`;
-      node = segs.get(seg.key);
-      if (!node || node.dataset.k !== k) {
-        const next = toNode(footHtml(seg, view));
-        next.dataset.k = k;
-        if (node) node.replaceWith(next);
-        else enter(next);
-        node = next;
-        segs.set(seg.key, node);
-      }
-    } else if (seg.kw) {
-      node = segs.get(seg.key);
-      // History comes in still; a row keeps how it came in (a re-patch never replays it).
-      const quiet = node ? node.dataset.quiet === 'true' : !rendered.ready;
-      const { tpl, k } = kwSeg(seg, view, quiet);
-      if (!node || node.dataset.k !== k) {
-        const next = toNode(tpl);
-        if (node && node.tagName === next.tagName && node.className === next.className) morphElement(node, next);
-        else {
-          if (node) node.replaceWith(next);
-          else if (seg.kw === 'post' || seg.kw === 'finish' || seg.kw === 'answered' || seg.kw === 'pending' || seg.kw === 'away') enter(next);
-          node = next;
-        }
-        node.dataset.k = k;
-        node.dataset.quiet = String(quiet);
-        segs.set(seg.key, node);
-      }
-      // The post's Markdown (its body is skipped by the patch).
-      const md = (seg.kw === 'post' || seg.kw === 'finish') && node.querySelector('[data-md]');
-      if (md) {
-        const text = String(seg.kw === 'finish' ? seg.b.args.summary : seg.b.args.text);
-        if (md._text !== text) {
-          renderMarkdown(md, text, { streaming: false });
-          md._text = text;
-        }
-      }
-    } else if (seg.rstats) {
-      node = segs.get(seg.key);
-      const live = !seg.b.stats ? liveRate(view) : null;
-      const line = seg.b.stats ? statsLine(seg.b.stats, { latest: seg.latest }) : live != null ? statsLine(null, { live }) : null;
-      const k = line ? line.k : 'none';
-      if (!node || node.dataset.k !== k) {
-        const next = line ? toNode(line.tpl) : document.createElement('div');
-        if (!line) next.className = 'pr-rstats is-empty';
-        next.dataset.k = k;
-        if (node) node.replaceWith(next);
-        node = next;
-        segs.set(seg.key, node);
-      }
-    } else if (seg.handoff || seg.questions) {
-      node = segs.get(seg.key);
-      if (!node) {
-        node = document.createElement('section');
-        node.className = seg.handoff ? 'pr-agents pr-handoffs' : 'pr-asks';
-        enter(node);
-        segs.set(seg.key, node);
-      }
-      const k = `${seg.handoff ? handoffKey(seg, view) : questionsKey(view)}|${getLang()}`;
-      if (node.dataset.k !== k) {
-        morph(node, seg.handoff ? handoffHtml(seg, view) : questionsHtml(view));
-        node.dataset.k = k;
-      }
-      if (seg.handoff) {
-        fillHandoff(node, seg, view);
-        for (const b of seg.blocks) seenBlocks.add(b.id);
-      }
-    } else if (seg.agents) {
-      node = segs.get(seg.key);
-      if (!node) {
-        node = document.createElement('section');
-        node.className = 'pr-agents';
-        node.dataset.agents = seg.key;
-        enter(node);
-        segs.set(seg.key, node);
-      }
-      const k = `${agentsKey(seg)}|${getLang()}`;
-      if (node.dataset.k !== k) {
-        morph(node, agentsHtml(seg));
-        node.dataset.k = k;
-        fillReports(node, seg);
-      }
-      for (const b of seg.blocks) seenBlocks.add(b.id);
-    } else {
-      node = segs.get(seg.key);
-      if (!node) {
-        node = enter(groupShell(seg));
-        segs.set(seg.key, node);
-      }
-      const st = groupState(seg, view, i === lastWork);
-      node.dataset.live = String(st.live);
-      node.dataset.lite = String(st.lite);
-      node.dataset.open = String(st.open || st.lite);
-      const head = node.firstChild;
-      const headTpl = traceHeadHtml(seg, st);
-      if (!st.lite) {
-        head.setAttribute('aria-expanded', String(st.open));
-        morph(head, headTpl);
-      }
-      const list = node.querySelector('.pr-act-list');
-      const shown = st.open || st.lite || st.live;
-      node.querySelector('.pr-trace-body').toggleAttribute('inert', !st.open && !st.lite);
-      // A folded run's rows are built when it first opens: in a long
-      // conversation they are most of the page, and every resize (sidebar,
-      // inspector, workbench) would lay them out again. Rows already built
-      // stay, so folding animates and reopening is instant.
-      if (shown || list.firstChild) {
-        let p = null;
-        for (const b of seg.blocks) {
-          seenBlocks.add(b.id);
-          if (!shown && !els.has(b.id)) continue;
-          const child = ensureBlock(els, b, view);
-          placeAfter(list, p, child);
-          p = child;
-        }
-      } else {
-        for (const b of seg.blocks) seenBlocks.add(b.id);
-      }
-    }
-    if (node?.classList) node.classList.toggle('pr-kw-in', !!seg.inWake);
+  const ctx = { view, els, segs, seenBlocks, seenSegs, tail: segments[lastWork] };
+  const put = (node) => {
     placeAfter(streamEl, prev, node);
     prev = node;
-  });
+  };
+  const turns = hasPart('reply') ? turnsOf(segments, view) : null;
+  streamEl.toggleAttribute('data-turns', !!turns);
+  if (turns) {
+    for (const [n, turn] of turns.entries()) {
+      if (turn.user) {
+        seenSegs.add(turn.user.key);
+        seenBlocks.add(turn.user.block.id);
+        put(ensureBlock(els, turn.user.block, view));
+        continue;
+      }
+      const node = replyNode(turn, ctx, view.running && n === turns.length - 1);
+      // The part failed: all of it again, Prism's own.
+      if (!node) return emit('parts');
+      put(node);
+    }
+  } else {
+    segments.forEach((seg, i) => put(segNode(seg, ctx, i === lastWork)));
+  }
   for (const [id, entry] of els) {
     if (!seenBlocks.has(id)) {
       entry.el.remove();
@@ -1672,12 +1947,14 @@ function render() {
       segs.delete(key);
     }
   }
+  rendered.refocus?.focus({ preventScroll: true });
   // Running status line.
   let status = $('.pr-run-status', streamEl);
   const lastBlock = view.blocks[view.blocks.length - 1];
   // A streaming thinking trace already says "Thinking"; don't repeat it below.
   const thinkingNow = lastBlock?.kind === 'reasoning' && !lastBlock.done;
-  if (view.running && !thinkingNow) {
+  // A theme's reply says it beside its name.
+  if (view.running && !thinkingNow && !turns) {
     if (!status) {
       status = document.createElement('div');
       status.className = 'pr-run-status';
@@ -1685,7 +1962,7 @@ function render() {
     // Patched in place, never re-inserted: a moved or re-created node restarts
     // its CSS animations (the label's shimmer, the live dot) on every frame.
     if (streamEl.lastChild !== status) streamEl.appendChild(status);
-    morph(status, runStatusHtml(view));
+    drawRunStatus(status, view);
   } else if (status) {
     status.remove();
   }
@@ -1693,6 +1970,360 @@ function render() {
   if (!follow && missedFrom == null) missedFrom = view.blocks.length;
   pin();
   syncJump(view);
+}
+
+// ── A whole reply (the theme's `reply` part) ────────────────────────────────
+// Everything the agent did for one prompt is one element. What Prism renders
+// itself (Markdown, subagent cards, questions …) stays in the page, in that
+// element's `partBody`, at the slot the part names.
+
+/** The segments as turns: each prompt, then everything that answered it. */
+function turnsOf(segments, view) {
+  const turns = [];
+  let reply = null;
+  let user = 'top';
+  for (const seg of segments) {
+    if (seg.block?.kind === 'user') {
+      turns.push({ user: seg });
+      reply = null;
+      user = seg.block.id;
+      continue;
+    }
+    if (!reply) turns.push((reply = { key: `R${user}`, segs: [] }));
+    reply.segs.push(seg);
+  }
+  // Just sent: the reply is there, with its status, before its first block.
+  if (view.running && !reply && turns.length) turns.push({ key: `R${user}`, segs: [] });
+  return turns;
+}
+
+/** The element showing block `id`: in the page, or inside a theme's reply. */
+function blockElement(id) {
+  const own = streamEl.querySelector(`[data-block="${id}"]`);
+  if (own) return own;
+  for (const el of streamEl.querySelectorAll(':scope > [data-part="reply"]')) {
+    const found = el.partFind?.(id);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** A turn's element, drawn again only when what the part shows changed. */
+function replyNode(turn, ctx, live) {
+  const { segs, seenSegs } = ctx;
+  seenSegs.add(turn.key);
+  const { props, kids } = replyModel(turn, ctx, live);
+  // (A row or a thought stands for itself in the key by what changed in it.)
+  const k = JSON.stringify(props, (_, v) => v?.ck ?? v);
+  let node = segs.get(turn.key);
+  if (!node) {
+    node = drawPart('reply', props, replyActs(turn.key));
+    if (!node) return null;
+    enter(node);
+    segs.set(turn.key, node);
+  } else if (node._k !== k && !updatePart(node, props, replyActs(turn.key))) return null;
+  node._k = k;
+  node._segs = turn.segs;
+  const host = node.partBody;
+  let prev = null;
+  for (const [name, el] of kids) {
+    if (el.slot !== name) el.slot = name;
+    placeAfter(host, prev, el);
+    prev = el;
+  }
+  while (prev ? prev.nextSibling : host.firstChild) (prev ? prev.nextSibling : host.firstChild).remove();
+  return node;
+}
+
+/** What the part's buttons do; the turn is looked up when one is pressed. */
+function replyActs(key) {
+  const view = () => activeView();
+  const segs = () => rendered.segs.get(key)?._segs || [];
+  const foot = (k) => segs().find((s) => s.key === k);
+  const block = (id) => view()?.blocks.find((x) => x.id === id);
+  const toggled = (el) => el && holdPosition(el, view());
+  return {
+    toggle: (id, el) => {
+      const b = block(id);
+      if (!b) return;
+      toggled(el);
+      toggleBlock(b);
+    },
+    run: (id, open, el) => {
+      const b = block(id);
+      if (!b) return;
+      toggled(el);
+      b.traceOpen = open;
+      schedule();
+    },
+    translate: (id) => block(id) && translateBlock(view(), block(id)),
+    original: (id) => {
+      const b = block(id);
+      if (!b) return;
+      b.zhOrig = !b.zhOrig;
+      b.rev++;
+      schedule();
+    },
+    restore: (id) => block(id) && restoreCheckpoint(view(), block(id).checkpoint),
+    copyNotice: (id) => {
+      const b = block(id);
+      return b && copyText(`${b.text}\n\n${b.more || ''}`.trim());
+    },
+    url: (url) => emit('open-url', { url }),
+    copy: (k) => {
+      const blocks = foot(k)?.blocks || [];
+      const text = textOf(blocks);
+      return copyText(blocks.some(showsZh) ? zhMarkdown(text) : text);
+    },
+    export: (k) => exportMessage(textOf(foot(k)?.blocks || []), view().id),
+    regen: (k) => foot(k)?.user && regenerate(view(), foot(k).user),
+    regenMenu: (k, btn) => foot(k)?.user && openAdjustMenu(btn, view(), foot(k).user),
+    version: (k, i, el) => {
+      const u = foot(k)?.user;
+      if (!u) return;
+      toggled(el);
+      stepVersion(view(), u, i - versionsProps(u).index);
+    },
+    zh: (k, orig) => setZh(foot(k)?.blocks || [], orig),
+  };
+}
+
+/** The actions under a turn (or under a wake inside it), as data. */
+function footActions(seg, view) {
+  const u = seg.user;
+  const ver = versionInfo(u);
+  const versions = ver ? versionsProps(u, { disabled: view.running }) : null;
+  if (!seg.blocks.length && !seg.again && !versions) return null;
+  const simp = zhOn() && seg.blocks.some(blockSimplified);
+  return {
+    key: seg.key,
+    copy: seg.blocks.length > 0,
+    regen: !!seg.again,
+    versions,
+    zh: !simp ? '' : seg.blocks.every((b) => b.zhOrig || !blockSimplified(b)) ? 'orig' : 'conv',
+    note: ver || seg.again ? adjustNote(u) : '',
+    viewOnly: ver && !seg.again && ver.live && ver.i !== ver.live && !isLatestFoot(seg, view) ? t('rg.viewOnly', { n: ver.live }) : '',
+  };
+}
+
+// Rows and thoughts are made once for each change of their block: a finished
+// one costs nothing while the rest streams, and keeps its identity.
+const made = new WeakMap();
+function once(b, k, make) {
+  // (Made again for another theme's parts and another language.)
+  const ck = `${k}.${partsGen}.${getLang()}`;
+  let rec = made.get(b);
+  if (!rec || rec.ck !== ck) made.set(b, (rec = { ...make(), ck }));
+  return rec;
+}
+
+function thoughtRow(b) {
+  return once(b, `r${b.rev}.${thinkLabel(b)}`, () => {
+    const p = reasoningProps(b);
+    const showTr = !!(b.translation && b.showTranslation);
+    const done = b.done && !!p.text.trim();
+    const actions = [];
+    if (done) actions.push({ id: b.translation ? 'show' : 'translate', label: b.translating ? t('think.translating') : showTr ? t('think.original') : b.translation ? t('think.translated') : t('think.translate'), disabled: !!b.translating });
+    if (done && !showTr && zhOn() && blockSimplified(b)) actions.push({ id: 'zh', label: b.zhOrig ? t('zh.converted') : t('zh.original') });
+    return { kind: 'reasoning', id: b.id, label: p.label, content: p.text, active: !b.done, open: !!b.open, actions, translated: done && showTr ? t('think.translated') : '' };
+  });
+}
+
+const DIFF_LINES = 400;
+
+/** A change's diff as lines with a tone. */
+function diffLines(diff) {
+  if (!diff) return [];
+  return diff.replace(/\n$/, '').split('\n').filter((l) => !/^(\+\+\+|---) /.test(l)).slice(0, DIFF_LINES).map((text, i) => ({ id: String(i), text, tone: text[0] === '+' ? 'add' : text[0] === '-' ? 'del' : 'context' }));
+}
+
+function toolRow(b) {
+  // What is folded in a row is made when it first opens.
+  if (b.open) b.detailBuilt = true;
+  return once(b, `t${b.rev}.${b.status}.${!!b.open}.${b.job?.status || ''}.${b.job?.url || ''}.${!!b.job?.stopping}`, () => {
+    const p = toolProps(b);
+    const built = !!b.detailBuilt;
+    const shell = b.name === 'shell' || b.name === 'ssh_exec';
+    // A search that answered shows its pages, not its raw arguments and text.
+    const hosted = b.name === 'web_search' && b.status === 'ok';
+    const summary = p.target.replace(/^\$ /, '');
+    const command = shell ? summary : '';
+    const files = (b.changes || []).map((c, i) => ({ id: `${b.id}.${i}`, file: c.path, additions: c.added || 0, deletions: c.removed || 0, lines: diffLines(c.diff) }));
+    // The arguments, unless the row already says all of them.
+    const bare = shell && Object.keys(b.args || {}).every((k) => k === 'command' || k === 'host');
+    return {
+      kind: 'tool',
+      id: b.id,
+      verb: p.label,
+      summary: [p.host, summary, p.sources, p.job].filter(Boolean).join(' · '),
+      icon: p.icon,
+      status: p.status,
+      statusText: p.statusText,
+      duration: p.duration,
+      built,
+      command: built ? command : '',
+      output: built && !hosted ? p.output : '',
+      args: built && !hosted && !bare ? `${t('tool.args')} · ${b.name}\n${p.input}` : '',
+      truncated: built && p.truncated ? t('tool.truncated') : '',
+      files: built ? files : files.map((f) => ({ ...f, lines: [] })),
+      extra: built ? p.extra : '',
+      outputLabel: t('tool.output'),
+      open: !!b.open,
+    };
+  });
+}
+
+function checkpointRow(b) {
+  return once(b, `c${b.rev}`, () => {
+    const cp = b.checkpoint;
+    return { kind: 'checkpoint', id: b.id, verb: t('notice.checkpoint'), summary: `${cp.label} · ${fmtTime(cp.created_at, getLang())}`, icon: icon('git-branch', 14).s, restore: t('notice.restore') };
+  });
+}
+
+const noticeRow = (b) => once(b, `n${b.rev}`, () => ({ id: b.id, level: b.level, text: b.key ? t(b.key, b.vars) : b.text, more: b.more || '' }));
+
+const rowOf = (b) => (b.kind === 'tool' ? toolRow(b) : b.kind === 'checkpoint' ? checkpointRow(b) : thoughtRow(b));
+
+/** A run of thinking and tools: one timeline; a lone thought stands by itself. */
+function runItems(seg, view, isLast) {
+  const st = groupState(seg, view, isLast);
+  if (st.lite) {
+    return seg.blocks.map((b) => (b.kind === 'checkpoint' ? { type: 'run', id: `g${b.id}`, key: b.id, rows: [rowOf(b)], single: true } : { type: 'reasoning', id: `r${b.id}`, row: rowOf(b) }));
+  }
+  const first = seg.blocks[0];
+  // Open while it runs in front of the person, and it stays so: nothing folds under the eyes.
+  if (st.live) first.seenLive = true;
+  const open = st.awaiting || (first.traceOpen ?? !!first.seenLive);
+  const single = seg.blocks.length === 1;
+  if (open) first.built = true;
+  // A folded run's rows are made when it first opens.
+  const rows = single || first.built ? seg.blocks.map(rowOf) : [{ kind: 'stub', id: first.id, ck: 'stub' }];
+  const { title, failed, added, removed } = traceFacts(seg, { ...st, live: st.live && !open });
+  const summary = [title, failed ? t('trace.failed', { n: failed }) : '', added || removed ? `+${added} −${removed}` : ''].filter(Boolean).join(' · ');
+  return [{ type: 'run', id: seg.key, key: first.id, rows, single, open, live: st.live, summary }];
+}
+
+function replyModel(turn, ctx, live) {
+  const { view, els, seenBlocks, seenSegs } = ctx;
+  const items = [];
+  const kids = [];
+  const sources = new Map();
+  let head = false;
+  let stats = null;
+  let foot = null;
+  rendered.own ||= new Map();
+  const slot = (name, el, extra) => {
+    kids.push([name, el]);
+    if (extra) items.push({ id: name, ...extra });
+  };
+  /** An element of this turn's own, patched when its markup changes. */
+  const own = (name, tpl) => {
+    let el = rendered.own.get(name);
+    if (!el) rendered.own.set(name, (el = document.createElement('div')));
+    if (el._tpl !== tpl.s) morph(el, tpl);
+    el._tpl = tpl.s;
+    return el;
+  };
+  // The turn's last foot goes under the whole reply.
+  const last = turn.segs.filter((s) => s.foot).pop();
+  const main = last && turn.segs.slice(turn.segs.indexOf(last) + 1).every((s) => s.questions || s.kw === 'pending' || s.kw === 'away') ? last : null;
+  turn.segs.forEach((seg) => {
+    const isLast = seg === ctx.tail;
+    const wake = !!seg.inWake;
+    if (seg.head) head = true;
+    else if (seg.rstats) stats = seg;
+    else if (seg.block) {
+      const b = seg.block;
+      seenSegs.add(seg.key);
+      seenBlocks.add(b.id);
+      if (b.kind === 'notice') items.push({ type: 'notice', id: `b${b.id}`, row: noticeRow(b), wake });
+      else slot(`b${b.id}`, ensureBlock(els, b, view), { type: b.kind === 'text' ? 'text' : 'node', wake });
+    } else if (seg.group) {
+      for (const b of seg.blocks) {
+        seenBlocks.add(b.id);
+        if (b.kind !== 'tool') continue;
+        for (const s of webSources(b)) sources.set(s.url, s);
+      }
+      for (const it of runItems(seg, view, isLast)) {
+        items.push({ ...it, wake });
+        // What Prism adds inside an open call: files to open, a background job, a search's pages.
+        for (const r of it.rows || []) if (r.extra) slot(`x${r.id}`, own(`x${r.id}`, html`${raw(r.extra)}`));
+      }
+    } else if (seg.foot) {
+      const files = seg.files || [];
+      if (files.length) {
+        const name = `c${seg.key}`;
+        const el = own(name, html`${changesCardHtml(files, openChanges.has(seg.key), seg.key, (data) => onChanges(data, seg.key))}`);
+        el.dataset.foot = seg.key;
+        slot(name, el, { type: 'node', wake });
+      }
+      const actions = footActions(seg, view);
+      if (seg === main) foot = actions;
+      else if (actions) items.push({ type: 'actions', id: `a${seg.key}`, actions, wake });
+    } else {
+      slot(`s${seg.key}`, segNode(seg, ctx, isLast), { type: 'node', wake });
+    }
+  });
+  const s = view.session || {};
+  const g = view.group?.group;
+  const lead = g ? g.members.find((m) => m.id === g.lead) : null;
+  if (lead) kids.push(['face', own(`face:${turn.key}`, html`${faceHtml(lead, { size: 28 })}`)]);
+  let status = null;
+  if (live) {
+    const p = runStatus(view);
+    if (p.label === '…') p.label = t('run.responding');
+    const busy = items.some((it) => (it.type === 'reasoning' && it.row.active) || (it.type === 'run' && it.live && (it.open || !it.single)) || it.rows?.some((r) => r.active)) || (isSpawn(view.blocks[view.blocks.length - 1]) && !!runningLabel(view));
+    status = { ...p, active: p.phase !== 'waiting', quiet: busy && p.phase !== 'waiting' };
+  }
+  let numbers = null;
+  if (stats) {
+    const rate = !stats.b.stats ? liveRate(view) : null;
+    const p = stats.b.stats ? replyStatsProps(stats.b.stats) : rate != null ? replyStatsProps(null, { live: rate }) : null;
+    if (p) numbers = { ...p, latest: !p.live && !stats.latest ? false : true, details: stats.b.stats ? statsTip(stats.b.stats).split('\n').map((r) => r.split('\t')) : [], tip: t('rs.tipTitle') };
+  }
+  const props = {
+    id: turn.key,
+    bare: !head && !live,
+    face: !!lead,
+    name: leadName(view) || 'Prism',
+    title: lead?.title || '',
+    model: s.model ? { name: modelLabel(s.provider, s.model), icon: modelLogo(s.provider, s.model, 12).s, tip: s.provider ? `${s.provider} / ${s.model}` : s.model } : null,
+    status,
+    items,
+    foot,
+    stats: numbers,
+    sources: [...sources.values()].map((x, i) => ({ id: String(i), name: x.title || x.url, href: x.url, domain: hostName(x.url) })),
+    labels: replyLabels(),
+  };
+  return { props, kids };
+}
+
+const hostName = (u) => { try { return new URL(u).host.replace(/^www\./, ''); } catch { return u; } };
+
+function replyLabels() {
+  return {
+    running: t('tool.running'),
+    completed: t('tool.ok'),
+    failed: t('tool.error'),
+    denied: t('tool.denied'),
+    awaiting: t('tool.awaiting'),
+    nonzero: t('tool.nonzero'),
+    addedLine: t('approval.added'),
+    removedLine: t('approval.removed'),
+    thinking: t('think.streaming'),
+    copy: t('msg.copy'),
+    copied: t('msg.copied'),
+    export: t('exp.message'),
+    regen: t('rg.regen'),
+    regenMore: t('rg.more'),
+    original: t('zh.original'),
+    converted: t('zh.converted'),
+    zhTip: t('zh.toggleTip'),
+    sources: (n) => t('web.sources', { n }),
+    showDiff: (file) => t('chg.openDiff', { p: file }),
+    details: t('perr.details'),
+    copyNotice: t('notice.copy'),
+  };
 }
 
 // ── Auto-follow + jump-to-latest pill ───────────────────────────────────────
@@ -1754,7 +2385,20 @@ function syncJump(view) {
   jumpEl.dataset.fresh = String(n > 0);
 }
 
+/** To the person's own message before (-1) or after (1) the one in view. */
+export function stepTurn(by) {
+  if (!scrollEl || !activeView()) return;
+  const top = scrollEl.getBoundingClientRect().top;
+  const rows = [...streamEl.querySelectorAll('[data-part="message"], .ag-v2-turn-user')].filter((e) => e.getClientRects().length);
+  const at = rows.map((e) => e.getBoundingClientRect().top - top - 16);
+  const i = by < 0 ? at.findLastIndex((y) => y < -4) : at.findIndex((y) => y > 4);
+  if (i < 0) return by > 0 ? jumpEl?.click() : undefined;
+  setFollow(false);
+  scrollEl.scrollTo({ top: scrollEl.scrollTop + at[i], behavior: reducedMotion() ? 'auto' : 'smooth' });
+}
+
 function initScrollPin() {
+  initQuoteBar(scrollEl, quoteInComposer);
   const wrap = document.getElementById('composer-wrap');
   if (wrap) {
     jumpEl = document.createElement('button');
@@ -1769,6 +2413,11 @@ function initScrollPin() {
       else scrollEl.scrollTo({ top, behavior: 'smooth' });
     });
     wrap.appendChild(jumpEl);
+    // (A theme's arrows beside it.)
+    wrap.addEventListener('click', (e) => {
+      const step = closestOf(e, '[data-turn-step]');
+      if (step) stepTurn(+step.dataset.turnStep);
+    });
     syncJump(null);
     onLang(() => {
       delete jumpEl.dataset.label;
@@ -1978,11 +2627,13 @@ function renderPlanDock() {
   planDock.dataset.state = phase;
   const current = items.find((i) => i.status === 'in_progress') || (!allDone && items.find((i) => i.status !== 'completed'));
   const alsoLive = Math.max(0, items.filter((i) => i.status === 'in_progress').length - 1);
+  if (drawDock({ items, done, phase, current, alsoLive })) return showDock(true);
   const lead = allDone
     ? html`<span class="pr-pd-ico is-done">${icon('check', 12)}</span><span class="pr-pd-text">${t('plan.allDone', { n: items.length })}</span>`
     : html`<span class="pr-pd-ico">${view.running ? html`<span class="pr-pd-ring"></span>` : icon('history', 12)}</span>
         <span class="pr-pd-text ${view.running ? 'is-live' : ''}" data-key="cur-${current?.step || ''}">${current?.step || t('plan.title')}</span>
         ${alsoLive ? html`<span class="pr-pd-more" title="${t('plan.alsoLive', { n: alsoLive })}">+${alsoLive}</span>` : ''}`;
+  if (planDock.firstElementChild?.dataset.part) planDock.replaceChildren();
   morph(
     planDock,
     html`<div class="pr-pd-sheet">
@@ -2000,6 +2651,35 @@ function renderPlanDock() {
     </div>`,
   );
   showDock(true);
+}
+
+/** The dock as the theme draws it; false: Prism's own. */
+function drawDock({ items, done, phase, current, alsoLive }) {
+  if (!hasPart('plan')) return false;
+  const open = planDock.dataset.open === 'true';
+  // A finished plan's line says how long it took, when that is known.
+  const g = phase === 'done' ? planHistory(activeView()).at(-1) : null;
+  const props = {
+    state: phase,
+    open,
+    current: phase === 'done' ? '' : `${current?.step || t('plan.title')}${alsoLive ? ` +${alsoLive}` : ''}`,
+    elapsedMs: g?.startedAt && g.endedAt > g.startedAt ? g.endedAt - g.startedAt : null,
+    done,
+    total: items.length,
+    items: planRows(items, phase),
+    labels: planLabels(items, phase),
+  };
+  const act = {
+    toggle: () => {
+      planDock.dataset.open = planDock.dataset.open === 'true' ? 'false' : 'true';
+      renderPlanDock();
+    },
+  };
+  const el = planDock.firstElementChild;
+  if (el?.dataset.part === 'plan' && updatePart(el, props, act)) return true;
+  const next = drawPart('plan', props, act);
+  if (next) planDock.replaceChildren(next);
+  return !!next;
 }
 
 export { renderPlanDock };

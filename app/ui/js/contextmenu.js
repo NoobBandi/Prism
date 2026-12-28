@@ -4,7 +4,10 @@
 // menu — or by nothing when there is nothing useful to do.
 
 import { featureOn } from './features.js';
-import { html, setHtml } from './util.js';
+import { selectedReply } from './quote.js';
+import { quoteInComposer } from './composer.js';
+import { html, setHtml, deepActive } from './util.js';
+import { surface, hasPart } from './parts.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
 import { state, emit, activeView } from './state.js';
@@ -46,7 +49,8 @@ function editableOf(el) {
   return f && !f.disabled && !f.readOnly ? f : null;
 }
 
-function buildItems(target) {
+/** `inner`: where it happened inside a theme's part (`target` is then the part). */
+function buildItems(target, inner = target) {
   const items = [];
   // A conversation in the sidebar: open, copy its session id / transcript path, delete.
   const row = target.closest?.('[data-testid="conversation-row-sidebar"]');
@@ -72,7 +76,7 @@ function buildItems(target) {
   if (row) return items;
   const sel = window.getSelection();
   const selected = sel && !sel.isCollapsed ? sel.toString() : '';
-  const field = editableOf(target);
+  const field = editableOf(inner) || editableOf(target);
 
   if (field) {
     const hasSel = field.selectionStart !== undefined ? field.selectionStart !== field.selectionEnd : !!selected;
@@ -121,6 +125,9 @@ function buildItems(target) {
   if (selected) {
     if (items.length) items.push('sep');
     items.push({ id: 'copysel', label: t('ctx.copy'), icon: 'copy', hint: key('C'), run: () => writeClipboard(selected) });
+    const stream = target.closest?.('#conversation');
+    const words = stream && selectedReply(stream);
+    if (words) items.push({ id: 'quote', label: t('chat.quote'), icon: 'message', run: () => quoteInComposer(words) });
   }
   // A table: copy it (TSV + HTML), as Markdown or CSV, or save a CSV.
   const tableItems = selected ? [] : tableMenuItems(target);
@@ -131,18 +138,20 @@ function buildItems(target) {
   const codeCard = target.closest?.('.pr-code');
   if (codeCard) {
     if (items.length && !selected) items.push('sep');
-    items.push({ id: 'copycode', label: t('ctx.copyCode'), icon: 'code', run: () => codeCard.querySelector('.pr-code-copy')?.click() });
+    items.push({ id: 'copycode', label: t('ctx.copyCode'), icon: 'code', run: () => (codeCard._code ? writeClipboard(codeCard._code.src) : codeCard.querySelector('.pr-code-copy')?.click()) });
   }
   // A message under the pointer — or, in the conversation's empty margins left
   // and right of the column, the message on the same line.
   const inChat = target.closest?.('#conversation');
   const band = inChat && !codeCard && !link ? messageAt(target) : null;
-  const userMsg = band?.classList.contains('ag-v2-turn-user') ? band : null;
+  const userMsg = band?.matches(USER_SEL) ? band : null;
   if (userMsg && !userMsg.classList.contains('pr-user-editing')) {
-    if (!selected) items.push({ id: 'copymsg', label: t('ctx.copyMessage'), icon: 'copy', run: () => userMsg.querySelector('[data-action="copy-text"]')?.click() });
+    // (A theme's message keeps its buttons in the part.)
+    const find = (s) => userMsg.querySelector(s) || userMsg.firstElementChild?.shadowRoot?.querySelector(s);
+    if (!selected) items.push({ id: 'copymsg', label: t('ctx.copyMessage'), icon: 'copy', run: () => find('[data-action="copy-text"]')?.click() });
     const visible = (el) => el && getComputedStyle(el).display !== 'none';
-    const edit = userMsg.querySelector('[data-action="edit-user"]');
-    const rewind = userMsg.querySelector('[data-action="rewind-user"]');
+    const edit = find('[data-action="edit-user"]');
+    const rewind = find('[data-action="rewind-user"]');
     if (visible(edit) || visible(rewind)) items.push('sep');
     if (visible(edit)) items.push({ id: 'edit', label: t('ctx.editMessage'), icon: 'pencil', run: () => edit.click() });
     if (visible(rewind)) items.push({ id: 'rewind', label: t('ctx.rewindHere'), icon: 'undo', run: () => rewind.click() });
@@ -168,7 +177,8 @@ function buildItems(target) {
   return items;
 }
 
-const MSG_SEL = '.ag-v2-turn-user, [data-testid="planner-response-text"]';
+const USER_SEL = '.ag-v2-turn-user, [data-part="message"]';
+const MSG_SEL = `${USER_SEL}, [data-testid="planner-response-text"]`;
 
 /** The message element at the pointer, else the one spanning the pointer's
  *  height (clicks in the margins beside the reading column). */
@@ -193,8 +203,12 @@ function rawTextOf(el) {
 
 let lastPoint = { x: 0, y: 0 };
 
+/** The button whose menu is open, or null. */
+export const menuButton = () => anchor;
+
 export function closeContextMenu() {
   if (!menu) return;
+  if (menu.shown) return closeParted();
   const m = menu;
   menu = null;
   actions = [];
@@ -218,10 +232,11 @@ export function closeContextMenu() {
 export function openMenuAt(btn, items, { focus = false } = {}) {
   if (closed.anchor === btn && performance.now() - closed.at < 600) return;
   const r = btn.getBoundingClientRect();
-  open(r.left, r.bottom + 4, items, r.top - 4);
+  open(r.left, r.bottom + 4, items, { box: { x: r.left, y: r.top, width: r.width, height: r.height }, align: 'end', focus });
   anchor = btn;
   origin = originOf(btn);
   btn.setAttribute('aria-expanded', 'true');
+  if (menu.shown) return;
   const w = menu.offsetWidth;
   const left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8));
   menu.style.left = `${left}px`;
@@ -234,10 +249,87 @@ export function openMenuAtPoint(x, y, items) {
   open(x, y, items);
 }
 
-/** `over`: where a menu that has no room under `y` ends (a button it hangs from stays free). */
-function open(x, y, items, over = y) {
+// ── The theme's menu (the `menu` part) ──────────────────────────────────────
+
+/** Where the focus and the selection were: what an item works on. */
+function keepPlace() {
+  const el = deepActive();
+  const sel = window.getSelection();
+  const range = sel?.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
+  return () => {
+    if (el && el !== document.body && el.isConnected) el.focus({ preventScroll: true });
+    // (A field keeps its own selection.)
+    if (range && !/^(INPUT|TEXTAREA)$/.test(el?.nodeName) && range.startContainer.isConnected) {
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+  };
+}
+
+/** `box`: what the menu hangs from, { x, y, width, height }. */
+function openParted(box, items, { align = 'start', focus = false } = {}) {
+  const el = document.createElement('div');
+  el.className = 'pr-ctx-part';
+  (document.getElementById('stage') || document.body).appendChild(el);
+  const restore = keepPlace();
+  let isOpen = true;
+  const shown = surface(el, 'menu', {
+    props: () => ({
+      open: isOpen,
+      box,
+      align,
+      focus,
+      items: items.map((it) => (it === 'sep' ? it : { id: it.id, label: it.label, desc: it.desc || '', hint: it.hint || '', tone: it.tone || '', danger: !!it.danger, disabled: !!it.disabled, checked: it.checked ?? null, icon: icon(it.icon, 15).s })),
+    }),
+    act: {
+      close: () => closeContextMenu(),
+      pick: async (id) => {
+        const it = actions.find((a) => a.id === id);
+        closeContextMenu();
+        restore();
+        await it?.run();
+      },
+    },
+    // The theme lost its menu (changed, or failed): the menu just goes.
+    native: () => queueMicrotask(() => closeContextMenu()),
+  });
+  if (!shown.parted) {
+    shown.end();
+    el.remove();
+    return false;
+  }
+  menu = el;
+  menu.shown = shown;
+  menu.done = () => {
+    isOpen = false;
+    shown.update();
+  };
+  return true;
+}
+
+function closeParted() {
+  const m = menu;
+  menu = null;
+  actions = [];
+  m.done();
+  if (anchor) {
+    const a = anchor;
+    anchor = null;
+    a.setAttribute('aria-expanded', 'false');
+    // Keys were in the menu (a shadow root's host, or nothing): back to its button.
+    if (document.activeElement === document.body || document.activeElement?.shadowRoot) a.focus({ preventScroll: true });
+  }
+  m.setAttribute('data-leaving', '');
+  setTimeout(() => {
+    m.shown.end();
+    m.remove();
+  }, 160);
+}
+
+function open(x, y, items, opts) {
   closeContextMenu();
   actions = items.filter((i) => i !== 'sep');
+  if (hasPart('menu') && openParted(opts?.box || { x, y, width: 0, height: 0 }, items, opts)) return;
   menu = document.createElement('div');
   menu.className = 'pr-ctx';
   menu.setAttribute('role', 'menu');
@@ -267,6 +359,8 @@ function open(x, y, items, over = y) {
   });
   // (Its own size: what is seen of it starts smaller and grows.)
   const [width, height] = [menu.offsetWidth, menu.offsetHeight];
+  // Under a button; over it when there is no room.
+  const over = opts?.box ? opts.box.y - 4 : y;
   const left = Math.min(x, window.innerWidth - width - 8);
   const top = y + height > window.innerHeight - 8 ? Math.max(8, over - height) : y;
   menu.style.left = `${Math.max(8, left)}px`;
@@ -278,7 +372,8 @@ export function initContextMenu() {
   document.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     lastPoint = { x: e.clientX, y: e.clientY };
-    const items = buildItems(e.target);
+    const inner = e.composedPath()[0];
+    const items = buildItems(e.target, inner);
     if (!items.filter((i) => i !== 'sep').length) {
       closeContextMenu();
       return;
@@ -290,14 +385,17 @@ export function initContextMenu() {
     if (!menu || menu.contains(e.target)) return;
     // A press on the menu's own button closes it; the click that follows must not reopen it.
     if (anchor?.contains(e.target)) closed = { anchor, at: performance.now() };
+    // (A theme's menu says itself when the pointer went down outside of it.)
+    else if (menu.shown) return;
     closeContextMenu();
   }, true);
   // Tab out of a button's menu closes it.
   document.addEventListener('focusin', (e) => {
-    if (menu && anchor && !menu.contains(e.target) && e.target !== anchor) closeContextMenu();
+    if (menu && !menu.shown && anchor && !menu.contains(e.target) && e.target !== anchor) closeContextMenu();
   });
   document.addEventListener('keydown', (e) => {
-    if (!menu) return;
+    // (A theme's menu handles its own keys.)
+    if (!menu || menu.shown) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       closeContextMenu();

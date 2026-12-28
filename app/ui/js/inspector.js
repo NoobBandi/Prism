@@ -1,5 +1,7 @@
 // Right-hand inspector: plan, checkpoint timeline (restore), usage / cost.
 
+import { featureOn, PANES } from './features.js';
+import { describe, redraw } from './theme-hooks.js';
 import { state, activeView, emit, on } from './state.js';
 import { planIcon } from './chat.js';
 import { transport } from './transport.js';
@@ -8,7 +10,8 @@ import { icon } from './icons.js';
 import { t, getLang, onLang } from './i18n.js';
 import { confirmDialog } from './dialogs.js';
 import { usageSnapshot } from './vial.js';
-import { planHistory, planDone } from './plans.js';
+import { planHistory, planDone, planRows, planLabels } from './plans.js';
+import { hasPart, partSlot } from './parts.js';
 import { backgroundTabHtml, backgroundClick, backgroundCount } from './background.js';
 import { groupTabHtml, fillGroupTab } from './groups.js';
 
@@ -22,6 +25,7 @@ const TABS = [
 ];
 
 export function initInspector(el) {
+  describe('inspector', () => ({ props: shownTabs, act: frameActs }));
   root = el;
   root.addEventListener('click', (e) => {
     if (backgroundClick(e)) return;
@@ -54,7 +58,7 @@ export function initInspector(el) {
       pt.setAttribute('aria-expanded', String(planOpen.has(id)));
       return;
     }
-    const pj = e.target.closest('[data-plan-jump]');
+    const pj = e.composedPath()[0].closest?.('[data-plan-jump]');
     if (pj) {
       // Jumping to an earlier step is the user's choice: chat.js stops following
       // the stream, opens the step's folded run and scrolls to it.
@@ -62,7 +66,7 @@ export function initInspector(el) {
       return;
     }
     if (e.target.closest('[data-action="close-inspector"]')) setInspectorOpen(false);
-    if (e.target.closest('[data-action="compact"]')) {
+    if (e.composedPath()[0].closest?.('[data-action="compact"]')) {
       const v = activeView();
       if (v) transport.call('submit', { thread_id: v.id, op: { type: 'compact' } }).catch(() => {});
     }
@@ -71,11 +75,12 @@ export function initInspector(el) {
     on(ev, (id) => (ev === 'active' || id === state.activeId) && render());
   }
   onLang(render);
+  on('parts', render);
   // The Background tab follows processes and subagents (at most every 250 ms),
   // and its times tick while something runs.
   let pending = 0;
   const soon = () => {
-    if (!state.prefs.inspectorOpen || state.prefs.inspectorTab !== 'background' || pending) return;
+    if (!inspectorShown() || state.prefs.inspectorTab !== 'background' || pending) return;
     pending = setTimeout(() => {
       pending = 0;
       render();
@@ -87,24 +92,34 @@ export function initInspector(el) {
   // The once-a-second tick exists only while the Background tab is shown and
   // something runs (render() starts and stops it): no wakeups otherwise.
   syncTick = () => {
-    const need = state.prefs.inspectorOpen && state.prefs.inspectorTab === 'background' && backgroundCount() > 0;
+    const need = inspectorShown() && state.prefs.inspectorTab === 'background' && backgroundCount() > 0;
     if (need && !tickT) tickT = setInterval(() => (backgroundCount() ? soon() : syncTick()), 1000);
     else if (!need && tickT) {
       clearInterval(tickT);
       tickT = 0;
     }
   };
+  on('features', (id) => (id === 'inspector' || PANES.some((p) => p.id === id)) && showInspector());
   setInspectorOpen(state.prefs.inspectorOpen);
 }
 
 let tickT = 0;
 let syncTick = () => {};
 
+/** Switched off, or left out by the theme: there is none. Except while something runs in the background: here is where it stops. */
+export const inspectorOffered = () => (featureOn('inspector') && (TABS.some((x) => paneOffered(x.id)) || !!activeView()?.group)) || backgroundCount() > 0;
+/** A tab may be left out by the theme alone (`inspector.usage`: it shows the usage itself). */
+export const paneOffered = (id) => featureOn(`inspector.${id}`) || (id === 'background' && backgroundCount() > 0);
+export const inspectorShown = () => state.prefs.inspectorOpen && inspectorOffered();
+
 export function setInspectorOpen(open) {
   state.prefs.inspectorOpen = open;
   lsSet('inspectorOpen', open);
-  document.getElementById('stage').dataset.inspector = open ? 'open' : 'closed';
-  emit('inspector', open);
+  showInspector();
+}
+function showInspector() {
+  document.getElementById('stage').dataset.inspector = inspectorShown() ? 'open' : 'closed';
+  emit('inspector', inspectorShown());
   render();
 }
 
@@ -158,10 +173,8 @@ function planStepsHtml(items) {
   )}</ol>`;
 }
 
-function planCard(g, { pinned = false } = {}) {
-  const done = planDone(g);
-  const total = g.items.length;
-  const open = pinned || planOpen.has(g.id);
+/** What a plan's card says: its title, and when it ran. */
+function planFacts(g) {
   const timing = g.startedAt
     ? g.state === 'active'
       ? t('plan.startedElapsed', { t: hhmm(g.startedAt), d: ago(Date.now() - g.startedAt) })
@@ -170,6 +183,14 @@ function planCard(g, { pinned = false } = {}) {
         : hhmm(g.startedAt)
     : t('plan.turn', { n: g.turn || 1 });
   const title = (g.prompt || '').replace(/\s+/g, ' ').trim() || g.items[0]?.step || t('plan.untitled');
+  return { title, timing };
+}
+
+function planCard(g, { pinned = false } = {}) {
+  const done = planDone(g);
+  const total = g.items.length;
+  const open = pinned || planOpen.has(g.id);
+  const { title, timing } = planFacts(g);
   return html`
     <article class="pr-pcard" data-state="${g.state}" data-open="${open}" data-pinned="${pinned}">
       <button type="button" class="pr-pcard-head" data-plan-toggle="${g.id}" ${pinned ? 'disabled' : ''} aria-expanded="${open}">
@@ -190,9 +211,15 @@ function planCard(g, { pinned = false } = {}) {
     </article>`;
 }
 
+/** A tab with nothing to show, by the theme or as Prism draws it. */
+function emptyTab(key, glyph, title) {
+  if (hasPart('emptyState')) return partSlot('emptyState', `${key}:${getLang()}`, { icon: icon(glyph, 16).s, title }, {});
+  return html`<div class="pr-insp-empty">${icon(glyph, 20)}<span>${title}</span></div>`;
+}
+
 function planTab(view) {
   const all = planHistory(view);
-  if (!all.length) return html`<div class="pr-insp-empty">${icon('list-checks', 20)}<span>${t('plan.empty')}</span></div>`;
+  if (!all.length) return emptyTab('plan', 'list-checks', t('plan.empty'));
   const counts = { all: all.length, active: 0, done: 0, stopped: 0 };
   for (const g of all) counts[stateCat(g)] += 1;
   if (planFilter !== 'all' && !counts[planFilter]) planFilter = 'all';
@@ -208,10 +235,49 @@ function planTab(view) {
     d.items.push(g);
   }
   const dayLabel = (k) => (k === 'today' || k === 'yesterday' || k === 'earlier' ? t(`plan.day.${k}`) : k);
+  const filters = ['all', 'active', 'done', 'stopped'];
+  if (hasPart('planHistory')) {
+    const card = (g, pinned = false) => {
+      const { title, timing } = planFacts(g);
+      return {
+        id: g.id,
+        pinned,
+        title,
+        state: g.state,
+        stateLabel: t(`plan.state.${g.state}`),
+        done: planDone(g),
+        open: pinned || planOpen.has(g.id),
+        summary: [timing, t('plan.steps', { n: g.items.length }), g.updates > 1 ? t('plan.updates', { n: g.updates }) : ''].filter(Boolean).join(' · '),
+        items: planRows(g.items, g.state),
+        labels: planLabels(g.items, g.state),
+        elapsedMs: g.state === 'done' && g.startedAt && g.endedAt > g.startedAt ? g.endedAt - g.startedAt : null,
+        jump: g.userBlock != null ? { block: g.userBlock, label: t('plan.jump', { n: g.turn || 1 }) } : null,
+      };
+    };
+    const groups = days.map((d) => ({ label: dayLabel(d.k), cards: d.items.map((g) => card(g)) }));
+    if (showPin) groups.unshift({ label: t('plan.current'), cards: [card(pin, true)] });
+    const props = {
+      filter: planFilter,
+      filters: filters.map((id) => ({ id, label: t(`plan.filter.${id}`), count: counts[id], disabled: !counts[id] && id !== 'all' })),
+      groups,
+      none: groups.length ? '' : t('plan.noneFilter'),
+    };
+    return partSlot('planHistory', view.id, props, {
+      filter: (f) => {
+        planFilter = f;
+        render();
+      },
+      toggle: (id, on) => {
+        if (on) planOpen.add(id);
+        else planOpen.delete(id);
+        render();
+      },
+    });
+  }
   return html`
     <div class="pr-pfilter" role="tablist" data-glide-host>
-      ${['all', 'active', 'done', 'stopped'].map(
-        (f) => html`<button type="button" role="tab" data-glide-row data-plan-filter="${f}" data-active="${planFilter === f}" ${counts[f] || f === 'all' ? '' : 'disabled'}>${t(`plan.filter.${f}`)}<em>${counts[f]}</em></button>`,
+      ${filters.map(
+        (f) => html`<button type="button" role="tab" data-glide-row data-plan-filter="${f}" data-active="${planFilter === f}" ${counts[f] || f === 'all' ? '' : 'disabled'}>${t(`plan.filter.${f}`)}${counts[f] ? html`<em>${counts[f]}</em>` : ''}</button>`,
       )}
     </div>
     ${showPin ? html`<div class="pr-pgroup"><div class="pr-pgroup-label">${t('plan.current')}</div>${planCard(pin, { pinned: true })}</div>` : ''}
@@ -221,7 +287,16 @@ function planTab(view) {
 
 function cpTab(view) {
   const cps = [...(view?.checkpoints || [])].reverse();
-  if (!cps.length) return html`<div class="pr-insp-empty">${icon('history', 20)}<span>${t('cp.empty')}</span></div>`;
+  if (!cps.length) return emptyTab('checkpoints', 'history', t('cp.empty'));
+  if (hasPart('checkpoints')) {
+    const props = {
+      items: cps.map((cp) => ({ id: cp.id, label: cp.label, when: fmtDateTime(cp.created_at, getLang()), turn: t('cp.turn', { n: cp.turn }), hash: cp.id.slice(0, 10) })),
+      restoreLabel: t('cp.restore'),
+      icon: icon('undo', 12).s,
+      disabled: !!view.running,
+    };
+    return partSlot('checkpoints', view.id, props, { restore: (id) => restoreCheckpoint(view, cps.find((c) => c.id === id)) });
+  }
   return html`
     <ol class="pr-timeline">
       ${cps.map(
@@ -242,6 +317,22 @@ function usageTab(view) {
   const s = usageSnapshot(view);
   const total = s.total || {};
   const last = view?.usage?.last || {};
+  if (hasPart('usagePanel') && s.win) {
+    const rows = (u, keys) => keys.map(([id, key]) => ({ label: t(`usage.${key}`), value: fmtTokens(u[id]) }));
+    const props = {
+      used: s.used,
+      limit: s.win,
+      // What the window holds, in the order Prism's bar shows it.
+      segments: s.ratios.map((r, i) => ({ id: String(i), label: t(['usage.cached', 'usage.input', 'usage.output'][i]), tokens: Math.round(r * s.win) })),
+      groups: [
+        { label: t('usage.total'), value: fmtUsd(s.cost), rows: rows(total, [['input_tokens', 'input'], ['output_tokens', 'output'], ['cached_input_tokens', 'cached'], ['reasoning_tokens', 'reasoning']]) },
+        { label: t('usage.last'), value: s.rate ? `${s.rate.toFixed(1)} tok/s` : '', rows: rows(last, [['input_tokens', 'input'], ['output_tokens', 'output']]) },
+      ],
+      compact: { label: t('usage.compact'), disabled: !view || !!view.running },
+      labels: { context: t('usage.context'), of: t('usage.of'), left: t('usage.left'), used: t('usage.context'), free: t('usage.free') },
+    };
+    return partSlot('usagePanel', view?.id || '', props, {});
+  }
   return html`
     <div class="pr-insp-sec">
       <div class="pr-insp-sec-head"><span>${t('usage.context')}</span><span class="pr-mono">${fmtTokens(s.used)} / ${s.win ? fmtTokens(s.win) : '?'}</span></div>
@@ -274,26 +365,47 @@ export function render() {
   syncTick();
   // Closed: nothing to draw (opening renders it). Runs send plan, usage and
   // session events many times a minute, and each rebuilt the whole panel.
-  if (!root || !state.prefs.inspectorOpen) return;
+  if (!root || !inspectorShown()) return;
   const view = activeView();
   // A group conversation has a Group tab first (members, budgets, shared plan).
-  const tabs = view?.group ? [{ id: 'group', icon: 'agents' }, ...TABS] : TABS;
+  const tabs = [...(view?.group ? [{ id: 'group', icon: 'agents' }] : []), ...TABS.filter((x) => paneOffered(x.id))];
   let tab = state.prefs.inspectorTab;
-  if (tab === 'group' && !view?.group) tab = 'plan';
+  if (!tabs.some((x) => x.id === tab)) tab = (tabs.find((x) => x.id !== 'group') || tabs[0])?.id;
   const body = tab === 'group' ? groupTabHtml(view) : tab === 'checkpoints' ? cpTab(view) : tab === 'usage' ? usageTab(view) : tab === 'background' ? backgroundTabHtml(view) : planTab(view);
   const counts = { plan: view?.plan?.length || 0, background: backgroundCount(view), checkpoints: view?.checkpoints?.length || 0, usage: 0, group: view?.questions?.length || 0 };
   setHtml(
     root,
     html`
       <div class="pr-insp-head">
-        <div class="pr-insp-tabs" role="tablist">
+        ${hasPart('inspectorTabs')
+          ? partSlot('inspectorTabs', 'insp', { value: tab, items: tabs.map((x) => ({ id: x.id, label: t(`inspector.${x.id}`), icon: icon(x.icon, 13).s, count: counts[x.id] || 0 })) }, {
+              tab: (id) => {
+                state.prefs.inspectorTab = id;
+                lsSet('inspectorTab', id);
+                render();
+              },
+            })
+          : html`<div class="pr-insp-tabs" role="tablist">
           ${tabs.map(
             (x) => html`<button type="button" role="tab" data-tab="${x.id}" data-testid="insp-tab-${x.id}" data-active="${tab === x.id}" aria-selected="${tab === x.id}" title="${t(`inspector.${x.id}`)}">${icon(x.icon, 12)}<span>${t(`inspector.${x.id}`)}</span>${counts[x.id] ? html`<em>${counts[x.id]}</em>` : ''}</button>`,
           )}
-        </div>
+        </div>`}
         <button type="button" class="ag-v2-collapse-btn" data-action="close-inspector" aria-label="${t('common.close')}">${icon('x-close', 13)}</button>
       </div>
       <div class="pr-insp-body ag-v2-scroll">${body}</div>`,
   );
   if (tab === 'group') fillGroupTab(root, view);
+  shownTabs = { value: tab, tabs: tabs.map((x) => ({ id: x.id, label: t(`inspector.${x.id}`), icon: icon(x.icon, 13).s, count: counts[x.id] || 0 })), closeLabel: t('common.close') };
+  redraw('inspector');
 }
+
+// A theme's inspector frame (part `inspector`): its tabs as data, its page a piece.
+let shownTabs = { value: '', tabs: [], closeLabel: '' };
+const frameActs = {
+  tab(id) {
+    state.prefs.inspectorTab = id;
+    lsSet('inspectorTab', id);
+    render();
+  },
+  close: () => root.querySelector('[data-action="close-inspector"]')?.click(),
+};

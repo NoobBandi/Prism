@@ -119,6 +119,23 @@ export async function removeProject(project) {
 }
 
 /** Menu for choosing the folder of a new chat (composer chip). */
+/** The same choices as data, for a theme's menu. */
+export function folderChoices() {
+  const projects = state.projects || [];
+  const recent = recentFolders();
+  const cur = state.noFolder ? null : norm(state.cwd);
+  const item = (path, name, sub, icon) => ({ id: 'pick', path, name, sub, icon, current: norm(path) === cur });
+  const actions = [{ id: 'open', path: '', name: t('folder.open'), icon: 'open' }];
+  if (!projectFor(state.cwd) && !state.noFolder) actions.push({ id: 'project', path: '', name: t('folder.newProject'), icon: 'project' });
+  return [
+    { id: 'none', items: [{ id: 'none', path: '', name: t('folder.none'), sub: t('folder.noneSub'), icon: 'scratch', current: !!state.noFolder }] },
+    { id: 'projects', label: t('folder.projects'), items: projects.map((p) => item(p.cwd, p.name, `${shortPath(p.cwd)}/${basename(p.cwd)}`, 'folder')) },
+    { id: 'recent', label: t('folder.recent'), items: recent.map((r) => item(r.path, basename(r.path) || r.path, shortPath(r.path), 'history')) },
+    { id: 'current', items: !projects.length && !recent.length && state.cwd && !isScratch(state.cwd) ? [item(state.cwd, basename(state.cwd) || state.cwd, shortPath(state.cwd), 'folder')] : [] },
+    { id: 'actions', items: actions },
+  ].filter((g) => g.items.length);
+}
+
 export function folderMenuHtml() {
   const projects = state.projects || [];
   const recent = recentFolders();

@@ -9,6 +9,7 @@
 
 import { state, emit, on } from './state.js';
 import { html, morph, $, lsGet, lsSet } from './util.js';
+import { describe, redraw, pressOn } from './theme-hooks.js';
 import { icon } from './icons.js';
 import { t, onLang } from './i18n.js';
 import { confirmDialog } from './dialogs.js';
@@ -332,8 +333,165 @@ export function initSidebar(el, acts) {
   on('sidebar-toggle', toggleCollapsed);
   on('update', render);
   onLang(render);
+  on('parts', render); // (its icons may be the theme's)
+  describe('sidebar', sidebarPart);
   render();
 }
+
+// ── A theme's sidebar (part `sidebar`) ──────────────────────────────────────
+// The whole column as plain data, to arrange as it likes. What it does goes
+// through the same handler as Prism's own buttons.
+
+/** What Prism's own click handler is asked for, without its button. */
+const press = (data) => pressOn(root, data);
+
+const time = (x) => x.updated_at || x.created_at;
+
+function chatModel(th) {
+  if (th.kind === 'image') return imageModel(th);
+  const running = isRunning(th.id);
+  const kw = !running && runStatusOf(th.id, th.persistent);
+  return {
+    id: th.id,
+    kind: 'chat',
+    title: th.title || t('sidebar.untitled'),
+    tip: th.cwd || '',
+    time: time(th) || '',
+    active: th.id === state.activeId && state.view === 'chat',
+    running,
+    pinned: isPinned(th.id),
+    selected: selected.has(th.id),
+    kw: KW_ROW[kw] ? { state: kw, label: t(KW_ROW[kw][1]), icon: icon(KW_ROW[kw][0], 11).s } : null,
+    badge: null,
+  };
+}
+
+function imageModel(s) {
+  const thumb = s.cover ? cachedThumb(s.cover) : null;
+  return {
+    id: s.id,
+    kind: 'image',
+    title: s.title || t('ig.new'),
+    time: time(s) || '',
+    active: state.view === 'images' && state.activeImage === s.id,
+    running: !!s.pending,
+    thumb: thumb || '',
+    fresh: !!s.isNew,
+  };
+}
+
+/** `[{id, label, rows}]`, newest first; empty spans left out. */
+const dated = (list, model) => ['today', 'week', 'older']
+  .map((id) => ({ id, label: t(`sidebar.${id}`), rows: list.filter((x) => group(time(x)) === id).map(model) }))
+  .filter((g) => g.rows.length);
+
+function sidebarModel() {
+  const q = query.trim().toLowerCase();
+  const u = updateState();
+  const projects = (state.projects || []).map((p) => {
+    const all = chatsOf(p).filter((th) => !isGroupThread(th) && matches(th, q));
+    return {
+      id: p.id,
+      name: p.name,
+      tip: p.cwd,
+      open: q ? true : openProjects.has(p.id),
+      current: currentProject()?.id === p.id,
+      running: all.some((th) => isRunning(th.id)),
+      showAll: showAll.has(p.id) || !!q,
+      preview: PREVIEW,
+      rows: all.map(chatModel),
+      match: !q || all.length > 0 || p.name.toLowerCase().includes(q),
+    };
+  }).filter((p) => p.match);
+  const pins = (state.pins || []).map((id) => state.threads.find((th) => th.id === id)).filter((th) => th && !isGroupThread(th) && matches(th, q));
+  const byTime = (a, b) => String(time(b)).localeCompare(String(time(a)));
+  const loose = state.threads.filter((th) => !isGroupThread(th) && !projectFor(th.cwd) && !isPinned(th.id) && matches(th, q)).sort(byTime);
+  const images = featureOn('images') ? imageRows(q).sort(byTime) : null;
+  const shown = u.info && !u.hidden && ['available', 'downloading', 'installing', 'restarting', 'error'].includes(u.status);
+  return {
+    collapsed: !!state.prefs.sidebarCollapsed,
+    title: 'Prism',
+    newChat: { label: t('sidebar.new'), icon: icon('sparkles-pen', 14).s, kbd: '⌘N', active: state.view === 'home' },
+    places: places().map((n) => ({ id: n.id, label: t(n.label), icon: icon(n.icon, 14).s, active: state.view === n.id, live: n.id === 'groups' && groupsLive() })),
+    mark: 'assets/logo.webp',
+    settings: { label: t('sidebar.settings'), icon: icon('settings-gear', 14).s, kbd: '⌘,', active: !!state.settingsOpen, update: !!u.info && u.status !== 'latest' },
+    query,
+    pinned: pins.map(chatModel),
+    projects,
+    chats: dated(loose, chatModel),
+    images: images && dated(images, imageModel),
+    works: (state.imageSessions || []).length ? { label: t('ig.works'), active: state.view === 'images' && state.imagesPage === 'works' } : null,
+    select: selecting ? { count: [...selected].filter((id) => state.threads.some((th) => th.id === id)).length } : null,
+    update: shown ? {
+      version: u.info.version,
+      status: u.status,
+      title: t('upd.available', { v: u.info.version }),
+      line: u.status === 'error' ? t('upd.retry') : u.status === 'downloading' ? (u.waiting ? t('upd.waiting') : t('upd.downloading')) : u.status === 'installing' ? t('upd.installing') : u.status === 'restarting' ? t('upd.restarting') : t('upd.action'),
+      percent: u.total ? Math.min(100, Math.round((u.got / u.total) * 100)) : null,
+      busy: ['downloading', 'installing', 'restarting'].includes(u.status),
+      error: u.status === 'error' ? String(u.error || '') : '',
+    } : null,
+    empty: q && !projects.length && !loose.length && !pins.length && !images?.length ? t('sidebar.noMatch', { q }) : '',
+    labels: {
+      pinned: t('pin.section'), projects: t('proj.section'), chats: t('proj.chats'), images: t('ig.section'),
+      noChats: t('sidebar.empty'), noImages: t('ig.empty'), noProjectChats: t('proj.empty'),
+      search: t('sidebar.search'), clear: t('sidebar.clear'),
+      collapse: t('sidebar.collapse'), expand: t('sidebar.expand'),
+      newProject: t('pp.new'), newProjectChat: t('proj.newChat'), more: t('proj.more'), openProject: t('pp.openPage'), editProject: t('proj.edit'), removeProject: t('proj.remove'),
+      showAll: t('proj.showAll', { n: '{n}' }), showLess: t('proj.showLess'),
+      copyId: t('sidebar.copyId'), delete: t('sidebar.delete'), deleteImage: t('ig.delete'),
+      select: t('sel.start'), selectAll: t('sel.all'), selectNone: t('sel.none'), selectDelete: t('sel.delete'), done: t('sel.done'),
+      selected: t('sel.count', { n: '{n}' }), updateLater: t('upd.later'), running: t('sel.running'),
+    },
+  };
+}
+
+/** The row Prism drew for a conversation: its right-click menu is asked there. */
+const rowOf = (id) => root.querySelector(`[data-testid="conversation-row-sidebar"][data-id="${CSS.escape(id)}"]`);
+
+const sidebarActs = {
+  newChat: () => press({ action: 'new' }),
+  place: (id) => press({ action: places().find((n) => n.id === id)?.action || '' }),
+  settings: () => press({ action: 'settings' }),
+  collapse: toggleCollapsed,
+  search(text) {
+    query = text;
+    searchOpen = !!text;
+    render();
+  },
+  open: (id) => press({ action: 'open', id }),
+  openImage: (id) => press({ action: 'open-image', id }),
+  remove: (id) => press({ action: 'delete', id }),
+  removeImage: (id) => press({ action: 'delete-image', id }),
+  copyId: (id) => threadAction('copy-id', id),
+  copyPath: (id) => threadAction('copy-path', id),
+  pin: (id, on) => threadAction(on ? 'pin' : 'unpin', id),
+  rename: (id) => threadAction('rename', id),
+  export: (id, kind) => threadAction(kind === 'json' ? 'export-json' : 'export-md', id),
+  menu(id, x, y) {
+    const row = rowOf(id) || root;
+    if (row === root) return;
+    row.dispatchEvent(new MouseEvent('contextmenu', { clientX: x, clientY: y, bubbles: true, cancelable: true }));
+  },
+  toggleProject: (pid) => press({ action: 'proj-toggle', pid }),
+  showAll: (pid) => press({ action: 'proj-all', pid }),
+  newProject: () => press({ action: 'proj-add' }),
+  projectChat: (pid) => press({ action: 'proj-chat', pid }),
+  projectPage: (pid) => press({ action: 'proj-page', pid }),
+  editProject: (pid) => press({ action: 'proj-edit', pid }),
+  removeProject: (pid) => press({ action: 'proj-remove', pid }),
+  works: () => press({ action: 'image-works' }),
+  select: (id) => (selecting ? press({ action: 'toggle-select', id }) : startSelect(id)),
+  selectMany(ids) {
+    press({ action: 'select-group', ids: ids.join(',') });
+  },
+  selectDelete: deleteSelected,
+  selectDone: endSelect,
+  update: () => press({ action: 'update-install' }),
+  updateLater: () => press({ action: 'update-hide' }),
+};
+
+const sidebarPart = () => ({ props: sidebarModel(), act: sidebarActs });
 
 let movingT = 0;
 function toggleCollapsed() {
@@ -662,6 +820,7 @@ function renderSessions() {
   const bar = $('.pr-sel-bar-slot', root);
   if (bar) morph(bar, selectBarHtml());
   hydrateThumbs();
+  redraw('sidebar');
 }
 
 function render() {
@@ -677,4 +836,5 @@ function render() {
         <div class="pr-panel-inner">${mainLevelHtml()}</div>
       </div>`,
   );
+  redraw('sidebar');
 }
