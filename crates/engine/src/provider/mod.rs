@@ -13,6 +13,7 @@ pub mod anthropic;
 pub mod catalog;
 pub mod common;
 pub mod gemini;
+pub mod kinds;
 pub mod local;
 pub mod openai_compat;
 pub mod openai_responses;

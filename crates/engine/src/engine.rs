@@ -38,7 +38,7 @@ use crate::agent::{self, CheckpointOpener, Services, ThreadEnv};
 use crate::context::DEFAULT_CONTEXT_WINDOW;
 use crate::provider::catalog::{self, ModelCatalog};
 use crate::provider::common::LIST_TIMEOUT;
-use crate::provider::local;
+use crate::provider::{kinds, local};
 use crate::provider::{build_provider, contextualize, Provider, ProviderError};
 use crate::store::{checkpoint, ThreadStore};
 use crate::tools::ToolRegistry;
@@ -1179,7 +1179,7 @@ impl Engine {
         let pc = cfg.provider(&provider)?;
         let model = match model {
             Some(m) => m.to_string(),
-            None => match (&default, pc.enabled_models.first()) {
+            None => match (&default, pc.enabled_models.iter().find(|m| kinds::chats(pc, m))) {
                 (Some(d), _) if d.provider == provider => d.model.clone(),
                 (_, Some(m)) => m.clone(),
                 _ => bail!("no model specified for provider '{provider}' (set a default model or enable models)"),
@@ -1451,11 +1451,14 @@ impl Engine {
                         .filter(|d| d.provider == provider_id)
                         .map(|d| d.model.clone())
                 })
-                .or_else(|| pc.as_ref().and_then(|p| p.enabled_models.first().cloned()))
+                .or_else(|| {
+                    let other = |id: &str| listed.iter().any(|m| m.id == id && !m.chats());
+                    pc.as_ref().and_then(|p| p.enabled_models.iter().find(|id| !other(id)).cloned())
+                })
                 .or_else(|| {
                     listed
                         .iter()
-                        .find(|m| m.outputs_image != Some(true))
+                        .find(|m| m.chats() && m.outputs_image != Some(true))
                         .map(|m| m.id.clone())
                 })
         };
@@ -1981,7 +1984,7 @@ impl Engine {
 pub fn suggest_models(pc: &ProviderConfig, remote: &[ModelInfo]) -> Vec<String> {
     let chat: Vec<&ModelInfo> = remote
         .iter()
-        .filter(|m| m.outputs_image != Some(true))
+        .filter(|m| m.chats() && m.outputs_image != Some(true))
         .collect();
     if pc.server.is_some() {
         return chat.iter().take(20).map(|m| m.id.clone()).collect();

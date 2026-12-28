@@ -31,6 +31,8 @@ enabled_models = ["qwen3:32b"]
 [providers.ollama-lan.model_overrides."qwen3:32b"]
 context = 32768                      # the window you gave the server
 tools = true                         # also: vision, reasoning, max_output, name
+kind = "chat"                        # what it is for, when Prism has it wrong: chat, image, video, speech,
+                                     #   transcription, music, embedding, rerank, realtime
 ```
 
 Older configs keep loading: `default_provider`/`default_model`, `models` and `context_windows` are migrated to the shape above on the next save.

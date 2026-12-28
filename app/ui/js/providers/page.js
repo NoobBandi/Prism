@@ -19,7 +19,7 @@ import { icon, modelLogo, splitModelId, vendorName, shortModelName } from '../ic
 import { t } from '../i18n.js';
 import { confirmDialog } from '../dialogs.js';
 import {
-  providersMap, presetFor, isSelfHosted, enabledOf, hostOf, hostPort, statusOf, dotHtml, logoHtml, picon, capsHtml,
+  providersMap, presetFor, isSelfHosted, enabledOf, hostOf, hostPort, statusOf, dotHtml, logoHtml, picon, capsHtml, chats, KIND_ICON,
   ctxText, ctxLow, loadModels, dropModels, refreshChangedModels, keyChanged, verifyResults, parseErr, describeError, errorBoxHtml, errorLine,
   warningsHtml, codeify, loadPresets, enableSuggested, reloadConfig, defaultRef, serverName, urlErrHtml, presetsNow, presetById,
 } from './core.js';
@@ -532,6 +532,9 @@ export async function onProvidersChange(e) {
       if (w.join() !== (p.web_tools || []).join()) await upsert(sel, { web_tools: w.length ? w : null }, { quiet: false });
       break;
     }
+    case 'ov-kind':
+      await setOverride(sel, el.dataset.model, { kind: v || null });
+      break;
     case 'ov-ctx': {
       const n = v ? Math.round(Number(v.replace(/k$/i, '')) * (/k$/i.test(v) ? 1024 : 1)) : null;
       await setOverride(sel, el.dataset.model, { context: n });
@@ -842,6 +845,12 @@ function advancedHtml(pid, p) {
     return html`<button type="button" class="pv-tri" data-pv="ov-cap" data-pid="${pid}" data-model="${m}" data-cap="${cap}" data-state="${v === true ? 'on' : v === false ? 'off' : 'auto'}" title="${t('pv.ovCapTip')}">${label}<b>${v === true ? t('pv.ov.on') : v === false ? t('pv.ov.off') : t('pv.ov.auto')}</b></button>`;
   };
   const known = new Map((state.models.get(pid)?.models || []).map((m) => [m.id, m]));
+  // What Prism takes it for stands in the first choice, as long as you haven't said.
+  const kindSelect = (m) => {
+    const own = ov[m]?.kind || '';
+    const auto = own ? t('pv.ov.auto') : t('pv.kindAuto', { kind: t(`pv.kind.${known.get(m)?.kind || 'chat'}`) });
+    return html`<select class="pv-input pv-select pv-ov-kind" data-pv-f="ov-kind" data-model="${m}" title="${t('pv.kindTip')}" aria-label="${t('pv.kindTip')}"><option value="" ${own ? '' : 'selected'}>${auto}</option>${Object.keys(KIND_ICON).map((k) => html`<option value="${k}" ${k === own ? 'selected' : ''}>${t(`pv.kind.${k}`)}</option>`)}</select>`;
+  };
   return html`<section class="pv-card pv-adv" data-open="${adv}">
     <button type="button" class="pv-adv-head" data-pv="adv" aria-expanded="${adv}">${icon(adv ? 'chevron-down' : 'chevron-right', 13)}<span class="pv-ctitle">${t('pv.advanced')}</span>${adv ? '' : html`<span class="pv-muted">${t('pv.advancedSub')}</span>`}</button>
     ${adv
@@ -851,7 +860,7 @@ function advancedHtml(pid, p) {
           ${p.kind === 'openai_compat' ? fieldRow(t('pv.webTools'), html`<input class="pv-input pr-mono" data-pv-f="web-tools" value="${(p.web_tools || []).join(', ')}" placeholder="ts_web_search, ts_web_fetch" spellcheck="false" autocapitalize="off" /><div class="pv-help">${t('pv.webToolsHelp')}</div>`) : ''}
           ${p.auth === 'none' && !p.location ? '' : fieldRow(t('pv.env'), html`<input class="pv-input pr-mono" data-pv-f="env" value="${p.api_key_env || ''}" placeholder="${presetFor(p)?.env || 'MY_API_KEY'}" spellcheck="false" /><div class="pv-help">${t('pv.envHelp')}</div>`)}
           ${fieldRow(t('pv.overrides'), enabled.length
-            ? html`<div class="pv-ov">${enabled.map((m) => html`<div class="pv-ov-row" data-key="ov-${m}"><span class="pr-mono pv-ov-id">${m}</span><input class="pv-input pr-mono pv-ov-ctx" data-pv-f="ov-ctx" data-model="${m}" value="${ov[m]?.context ?? ''}" placeholder="${known.get(m)?.context_window ? ctxText({ context_window: known.get(m).context_window }) : 'context'}" title="${t('pv.ovCtxTip')}" />${capBtn(m, 'tools')}${capBtn(m, 'vision')}${capBtn(m, 'reasoning')}${samplingButtonHtml(pid, m, ov[m])}</div>${samplingPanelHtml(pid, m, ov[m])}`)}</div><div class="pv-help">${t('pv.overridesHelp')}</div>`
+            ? html`<div class="pv-ov">${enabled.map((m) => html`<div class="pv-ov-row" data-key="ov-${m}" data-chats="${chats(known.get(m))}"><span class="pr-mono pv-ov-id" title="${m}">${m}</span>${kindSelect(m)}<input class="pv-input pr-mono pv-ov-ctx" data-pv-f="ov-ctx" data-model="${m}" value="${ov[m]?.context ?? ''}" placeholder="${known.get(m)?.context_window ? ctxText({ context_window: known.get(m).context_window }) : 'context'}" title="${t('pv.ovCtxTip')}" />${capBtn(m, 'tools')}${capBtn(m, 'vision')}${capBtn(m, 'reasoning')}${samplingButtonHtml(pid, m, ov[m])}</div>${samplingPanelHtml(pid, m, ov[m])}`)}</div><div class="pv-help">${t('pv.overridesHelp')}</div>`
             : html`<div class="pv-muted is-text">${t('pv.overridesNone')}</div>`)}
           ${fieldRow('', html`<button type="button" class="pv-btn is-danger" data-pv="delete" data-pid="${pid}">${icon('trash', 13)}<span>${t('pv.delete')}</span></button><div class="pv-help">${t('pv.deleteHelp')}</div>`, 'is-danger')}
         </div>`

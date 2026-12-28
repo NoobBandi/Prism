@@ -231,6 +231,9 @@ impl Quirks {
 pub struct ModelOverride {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// What the model is for, when Prism has it wrong.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<prism_protocol::ModelKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

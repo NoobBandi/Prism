@@ -579,6 +579,7 @@ html[data-shell="tauri"] .pr-sb-brand { display: none; }
 .pr-mrow-fav[data-fav="true"] svg { fill: currentColor; }
 .pr-mrow-fav:active { transform: scale(0.85); }
 .pr-fk .pr-mrow-check { width: 13px; }
+[data-glide-host]:has(.pr-picker-empty) > .pr-glide { opacity: 0; }
 .pr-fk .pr-picker-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 40px 16px; text-align: center; font-size: 12px; color: var(--placeholder); }
 .pr-fk .pr-period-err { display: flex; align-items: center; gap: 6px; padding: 8px 10px; font-size: 11.5px; }
 

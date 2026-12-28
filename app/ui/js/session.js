@@ -4,7 +4,7 @@
 import { state, activeView, emit } from './state.js';
 import { transport } from './transport.js';
 import { t } from './i18n.js';
-import { levelsFor, nearest, rememberEffort, rememberedEffort } from './reasoning.js';
+import { levelsFor, modelInfo, nearest, rememberEffort, rememberedEffort } from './reasoning.js';
 
 export function current() {
   const v = activeView();
@@ -111,6 +111,8 @@ export async function setPolicy(policy) {
   if (activeView()) await submit({ type: 'set_approval_policy', policy });
 }
 
+/** Not known to be for something other than conversations. */
+const chats = (pid, id) => ['chat', undefined, null].includes(modelInfo(pid, id)?.kind);
 const enabledOf = (p) => (Array.isArray(p?.enabled_models) ? p.enabled_models : Array.isArray(p?.models) ? p.models : []);
 
 /** Default {provider, model} for a new thread: the config default when its
@@ -118,9 +120,9 @@ const enabledOf = (p) => (Array.isArray(p?.enabled_models) ? p.enabled_models : 
 function derivedDefault(c) {
   const providers = c.providers || {};
   const d = c.default?.provider ? c.default : c.default_provider ? { provider: c.default_provider, model: c.default_model } : null;
-  if (d?.provider && providers[d.provider]) return { provider: d.provider, model: d.model || enabledOf(providers[d.provider])[0] || null };
+  if (d?.provider && providers[d.provider]) return { provider: d.provider, model: d.model || enabledOf(providers[d.provider]).find((id) => chats(d.provider, id)) || null };
   for (const [pid, p] of Object.entries(providers)) {
-    const m = enabledOf(p)[0];
+    const m = enabledOf(p).find((id) => chats(pid, id));
     if (m) return { provider: pid, model: m };
   }
   const first = Object.keys(providers)[0] || null;
@@ -141,14 +143,14 @@ export function resetDraftFromConfig() {
   });
 }
 
-/** After a config change: keep the draft model while its provider still
- *  exists, otherwise re-derive it from the (new) default. Returns true when
- *  the draft changed. */
+/** After a config change, or once a provider's list is in: keep the draft model
+ *  while its provider still exists and it can chat, otherwise re-derive it from
+ *  the (new) default. Returns true when the draft changed. */
 export function rederiveDraft() {
   const c = state.config || {};
   const d = state.draft;
   const p = d.provider && c.providers?.[d.provider];
-  if (p && d.model) return false;
+  if (p && d.model && chats(d.provider, d.model)) return false;
   const next = derivedDefault(c);
   if (next.provider === d.provider && next.model === d.model) return false;
   Object.assign(d, { provider: next.provider, model: next.model, context_window: null });

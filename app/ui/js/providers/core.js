@@ -366,9 +366,20 @@ export function logoHtml(src, size = 16) {
   return html`<span class="pv-logo is-glyph">${picon(self ? 'server' : custom ? 'code' : 'cube', size)}</span>`;
 }
 
-/** Monochrome capability icons (tools / vision / reasoning) + an 「未驗證」 dot. */
+/** What a model can be for besides conversations, with its icon. */
+export const KIND_ICON = { chat: 'message', transcription: 'mic', speech: 'speaker', image: 'image', video: 'film', music: 'music', embedding: 'vector', rerank: 'sort', realtime: 'live' };
+/** Can hold a conversation (a model nobody says anything about counts as one that can). */
+export const chats = (m) => !m?.kind || m.kind === 'chat';
+/** The ids of a provider's enabled models that can. */
+export const chatIds = (pid, p = providersMap()[pid]) => {
+  const other = new Set((state.models.get(pid)?.models || []).filter((m) => !chats(m)).map((m) => m.id));
+  return enabledOf(p).filter((id) => !other.has(id));
+};
+
+/** Monochrome capability icons (tools / vision / reasoning) + an 「未驗證」 dot; what it is for when that isn't talking. */
 export function capsHtml(m, { labels = false } = {}) {
   if (!m) return '';
+  if (!chats(m)) return html`<span class="pv-cap" data-kind="${m.kind}" title="${t('pv.kindTip')}">${icon(KIND_ICON[m.kind] || 'cube', 12)}${labels ? html`<span>${t(`pv.kind.${m.kind}`)}</span>` : ''}</span>`;
   const cap = (on, ico, key) => (on ? html`<span class="pv-cap" title="${t(key)}">${picon(ico, 12)}${labels ? html`<span>${t(key)}</span>` : ''}</span>` : '');
   return html`${cap(m.supports_tools, 'wrench', 'pv.cap.tools')}${cap(m.supports_images, 'eye', 'pv.cap.vision')}${cap(m.supports_reasoning, 'sparkle', 'pv.cap.reasoning')}${m.verified === false ? html`<span class="pv-unverified" title="${t('pv.unverifiedTip')}"><i></i>${labels ? t('pv.unverified') : ''}</span>` : ''}`;
 }
@@ -478,7 +489,7 @@ export async function enableSuggested(pid, { preferred = [] } = {}) {
       const all = [...(s.added || []), ...(s.unchanged || [])];
       pick = preferred.filter((id) => all.some((m) => m.id === id));
       if (!pick.length) pick = (s.suggested || []).slice(0, 6);
-      if (!pick.length) pick = all.filter((m) => m.supports_tools !== false).slice(0, 3).map((m) => m.id);
+      if (!pick.length) pick = all.filter((m) => chats(m) && m.supports_tools !== false).slice(0, 3).map((m) => m.id);
     } catch {}
     if (pick.length) {
       await transport.call('upsert_provider', { id: pid, provider: { enabled_models: pick } });

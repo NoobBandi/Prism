@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use prism_config::{endpoint, servers, ConfigWarning, Location, ProviderConfig, ProviderKind};
-use prism_protocol::{Effort, ErrorCode, ModelInfo, ProviderErrorInfo, ReasoningCaps};
+use prism_protocol::{Effort, ErrorCode, ModelInfo, ModelKind, ProviderErrorInfo, ReasoningCaps};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -462,6 +462,9 @@ pub fn apply_ollama_show(m: &mut ModelInfo, show: &Value, cloud: bool) {
         .and_then(|c| c.as_array())
         .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
         .unwrap_or_default();
+    if caps.contains(&"embedding") && !caps.contains(&"completion") {
+        m.kind = Some(ModelKind::Embedding);
+    }
     if !caps.is_empty() {
         m.supports_tools = Some(caps.contains(&"tools"));
         m.supports_images = Some(caps.contains(&"vision"));
@@ -585,6 +588,10 @@ pub fn apply_lmstudio(m: &mut ModelInfo, it: &Value) {
     }
     if let Some(n) = it.get("display_name").and_then(|x| x.as_str()) {
         m.name = Some(n.to_string());
+    }
+    // "embedding" (0.4+) or "embeddings" (v0).
+    if it.get("type").and_then(|t| t.as_str()).is_some_and(|t| t.starts_with("embedding")) {
+        m.kind = Some(ModelKind::Embedding);
     }
     match it.get("capabilities") {
         Some(Value::Object(c)) => {
@@ -735,6 +742,14 @@ pub fn apply_lemonade(m: &mut ModelInfo, it: &Value) {
     m.context_max = it.get("max_context_window").and_then(|x| x.as_u64());
     if let Some(labels) = it.get("labels").and_then(|l| l.as_array()) {
         let l: Vec<&str> = labels.iter().filter_map(|x| x.as_str()).collect();
+        m.kind = l.iter().find_map(|x| match *x {
+            "embeddings" => Some(ModelKind::Embedding),
+            "reranking" => Some(ModelKind::Rerank),
+            "transcription" => Some(ModelKind::Transcription),
+            "tts" => Some(ModelKind::Speech),
+            "image" => Some(ModelKind::Image),
+            _ => None,
+        });
         m.supports_tools = Some(l.iter().any(|x| x.contains("tool")));
         m.supports_images = Some(l.contains(&"vision"));
         let r = l.contains(&"reasoning");

@@ -46,7 +46,12 @@
 .gp-rstats:focus-visible { color: var(--muted-foreground); }
 
 /* ── Settings › Provider › 進階 › 覆寫: 取樣參數 ─────────────────────────── */
-.pv-ov-row { grid-template-columns: minmax(0, 1fr) 84px repeat(4, auto); }
+/* The name and what the model is for; below them what only a chat model has. */
+.pv-ov-row { display: flex; flex-wrap: wrap; gap: 6px 7px; padding: 8px 0; }
+.pv-ov-row .pv-ov-id { flex: 1 1 calc(100% - 180px); min-width: 0; }
+.pv-ov-row .pv-ov-kind { height: 26px; width: 172px; min-width: 0; background-position: calc(100% - 13px) 11px, calc(100% - 9px) 11px; font-size: var(--ag-fs-caption); }
+/* The rest is about conversations. */
+.pv-ov-row[data-chats="false"] :is(.pv-ov-ctx, .pv-tri) { display: none; }
 .pv-samp-btn svg { color: var(--placeholder); margin-left: -2px; }
 .pv-samp-btn[aria-expanded="true"] { border-color: var(--border-strong); color: var(--secondary-foreground); }
 .pv-samp {

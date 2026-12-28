@@ -17,7 +17,7 @@ import { toggleFeature, featuresPageHtml } from './features.js';
 import { setEnabled as setMascot, setPresence } from './mascot.js';
 import { rippleInvalidate } from './ripple.js';
 import { applyPowerSaver } from './power.js';
-import { parseErr, errorLine, enabledOf, defaultRef, providerLabel, loadModels } from './providers/core.js';
+import { parseErr, errorLine, enabledOf, chatIds, chats, defaultRef, providerLabel, loadModels } from './providers/core.js';
 import {
   initProvidersPage, providersPageHtml, onProvidersOpen, onProvidersClick, onProvidersInput, onProvidersChange, onProvidersKey,
 } from './providers/page.js';
@@ -396,7 +396,7 @@ async function onChange(e, reloadConfig) {
     case 'default_provider': {
       if (!el.value) return;
       const p = next.providers?.[el.value];
-      const model = enabledOf(p)[0] || state.models.get(el.value)?.models?.[0]?.id;
+      const model = chatIds(el.value, p)[0] || state.models.get(el.value)?.models?.find(chats)?.id;
       if (!model) {
         loadModels(el.value).then(() => render());
         emit('toast', { level: 'info', text: t('gen.pickModelFirst') });
@@ -428,7 +428,7 @@ async function onChange(e, reloadConfig) {
       break;
     case 'translator_provider':
       if (!el.value) delete next.translator;
-      else next.translator = { provider: el.value, model: next.translator?.model || enabledOf(next.providers?.[el.value])[0] || '', target_language: next.translator?.target_language || getLang() };
+      else next.translator = { provider: el.value, model: next.translator?.model || chatIds(el.value, next.providers?.[el.value])[0] || '', target_language: next.translator?.target_language || getLang() };
       break;
     case 'translator_model':
       if (next.translator) next.translator.model = el.value;
@@ -815,7 +815,8 @@ function modelOptions(pid, cur, { none = true } = {}) {
   const fetched = state.models.get(pid)?.models || [];
   const ids = new Set(enabledOf(p));
   // Any model the provider serves can be the default (not only enabled ones).
-  for (const m of fetched) ids.add(m.id);
+  for (const m of fetched) if (chats(m)) ids.add(m.id);
+    else ids.delete(m.id);
   if (cur) ids.add(cur);
   const name = (id) => fetched.find((m) => m.id === id)?.name;
   const label = (id) => (name(id) && name(id) !== id ? `${name(id)} · ${id}` : id);

@@ -116,7 +116,10 @@ initNotify({ openThread: (id) => openThread(id) });
 initPersist();
 
 on('toast', toast);
-on('models', () => normalizeEffort());
+on('models', () => {
+  if (!state.activeId && rederiveDraft()) emit('session');
+  normalizeEffort();
+});
 on('active', () => normalizeEffort());
 on('pick-folder', pickFolder);
 on('set-folder', setFolder);
