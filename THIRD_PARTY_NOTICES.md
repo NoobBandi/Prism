@@ -183,7 +183,8 @@ SOFTWARE.
   TWVariantsPhrases, TWVariants; ≈1.1 MB). `app/ui/js/opencc-s2twp.js` (Prism's) builds the
   s2twp converter from them, following opencc-js's own `s2twp` configuration; it is loaded
   only when a Simplified Chinese reply is shown with 「把簡體中文回覆顯示為台灣繁體」 on
-  (`app/ui/js/zh.js`).
+  (`app/ui/js/zh.js`). `app/ui/js/dictation-text.js` uses four of the same files to mend
+  dictated Chinese; it is loaded with the first dictation.
 
 ## 4. OpenAI Codex (Apache-2.0, GPL-3.0 compatible)
 

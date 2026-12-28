@@ -100,6 +100,15 @@ export function parseFences(md) {
 
 // ── Editor ──────────────────────────────────────────────────────────────────
 
+/** The space between two pieces of text, one of them dictated: beside Latin words, not between Chinese. */
+function glue(a, b) {
+  if (!a || !b || /\s$/.test(a) || /^\s/.test(b)) return '';
+  const latin = /[\p{Script=Latin}\p{N}]/u;
+  const [p, n] = [[...a].at(-1), [...b][0]];
+  const wide = /[\p{Script=Han}\u3000-\u303f\uff00-\uffef]/u;
+  return (latin.test(n) && !/[\u3000-\u303f\uff00-\uffef([{/"'“‘]/u.test(p)) || (latin.test(p) && /\p{Script=Han}/u.test(n)) || (/[.,!?;:)]/.test(p) && !wide.test(n)) ? ' ' : '';
+}
+
 export function createEditor({ host, attachRow, first, onChange, onSubmit, onEscape, commands, skills = () => [], mentions = () => [], onFiles, imageWarn }) {
   const attachments = []; // { id, text }
   let files = []; // attachments.js items: { id, cat, name, status, … }
@@ -115,7 +124,9 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
   tags.setAttribute('aria-hidden', 'true');
   host.prepend(tags);
 
-  const segs = () => [...host.children].filter((el) => el !== tags);
+  let heard = null; // the words of a dictation, standing in for the text segment they go into
+  let lastText = first;
+  const segs = () => [...host.children].filter((el) => el !== tags && el !== heard);
   const isCode = (el) => el?.classList?.contains('pr-code-seg');
   const areaOf = (seg) => (isCode(seg) ? $('.pr-code-input', seg) : seg);
 
@@ -685,7 +696,10 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
     if (ta?.matches?.('textarea.pr-seg-text') && host.contains(ta)) requestAnimationFrame(() => snapNotes(ta));
   });
   document.addEventListener('selectionchange', markTags);
-  host.addEventListener('focusin', markTags);
+  host.addEventListener('focusin', (e) => {
+    if (e.target.matches?.('textarea.pr-seg-text')) lastText = e.target;
+    markTags();
+  });
   host.addEventListener('focusout', () => requestAnimationFrame(markTags));
   new ResizeObserver(() => paintTags()).observe(first);
 
@@ -796,6 +810,46 @@ export function createEditor({ host, attachRow, first, onChange, onSubmit, onEsc
       insertCode(last, '', '');
     },
     setHistory: (fn) => (getHistory = fn),
+    /**
+     * Dictation: the words show where the caret is while they come, the
+     * uncertain end of them grey. `show(text, sure, hint)`; `end(text)` types
+     * them in (one step for undo), or leaves the box as it was.
+     */
+    dictate: () => {
+      const ta = texts().includes(lastText) ? lastText : texts().at(-1) || first;
+      const at = ta.selectionEnd;
+      const [before, after] = [ta.value.slice(0, at), ta.value.slice(at)];
+      const el = document.createElement('div');
+      el.className = `${ta.className.replace('pr-seg-text', '')} pr-heard`;
+      return {
+        show: (text, sure, hint) => {
+          if (!heard) {
+            ta.after((heard = el));
+            ta.classList.add('is-away');
+            paintTags();
+          }
+          const a = glue(before, text);
+          setHtml(el, html`${before}${a}${text.slice(0, sure)}<span class="pr-heard-dim">${text ? text.slice(sure) : `${before && !/\s$/.test(before) ? ' ' : ''}${hint}`}</span><i></i>${text ? glue(text, after) : ''}${after}`);
+          $('i', el).scrollIntoView({ block: 'nearest' });
+        },
+        end: (text, { focus = true } = {}) => {
+          heard?.remove();
+          heard = null;
+          ta.classList.remove('is-away');
+          if (text) {
+            const said = glue(before, text) + text + glue(text, after);
+            if (focus) ta.focus();
+            ta.setSelectionRange(at, at);
+            if (!focus || document.activeElement !== ta || !document.execCommand('insertText', false, said)) {
+              ta.setRangeText(said, at, at, 'end');
+              changed();
+            }
+          }
+          sizeAll();
+          if (focus) ta.focus();
+        },
+      };
+    },
     // ── files ──
     files: () => files.slice(),
     /** Replace the file list (per-conversation drafts): no animation. */

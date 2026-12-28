@@ -14,6 +14,7 @@
 // `as_chunks` needs Rust 1.88; `chunks_exact` stays for the 1.80 MSRV.
 #![allow(clippy::chunks_exact_to_as_chunks)]
 
+pub mod dictation;
 pub mod docs;
 pub mod documents;
 pub mod files;
@@ -757,6 +758,7 @@ pub struct Bridge {
     mcp_signins: Arc<Mutex<HashMap<String, McpSignIn>>>,
     /// Videos being made at a provider.
     videos: Arc<prism_engine::images::video::Videos>,
+    dictation: dictation::Dictation,
 }
 
 /// The video jobs, asking with each provider's address and key of the moment
@@ -887,6 +889,7 @@ impl Bridge {
             threads,
             sink,
             videos,
+            dictation: Default::default(),
             waker,
             signin: Arc::new(Mutex::new(None)),
             signin_cancel: Arc::new(Mutex::new(None)),
@@ -1471,6 +1474,7 @@ impl Handler for Bridge {
             "default_cwd" => Ok(Value::String(default_cwd())),
             "app_paths" => Ok(app_paths()),
             "sandbox_status" => Ok(sandbox_status()),
+            c if dictation::handles(c) => self.dictation.call(&self.sink, c, &args).await,
             // ── Background processes ─────────────────────────────────────────
             "background_list" => {
                 let conv = args.get("thread_id").and_then(Value::as_str).filter(|s| !s.is_empty());

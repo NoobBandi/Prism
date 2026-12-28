@@ -119,6 +119,7 @@ pub struct MockBridge {
 
 struct Inner {
     config: Mutex<Config>,
+    dictation: crate::dictation::Dictation,
     /// Mock "Sign in with ChatGPT": (signed in, welcomed).
     chatgpt: Mutex<(bool, bool)>,
     generation: std::sync::atomic::AtomicU64,
@@ -724,6 +725,7 @@ impl MockBridge {
                 stopped: Mutex::new(false),
                 pins: Mutex::new(Vec::new()),
                 hosts: crate::mock_hosts::MockHosts::new(sink.clone()),
+                dictation: Default::default(),
                 sink,
             }),
         }
@@ -3242,6 +3244,8 @@ impl Handler for MockBridge {
             }
             "default_cwd" => Ok(Value::String(crate::default_cwd())),
             "app_paths" => Ok(crate::app_paths()),
+            // (With PRISM_DICTATE naming a program that plays the part.)
+            c if crate::dictation::handles(c) => self.inner.dictation.call(&self.inner.sink, c, &args).await,
             // PRISM_MOCK_SANDBOX=unavailable shows Settings as on Linux / Windows.
             "sandbox_status" => Ok(match std::env::var("PRISM_MOCK_SANDBOX").as_deref() {
                 Ok("unavailable") => json!({ "available": false, "backend": null, "platform": "linux" }),

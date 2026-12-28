@@ -225,6 +225,12 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
   with `code` one of `ssh_not_found`, `dns`, `refused`, `timeout`,
   `auth_failed`, `host_key_unknown`, `host_key_changed`, `prompt_cancelled`,
   `connection_lost`, `unsupported_os`, `other`.
+- **Dictation events** (`thread_id: null`): `{"type":"dictation","id":1,"t":…}` with
+  `t`: `download` (`p` 0…1: the voice model, first use), `ready` (listening),
+  `level` (`v`: loudness per 50 ms, 0…1), `text` (`final` + `partial`: all of the
+  text so far, as recognised; the UI mends Chinese, `dictation-text.js`), and as
+  the last one `done` or `error` (`code`: `mic_denied` | `no_mic` | `download` |
+  `unsupported` | `failed`, `message`).
 - **Config events** (`thread_id: null`; older UI code ignores them):
 
   ```json
@@ -775,6 +781,9 @@ both with byte ranges and only for the library's videos. `media_open {path}`
 | `checkpoint_usage` | – | `{ bytes, stores, orphan_bytes, orphan_stores }` — space under `$PRISM_HOME/checkpoints`; orphans are stores of work folders no saved conversation uses. Measured on a blocking thread |
 | `clear_checkpoints` | `{ all? }` | `{ removed: {stores, bytes}, usage }` — deletes the orphan stores, or every store with `all: true` (no restore point is left; drop `checkpoints` from loaded views) |
 | `sandbox_status` | – | `{ available, backend, platform }` — whether agent commands can be sandboxed here (`backend: "seatbelt"` on macOS; `available: false` on Linux and Windows for now). The mock answers `available: false` with `PRISM_MOCK_SANDBOX=unavailable` |
+| `dictation_status` | `{ lang }` | `{ available, installed }` — whether the microphone can be offered for this language (`zh-TW`, `en-US` …): needs the Mac app on macOS 26 or later; `installed` is false until Apple's voice model has been fetched |
+| `dictation_start` | `{ lang }` | `{ id }` — starts `prism-dictate` (`app/src-tauri/dictate`), which listens; a dictation that was going is dropped. Then `dictation` events |
+| `dictation_stop` / `dictation_cancel` | `{ id }` | `null` — finishes (the last words still come, then `done`) or drops that dictation. The microphone is off when the program ends |
 | `list_agents` | `{cwd?}` | `{ agents: [{name, description, instructions, read_only, tools?, model?, path?}], user_dir, project_dir }` — subagent types (built-ins have no `path`) |
 
 ### SSH hosts
