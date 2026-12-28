@@ -69,6 +69,7 @@ The full feature list. For what changed in each version, see the [release notes]
 - A **+** menu to attach files (also ⌘U) and switch Skills and MCP servers on and off.
 - The working folder and its git branch are shown under the box.
 - The draft text is kept per conversation.
+- **Dictation** (Mac app, macOS 26 or later): the microphone beside the send key writes what you say into the box, at the caret, while you speak; ✓ or Enter finishes, Esc drops it, and nothing is sent until you send it. The Mac's own speech recognition does the work, in the language Prism is set to: the sound stays on the computer and isn't saved. The first time, macOS asks for the microphone and the voice model is downloaded from Apple.
 - **Attachments**: pick, drag or paste images, code and text files, PDF and Word (`.docx`). PDF and DOCX text is extracted in Rust, so any model can read it. Images are only sent to models that can see them, and Prism asks first when the current one cannot.
 
 ### Workbench

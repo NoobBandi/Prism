@@ -110,6 +110,20 @@
 .pr-sk-stop { width: 10px; height: 10px; border-radius: 2.5px; background: currentColor; }
 .pr-sk-pause { width: 10px; height: 11px; border-radius: 1px; background: linear-gradient(90deg, currentColor 0 3.5px, transparent 3.5px 6.5px, currentColor 6.5px 10px); }
 
+/* ── Dictation ───────────────────────────────────────────────────────────── */
+.ag-v2-stage .pr-mic { flex: none; width: 28px; height: 28px; color: var(--muted-foreground); }
+.ag-v2-stage .pr-mic:hover { background: none; color: var(--foreground); }
+.pr-hear { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--muted-foreground); font: 500 12px/1 var(--ag-v2-font-mono); font-variant-numeric: tabular-nums; }
+.pr-hear-wave { display: flex; align-items: center; gap: 2px; height: 20px; }
+.pr-hear-wave i { width: 2px; border-radius: 1px; background: currentColor; }
+.pr-hear[data-phase="finishing"] .pr-hear-wave { opacity: .45; }
+.pr-hear-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 12px/1.4 var(--ag-v2-font-sans); }
+.pr-hear-bar { flex: none; width: 110px; height: 3px; border-radius: 2px; background: var(--border-strong); overflow: hidden; }
+.pr-hear-bar b { display: block; height: 100%; background: var(--foreground); opacity: .7; }
+/* The words as they come, in the place of the text they go into. */
+.ag-v2-stage .pr-editor textarea.is-away { display: none; }
+.pr-heard-dim { color: var(--placeholder); }
+
 @media (prefers-reduced-motion: reduce) {
   .ag-v2-stage .pr-composer, .ag-v2-stage .pr-composer__send, .ag-v2-stage .pr-composer__plus, .ag-v2-stage .pr-composer__plus svg { transition: none; }
 }
