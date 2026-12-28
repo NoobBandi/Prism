@@ -24,7 +24,8 @@ import { isComposing, livePreview, onPicture, openLink } from './live.js';
 import { headingsOf, lineOfPart, nameFor, newName, partsOf } from './parts.js';
 import { headingWatch } from './renamed.js';
 import { noteSyntax } from './syntax.js';
-import { docHost, drawnTables, insertTable, pickSize, rebuild } from './table.js';
+import { over, passageAt, placeIn, under } from './passage.js';
+import { docHost, drawnTables, inTable, insertTable, pickSize, rebuild } from './table.js';
 
 const fromOutside = Annotation.define(); // not the user's edit
 const hostSlot = new Compartment();
@@ -265,7 +266,21 @@ const saveKey = keymap.of([{
   },
 }]);
 
-const cellSetup = (host) => [docHost.of(host), markdownText(false), offer(noteList, partList), drawSelection(), field('de.cell'), livePreview({ inCell: true }), intake, saveKey];
+const askKey = keymap.of([{
+  key: 'Mod-j',
+  preventDefault: true,
+  stopPropagation: true,
+  run(view) {
+    view.state.facet(docHost).ask();
+    return true;
+  },
+}]);
+/** `inCell`: in a cell of a table. */
+const picking = (inCell) => EditorView.updateListener.of((u) => {
+  if (u.selectionSet && u.view.hasFocus) u.state.facet(docHost).selected(inCell);
+});
+
+const cellSetup = (host) => [docHost.of(host), askKey, picking(true), markdownText(false), offer(noteList, partList), drawSelection(), field('de.cell'), livePreview({ inCell: true }), intake, saveKey];
 
 const setup = [
   highlightSpecialChars(),
@@ -279,6 +294,8 @@ const setup = [
   intake,
   offer(noteList, partList, blockList),
   saveKey,
+  askKey,
+  picking(false),
   keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
   EditorView.editorAttributes.of({ class: 'de-editor' }),
   field('de.body'),
@@ -418,9 +435,11 @@ function goTo(view, { scrollTop, pos, past }) {
  * - `loadImage(src)` does the same for one from the web, when its place was clicked.
  * - `onPictures(items)`: pictures were pasted or dropped, `[{ file } | { path }]`;
  *   it keeps them and gives what to write between `![[` and `]]` for each.
+ * - `onPick()`: other words are selected, see passage(); `onEdit(changes)`: the text changed, also from outside.
+ * - `onAsk()`: ⌘J, to ask an AI about them.
  * - `onMenu(e, items)`: the menu of what was right-clicked, as openMenuAtPoint() takes it.
  */
-export function createDocEditor({ parent, text = '', readOnly = false, notes = () => [], onChange, onFollow, onOpen, onHover, readNote, onNameBlock, onHeading, onSave, onFront, resolveImage, loadImage, onPictures, onMenu }) {
+export function createDocEditor({ parent, text = '', readOnly = false, notes = () => [], onChange, onFollow, onOpen, onHover, readNote, onNameBlock, onHeading, onSave, onFront, resolveImage, loadImage, onPictures, onMenu, onPick, onEdit, onAsk }) {
   let index = null;
   const pictures = new Map(); // src → see pictureEl()
   const coming = new Set(); // pictures on their way into the note
@@ -451,6 +470,13 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
       if (change) view.dispatch({ changes: change, userEvent: 'input.complete' });
     },
     save: () => onSave?.(),
+    /** Words were selected by hand, in the text or in a cell. A cell closes when the focus leaves, so they are kept. */
+    selected(inCell) {
+      touched = true;
+      inOpenCell = inCell ? openCell()?.passage() || null : null;
+      onPick?.();
+    },
+    ask: () => onAsk?.(),
     cell: () => cellSetup(host),
     /** Has the pictures kept, then calls `write(names)` when no word is being composed. */
     async takeIn(items, there, write) {
@@ -507,6 +533,8 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
   // stays, and is not doubled when a half-written one was saved and comes back.
   let given = [];
 
+  let touched = false; // the caret was put somewhere
+  let inOpenCell = null; // see host.selected()
   const openCell = () => drawnTables(view).find((table) => table.at);
   const composing = () => {
     const cell = openCell();
@@ -526,6 +554,8 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
     if (!composing()) heads.settle(u.state, !u.view.hasFocus && u.focusChanged);
     if (u.state.field(front) !== u.startState.field(front)) onFront?.();
     if (!u.docChanged) return;
+    if (inOpenCell) inOpenCell = { ...inOpenCell, from: u.changes.mapPos(inOpenCell.from, 1), to: u.changes.mapPos(inOpenCell.to, -1) };
+    onEdit?.(u.changes);
     if (!busy() && waiting.text === null) given = [];
     if (given.length) given = given.map(({ doc, typed }) => ({ doc, typed: typed.compose(u.changes) }));
     else if (composing()) given = [{ doc: u.startState.doc, typed: u.changes }];
@@ -654,6 +684,30 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
     frontAsText(on) {
       view.dispatch({ effects: asText.of(on), ...(on ? { selection: { anchor: 0 }, scrollIntoView: true } : {}) });
       if (on) view.focus();
+    },
+    /** What an AI is asked about: the selected words `{ from, to, text, cell?, before, after }`, or null. */
+    passage() {
+      const { state } = view;
+      const { doc } = state;
+      const cell = inOpenCell && state.sliceDoc(inOpenCell.from, inOpenCell.to) === inOpenCell.text;
+      const at = cell ? inOpenCell : passageAt(state);
+      if (!at) return null;
+      const { from, to } = at;
+      return { from, to, text: state.sliceDoc(from, to), cell, before: state.sliceDoc(Math.max(0, from - 1200), from), after: state.sliceDoc(to, Math.min(doc.length, to + 1200)) };
+    },
+    /** Do its words still stand in the note? */
+    holds: (passage) => placeIn(view.state.doc.toString(), passage) >= 0,
+    /** Writes `text` in the place of a passage ('over'), under it ('under'), or under the block of the caret ('caret'). */
+    put(passage, text, how) {
+      if (view.state.readOnly) return false;
+      const from = how === 'caret' ? -1 : placeIn(view.state.doc.toString(), passage);
+      if (how === 'over' && from < 0) return false;
+      const to = from < 0 ? (how === 'caret' && touched ? view.state.selection.main.head : view.state.doc.length) : from + passage.text.length;
+      const { selection, ...spec } = how === 'over' ? over({ from, to }, passage.cell ? inTable(text.trim()) : text) : under(view.state, { to }, text);
+      openCell()?.close(false);
+      view.dispatch({ ...spec, ...(how === 'over' && passage.cell ? {} : { selection }), userEvent: 'input.ai' });
+      view.focus();
+      return true;
     },
     known: host.known,
     undo: () => undo(view),

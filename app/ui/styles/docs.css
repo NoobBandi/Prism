@@ -282,7 +282,7 @@ button.dp-word:hover { text-decoration: underline 1px; text-underline-offset: 3p
 .ds-tab { all: unset; padding: 5px 8px; border-radius: 7px; cursor: pointer; font: 13px/1.4 var(--ag-v2-font-sans); color: var(--muted-foreground); }
 .ds-tab:hover { color: var(--foreground); }
 .ds-tab[aria-selected="true"] { color: var(--foreground); font-weight: 550; }
-.ds:not([data-tab="outline"]) .ds-outline, .ds:not([data-tab="graph"]) .ds-graph { display: none; }
+.ds:not([data-tab="outline"]) .ds-outline, .ds:not([data-tab="graph"]) .ds-graph, .ds:not([data-tab="ask"]) .da { display: none; }
 .ds-outline { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 10px 24px; }
 .ds-outline ul { margin: 0; padding: 0; list-style: none; }
 .ds-head { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 5px 8px 5px calc(8px + var(--in) * 14px); border-radius: 7px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 13px/1.5 var(--ag-v2-font-sans); color: var(--muted-foreground); }
@@ -297,5 +297,76 @@ button.dp-word:hover { text-decoration: underline 1px; text-underline-offset: 3p
 .ds-word:hover { color: var(--foreground); }
 .ds-word[aria-pressed="true"] { color: var(--foreground); font-weight: 600; }
 .prism-app :is(.dg-group, .ds-tab, .ds-head, .ds-word):focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: -2px; }
-@media (max-width: 1180px) { .dv-side { width: 250px; } .dv:has(.dv-side) .dv-sheet { padding-left: 26px; padding-right: 26px; } }
-@media (max-width: 900px) { .dv-side, .dv-side-btn { display: none; } }
+
+/* Ask AI, beside the note */
+.dv-side:has(.ds[data-tab="ask"]) { width: 350px; }
+.da { flex: 1; min-height: 0; display: flex; flex-direction: column; font: 13px/1.6 var(--ag-v2-font-sans); color: var(--secondary-foreground); }
+.da button { border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.da button:disabled { opacity: .4; cursor: default; }
+.da-log { flex: 1; min-height: 0; padding: 10px 14px 14px; overflow-y: auto; }
+.da-first p { margin: 6px 2px 8px; font-size: 12.5px; color: var(--muted-foreground); }
+.da-first button { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 8px; border-radius: 7px; text-align: left; }
+.da-first button:hover { background: var(--hover-wash); color: var(--foreground); }
+.da-first svg { flex: none; color: var(--placeholder); }
+.da-first .da-tip { margin-top: 14px; color: var(--placeholder); }
+.da .da-clear { display: block; margin: 0 -6px 4px auto; padding: 2px 6px; border-radius: 6px; font-size: 12px; color: var(--placeholder); }
+.da .da-clear:hover { color: var(--foreground); }
+.da-turn + .da-turn { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border-etched); }
+.da-ask { margin-bottom: 8px; }
+.da-ask p { margin: 0; font-weight: 550; color: var(--foreground); white-space: pre-wrap; overflow-wrap: anywhere; }
+.da-ask q { display: block; margin-bottom: 4px; padding-left: 9px; border-left: 2px solid var(--border); font-size: 12px; line-height: 1.55; color: var(--muted-foreground); quotes: none; overflow-wrap: anywhere; }
+.da-out { font-size: 14px; line-height: 1.7; color: var(--foreground); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.da-out p { margin: 0; white-space: pre-wrap; }
+.da-out .cm-editor .cm-content { padding: 0; font-size: 14px; }
+.da-out[data-kind="wait"] { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted-foreground); }
+.da-out[data-kind="error"] { font-size: 13px; color: var(--muted-foreground); }
+.da-out del { color: var(--muted-foreground); text-decoration-color: color-mix(in srgb, #e03e3e 70%, transparent); background: color-mix(in srgb, #e03e3e 12%, transparent); border-radius: 3px; }
+.da-out ins { text-decoration: none; background: color-mix(in srgb, #2a9455 24%, transparent); border-radius: 3px; }
+.da-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 8px 0 0; }
+.da-acts:empty { display: none; }
+.da-acts .da-word { height: 28px; padding: 0 9px; border-radius: 7px; white-space: nowrap; }
+.da-acts .da-word:not(:disabled):hover { background: var(--hover-wash); color: var(--foreground); }
+.da-acts .da-word.is-main { margin-right: 2px; background: var(--foreground); color: var(--background); }
+.da-acts .da-word.is-main:not(:disabled):hover { background: var(--foreground); color: var(--background); opacity: .88; }
+.da .da-ico { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border-radius: 7px; color: var(--muted-foreground); }
+.da .da-ico:not(:disabled):hover { color: var(--foreground); }
+.da .da-ico[aria-pressed="true"] { color: var(--link); }
+.da-gap { flex: 1; }
+.da-done { padding: 0 2px; font-size: 12.5px; color: var(--muted-foreground); }
+.da-acts small { flex: 1 0 100%; margin-top: 2px; font-size: 11.5px; color: var(--placeholder); font-variant-numeric: tabular-nums; }
+.da-box { flex: none; margin: 0 12px 12px; border-radius: 12px; background: var(--surface-2); box-shadow: 0 0 0 1px var(--border); }
+#stage[data-theme="light"] .da-box { background: var(--card); }
+.da-box:focus-within { box-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 28%, transparent); }
+.da-about { display: flex; align-items: center; gap: 7px; padding: 9px 12px 0; font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
+.da-about svg { flex: none; color: var(--placeholder); }
+.da-about span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prism-app .da-box textarea { display: block; box-sizing: border-box; width: 100%; padding: 7px 12px 4px; border: 0; background: none; outline: none; resize: none; font: 13.5px/1.6 var(--ag-v2-font-sans); color: var(--foreground); }
+.da-box textarea::placeholder { color: var(--placeholder); }
+.da-foot { display: flex; align-items: center; gap: 2px; padding: 0 6px 6px; }
+.da-model { display: flex; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 7px; border-radius: 7px; font-size: 12px; color: var(--muted-foreground); }
+.da .da-model:hover { background: var(--hover-wash); color: var(--foreground); }
+.da-model svg { flex: none; width: 14px; height: 14px; }
+.da-model span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.da .da-send { margin-left: auto; color: var(--foreground); }
+#stage .da-menu { z-index: 201; min-width: 170px; max-width: 320px; max-height: min(340px, calc(100vh - 40px)); overflow-y: auto; }
+#stage .da-menu button { display: flex; align-items: center; gap: 9px; }
+.da-menu button > svg { flex: none; color: var(--placeholder); }
+.da-menu :is(span, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.da-menu small { margin-left: auto; padding-left: 14px; font-size: 11.5px; color: var(--placeholder); }
+.da-menu i { display: grid; margin-left: auto; }
+.da-menu small + i { margin-left: 0; }
+.prism-app .da button:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 40%, transparent); outline-offset: -2px; }
+
+@media (max-width: 1180px) { .dv-side:has(.ds[data-tab="ask"]) { width: 300px; } }
+@media (max-width: 1180px) { .dv-side:not(:has(.ds[data-tab="ask"])) { width: 250px; } .dv:has(.dv-side) .dv-sheet { padding-left: 26px; padding-right: 26px; } }
+@media (max-width: 900px) {
+  .dv-side, .dv-side-btn { display: none; }
+  .dv-side .ds-tab:not([data-ds="ask"]) { display: none; }
+}
+/* No room beside the note: "Ask AI" goes under it. */
+@media (max-width: 1080px) {
+  .dv { position: relative; }
+  .dv:has(.ds[data-tab="ask"]) .dv-main { height: 48%; }
+  .dv-side:has(.ds[data-tab="ask"]) { display: flex; position: absolute; left: 260px; right: 0; bottom: 0; width: auto; height: 52%; border-left: 0; border-top: 1px solid var(--border-etched); }
+}
+@media (max-width: 860px) { .dv-side:has(.ds[data-tab="ask"]) { left: 210px; } }

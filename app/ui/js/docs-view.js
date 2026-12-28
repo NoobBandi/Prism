@@ -22,9 +22,11 @@ import { openUrl } from './providers/chatgpt.js';
 import { tabsHtml, tabName, tabIcon, settleRow, dragTabs } from './docs/tabs.js';
 import { dragRows, mayGo } from './docs/carry.js';
 import { createMap } from './docs/map.js';
+import { createAsk } from './docs/ask.js';
 import { createSide } from './docs/side.js';
 import { createProps } from './docs/props.js';
 import { shape } from './docs/graph-data.js';
+import { noteAi } from './docs-ask.js';
 import { group, treeHtml, recentHtml, foundHtml, hitsHtml, linksHtml, isNote, isPicture, titleOf, nameOf, dirOf } from './docs/tree.js';
 
 const RECENT = 5;
@@ -57,12 +59,14 @@ let naming = null; // the title on its way to being the file's name
 let last = ''; // the note that was in front the last time: the light in the whole graph
 let map = null; // docs/map.js, made when its tab is first opened
 let side = null; // docs/side.js
+let asks = null; // docs/ask.js
 let props = null; // docs/props.js
 let queue = Promise.resolve(); // one tab after the other comes to the front
 
 // The editor is a big module; it is read when the first note is opened.
 let editorMod = null;
-const loadEditor = () => (editorMod ??= import('./docs/editor.js'));
+let editorNow = null;
+const loadEditor = () => (editorMod ??= import('./docs/editor.js').then((mod) => (editorNow = mod)));
 
 const words = (e) => {
   const c = String(e?.message || e).replace(/^Error:\s*/, '');
@@ -100,7 +104,14 @@ export function initDocsView(el, fns) {
   root.addEventListener('click', onClick);
   root.addEventListener('auxclick', onAuxClick);
   root.addEventListener('mousedown', (e) => e.button === 1 && e.target.closest('.dv-row-hit, .dv-tab') && e.preventDefault());
+  asks = createAsk({
+    ai: noteAi,
+    editor: () => editor,
+    preview: (parent, text) => editorNow.createDocEditor({ parent, text, readOnly: true, notes: noteNames, onFollow: followLink, onOpen: openAddress, resolveImage: pictureIn }),
+  });
   side = createSide({
+    ask: asks,
+    onTab: () => draw(),
     load: () => loadGraph(),
     headings: () => editor?.headings() || [],
     topLine: () => editor?.lineAt($('.dv-page', root), 90) || 0,
@@ -368,6 +379,9 @@ async function bring(tab, { quiet = false, title = false, beside = false, line =
       resolveImage: pictureIn,
       loadImage: (url) => call('docs_web_picture', { url }),
       onPictures: takePictures,
+      onPick: () => asks.pick(),
+      onEdit: (changes) => asks.edited(changes),
+      onAsk: () => askAi(),
       onMenu: (e, items) => openMenuAtPoint(e.clientX, e.clientY, items),
     });
     if (tab.snap) {
@@ -742,6 +756,7 @@ async function relocate(cmd, args) {
     const e = await call(cmd, { ...args, links });
     if (e.links.left.length) emit('toast', { level: 'error', text: t('dv.touchLeft', { names: e.links.left.map(titleOf).join(t('dv.comma')) }) });
     const to = (p) => follow(p, args.path, e.path);
+    asks.moved(args.path, e.path);
     opened = new Set([...opened].map(to));
     recent = recent.map(to);
     for (const tab of tabs) tab.path = to(tab.path);
@@ -993,6 +1008,7 @@ function mainHtml() {
       <span class="dv-state" role="status"></span>
       ${note && !keeper.note?.readonly ? html`<button type="button" class="pr-icon-btn" data-dv="table" data-testid="docs-table" aria-haspopup="dialog" aria-label="${t('dv.table')}" title="${t('dv.table')}">${icon('table', 16)}</button>` : ''}
       ${shown?.path || shown?.kind === 'graph' ? html`<button type="button" class="pr-icon-btn" data-dv="${shown.path ? 'menu' : 'graph-menu'}" data-path="${shown.path}" data-testid="docs-more" aria-haspopup="menu" aria-expanded="false" aria-label="${t('dv.more')}" title="${t('dv.more')}">${icon('more', 16)}</button>` : ''}
+      ${note ? html`<button type="button" class="pr-icon-btn" data-dv="ask" data-testid="docs-ask" aria-pressed="${side.open && side.tab === 'ask'}" aria-label="${t('de.ai')}" title="${t('de.ai')} ${/Mac/.test(navigator.platform) ? '⌘J' : 'Ctrl+J'}">${icon('sparkle', 16)}</button>` : ''}
       ${note ? html`<button type="button" class="pr-icon-btn dv-side-btn" data-dv="side" data-testid="docs-side" aria-pressed="${side.open}" aria-label="${t('ds.toggle')}" title="${t('ds.toggle')}">${icon('panel-right', 16)}</button>` : ''}</div>` : ''}
     <div class="dv-alert-slot" data-morph="skip"></div>
     ${note
@@ -1027,6 +1043,14 @@ function draw() {
     if (fresh) map.refresh().catch(fail);
   }
   drawSide();
+}
+
+/** Asks an AI beside the note, about what is selected in it. */
+function askAi() {
+  if (shown?.kind !== 'note') return;
+  if (!side.open || side.tab !== 'ask') side.turnTo('ask');
+  asks.pick();
+  asks.focus();
 }
 
 /** The panel waits for the editor: it reads the outline from it. */
@@ -1109,6 +1133,7 @@ async function onClick(e) {
     case 'side':
       side.toggle();
       return draw();
+    case 'ask': return side.open && side.tab === 'ask' ? (side.toggle(), draw()) : askAi();
     case 'table': return editor?.openTableSize(a);
     case 'menu': return openMenuAt(a, menuOf(path), { focus: e.detail === 0 });
     case 'place-menu': return openMenuAt(a, placeMenu(), { focus: e.detail === 0 });
@@ -1195,6 +1220,12 @@ const search = debounce(async () => {
 const composes = (e) => e.isComposing || e.keyCode === 229 || performance.now() - composing < 100;
 
 function onKey(e) {
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j' && !e.defaultPrevented && shown?.kind === 'note') {
+    e.preventDefault();
+    if (e.target.closest('.da')) editor?.focus();
+    else askAi();
+    return;
+  }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && !e.defaultPrevented) {
     e.preventDefault();
     props.flush();
