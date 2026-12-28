@@ -1,0 +1,28 @@
+{
+  "name": "prism-theme-shadcn",
+  "private": true,
+  "description": "Builds app/ui/themes/shadcn from shadcn/ui (https://ui.shadcn.com, MIT): its own components, as its CLI adds them.",
+  "type": "module",
+  "scripts": {
+    "build": "node ../kit/build.mjs .",
+    "check": "node ../kit/build.mjs . --check"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.3",
+    "esbuild": "^0.28.2",
+    "postcss": "^8.5.35",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.3",
+    "tw-animate-css": "^1.5.0"
+  },
+  "dependencies": {
+    "class-variance-authority": "^0.7.1",
+    "cmdk": "^1.1.1",
+    "cn": "^0.5.2",
+    "lucide-react": "^1.96.0",
+    "next-themes": "^0.4.6",
+    "radix-ui": "^1.10.0",
+    "sonner": "^2.0.8"
+  }
+}

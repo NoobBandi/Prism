@@ -5,4 +5,6 @@
 // Prism"): its id and name, style sheets and parts, and the colour styles and
 // accent colours it offers.
 
-export default [];
+import shadcn from './shadcn/theme.js';
+
+export default [shadcn];

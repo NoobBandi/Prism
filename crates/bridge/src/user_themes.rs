@@ -15,7 +15,7 @@ use serde_json::{json, Map, Value};
 pub mod check;
 
 /// Themes that come with Prism (js/theme.js, themes/*/theme.js) and its palettes.
-const BUILT_IN: &[&str] = &["prism", "obsidian", "warm", "titanium"];
+const BUILT_IN: &[&str] = &["prism", "shadcn", "obsidian", "warm", "titanium"];
 
 /// The names `colors` may use. What each one sets: js/user-themes.js.
 const COLOR_NAMES: &[&str] = &[

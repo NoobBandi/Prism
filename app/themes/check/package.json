@@ -1,0 +1,12 @@
+{
+  "name": "prism-theme-check",
+  "private": true,
+  "description": "Uses Prism as a person does, in every bundled theme (../kit/README.md, \"Checking\").",
+  "type": "module",
+  "scripts": {
+    "check": "node run.mjs", "perf": "node perf.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.62.1"
+  }
+}

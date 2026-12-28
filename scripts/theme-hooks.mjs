@@ -65,6 +65,21 @@ const lost = promised.flatMap(([, name, file, props]) => {
 say('promised as stable, not made', lost);
 say('stable props for a name that is not listed', promised.map((m) => m[1]).filter((n) => !listed.includes(n)));
 
+// What Prism offers a theme to draw, the kit draws, once for every theme (app/themes/kit). A new feature that has its
+// own data and no part there is left in Prism's look in all of them: say why here when that is meant.
+const LEFT = {
+  reasoning: 'inside reply', tool: 'inside reply', rowHead: 'inside agent-row', versions: 'inside reply', modelMenu: 'inside composer', plusMenu: 'inside composer', logo: "a theme's own pictures of makers",
+  inspector: 'its parts are drawn one by one', 'job-output': 'what a program wrote', 'workbench-resize': 'few libraries have a handle alone; Prism has one', 'settings-nav': 'inside settings-dialog', 'context-meter': 'inside composer', 'ssh-prompt': "a decision: Prism's own",
+  'image-work': 'inside works-grid', 'image-menu': 'inside image-composer', 'room-menu': 'inside room-rail', 'mention-menu': 'inside composer', 'message-actions': 'inside message and reply',
+};
+const kit = readdirSync(`${root}app/themes/kit`).filter((f) => f.endsWith('.jsx')).map((f) => read(`app/themes/kit/${f}`)).join('\n');
+const drawnByKit = new Set(['icon', ...all(kit, /\badd\('([\w-]+)'/g)]);
+const told = hooks.slice(hooks.indexOf('const MORE'), hooks.indexOf('function propsOf'));
+const offered = new Set([...parts, ...all(scripts, /\bdescribe\('([\w-]+)'/g), ...all(told, /^ {2}'?([\w-]+)'?: \(el\)/gm)]);
+say('told to themes, but not drawn by app/themes/kit (add a part there, or say why not in LEFT)', [...offered].filter((n) => !drawnByKit.has(n) && !(n in LEFT)));
+say('in LEFT, but gone or drawn', Object.keys(LEFT).filter((n) => !offered.has(n) || drawnByKit.has(n)));
+say("drawn by the kit, but no name of Prism's", [...drawnByKit].filter((n) => !code.has(n)));
+
 // The first name that fits a thing is its name: a general one before a particular one takes its place, silently.
 const general = places.findIndex((p) => p.name === 'dialog-layer');
 if (general !== places.length - 1) problems.push('dialog-layer must be the last of PLACES: it fits every window');

@@ -1,0 +1,8 @@
+/* shadcn/ui on what stays Prism's own markup. Its components' styles are in parts.js. */
+#stage[data-palette="shadcn"] .ag-v2-ripple-backdrop { display: none; }
+/* SidebarInset (variant "inset"): the page is a sheet on the sidebar's ground. */
+#stage[data-palette="shadcn"] > .ag-v2-main { margin: 0 8px 8px 0; border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 1px 2px rgb(0 0 0 / 0.05); }
+#stage[data-palette="shadcn"] .pr-toasts.is-part { left: auto; right: 16px; top: 52px; bottom: auto; transform: none; }
+/* The lists of a Settings page stand in the same box as its groups. */
+#stage[data-palette="shadcn"] .pr-host-box { background: var(--card, var(--surface-1)); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 1px 2px rgb(0 0 0 / 0.05); padding: 4px 8px; }
+#stage[data-palette="shadcn"] .pr-host-box > * + * { border-top-color: var(--border); }
