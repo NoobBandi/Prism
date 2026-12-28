@@ -305,7 +305,7 @@ fn links_are_refused_and_broken_themes_say_why() {
     }
     for (json, want) in [
         ("{", "valid JSON"),
-        (&manifest("prism", ""), "comes with Prism"),
+        (&manifest("yunui", ""), "comes with Prism"),
         (&manifest("B_b", ""), "`id`"),
         (&manifest("other", ""), "folder is named"),
         (
@@ -374,13 +374,15 @@ fn agrees_with_the_ui() {
         .split("\n};")
         .next()
         .unwrap();
+    let yunui = std::fs::read_to_string(ui.join("themes/yunui/theme.js")).unwrap();
     let ids: Vec<&str> = prism
         .split("id: '")
+        .chain(yunui.split("\n  id: '").skip(1).take(1))
         .skip(1)
         .filter_map(|s| s.split_once('\''))
         .map(|(id, _)| id)
         .collect();
-    assert_eq!(ids, ["prism", "obsidian", "warm"]);
+    assert_eq!(ids, ["prism", "obsidian", "warm", "yunui"]);
     assert!(ids.iter().all(|id| BUILT_IN.contains(id)));
 }
 

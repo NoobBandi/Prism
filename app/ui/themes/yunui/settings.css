@@ -1,0 +1,25 @@
+/* YunUI theme, settings: only what the generated parts (map/settings.mjs) need to sit right on
+   Prism's markup. No look is written here. */
+/* For '.pr-mrow' and the rows of a list: SettingRow and TableRow rule off below a
+   row, Prism above it. One line, not two. */
+#stage[data-palette="yunui"] :is(.pr-host-box:not(.is-empty) > *, .pr-mcp-pick + .pr-mcp-pick, .pr-host-audit-list li, .pv-ov-row, .pv-sync-item, .pv-mrow:not(.is-head)) { border-bottom-width: 0; }
+
+/* For '.pr-host-tile' (IconTile is wider than Prism's 20px glyph box): what
+   hangs under a row starts where its words do. */
+#stage[data-palette="yunui"] :is(.pr-host-under, .pr-mcp-detail) { padding-left: 54px; }
+
+/* Narrow (hosts.css): the words keep the tile's line, which is 28px wide here. */
+@media (max-width: 900px) {
+  #stage[data-palette="yunui"] .pr-host-card .pr-host-copy { flex-basis: calc(100% - 40px); }
+  #stage[data-palette="yunui"] .pr-host-card .pr-host-ctrl { margin-left: 40px; }
+}
+
+/* GroupLabel's own room, for the headings that are Prism's elements: 4px in, 8px over the card. */
+#stage[data-palette="yunui"] .pr-host-sechead:has(> div > .pr-host-h:not(.is-page)) { padding-inline: 4px; }
+#stage[data-palette="yunui"] .pr-set-layer .pr-set-card > .pr-look-head { margin: 20px 0 8px; }
+#stage[data-palette="yunui"] .pr-skill-grouphead { padding-inline: 4px; }
+#stage[data-palette="yunui"] .pr-host-sechead + .pr-skill-group { margin-top: 12px; }
+
+/* '.pv-group' holds a GroupLabel, which brings its own room; over rows its words are as small as YunUI's `.nav-section`. */
+#stage[data-palette="yunui"] .pv-list-scroll .pv-group { --list-head-size: 0.6875rem; --list-head-weight: 600; padding-block: 0 !important; padding-left: 10px !important; }
+#stage[data-palette="yunui"] .pv-list-scroll .pv-group::after { margin-bottom: 8px; }

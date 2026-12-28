@@ -1,0 +1,68 @@
+/* YunUI theme, shell: only what the generated parts (shell.gen.css, and the
+   panels in controls.gen.css) need to show correctly on Prism's markup. */
+/* What YunUI is told of the scroll bars here: they are the system's, there only when there is something to scroll, and
+   as wide as they were measured to be (js/scrollbar.js: 17px with a mouse, nothing with a trackpad). */
+:root { --yunui-scroll: auto; --yunui-scrollbar: var(--scroll-bar-full, 0px); }
+/* ChatComposer (.pr-composer): the build's reset drops Prism's box-shadow
+   edges, so the two that say something (working, files held over it) are
+   Prism's own again. */
+#stage[data-palette="yunui"] .pr-composer[data-busy="true"]:not(:focus-within) { box-shadow: inset 0 0 0 1px var(--pc-edge-busy); }
+#stage[data-palette="yunui"] .pr-composer[data-drop="true"] { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--foreground) 45%, transparent); }
+
+/* ChatComposer: Prism's model-switch band sweeps across the generated box. */
+#stage[data-palette="yunui"] .pr-composer .pr-sweep { display: none; }
+
+/* ChatComposer's send key: a group's and the image page's box dim an empty one
+   without `disabled`, which the generated key doesn't know. */
+#stage[data-palette="yunui"] :is(.gp-composer, .ig-composer):not(:has(.pr-composer__input:not(:placeholder-shown))):not([data-files="true"]) .pr-composer__send:not(.is-running) { opacity: .5; cursor: default; }
+
+/* DropdownMenu panels (controls.mjs, .ag-v2-popover): Prism's spectral hairline
+   lies over their top edge. */
+#stage[data-palette="yunui"] :is(.pr-fm, .pr-fm-card, .pr-ctx, .pr-menu-inner)::before { display: none; }
+
+/* StepSlider (.ces-root): Prism's slider draws glow, sparks and a lit row over
+   the generated track, and sets the level's colour inline. */
+#stage[data-palette="yunui"] .ces-root :is(.ces-energy, .ces-stars, .ces-claude-canvas) { display: none; }
+#stage[data-palette="yunui"] .ces-ag-effort-row { box-shadow: none !important; background: transparent; }
+#stage[data-palette="yunui"] .ces-ag-effort-value { color: inherit !important; }
+#stage[data-palette="yunui"] .ces-ag-effort-value::before,
+#stage[data-palette="yunui"] .ces-ag-effort-value::after { content: none; }
+
+/* Tooltip (controls.mjs, .pr-tip): its ground is inverted, so what is
+   under the title can't keep the page's colours. */
+#stage[data-palette="yunui"] .pr-tip :is(.pr-tip-desc, .pr-tip-desc > *) { color: inherit; }
+
+/* One tick less: the menu rows' line says which is chosen. */
+#stage[data-palette="yunui"] .pr-fm-item[role="menuitemradio"] .pr-fm-check { display: none; }
+
+/* Type: YunUI's one sans, in sentence case. Prism writes these labels and
+   figures in mono or letterspaced capitals (code stays mono). */
+#stage[data-palette="yunui"] :is(.pr-pill, .pr-home-badge, .pr-menu-label, .pr-picker-sub, .pr-pd-stats em, .pr-effort-value, .pr-insp-sec-head, .pv-group, .pv-sync-sub, .pv-pal-group, .pr-fk .pr-mgroup-label, .ag-v2-crumb-tag, .ag-v2-ready-badge, .ag-v2-aura-phase-pill, .ag-v2-effort-tag, .ag-v2-model-group-label, .ag-v2-vial-readout-label, .ag-v2-sample-badge) { font-family: var(--font-sans); letter-spacing: 0; text-transform: none; }
+
+/* The image page's badge is letterspaced capitals above a title that says the same. */
+#stage[data-palette="yunui"] .ig-home .pr-home-badge { display: none; }
+
+/* The `home` part: a calm page, without Prism's letter field and horizon glow. */
+#stage[data-palette="yunui"] .ag-v2-ripple-backdrop { display: none; }
+
+/* The `toasts` part: YunUI's stack is at the top right; Prism's box stands there
+   too (the built-in browser steps aside from it). */
+#stage[data-palette="yunui"] .pr-toasts.is-part { left: auto; right: 12px; top: 52px; bottom: auto; transform: none; }
+
+/* The window: columns stand apart by space, not by lines, as in YunUI's WorkspaceLayout. The conversation
+   and the workbench are sheets on the window; the inspector's cards stand on the window itself. */
+#stage[data-palette="yunui"] > .ag-v2-main { margin: 0 8px 8px 0; border: 1px solid var(--border-etched); border-radius: 18px; }
+#stage[data-palette="yunui"][data-sidebar-at="right"] > .ag-v2-main { margin: 0 0 8px 8px; }
+#stage[data-palette="yunui"]:is([data-wb="open"], [data-wb="max"]) > #workbench { margin: 0 8px 8px 0; border: 1px solid var(--border-etched); border-radius: 18px; }
+#stage[data-palette="yunui"] > #inspector { border: 0; background: transparent; }
+#stage[data-palette="yunui"][data-inspector="open"] > #inspector { margin: 0 0 8px; }
+#stage[data-palette="yunui"] > #inspector .pr-insp-head { border-bottom: 0; }
+
+/* (Closed, a panel is nothing: no edge of a pixel.) */
+#stage[data-palette="yunui"][data-wb="closed"] > #workbench { border: 0; }
+
+/* A group's page never shows the workbench, even one left filling the window. */
+#stage[data-palette="yunui"][data-view="groups"][data-wb="max"] > #workbench { margin: 0; border: 0; }
+
+/* LanguageSwitcher as a field: as wide as the lists above it (a language's name is short). */
+#stage[data-palette="yunui"] [data-part-control][data-kind="language"] { min-width: 232px; }

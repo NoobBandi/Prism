@@ -1,0 +1,37 @@
+{
+  "name": "prism-theme-yunui",
+  "private": true,
+  "description": "Builds app/ui/themes/yunui/*.gen.css from YunUI, pinned to a commit on GitHub.",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs && node parts.mjs",
+    "check": "node build.mjs --check && node parts.mjs --check",
+    "update": "node update.mjs",
+    "build:css": "node build.mjs",
+    "build:parts": "node parts.mjs"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.3",
+    "@yuhuanowo/yunui": "git+https://github.com/YuhuanStudio/YunUI.git#e0cd1d188c14839cfade6381f570b79bfc3986a6",
+    "esbuild": "^0.28.2",
+    "jsdom": "^27.0.0",
+    "katex": "^0.19.2",
+    "postcss": "^8.5.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-markdown": "^10.1.0",
+    "rehype-raw": "^7.0.0",
+    "rehype-slug": "^6.0.0",
+    "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0",
+    "shiki": "^4.8.2",
+    "tailwindcss": "4.3.3"
+  },
+  "overrides": {
+    "@radix-ui/react-accordion": "1.2.20",
+    "@radix-ui/react-radio-group": "1.4.7",
+    "@radix-ui/react-scroll-area": "1.2.18",
+    "@radix-ui/react-direction": "1.1.4",
+    "@radix-ui/react-slot": "1.3.3"
+  }
+}

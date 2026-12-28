@@ -3,7 +3,7 @@
 A theme is a design. Inside it you choose, in **Settings › Appearance**:
 
 - a **colour style** (palette), from the ones the theme offers,
-- a **mode**: light, dark or follow the system,
+- a **mode**: light, dark or follow the system (YunUI also has true black),
 - an **accent colour**: the colour style's own, one of a few others, or any
   colour you pick. It is shifted toward black or white until it can be read.
 
@@ -193,8 +193,8 @@ shortcut and what else opens it go too, which CSS alone can't do.
 | `inspector` | the panel, its button, its shortcut and the cost in the title bar |
 | `inspector.plan`, `inspector.background`, `inspector.checkpoints`, `inspector.usage` | that tab of the panel; the others stay |
 
-A tab is for what your theme shows better itself: one whose message box has a window
-that says what fills the context leaves out `inspector.usage`, and the cost in the
+A tab is for what your theme shows better itself. YunUI leaves out `inspector.usage`:
+its message box has a window that says what fills the context, and the cost in the
 title bar opens that one (`showUsage` of the `composer` part). In a theme without
 parts the cost goes with the tab.
 
@@ -274,8 +274,8 @@ other kind of file, and any link (symlink), makes the theme unusable.
 
 [`docs/examples/theme-starter/`](../../../docs/examples/theme-starter/) is one to copy: two
 palettes, each dark and light, of three colours each (the rest is worked out), and a
-few lines of CSS. [`docs/examples/parts-demo/`](../../../docs/examples/parts-demo/) draws every
-place with a part, for a theme that comes with Prism.
+few lines of CSS. How far a theme goes with components of its own is in the four that
+come with Prism, YunUI, shadcn/ui, HeroUI and Once UI (`app/themes/`).
 
 The shortest theme is one file:
 
@@ -461,7 +461,7 @@ which props are promised to stay.
 ## A theme that comes with Prism
 
 These can use parts. Make a folder here (`themes/<name>/`), add a `theme.js` and
-list it in `themes/index.js`. A `theme.js` exports:
+list it in `themes/index.js`. `yunui/` is an example. A `theme.js` exports:
 
 ```js
 export default {

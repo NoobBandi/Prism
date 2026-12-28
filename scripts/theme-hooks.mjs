@@ -80,6 +80,20 @@ say('told to themes, but not drawn by app/themes/kit (add a part there, or say w
 say('in LEFT, but gone or drawn', Object.keys(LEFT).filter((n) => !offered.has(n) || drawnByKit.has(n)));
 say("drawn by the kit, but no name of Prism's", [...drawnByKit].filter((n) => !code.has(n)));
 
+// Prism's line icons (js/icons.js) are each theme's own. A new one gets a line in every theme, or here when its library
+// has none for it: that one stays Prism's.
+const NO_ICON = {
+  heroui: ['ban', 'circle-dot', 'infinity', 'gauge', 'fit'],
+  'once-ui': ['wand', 'folder-plus', 'select-all', 'list-numbered', 'file-edit', 'x-circle', 'circle', 'circle-dot', 'git-branch', 'plug', 'pin', 'infinity', 'stop', 'graph', 'fit', 'panel-split'],
+};
+const drawings = read('app/ui/js/icons.js');
+const icons = all(drawings.slice(drawings.indexOf('const EXTRA'), drawings.indexOf('export function icon')), /^ {2}'?([\w-]+)'?: '</gm);
+for (const [theme, file] of [['yunui', 'lines.mjs'], ['shadcn', 'glyphs.js'], ['heroui', 'glyphs.js'], ['once-ui', 'glyphs.jsx']]) {
+  const has = new Set(all(read(`app/themes/${theme}/${file}`), /(?<=[\s,{'])([\w-]+)(?='?\s*[:,])/g));
+  say(`icons of Prism's with none in ${theme} (${file})`, [...icons].filter((n) => !has.has(n) && !NO_ICON[theme]?.includes(n)));
+  say(`in NO_ICON, but ${theme} has it`, (NO_ICON[theme] || []).filter((n) => has.has(n)));
+}
+
 // The first name that fits a thing is its name: a general one before a particular one takes its place, silently.
 const general = places.findIndex((p) => p.name === 'dialog-layer');
 if (general !== places.length - 1) problems.push('dialog-layer must be the last of PLACES: it fits every window');

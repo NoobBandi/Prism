@@ -1,0 +1,34 @@
+/* YunUI theme, chat: only what a generated part (map/chat.mjs) needs to show on Prism's
+   markup. Every rule starts with #stage[data-palette="yunui"]. */
+/* A subagent's tool target (AgentTimeline's plain summary text): Prism's chip fill would stay behind it. */
+#stage[data-palette="yunui"] .pr-agents .pr-tool-chip { background: none; }
+
+/* Table: YunUI's frame, and its lines drawn by the cells, from the text to before the edge.
+   Prism's own lines and header fill would stay under them. */
+#stage[data-palette="yunui"] .pr-md th { background: none; border-bottom: 0; }
+#stage[data-palette="yunui"] .pr-md th:is(.is-num, [align="right"]) { text-align: right; }
+#stage[data-palette="yunui"] .pr-md th[align="center"] { text-align: center; }
+#stage[data-palette="yunui"] .pr-md td { border-bottom: 0; background-size: 100% 1px; }
+#stage[data-palette="yunui"] .pr-md td:first-child { background-position: 12px 0; background-size: calc(100% - 12px) 1px; }
+#stage[data-palette="yunui"] .pr-md td:last-child { background-size: calc(100% - 12px) 1px; }
+#stage[data-palette="yunui"] .pr-md td:only-child { background-size: calc(100% - 24px) 1px; }
+
+/* Reply stats (GenerationStats): Prism's `font` shorthand would keep them in mono. */
+#stage[data-palette="yunui"] .pr-rstats { font-family: inherit; }
+
+/* With a colour preset or accent: the approval's chosen answer (Prism's own
+   mark) is in that colour too. */
+#stage[data-palette="yunui"][data-brand] .pr-approve .pr-ap-opt[data-selected="true"] { background: var(--primary-soft); }
+
+/* Prism's markup inside a turn takes the reply's type, not the old column's. */
+#stage[data-palette="yunui"] [data-part="reply"] .pr-md[data-testid="planner-response-text"] { font-size: 14px; line-height: 1.75; }
+
+/* Markdown: YunUI's margins space it, not Prism's column gap. */
+#stage[data-palette="yunui"] .pr-md[data-testid="planner-response-text"] { display: block; }
+#stage[data-palette="yunui"] .pr-md > :first-child { margin-top: 0; }
+#stage[data-palette="yunui"] .pr-md > :last-child { margin-bottom: 0; }
+
+/* (YunUI's own paragraph: `last:mb-0`.) */
+#stage[data-palette="yunui"] .pr-md p:last-child { margin-bottom: 0; }
+#stage[data-palette="yunui"] .pr-md blockquote { border-width: 0 0 0 3px; }
+#stage[data-palette="yunui"] .pr-md blockquote { font-style: normal; }

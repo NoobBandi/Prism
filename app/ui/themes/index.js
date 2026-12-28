@@ -8,5 +8,6 @@
 import heroui from './heroui/theme.js';
 import onceUi from './once-ui/theme.js';
 import shadcn from './shadcn/theme.js';
+import yunui from './yunui/theme.js';
 
-export default [shadcn, heroui, onceUi];
+export default [yunui, shadcn, heroui, onceUi];

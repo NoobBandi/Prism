@@ -1,0 +1,5 @@
+/* YunUI theme, places: glue for what map/places.mjs generates on Prism's markup.
+   No look of its own. Every rule starts with #stage[data-palette="yunui"]. */
+/* For the `.pr-br-addr` entry: the frame shows the focus ring, so the field
+   inside it must not draw a second one. */
+#stage[data-palette="yunui"] .pr-br-addr input:focus-visible { outline: none; }
