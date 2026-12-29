@@ -3,6 +3,7 @@
 
 import { raw, modelBrand } from './util.js';
 import { LOGOS } from './logos.js';
+import { makerLogo } from './maker-logos.js';
 
 const EXTRA = {
   download: '<path d="M12 4v11"/><path d="m7 10.5 5 5 5-5"/><path d="M5 19.5h14"/>',
@@ -287,11 +288,14 @@ export function modelFamily(modelId) {
   return best;
 }
 
-/** The family's logo as inline SVG; Prism's sparkle when the family is unknown. */
+/** The family's logo as inline SVG, else its maker's; Prism's sparkle when nobody knows it. */
 export function modelLogo(provider, modelId, size = 14) {
   const fam = modelFamily(modelId);
   const l = LOGOS[fam];
-  if (!l) return modelGlyph(modelBrand(provider, modelId), size);
+  if (!l) {
+    const logo = makerLogo('model', [modelId], size);
+    return logo ? raw(logo) : modelGlyph(modelBrand(provider, modelId), size);
+  }
   return raw(
     `<svg class="pr-logo" data-family="${fam}" data-mono="${l.mono}" width="${size}" height="${size}" viewBox="${l.vb}"${l.mono ? ` fill="currentColor"${l.fr}` : ''} aria-hidden="true">${l.body}</svg>`,
   );
