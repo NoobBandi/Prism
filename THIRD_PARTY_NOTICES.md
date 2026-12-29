@@ -126,6 +126,45 @@ SOFTWARE.
   The logos are trademarks of their respective owners and are shown only to identify the
   model family in use.
 
+### 3.3b Logos of makers and services (LobeHub, models.dev, YunUI)
+- **LobeHub icons** (<https://github.com/lobehub/lobe-icons>, MIT, Copyright (c) 2023 LobeHub): 109 of the files in
+  `app/ui/assets/makers/`, from `@lobehub/icons-static-svg` 1.107.0, minified. These are:
+  agnesai, ai2, aihubmix, aimlapi, aionlabs, alephalpha, alibaba, anthropic, arcee, azure, baai, baseten, bedrock,
+  byte_dance, cerebras, chutes, claude, cline, cloudflare, cohere, commandcode, coze, crusoe, dbrx, deepinfra,
+  deepseek, digitalocean, dothoosh, elevenlabs, empiriolabs, fireworks, fishaudio, flexai, flux, friendli, gemini,
+  github, githubcopilot, gmicloud, google, greenpt, grok, groq, happyhorse, huawei, huggingface, hunyuan, ibm,
+  ideogram, inception, inceptron, inference, ionet, kilocode, kimi, kling, krea, kwaipilot, ling, liquid,
+  llmgateway, lmstudio, longcat, meta, microsoft, minimax, mistral, modelscope, moonshot, morph, muse, nebius, nova,
+  novita, nvidia, ollama, openai, openrouter, perceptron, perplexity, poe, poolside, qiniu, recraft, reflection,
+  reka, relace, runway, sakana, sambanova, sensenova, snowflake, stability, stepfun, submodel, tencent, together,
+  topazlabs, upstage, venice, vercel, vllm, volcengine, voyage, wafer, wandb, zai, zenmux, zhipu
+- **models.dev** (<https://github.com/anomalyco/models.dev>, MIT, Copyright (c) 2025 models.dev): the other 165,
+  from its `providers/*/logo.svg`, minified.
+- **YunUI** (<https://github.com/YuhuanStudio/YunUI>, Apache-2.0): the rules in `app/ui/js/maker-logos.js` that find a
+  logo by a name, shortened and rewritten as a plain module.
+
+  The logos are trademarks of their respective owners and are shown only to identify the model or service in use.
+
+  The MIT licence of LobeHub's icons and of models.dev:
+
+  > Permission is hereby granted, free of charge, to any person obtaining a copy
+  > of this software and associated documentation files (the "Software"), to deal
+  > in the Software without restriction, including without limitation the rights
+  > to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  > copies of the Software, and to permit persons to whom the Software is
+  > furnished to do so, subject to the following conditions:
+  >
+  > The above copyright notice and this permission notice shall be included in all
+  > copies or substantial portions of the Software.
+  >
+  > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  > IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  > FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  > AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  > LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  > SOFTWARE.
+
 ### 3.3a Service logos (gilbarbara/logos and Devicon)
 - **Repositories**: <https://github.com/gilbarbara/logos> (CC0-1.0) and
   <https://github.com/devicons/devicon> (MIT, Copyright (c) 2015 konpa)
