@@ -31,6 +31,7 @@ use prism_config::{SshConfig, SshHost};
 use prism_protocol::{SshErrorCode, SshErrorInfo, SshEvent, SshFacts, SshHostStatus, SshPrompt, SshPromptKind, SshState};
 use serde::Serialize;
 use tokio::sync::{broadcast, oneshot};
+use zeroize::Zeroizing;
 
 pub use argv::ResolvedHost;
 pub use audit::{AuditEntry, BackupMeta};
@@ -39,6 +40,32 @@ pub use transport::{ExecHandle, ExecRequest, ExecResult, OpenSsh, Sink, Stream, 
 
 /// How long a file read / write / facts probe may take.
 pub const OP_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How long a sudo password that worked is kept, in memory only (sudo itself
+/// also asks again after 15 minutes).
+pub const SUDO_KEEP: Duration = Duration::from_secs(15 * 60);
+/// How often a wrong sudo password can be typed again.
+const SUDO_TRIES: usize = 3;
+
+/// A password the user typed; wiped when dropped.
+pub type Secret = Arc<Zeroizing<String>>;
+
+/// What stdin starts with for an operation that takes the sudo password.
+fn sudo_line(p: &Secret) -> Vec<u8> {
+    format!("{}\n", p.as_str()).into_bytes()
+}
+
+/// Why there is no sudo password to run a command with.
+#[derive(Debug)]
+pub enum NoSudo {
+    /// The user closed the prompt, or nobody answered it.
+    Cancelled,
+    /// Wrong every time.
+    Wrong,
+    /// sudo says no whatever the password (not in the sudoers file …).
+    Refused(String),
+    Host(SshErrorInfo),
+}
 
 /// What "Test connection" found.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -56,6 +83,20 @@ pub struct TestResult {
 
 /// A prompt waiting for the user: (host, kind, where the answer goes).
 type Waiting = (String, SshPromptKind, oneshot::Sender<Option<String>>);
+
+/// Takes a prompt back when nobody waits for its answer any more (also when
+/// the turn that asked was stopped).
+struct Asking<'a> {
+    mgr: &'a SshManager,
+    request_id: String,
+}
+
+impl Drop for Asking<'_> {
+    fn drop(&mut self) {
+        self.mgr.prompts.lock().unwrap().remove(&self.request_id);
+        let _ = self.mgr.events.send(SshEvent::SshPromptClosed { request_id: std::mem::take(&mut self.request_id) });
+    }
+}
 
 /// Decrements a host's running-command count when dropped.
 struct Busy {
@@ -98,6 +139,10 @@ pub struct SshManager {
     /// Hosts being tested before they are saved (for prompt labels).
     transient: Mutex<HashMap<String, ResolvedHost>>,
     facts: Mutex<BTreeMap<String, SshFacts>>,
+    /// The sudo password of a host and when it was last used.
+    sudo: Mutex<HashMap<String, (Secret, Instant)>>,
+    /// One sudo prompt per host at a time: the next command uses its answer.
+    sudo_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     idle_started: AtomicBool,
     pub audit: audit::Audit,
     pub backups: audit::Backups,
@@ -127,11 +172,14 @@ impl SshManager {
             busy: Mutex::new(HashMap::new()),
             transient: Mutex::new(HashMap::new()),
             facts: Mutex::new(facts),
+            sudo: Mutex::new(HashMap::new()),
+            sudo_locks: Mutex::new(HashMap::new()),
             idle_started: AtomicBool::new(false),
         });
         let weak = mgr.me.clone();
         mgr.transport.set_lost_hook(Arc::new(move |id: &str, err: Option<SshErrorInfo>| {
             if let Some(m) = weak.upgrade() {
+                m.forget_sudo(id);
                 m.set_status(id, SshState::Idle, None, err);
             }
         }));
@@ -167,6 +215,7 @@ impl SshManager {
             return;
         }
         for id in &gone {
+            self.forget_sudo(id);
             if !hosts.contains_key(id) {
                 self.status.lock().unwrap().remove(id);
                 self.facts.lock().unwrap().remove(id);
@@ -206,7 +255,7 @@ impl SshManager {
         self.facts.lock().unwrap().get(id).cloned()
     }
 
-    /// `sudo -n` on host `id` asked for a password (`true`), or worked
+    /// sudo on host `id` asked for a password (`true`), or worked
     /// (`false`, say after NOPASSWD was set up): remembered with its facts.
     pub fn note_sudo_password(&self, id: &str, needs: bool) {
         let changed = match self.facts.lock().unwrap().get_mut(id) {
@@ -269,8 +318,19 @@ impl SshManager {
 
     /// Ask the user what ssh asks for `host` (waits at most two minutes).
     pub async fn ask(&self, host: &str, text: &str) -> Option<String> {
-        let rh = self.resolved(host).ok();
         let parsed = askpass::parse_prompt(text);
+        let kind = parsed.kind;
+        let t0 = Instant::now();
+        let answer = self.ask_user(host, parsed, text, false).await;
+        *self.waited.lock().unwrap().entry(host.to_string()).or_default() += t0.elapsed();
+        if answer.is_none() {
+            self.cancelled.lock().unwrap().insert(host.to_string(), kind);
+        }
+        answer
+    }
+
+    async fn ask_user(&self, host: &str, parsed: askpass::Parsed, text: &str, retry: bool) -> Option<String> {
+        let rh = self.resolved(host).ok();
         let request_id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel();
         self.prompts.lock().unwrap().insert(request_id.clone(), (host.to_string(), parsed.kind, tx));
@@ -281,20 +341,59 @@ impl SshManager {
             target: rh.as_ref().map(|r| r.display.clone()).unwrap_or_default(),
             kind: parsed.kind,
             text: text.trim().to_string(),
+            retry,
             fingerprint: parsed.fingerprint,
             key_type: parsed.key_type,
             key_path: parsed.key_path,
         };
+        let _asking = Asking { mgr: self, request_id };
         let _ = self.events.send(SshEvent::SshPrompt { prompt });
-        let t0 = Instant::now();
-        let answer = tokio::time::timeout(askpass::PROMPT_TIMEOUT, rx).await.ok().and_then(|r| r.ok()).flatten();
-        *self.waited.lock().unwrap().entry(host.to_string()).or_default() += t0.elapsed();
-        self.prompts.lock().unwrap().remove(&request_id);
-        let _ = self.events.send(SshEvent::SshPromptClosed { request_id });
-        if answer.is_none() {
-            self.cancelled.lock().unwrap().insert(host.to_string(), parsed.kind);
+        tokio::time::timeout(askpass::PROMPT_TIMEOUT, rx).await.ok().and_then(|r| r.ok()).flatten()
+    }
+
+    // ── sudo ────────────────────────────────────────────────────────────────
+
+    /// The password kept for sudo on host `id`, if it was used lately.
+    pub fn kept_sudo(&self, id: &str) -> Option<Secret> {
+        let mut all = self.sudo.lock().unwrap();
+        all.retain(|_, (_, used)| used.elapsed() < SUDO_KEEP);
+        let (p, used) = all.get_mut(id)?;
+        *used = Instant::now();
+        Some(p.clone())
+    }
+
+    pub fn forget_sudo(&self, id: &str) {
+        self.sudo.lock().unwrap().remove(id);
+    }
+
+    /// Whether sudo on host `id` wants a password (tried with `sudo -n true`).
+    pub async fn sudo_wants_password(&self, id: &str) -> Result<bool, SshErrorInfo> {
+        let r = self.run(id, RemoteOp::Sudo { password: false }, None, OP_TIMEOUT).await?;
+        Ok(r.code != 0 && remote::sudo_needs_password(&r.stderr))
+    }
+
+    /// The user's sudo password for host `id`, which sudo there accepted:
+    /// the one kept, else the user is asked, seeing `command`.
+    pub async fn sudo_password(&self, id: &str, command: &str) -> Result<Secret, NoSudo> {
+        let lock = self.sudo_locks.lock().unwrap().entry(id.to_string()).or_default().clone();
+        let _one = lock.lock().await;
+        if let Some(p) = self.kept_sudo(id) {
+            return Ok(p);
         }
-        answer
+        for n in 0..SUDO_TRIES {
+            let parsed = askpass::Parsed { kind: SshPromptKind::Sudo, fingerprint: None, key_type: None, key_path: None };
+            let typed = self.ask_user(id, parsed, command, n > 0).await.ok_or(NoSudo::Cancelled)?;
+            let p: Secret = Arc::new(Zeroizing::new(typed));
+            let r = self.run(id, RemoteOp::Sudo { password: true }, Some(sudo_line(&p)), OP_TIMEOUT).await.map_err(NoSudo::Host)?;
+            if r.code == 0 {
+                self.sudo.lock().unwrap().insert(id.to_string(), (p.clone(), Instant::now()));
+                return Ok(p);
+            }
+            if !remote::sudo_wrong_password(&r.stderr) {
+                return Err(NoSudo::Refused(r.stderr.trim().to_string()));
+            }
+        }
+        Err(NoSudo::Wrong)
     }
 
     /// The user answered a prompt (`None`: cancelled). False when it no longer waits.
@@ -423,6 +522,7 @@ impl SshManager {
     }
 
     pub async fn disconnect(&self, id: &str) {
+        self.forget_sudo(id);
         self.transport.disconnect(id).await;
         self.set_status(id, SshState::Idle, None, None);
     }
@@ -430,6 +530,7 @@ impl SshManager {
     /// Close every connection (Prism quits).
     pub async fn shutdown(&self) {
         let ids: Vec<String> = self.config.read().unwrap().1.keys().cloned().collect();
+        self.sudo.lock().unwrap().clear();
         for id in ids {
             if self.transport.connected(&id) {
                 self.transport.disconnect(&id).await;
@@ -449,6 +550,7 @@ impl SshManager {
             loop {
                 tick.tick().await;
                 let Some(m) = me.upgrade() else { return };
+                m.sudo.lock().unwrap().retain(|_, (_, used)| used.elapsed() < SUDO_KEEP);
                 let mins = m.ssh_config().idle_close_mins;
                 if mins == 0 {
                     continue;
@@ -470,6 +572,11 @@ impl SshManager {
     }
 
     // ── Commands ────────────────────────────────────────────────────────────
+
+    /// [`Self::start`] a command that uses sudo, with the user's password.
+    pub async fn start_sudo(&self, id: &str, op: RemoteOp, password: &Secret, sink: Sink) -> Result<ExecHandle, SshErrorInfo> {
+        self.start(id, op, Some(sudo_line(password)), sink).await
+    }
 
     /// Start an operation on a configured host (connecting first; a lost
     /// connection is made again once). Output goes to `sink`.
@@ -527,14 +634,17 @@ impl SshManager {
     /// Signal a command's process group on the host: TERM, then KILL after
     /// three seconds if it is still there.
     pub async fn kill(&self, id: &str, pid: u32) {
-        let _ = self.run(id, RemoteOp::Kill { pid, signal: "TERM" }, None, Duration::from_secs(10)).await;
+        // What it started with sudo belongs to root.
+        let p = self.sudo.lock().unwrap().get(id).map(|(p, _)| sudo_line(p));
+        let _ = self.run(id, RemoteOp::Kill { pid, signal: "TERM", sudo: p.is_some() }, p, Duration::from_secs(10)).await;
         let me = self.me.clone();
         let id = id.to_string();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(3)).await;
             if let Some(m) = me.upgrade() {
                 if m.transport.connected(&id) {
-                    let _ = m.run(&id, RemoteOp::Kill { pid, signal: "KILL" }, None, Duration::from_secs(10)).await;
+                    let p = m.sudo.lock().unwrap().get(&id).map(|(p, _)| sudo_line(p));
+                    let _ = m.run(&id, RemoteOp::Kill { pid, signal: "KILL", sudo: p.is_some() }, p, Duration::from_secs(10)).await;
                 }
             }
         });
@@ -712,7 +822,7 @@ mod tests {
         m.connect("web").await.unwrap();
         fake.drop_connection("web");
         assert_eq!(m.status("web").state, SshState::Idle);
-        let r = m.run("web", RemoteOp::Command { command: "uptime".into(), cwd: RemotePath::dir(""), login_shell: false, path: None }, None, OP_TIMEOUT).await.unwrap();
+        let r = m.run("web", RemoteOp::Command { command: "uptime".into(), cwd: RemotePath::dir(""), login_shell: false, path: None, sudo: false }, None, OP_TIMEOUT).await.unwrap();
         assert_eq!(String::from_utf8_lossy(&r.stdout), "up 3 days\n");
         assert_eq!(m.status("web").state, SshState::Connected);
         // Removing the host from settings forgets it.

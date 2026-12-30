@@ -55,7 +55,6 @@ pub const FORCED: &[&str] = &[
     "ClearAllForwardings=yes",
     "PermitLocalCommand=no",
     "RemoteCommand=none",
-    "RequestTTY=no",
     "LogLevel=ERROR",
 ];
 
@@ -95,6 +94,14 @@ fn forced(out: &mut Vec<String>) {
     }
 }
 
+/// No terminal, whatever the config says; or one (`sudo`), without `~` escapes.
+fn terminal(out: &mut Vec<String>, tty: bool) {
+    opt(out, if tty { "RequestTTY=force" } else { "RequestTTY=no" });
+    if tty {
+        opt(out, "EscapeChar=none");
+    }
+}
+
 fn control(out: &mut Vec<String>, cm: &Path) {
     opt(out, &format!("ControlPath={}", cm.display()));
 }
@@ -124,6 +131,7 @@ pub fn master(h: &ResolvedHost, cm: &Path, comfort: Comfort) -> Vec<String> {
     opt(&mut a, "ControlPersist=no");
     control(&mut a, cm);
     forced(&mut a);
+    terminal(&mut a, false);
     opt(&mut a, "StrictHostKeyChecking=ask");
     comfort.args(&mut a);
     host_args(h, &mut a);
@@ -132,14 +140,16 @@ pub fn master(h: &ResolvedHost, cm: &Path, comfort: Comfort) -> Vec<String> {
 
 /// One command over the master (`cm`), or — without multiplexing
 /// (Windows) — over its own connection, which may then ask through askpass.
-pub fn exec(h: &ResolvedHost, cm: Option<&Path>, comfort: Comfort, remote_command: &str) -> Vec<String> {
-    let mut a = vec!["-T".into()];
+/// `tty`: on a terminal of its own.
+pub fn exec(h: &ResolvedHost, cm: Option<&Path>, comfort: Comfort, tty: bool, remote_command: &str) -> Vec<String> {
+    let mut a = vec![if tty { "-tt" } else { "-T" }.into()];
     if let Some(cm) = cm {
         opt(&mut a, "ControlMaster=no");
         control(&mut a, cm);
         opt(&mut a, "BatchMode=yes");
     }
     forced(&mut a);
+    terminal(&mut a, tty);
     if cm.is_none() {
         opt(&mut a, "StrictHostKeyChecking=ask");
     }
@@ -245,19 +255,23 @@ mod tests {
     #[test]
     fn exec_uses_the_master_in_batch_mode() {
         let cm = Path::new("/tmp/x/s");
-        let a = exec(&h(), Some(cm), Comfort::default(), "/bin/sh -c 'true'");
+        let a = exec(&h(), Some(cm), Comfort::default(), false, "/bin/sh -c 'true'");
         assert!(has_opt(&a, "BatchMode=yes") && has_opt(&a, "ControlMaster=no") && has_opt(&a, "ControlPath=/tmp/x/s"));
         assert!(!has_opt(&a, "StrictHostKeyChecking=ask"), "an exec never accepts a key");
         assert_eq!(a.last().unwrap(), "/bin/sh -c 'true'");
         assert_eq!(a[a.len() - 2], "web.example.com");
         assert_eq!(a[a.len() - 3], "--");
         // Windows: its own connection, which may ask.
-        let w = exec(&h(), None, Comfort { connect_timeout: true, server_alive: true }, "x");
+        let w = exec(&h(), None, Comfort { connect_timeout: true, server_alive: true }, false, "x");
         assert!(!w.iter().any(|x| x.starts_with("Control") || x == "BatchMode=yes"));
         assert!(has_opt(&w, "StrictHostKeyChecking=ask") && has_opt(&w, "ServerAliveInterval=15") && has_opt(&w, "ServerAliveCountMax=3"));
         for o in FORCED {
             assert!(has_opt(&w, o));
         }
+        assert!(has_opt(&a, "RequestTTY=no") && has_opt(&w, "RequestTTY=no"));
+        // sudo: a terminal, and a password that starts with `~` is only a password.
+        let t = exec(&h(), Some(cm), Comfort::default(), true, "x");
+        assert!(t[0] == "-tt" && has_opt(&t, "RequestTTY=force") && has_opt(&t, "EscapeChar=none") && has_opt(&t, "ForwardAgent=no"));
     }
 
     #[test]
@@ -269,7 +283,7 @@ mod tests {
         x.port = None;
         x.identity_file = None;
         x.proxy_jump = None;
-        let a = exec(&x, Some(Path::new("/s")), Comfort::default(), "true");
+        let a = exec(&x, Some(Path::new("/s")), Comfort::default(), false, "true");
         let dd = a.iter().position(|s| s == "--").unwrap();
         assert_eq!(a[dd + 1], "-oProxyCommand=touch /tmp/pwned");
         assert!(!a[..dd].iter().any(|s| s.contains("ProxyCommand")));

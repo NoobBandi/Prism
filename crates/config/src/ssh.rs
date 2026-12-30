@@ -90,7 +90,7 @@ pub struct SshHost {
     /// Extra refused command patterns on this host.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deny: Vec<String>,
-    /// Allow `sudo -n …` at all (it always asks).
+    /// Of older versions, changes nothing: sudo always asks.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sudo: bool,
 }

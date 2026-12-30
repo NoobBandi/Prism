@@ -22,7 +22,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 use super::argv::{self, Comfort, ResolvedHost};
 use super::classify::classify;
-use super::remote::{PidFilter, RemoteOp};
+use super::remote::{Opening, PidFilter, RemoteOp};
 
 /// Which of a command's streams a chunk came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,6 +172,14 @@ fn not_found() -> SshErrorInfo {
             "No ssh program was found. Install the openssh-client package."
         },
     )
+}
+
+/// The last 8 KB of what came on stderr.
+fn keep_tail(tail: &Mutex<Vec<u8>>, b: &[u8]) {
+    let mut t = tail.lock().unwrap();
+    t.extend_from_slice(b);
+    let cut = t.len().saturating_sub(8192);
+    t.drain(..cut);
 }
 
 async fn pump<R: AsyncRead + Unpin>(mut r: R, f: impl Fn(&[u8])) {
@@ -350,15 +358,16 @@ impl Transport for OpenSsh {
 
     async fn exec(&self, host: &ResolvedHost, req: ExecRequest, sink: Sink) -> Result<ExecHandle, SshErrorInfo> {
         let remote = req.op.remote_command();
+        let tty = req.op.wants_terminal();
         let (args, env) = if self.multiplex {
             let m = self.masters.lock().unwrap();
             let Some(master) = m.get(&host.id).filter(|m| m.alive.load(Ordering::SeqCst)) else {
                 return Err(SshErrorInfo::new(SshErrorCode::ConnectionLost, "Not connected to the host."));
             };
-            (argv::exec(host, Some(&master.cm), master.comfort, &remote), Vec::new())
+            (argv::exec(host, Some(&master.cm), master.comfort, tty, &remote), Vec::new())
         } else {
             let (env, comfort) = self.env.lock().unwrap().get(&host.id).cloned().unwrap_or_default();
-            (argv::exec(host, None, comfort, &remote), env)
+            (argv::exec(host, None, comfort, tty, &remote), env)
         };
         let mut c = self.command(&args);
         c.stdin(if req.stdin.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -366,8 +375,15 @@ impl Transport for OpenSsh {
             c.env(k, v);
         }
         let mut child = c.spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { not_found() } else { SshErrorInfo::new(SshErrorCode::Other, format!("Could not start ssh: {e}")) })?;
-        if let (Some(data), Some(mut stdin)) = (req.stdin, child.stdin.take()) {
+        // On a terminal, stdin (the password) waits until the host says that
+        // nothing shows it; when it never does, nothing is sent.
+        let (ready_tx, ready_rx) = tokio::sync::watch::channel(!tty);
+        if let (Some(data), Some(mut stdin)) = (req.stdin.map(zeroize::Zeroizing::new), child.stdin.take()) {
+            let mut ready = ready_rx;
             tokio::spawn(async move {
+                if ready.wait_for(|r| *r).await.is_err() {
+                    return;
+                }
                 let _ = stdin.write_all(&data).await;
                 let _ = stdin.shutdown().await;
             });
@@ -375,6 +391,41 @@ impl Transport for OpenSsh {
         let remote_pid = Arc::new(OnceLock::new());
         let tail = Arc::new(Mutex::new(Vec::<u8>::new()));
         let mut readers = Vec::new();
+        if tty {
+            let opening = Arc::new(Mutex::new(Opening::default()));
+            let ready = Arc::new(ready_tx);
+            let streams: [(Stream, Option<Box<dyn AsyncRead + Unpin + Send>>); 2] = [(Stream::Out, child.stdout.take().map(|s| Box::new(s) as _)), (Stream::Err, child.stderr.take().map(|s| Box::new(s) as _))];
+            for (n, (which, from)) in streams.into_iter().enumerate() {
+                let Some(from) = from else { continue };
+                let (s, pid, tail, opening, ready) = (sink.clone(), remote_pid.clone(), tail.clone(), opening.clone(), ready.clone());
+                readers.push(tokio::spawn(async move {
+                    let own = |b: Vec<u8>| {
+                        if b.is_empty() {
+                            return;
+                        }
+                        if which == Stream::Err {
+                            keep_tail(&tail, &b);
+                        }
+                        s(which, &b);
+                    };
+                    pump(from, |b| {
+                        let mut o = opening.lock().unwrap();
+                        let out = o.push(n, b);
+                        if let Some(p) = o.pid {
+                            let _ = pid.set(p);
+                        }
+                        if o.ready && !*ready.borrow() {
+                            let _ = ready.send(true);
+                        }
+                        drop(o);
+                        own(out);
+                    })
+                    .await;
+                    let rest = opening.lock().unwrap().finish(n);
+                    own(rest);
+                }));
+            }
+        }
         if let Some(out) = child.stdout.take() {
             let s = sink.clone();
             readers.push(tokio::spawn(pump(out, move |b| s(Stream::Out, b))));
@@ -395,13 +446,7 @@ impl Transport for OpenSsh {
                     }
                     drop(f);
                     if !out.is_empty() {
-                        let mut t = tail.lock().unwrap();
-                        t.extend_from_slice(&out);
-                        if t.len() > 8192 {
-                            let cut = t.len() - 8192;
-                            t.drain(..cut);
-                        }
-                        drop(t);
+                        keep_tail(&tail, &out);
                         s(Stream::Err, &out);
                     }
                 })

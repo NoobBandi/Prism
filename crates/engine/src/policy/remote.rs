@@ -9,8 +9,8 @@
 //! | call | read_only | ask | trusted + Always ask | trusted + Risky only | trusted + Full auto |
 //! | --- | --- | --- | --- | --- | --- |
 //! | deny rule (global, `[ssh] deny`, host) or catastrophic `rm` | Reject | Reject | Reject | Reject | Reject |
-//! | `sudo …` while the host's `sudo = false`, or without `-n` | Reject | Reject | Reject | Reject | Reject |
-//! | `sudo -n …` while `sudo = true` | Reject | Ask¹ | Ask¹ | Ask¹ | Allow |
+//! | `su`, `pkexec`, `doas` without `-n`, sudo reading its password itself (`-S`, `-A`) | Reject | Reject | Reject | Reject | Reject |
+//! | `sudo …` | Reject | Ask¹ | Ask¹ | Ask¹ | Ask¹ |
 //! | reaches another host (`ssh`, `scp`, `rsync host:` …) | Reject | Ask¹ | Ask¹ | Ask¹ | Ask¹ |
 //! | compound command (`;` `&&` `\|` `>` `$(` …) | Reject | Ask | Ask | Ask | Allow |
 //! | simple command on the read list or host `allow` | Allow | Allow | Allow | Allow | Allow |
@@ -210,10 +210,12 @@ pub fn reaches_host(command: &str) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sudo {
     No,
-    /// `sudo -n …`: fails instead of asking for a password.
-    NonInteractive,
-    /// It would wait for a password nobody can type.
-    Interactive,
+    /// `sudo …` (or `doas -n`): there is no terminal, so it fails instead of
+    /// waiting; Prism asks the user for the password when it wants one.
+    Plain,
+    /// Another way to become root, which would want a password in a way Prism
+    /// can't answer, or one written into the command (`sudo -S`, `-A`).
+    Other,
 }
 
 const ELEVATE: &[&str] = &["sudo", "doas", "su", "pkexec", "run0"];
@@ -242,19 +244,22 @@ fn sudo_in(seg: &[String]) -> Sudo {
     if !ELEVATE.contains(&prog) {
         return Sudo::No;
     }
-    if prog != "sudo" && prog != "doas" {
-        return Sudo::Interactive;
+    if prog == "doas" {
+        return if seg[i + 1..].iter().take_while(|a| a.starts_with('-')).any(|a| a == "-n") { Sudo::Plain } else { Sudo::Other };
     }
-    // Options up to the command: `-n`, `--non-interactive`, or a cluster of
-    // flags without arguments that has `n` (`-nE`).
-    let non_interactive = seg[i + 1..].iter().take_while(|a| a.starts_with('-')).any(|a| {
-        a == "-n" || a == "--non-interactive" || (!a.starts_with("--") && a.len() > 2 && a.contains('n') && a[1..].chars().all(|c| "nEHPSbiklsAKV".contains(c)))
-    });
-    if non_interactive {
-        Sudo::NonInteractive
-    } else {
-        Sudo::Interactive
+    if prog != "sudo" {
+        return Sudo::Other;
     }
+    // Options up to the command; some take the next word.
+    let mut j = i + 1;
+    while let Some(a) = seg.get(j).filter(|a| a.starts_with('-') && *a != "--") {
+        let flags = !a.starts_with("--") && a[1..].chars().all(|c| "nEHPSbiklsAKv".contains(c));
+        if a == "--stdin" || a == "--askpass" || (flags && a.contains(['S', 'A'])) {
+            return Sudo::Other;
+        }
+        j += if a.len() == 2 && "ughpCDrtUTR".contains(&a[1..]) { 2 } else { 1 };
+    }
+    Sudo::Plain
 }
 
 /// The strongest `sudo` use in a command (also inside `sh -c`).
@@ -262,8 +267,8 @@ pub fn sudo_use(command: &str) -> Sudo {
     let mut out = Sudo::No;
     for seg in all_segments(command) {
         match sudo_in(&seg) {
-            Sudo::Interactive => return Sudo::Interactive,
-            Sudo::NonInteractive => out = Sudo::NonInteractive,
+            Sudo::Other => return Sudo::Other,
+            Sudo::Plain => out = Sudo::Plain,
             Sudo::No => {}
         }
     }
@@ -497,13 +502,13 @@ pub fn evaluate_remote(tool: &str, kind: &ApprovalKind, policy: ApprovalPolicy, 
             }
             match sudo_use(command) {
                 Sudo::No => {}
-                Sudo::Interactive => {
+                Sudo::Other => {
                     return Decision::Reject(
-                        "sudo would wait for a password nobody can type here. Use `sudo -n …` (it fails instead of asking); su and pkexec can't be used.".into(),
+                        "Run it as `sudo <command>`: Prism asks the user for the password when the host wants one. su, pkexec and `sudo -S` / `-A` can't be used, and a password never belongs in a command.".into(),
                     )
                 }
-                // `sudo -n`: the user says yes each time, Full auto included.
-                Sudo::NonInteractive => {
+                // The user says yes each time, Full auto included.
+                Sudo::Plain => {
                     return match level {
                         HostAccess::ReadOnly => Decision::Reject(read_only_reason(rules.host_id)),
                         _ => Decision::Ask,
@@ -616,19 +621,26 @@ mod tests {
 
     #[test]
     fn sudo_forms() {
-        assert_eq!(sudo_use("systemctl status nginx"), Sudo::No);
-        assert_eq!(sudo_use("grep sudo /var/log/auth.log"), Sudo::No);
-        assert_eq!(sudo_use("sudo -n systemctl restart nginx"), Sudo::NonInteractive);
-        assert_eq!(sudo_use("sudo --non-interactive true"), Sudo::NonInteractive);
-        assert_eq!(sudo_use("sudo -nE env"), Sudo::NonInteractive);
-        assert_eq!(sudo_use("sudo systemctl restart nginx"), Sudo::Interactive);
-        assert_eq!(sudo_use("sudo -u n whoami"), Sudo::Interactive, "-u takes `n` as its argument");
-        assert_eq!(sudo_use("FOO=1 nohup sudo -n x"), Sudo::NonInteractive);
-        assert_eq!(sudo_use("echo x | sudo -n tee /etc/f"), Sudo::NonInteractive);
-        assert_eq!(sudo_use("bash -c 'sudo reboot'"), Sudo::Interactive);
-        assert_eq!(sudo_use("su -c id"), Sudo::Interactive);
-        assert_eq!(sudo_use("pkexec id"), Sudo::Interactive);
-        assert_eq!(sudo_use("timeout 5 sudo -n id"), Sudo::NonInteractive);
+        for c in ["systemctl status nginx", "grep sudo /var/log/auth.log"] {
+            assert_eq!(sudo_use(c), Sudo::No, "{c}");
+        }
+        for c in [
+            "sudo -n systemctl restart nginx",
+            "sudo systemctl restart nginx",
+            "sudo --non-interactive true",
+            "sudo -nE env",
+            "sudo -u n whoami",
+            "FOO=1 nohup sudo x",
+            "echo x | sudo tee /etc/f",
+            "bash -c 'sudo id'",
+            "timeout 5 sudo -n id",
+            "sudo -u root grep -S x /etc/f",
+        ] {
+            assert_eq!(sudo_use(c), Sudo::Plain, "{c}");
+        }
+        for c in ["su -c id", "pkexec id", "doas id", "echo pw | sudo -S id", "sudo -u root -S id", "sudo -kS id", "sudo -A id", "sudo id && su -"] {
+            assert_eq!(sudo_use(c), Sudo::Other, "{c}");
+        }
     }
 
     fn rules() -> (ShellRules, SshConfig) {

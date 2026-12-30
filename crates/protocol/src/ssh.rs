@@ -116,6 +116,8 @@ pub enum SshPromptKind {
     Password,
     /// A one-time code (keyboard-interactive).
     Otp,
+    /// The user's password for `sudo`, which runs the command in `text`.
+    Sudo,
     /// Anything else ssh asks; `text` is its own words.
     Other,
 }
@@ -133,6 +135,9 @@ pub struct SshPrompt {
     pub kind: SshPromptKind,
     /// ssh's prompt text.
     pub text: String,
+    /// `sudo`: the password typed before was wrong.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retry: bool,
     /// `host_key`: `SHA256:…`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,
@@ -166,7 +171,7 @@ pub struct SshFacts {
     /// ~/.local/bin …): commands run with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login_path: Option<String>,
-    /// `sudo -n` was seen to need a password here (nobody can type it).
+    /// `sudo` was seen to need a password here (Prism asks the user for it).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sudo_password: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

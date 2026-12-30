@@ -99,7 +99,7 @@ fn deny_rules_reject_everywhere() {
 
 #[test]
 fn sudo_rows() {
-    // No setting for it: `sudo -n` asks every time, Full auto included
+    // No setting for it: sudo asks every time, Full auto included
     // (read only refuses it). The old per-host switch changes nothing.
     let h = host(Ask);
     row(&rc("sudo -n systemctl restart nginx", false), h.clone(), [R, Q, Q, Q, Q]);
@@ -107,10 +107,12 @@ fn sudo_rows() {
     on.sudo = true;
     row(&rc("sudo -n systemctl restart nginx", false), on, [R, Q, Q, Q, Q]);
     row(&rc("sudo -n tail /var/log/syslog | grep x", false), h.clone(), [R, Q, Q, Q, Q]);
-    // Without -n it would wait for a password: refused, with a hint.
-    row(&rc("sudo systemctl restart nginx", false), h.clone(), [R, R, R, R, R]);
-    let Decision::Reject(why) = eval(&rc("sudo systemctl restart nginx", false), &h, AlwaysAsk) else { panic!() };
-    assert!(why.contains("sudo -n"), "{why}");
+    // The same without -n: Prism asks the user for the password.
+    row(&rc("sudo systemctl restart nginx", false), h.clone(), [R, Q, Q, Q, Q]);
+    // A password in the command, or another way to become root: refused.
+    row(&rc("echo pw | sudo -S systemctl restart nginx", false), h.clone(), [R, R, R, R, R]);
+    let Decision::Reject(why) = eval(&rc("su -c reboot-later", false), &h, AlwaysAsk) else { panic!() };
+    assert!(why.contains("sudo <command>"), "{why}");
     // Never remembered.
     let mut s = SessionApprovals::default();
     s.record("ssh_exec", &rc("sudo -n systemctl restart nginx", true));

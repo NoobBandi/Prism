@@ -14,6 +14,8 @@ pub const EXIT_NO_DIR: i32 = 97;
 pub const EXIT_STALE: i32 = 98;
 /// Exit code of a write that could not be done.
 pub const EXIT_WRITE_FAILED: i32 = 96;
+/// Exit code of the command wrapper when sudo didn't take the password (nothing ran).
+pub const EXIT_SUDO: i32 = 95;
 /// Most bytes a read brings back (and the largest file that can be edited).
 pub const MAX_READ: usize = 2 * 1024 * 1024;
 
@@ -113,8 +115,12 @@ pub enum RemoteOp {
     /// Run a command in `cwd` (output: the command's own stdout and stderr):
     /// in bash where the host has it, else `/bin/sh`, with `path` as `PATH`
     /// (the login shell's, from the facts). `login_shell`: through
-    /// `"$SHELL" -l` instead (an explicit host setting).
-    Command { command: String, cwd: RemotePath, login_shell: bool, path: Option<String> },
+    /// `"$SHELL" -l` instead (an explicit host setting). `sudo`: the user's
+    /// password is the first line of stdin; sudo checks it once, and what
+    /// the command runs with sudo goes on from there.
+    Command { command: String, cwd: RemotePath, login_shell: bool, path: Option<String>, sudo: bool },
+    /// Whether sudo works: with the password on stdin, or (`false`) without one.
+    Sudo { password: bool },
     /// Type, size, hash and the first `max` bytes of a file (a directory: its listing).
     Read { path: RemotePath, max: usize },
     /// Replace a file with stdin. `expect`: the hash it must still have
@@ -122,8 +128,9 @@ pub enum RemoteOp {
     Write { path: RemotePath, expect: Option<String>, create_dirs: bool },
     /// Delete a file (same `expect` check).
     Remove { path: RemotePath, expect: Option<String> },
-    /// Signal the process group of a command started earlier.
-    Kill { pid: u32, signal: &'static str },
+    /// Signal the process group of a command started earlier. `sudo`: as root
+    /// too (the command ran things with sudo), with the password on stdin.
+    Kill { pid: u32, signal: &'static str, sudo: bool },
     /// OS, architecture, shell and tools of the host.
     Facts,
 }
@@ -153,15 +160,52 @@ fn expect_check(expect: Option<&str>) -> String {
     }
 }
 
+/// Tells Prism the pid of the command (see [`PidFilter`]).
+const PID_MARK: &str = "printf '\\036PRISM-PID %s\\036\\n' \"$$\" >&2\n";
+
+/// Run `command` once sudo has taken the password on stdin.
+///
+/// sudo remembers a password for a terminal, so this runs on one of its own
+/// (`ssh -tt`): then every sudo of the command counts, in scripts and
+/// subshells too. The terminal is only there for that: it is raw, without
+/// echo, before the password is sent (`PRISM-READY`), and the command itself
+/// gets no stdin and a pipe for its output. Where the host gives no terminal,
+/// sudo remembers it for the process that starts it, so `exec` keeps this
+/// one, and a line after the command keeps the shell from becoming it.
+fn sudo_script(command: &str, login_shell: bool) -> String {
+    let shell = if login_shell {
+        "set -- \"${SHELL:-/bin/sh}\" -l -c"
+    } else {
+        "if command -v bash >/dev/null 2>&1; then set -- bash -c; else set -- /bin/sh -c; fi"
+    };
+    format!(
+        "c={c}\n{shell}\n\
+         t=; if [ -t 0 ]; then stty raw -echo && t=1 || exit {EXIT_SUDO}; fi\n\
+         printf '\\036PRISM-READY\\036\\n' >&2\n\
+         sudo -S -p '' -v >/dev/null 2>&1 || {{ echo 'prism: sudo refused the password' >&2; exit {EXIT_SUDO}; }}\n\
+         {PID_MARK}\
+         if [ \"$t\" ]; then\n\
+         \x20 exec 3>&1\n\
+         \x20 s=$({{ {{ \"$@\" \"$c\" </dev/null 2>&1 3>&- 4>&-; echo $? >&4; }} | cat >&3; }} 4>&1)\n\
+         \x20 exit \"${{s:-1}}\"\n\
+         fi\n\
+         case \"$1\" in *fish) e='exit $status' ;; *) e='exit $?' ;; esac\n\
+         exec \"$@\" \"$c\n$e\" </dev/null",
+        c = quote(command),
+    )
+}
+
 impl RemoteOp {
     /// The `sh` script for this operation.
     pub fn script(&self) -> String {
         match self {
-            RemoteOp::Command { command, cwd, login_shell, path } => {
-                let run = if *login_shell {
-                    format!("exec \"${{SHELL:-/bin/sh}}\" -l -c {}", quote(command))
+            RemoteOp::Command { command, cwd, login_shell, path, sudo } => {
+                let run = if *sudo {
+                    sudo_script(command, *login_shell)
+                } else if *login_shell {
+                    format!("{PID_MARK}exec \"${{SHELL:-/bin/sh}}\" -l -c {}", quote(command))
                 } else {
-                    format!("if command -v bash >/dev/null 2>&1; then exec bash -c {c}; else exec /bin/sh -c {c}; fi", c = quote(command))
+                    format!("{PID_MARK}if command -v bash >/dev/null 2>&1; then exec bash -c {c}; else exec /bin/sh -c {c}; fi", c = quote(command))
                 };
                 let path = match path.as_deref().filter(|p| !*login_shell && p.contains('/')) {
                     Some(p) => format!("export PATH={}\n", quote(p)),
@@ -171,7 +215,6 @@ impl RemoteOp {
                     "export PAGER=cat GIT_PAGER=cat SYSTEMD_PAGER=cat MANPAGER=cat TERM=dumb DEBIAN_FRONTEND=noninteractive GIT_TERMINAL_PROMPT=0 NO_COLOR=1\n\
                      {path}\
                      cd -- {dir} 2>/dev/null || {{ echo 'prism: no such directory: '{disp} >&2; exit {EXIT_NO_DIR}; }}\n\
-                     printf '\\036PRISM-PID %s\\036\\n' \"$$\" >&2\n\
                      {run}",
                     dir = cwd.shell(),
                     disp = quote(&cwd.display()),
@@ -217,7 +260,14 @@ impl RemoteOp {
                 f = path.shell(),
                 check = expect_check(expect.as_deref()),
             ),
-            RemoteOp::Kill { pid, signal } => format!(
+            RemoteOp::Sudo { password: true } => "LC_ALL=C; export LC_ALL\nexec sudo -S -p '' -v\n".to_string(),
+            RemoteOp::Sudo { password: false } => "LC_ALL=C; export LC_ALL\nexec sudo -n true </dev/null\n".to_string(),
+            RemoteOp::Kill { pid, signal, sudo: true } => format!(
+                "p={pid}; g=$(ps -o pgid= -p \"$p\" 2>/dev/null | tr -d ' ')\n\
+                 kill -{signal} -- -\"${{g:-$p}}\" 2>/dev/null\n\
+                 sudo -S -p '' kill -{signal} -- -\"${{g:-$p}}\" >/dev/null 2>&1\ntrue\n"
+            ),
+            RemoteOp::Kill { pid, signal, sudo: false } => format!(
                 "p={pid}; g=$(ps -o pgid= -p \"$p\" 2>/dev/null | tr -d ' ')\n\
                  kill -{signal} -- -\"${{g:-$p}}\" 2>/dev/null || kill -{signal} \"$p\" 2>/dev/null\ntrue\n"
             ),
@@ -237,6 +287,11 @@ impl RemoteOp {
         }
     }
 
+    /// It runs on a terminal of its own, and takes its stdin only once it says so.
+    pub fn wants_terminal(&self) -> bool {
+        matches!(self, RemoteOp::Command { sudo: true, .. })
+    }
+
     /// The remote command line ssh sends: the script, run by `/bin/sh`.
     pub fn remote_command(&self) -> String {
         format!("/bin/sh -c {}", quote(&self.script()))
@@ -249,10 +304,24 @@ impl RemoteOp {
             RemoteOp::Read { path, .. } => format!("read {}", path.display()),
             RemoteOp::Write { path, .. } => format!("write {}", path.display()),
             RemoteOp::Remove { path, .. } => format!("remove {}", path.display()),
-            RemoteOp::Kill { pid, signal } => format!("kill -{signal} {pid}"),
+            RemoteOp::Kill { pid, signal, .. } => format!("kill -{signal} {pid}"),
+            RemoteOp::Sudo { .. } => "sudo".into(),
             RemoteOp::Facts => "facts".into(),
         }
     }
+}
+
+/// What sudo prints when it wants a password it can't ask for.
+pub fn sudo_needs_password(out: &str) -> bool {
+    let o = out.to_lowercase();
+    ["a password is required", "interactive authentication is required", "a terminal is required"].iter().any(|t| o.contains(t))
+}
+
+/// sudo's stderr after a password: it was wrong (typing it again helps).
+pub fn sudo_wrong_password(err: &str) -> bool {
+    let e = err.to_lowercase();
+    !["not in the sudoers", "may not run sudo", "not allowed", "must have a tty"].iter().any(|t| e.contains(t))
+        && ["try again", "incorrect", "no password was provided", "authentication failed"].iter().any(|t| e.contains(t))
 }
 
 /// Takes the `PRISM-PID` marker the command wrapper prints first to stderr
@@ -310,6 +379,54 @@ impl PidFilter {
     fn give_up(&mut self) -> Vec<u8> {
         self.done = true;
         std::mem::take(&mut self.buf)
+    }
+}
+
+/// The same for a command with sudo ([`sudo_script`]), whose marks come on
+/// stdout when it has a terminal: nothing before the pid is the command's.
+#[derive(Debug, Default)]
+pub struct Opening {
+    held: [Vec<u8>; 2],
+    done: bool,
+    /// The host waits for the password, which no terminal shows.
+    pub ready: bool,
+    pub pid: Option<u32>,
+}
+
+impl Opening {
+    const READY: &'static [u8] = b"\x1ePRISM-READY\x1e";
+
+    /// What of `chunk` (`stream`: 0 stdout, 1 stderr) is the command's own output.
+    pub fn push(&mut self, stream: usize, chunk: &[u8]) -> Vec<u8> {
+        let mut buf = std::mem::take(&mut self.held[stream]);
+        buf.extend_from_slice(chunk);
+        if self.done {
+            return buf;
+        }
+        self.ready |= find(&buf, Self::READY).is_some();
+        if let Some(s) = find(&buf, PidFilter::MARK) {
+            let rest = &buf[s + PidFilter::MARK.len()..];
+            if let Some(e) = rest.iter().position(|&b| b == 0x1e) {
+                self.pid = std::str::from_utf8(&rest[..e]).ok().and_then(|p| p.trim().parse().ok());
+                self.done = true;
+                let rest = &rest[e + 1..];
+                return rest.strip_prefix(b"\n").unwrap_or(rest).to_vec();
+            }
+        }
+        self.held[stream] = buf;
+        Vec::new()
+    }
+
+    /// The stream ended: what is held back says why nothing ran.
+    pub fn finish(&mut self, stream: usize) -> Vec<u8> {
+        let buf = std::mem::take(&mut self.held[stream]);
+        match find(&buf, Self::READY) {
+            Some(s) => {
+                let rest = &buf[s + Self::READY.len()..];
+                rest.strip_prefix(b"\n").unwrap_or(rest).to_vec()
+            }
+            None => buf,
+        }
     }
 }
 
@@ -474,7 +591,7 @@ mod tests {
         #[test]
         fn command_wrapper_runs_in_its_folder_and_reports_its_pid() {
             let dir = tempfile::tempdir().unwrap();
-            let op = RemoteOp::Command { command: "pwd; echo \"it's $((1+1))\"; echo err >&2; exit 3".into(), cwd: abs(dir.path()), login_shell: false, path: None };
+            let op = RemoteOp::Command { command: "pwd; echo \"it's $((1+1))\"; echo err >&2; exit 3".into(), cwd: abs(dir.path()), login_shell: false, path: None, sudo: false };
             let (code, out, err) = run(&op, b"");
             assert_eq!(code, 3);
             let out = String::from_utf8_lossy(&out);
@@ -485,7 +602,7 @@ mod tests {
             e.extend(f.finish());
             assert!(f.pid.is_some(), "{err:?}");
             assert_eq!(String::from_utf8_lossy(&e), "err\n");
-            let missing = RemoteOp::Command { command: "true".into(), cwd: abs(&dir.path().join("nope")), login_shell: false, path: None };
+            let missing = RemoteOp::Command { command: "true".into(), cwd: abs(&dir.path().join("nope")), login_shell: false, path: None, sudo: false };
             let (code, _, err) = run(&missing, b"");
             assert_eq!(code, EXIT_NO_DIR, "{err}");
             assert!(err.contains("no such directory"));
@@ -501,10 +618,46 @@ mod tests {
             std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
             let path = format!("{}:/usr/bin:/bin", bin.display());
             // bash syntax works, and the login PATH finds the tool.
-            let op = RemoteOp::Command { command: "a=(x y); echo ${#a[@]} $BASH_VERSION | cut -c1-1; prism-only-here".into(), cwd: abs(dir.path()), login_shell: false, path: Some(path) };
+            let op = RemoteOp::Command { command: "a=(x y); echo ${#a[@]} $BASH_VERSION | cut -c1-1; prism-only-here".into(), cwd: abs(dir.path()), login_shell: false, path: Some(path), sudo: false };
             let (code, out, err) = run(&op, b"");
             assert_eq!(code, 0, "{err}");
             assert_eq!(String::from_utf8_lossy(&out), "2\nfound-it\n");
+        }
+
+        /// A stand-in for sudo without a terminal: it remembers a password
+        /// for the process that started it.
+        #[test]
+        fn without_a_terminal_a_password_counts_for_each_direct_sudo() {
+            let dir = tempfile::tempdir().unwrap();
+            let bin = dir.path().join("bin");
+            std::fs::create_dir(&bin).unwrap();
+            let sudo = bin.join("sudo");
+            let seen = dir.path().join("ticket").display().to_string();
+            std::fs::write(&sudo, format!("#!/bin/sh\nif [ \"$1\" = -S ]; then IFS= read -r p; [ \"$p\" = 'it'\\''s \"it\"' ] || exit 1; echo $PPID > '{seen}'; exit 0; fi\n[ \"$(cat '{seen}' 2>/dev/null)\" = $PPID ] || {{ echo 'sudo: a password is required' >&2; exit 1; }}\n\"$@\"\n")).unwrap();
+            std::fs::set_permissions(&sudo, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            let path = Some(format!("{}:/usr/bin:/bin", bin.display()));
+            let op = |c: &str| RemoteOp::Command { command: c.into(), cwd: abs(dir.path()), login_shell: false, path: path.clone(), sudo: true };
+            let right = b"it's \"it\"\nrest";
+            for (c, want, exit) in [
+                ("sudo echo one", "one\n", 0),
+                ("echo two | sudo cat && for i in 3; do sudo echo $i; done", "two\n3\n", 0),
+                ("sudo sh -c 'exit 3'", "", 3),
+                ("cat; sudo echo no-password-on-stdin # done", "no-password-on-stdin\n", 0),
+                ("cat <<X | sudo cat\nhere\nX", "here\n", 0),
+            ] {
+                let (code, out, err) = run(&op(c), right);
+                assert_eq!((String::from_utf8_lossy(&out).as_ref(), code), (want, exit), "{c}: {err}");
+            }
+            // Wrong: nothing of the command runs.
+            let (code, out, err) = run(&op("echo ran"), b"nope\n");
+            assert!(code == EXIT_SUDO && out.is_empty() && !err.contains("PRISM-PID"), "{code} {err}");
+        }
+
+        #[test]
+        fn what_sudo_says() {
+            assert!(sudo_needs_password("sudo: a password is required") && sudo_needs_password("sudo: interactive authentication is required") && sudo_needs_password("sudo: A terminal is required to authenticate"));
+            assert!(sudo_wrong_password("Sorry, try again.\nsudo: no password was provided\nsudo: 1 incorrect password attempt"));
+            assert!(!sudo_wrong_password("Sorry, user bob may not run sudo on web.") && !sudo_wrong_password("bob is not in the sudoers file."));
         }
 
         #[test]
@@ -592,7 +745,7 @@ mod tests {
             let mut child = Command::new("/bin/sh").args(["-c", "sleep 30 & sleep 30; wait"]).process_group(0).spawn().unwrap();
             let pid = child.id();
             std::thread::sleep(std::time::Duration::from_millis(200));
-            let (code, _, _) = run(&RemoteOp::Kill { pid, signal: "TERM" }, b"");
+            let (code, _, _) = run(&RemoteOp::Kill { pid, signal: "TERM", sudo: false }, b"");
             assert_eq!(code, 0);
             let t0 = std::time::Instant::now();
             let st = loop {

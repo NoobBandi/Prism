@@ -220,8 +220,10 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
     with `ssh_restore`); background jobs on a host have `host`.
 - **SSH events** (`thread_id: null`; they belong to a connection):
   `{"type":"ssh_status","host":"staging","state":"idle"|"connecting"|"connected"|"failed","latency_ms"?,"error"?}`,
-  `{"type":"ssh_prompt","request_id","host","host_label","target","kind":"host_key"|"passphrase"|"password"|"otp"|"other","text","fingerprint"?,"key_type"?,"key_path"?}`
-  (answer with `ssh_prompt_answer`; nothing typed is stored or logged) and
+  `{"type":"ssh_prompt","request_id","host","host_label","target","kind":"host_key"|"passphrase"|"password"|"otp"|"sudo"|"other","text","retry"?,"fingerprint"?,"key_type"?,"key_path"?}`
+  (answer with `ssh_prompt_answer`; nothing typed is stored or logged; `sudo`:
+  the user's password for sudo on the host, `text` is the command that needs
+  it, `retry` when the one before was wrong) and
   `{"type":"ssh_prompt_closed","request_id"}` (answered, cancelled or timed
   out after two minutes). `error`: `{code, message, detail?, known_hosts_line?}`
   with `code` one of `ssh_not_found`, `dns`, `refused`, `timeout`,

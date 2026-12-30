@@ -93,7 +93,8 @@
 .pr-sp-paste { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted-foreground); }
 .pr-sp-paste .pv-input { height: 32px; font-size: 12.5px; }
 .pr-sp-secret { height: 36px; font-size: 14px; letter-spacing: 0.04em; }
-.pr-sp-raw { margin: 0; padding: 10px 12px; border-radius: var(--ag-v2-r-md); background: var(--code-bg); box-shadow: inset 0 0 0 1px var(--border-etched); font: 12px/1.55 var(--ag-v2-font-mono); color: var(--secondary-foreground); white-space: pre-wrap; }
+.pr-sp-raw { margin: 0; padding: 10px 12px; border-radius: var(--ag-v2-r-md); background: var(--code-bg); box-shadow: inset 0 0 0 1px var(--border-etched); font: 12px/1.55 var(--ag-v2-font-mono); color: var(--secondary-foreground); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9.5em; overflow: auto; }
+.pr-sp-wrong { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 13px; color: var(--danger); }
 .pr-sp-foot { display: flex; align-items: center; gap: 8px; padding: 16px 22px 20px; }
 .pr-sp-foot .pr-btn { height: 32px; gap: 8px; }
 .pr-sp-foot .pr-btn kbd { font: 500 11px/1 var(--ag-v2-font-mono); background: none; box-shadow: none; padding: 0; color: inherit; opacity: 0.55; }
