@@ -16,6 +16,7 @@ import { emit } from './state.js';
 const queue = [];
 let layer = null;
 let shown = null;
+let before = null; // where the cursor was
 
 function stage() {
   return document.getElementById('stage') || document.body;
@@ -50,8 +51,26 @@ function close() {
   const el = layer;
   layer = null;
   shown = null;
+  document.removeEventListener('keydown', onKey, true);
+  if (before?.isConnected) before.focus();
+  before = null;
   el.dataset.closing = '1';
   setTimeout(() => el.remove(), 150);
+}
+
+const focusFirst = () => $('.pr-sp-secret, [type="submit"]', layer)?.focus();
+
+// While it is open the keyboard is the dialog's, wherever the cursor is:
+// a password never lands in the composer, nor does Esc stop the turn.
+function onKey(e) {
+  if (e.key === 'Escape' && !e.isComposing) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    answer(null);
+  } else if (!layer.contains(document.activeElement)) {
+    e.stopImmediatePropagation();
+    focusFirst();
+  }
 }
 
 const KEY_CMD = {
@@ -110,7 +129,8 @@ function render(p) {
         </div>
       </form>`,
   );
-  requestAnimationFrame(() => (p.kind === 'host_key' ? $('[type="submit"]', layer) : $('.pr-sp-secret', layer))?.focus());
+  // Now, not in the next frame: what is typed until then would go elsewhere.
+  focusFirst();
 }
 
 function sync() {
@@ -145,13 +165,8 @@ function sync() {
         setTimeout(() => label && (label.textContent = t('prompt.copy')), 1300);
       }
     });
-    layer.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !e.isComposing) {
-        e.preventDefault();
-        e.stopPropagation();
-        answer(null);
-      }
-    });
+    before = document.activeElement;
+    document.addEventListener('keydown', onKey, true);
     stage().appendChild(layer);
   }
   if (shown === p.request_id) return;
