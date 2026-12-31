@@ -596,3 +596,47 @@ pub struct GroupStatus {
     pub assignments: Vec<Assignment>,
     pub plan_revision: u64,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(multi: bool, default: &[&str]) -> AskItem {
+        AskItem {
+            header: "Look".into(),
+            question: "Which?".into(),
+            options: ["Calm", "Dark", "Loud"].iter().map(|l| AskOption { label: l.to_string(), description: String::new() }).collect(),
+            multi,
+            default: default.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+    fn pick(labels: &[&str], other: Option<&str>) -> AskPick {
+        AskPick { labels: labels.iter().map(|s| s.to_string()).collect(), other: other.map(str::to_string) }
+    }
+
+    #[test]
+    fn a_single_choice_is_one_thing() {
+        let it = item(false, &["Calm"]);
+        assert_eq!(it.resolve(None), (vec!["Calm".into()], None, true));
+        assert_eq!(it.resolve(Some(&pick(&[], Some("  ")))), (vec!["Calm".into()], None, true));
+        assert_eq!(it.resolve(Some(&pick(&[" dark "], None))), (vec!["Dark".into()], None, false));
+        assert_eq!(it.resolve(Some(&pick(&["Loud", "Dark"], None))).0, ["Dark"]);
+        // Their own words stand instead of an option.
+        assert_eq!(it.resolve(Some(&pick(&["Dark"], Some("Neon")))), (vec![], Some("Neon".into()), false));
+    }
+
+    #[test]
+    fn several_choices_keep_the_order_of_the_options() {
+        let it = item(true, &["Calm", "Dark"]);
+        assert_eq!(it.resolve(Some(&pick(&["Dark", "Calm", "dark"], None))), (vec!["Calm".into(), "Dark".into()], None, true));
+        assert_eq!(it.resolve(Some(&pick(&["Loud", "Neon"], Some("Soft")))), (vec!["Loud".into()], Some("Neon / Soft".into()), false));
+        assert_eq!(it.resolve(Some(&pick(&[], None))), (vec![], None, false));
+    }
+
+    #[test]
+    fn a_question_in_one_line() {
+        assert_eq!(ask_summary(" Which\n one? ", &[]), "Which one?");
+        assert_eq!(ask_summary("", &[item(false, &["Calm"]), item(true, &[])]), "Look · Look");
+        assert_eq!(ask_defaults(&[item(true, &["Calm", "Dark"]), item(true, &[])]), "Calm, Dark · (none)");
+    }
+}
