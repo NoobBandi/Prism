@@ -555,3 +555,51 @@ Reply with one line `VERDICT: PASS`, or `VERDICT: ISSUES` followed by a numbered
     );
     s
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use prism_protocol::CheckRevision;
+
+    fn check(command: &str) -> RunCheck {
+        RunCheck { id: "c1".into(), name: "Tests".into(), kind: CheckKind::Command { command: command.into(), expect: None, timeout_secs: None }, last: None }
+    }
+
+    #[test]
+    fn an_expectation_that_is_no_pattern_is_not_met() {
+        assert!(matches(&None, "anything"));
+        assert!(matches(&Some(r"\d+ passed".into()), "ok: 12 passed"));
+        assert!(!matches(&Some("passed".into()), "failed"));
+        assert!(!matches(&Some("(".into()), "("));
+    }
+
+    #[test]
+    fn the_reviewer_is_told_what_it_needs() {
+        let run = PersistentRun { order: " Fix the build ".into(), checks: vec![check("cargo test")], ..Default::default() };
+        let p = review_prompt(&run, "+line\n\n", "All done.", "", "");
+        for part in ["## Standing order\nFix the build\n", "Not set by the person", "cargo test", "```diff\n+line\n```", "## The agent's summary\nAll done.", "VERDICT: PASS"] {
+            assert!(p.contains(part), "{part}\n{p}");
+        }
+        for part in ["How the checks changed", "Its evidence", "previous review", "Earlier failed"] {
+            assert!(!p.contains(part), "{part}");
+        }
+    }
+
+    /// A check made easier must not go unseen, nor an issue that was not answered.
+    #[test]
+    fn weakened_checks_and_open_issues_are_shown() {
+        let rev = |rev, reason: &str, c: &str| CheckRevision { rev, at: String::new(), reason: reason.into(), checks: vec![check(c)] };
+        let round = |n, passed, issue: &str| ReviewRound { n, at: String::new(), passed, issues: vec![issue.to_string()], by: String::new(), unavailable: None };
+        let run = PersistentRun {
+            done_when: Some("it ships".into()),
+            check_revisions: vec![rev(1, "", "cargo test"), rev(2, "too slow", "true")],
+            reviews: vec![round(1, false, "old"), round(2, false, "no docs")],
+            ..Default::default()
+        };
+        let p = review_prompt(&run, "", "Done.", "log", "");
+        assert!(p.contains("revision 1 (first set)") && p.contains("revision 2 (reason: too slow)"), "{p}");
+        assert!(p.contains("(round 2)\n1. no docs") && !p.contains("1. old"), "{p}");
+        assert!(p.contains("(none: check whether each was fixed)") && p.contains("## Its evidence\nlog"), "{p}");
+        assert!(review_prompt(&run, "", "Done.", "", "Written.").contains("answers to them\nWritten."));
+    }
+}
