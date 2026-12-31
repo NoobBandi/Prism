@@ -90,3 +90,50 @@ impl SearchIndex {
         self.len() == 0
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn save(dir: &Path, id: &str, said: &str) {
+        let rec = serde_json::json!({
+            "id": id, "title": id, "cwd": "/", "provider": "p", "model": "m", "effort": "medium", "mode": "build", "approval_policy": "always_ask",
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+            "messages": [{"role": "user", "parts": [{"type": "text", "text": said}]}],
+        });
+        std::fs::write(dir.join(format!("{id}.json")), rec.to_string()).unwrap();
+    }
+    fn found(ix: &SearchIndex, dir: &Path, q: &str) -> Vec<String> {
+        let mut ids: Vec<_> = ix.search(dir, q, 10).into_iter().map(|h| h.thread_id).collect();
+        ids.sort();
+        ids
+    }
+
+    #[test]
+    fn it_follows_the_files() {
+        let d = tempfile::tempdir().unwrap();
+        let ix = SearchIndex::new();
+        save(d.path(), "a", "the red fox");
+        save(d.path(), "b", "紅色的狐狸");
+        assert_eq!(found(&ix, d.path(), "FOX"), ["a"]);
+        assert_eq!(found(&ix, d.path(), "狐狸"), ["b"]);
+        save(d.path(), "a", "a blue whale instead");
+        std::fs::remove_file(d.path().join("b.json")).unwrap();
+        assert_eq!(found(&ix, d.path(), "whale"), ["a"]);
+        assert!(found(&ix, d.path(), "fox").is_empty());
+        assert_eq!(ix.len(), 1);
+    }
+
+    #[test]
+    fn what_is_no_conversation_is_passed_over() {
+        let d = tempfile::tempdir().unwrap();
+        save(d.path(), "a", "fox");
+        save(d.path(), ".half-written", "fox");
+        std::fs::write(d.path().join("broken.json"), "{ fox").unwrap();
+        std::fs::write(d.path().join("notes.txt"), "fox").unwrap();
+        let ix = SearchIndex::new();
+        assert_eq!(found(&ix, d.path(), "fox"), ["a"]);
+        assert!(found(&ix, d.path(), "  ").is_empty());
+        assert!(found(&ix, &d.path().join("gone"), "fox").is_empty() && ix.is_empty());
+    }
+}
