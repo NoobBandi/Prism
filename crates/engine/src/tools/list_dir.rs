@@ -112,3 +112,46 @@ fn list(cwd: &Path, a: Args) -> Result<ToolOutput, ToolError> {
     }
     Ok(ToolOutput::ok(out))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(dir: &Path, path: Option<&str>, depth: Option<usize>) -> ToolOutput {
+        list(dir, Args { path: path.map(str::to_string), depth }).unwrap()
+    }
+
+    #[test]
+    fn a_folder_that_is_empty_or_not_there_says_so() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(at(d.path(), None, None).content, "./\n  (empty)\n");
+        let gone = at(d.path(), Some("nope"), None);
+        assert!(gone.is_error && gone.content.contains("nope"), "{}", gone.content);
+    }
+
+    #[test]
+    fn a_depth_of_nothing_is_one_level_and_there_is_a_deepest() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("1/2/3/4/5/6/7")).unwrap();
+        assert_eq!(at(d.path(), None, Some(0)).content, "./\n  1/\n");
+        let deep = at(d.path(), None, Some(99)).content;
+        assert!(deep.contains("6/") && !deep.contains("7/"), "{deep}");
+    }
+
+    #[test]
+    fn a_long_list_is_cut_and_says_so() {
+        let d = tempfile::tempdir().unwrap();
+        for i in 0..=MAX_ENTRIES {
+            std::fs::write(d.path().join(format!("f{i:04}")), "").unwrap();
+        }
+        let out = at(d.path(), None, None).content;
+        assert_eq!(out.lines().filter(|l| l.starts_with("  f")).count(), MAX_ENTRIES);
+        assert!(out.contains("truncated"));
+    }
+
+    #[test]
+    fn never_outside_the_workspace() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(list(d.path(), Args { path: Some("../".into()), depth: None }).is_err());
+    }
+}
