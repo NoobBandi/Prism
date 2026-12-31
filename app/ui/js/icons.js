@@ -46,6 +46,8 @@ const EXTRA = {
   // A server: two stacked units with a status light each (SSH hosts).
   server: '<rect x="3.8" y="4" width="16.4" height="7" rx="2"/><rect x="3.8" y="13" width="16.4" height="7" rx="2"/><circle cx="7.6" cy="7.5" r="1" fill="currentColor" stroke="none"/><circle cx="7.6" cy="16.5" r="1" fill="currentColor" stroke="none"/><path d="M11.5 7.5h5M11.5 16.5h5"/>',
   terminal: '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="m7.5 9.5 3 2.5-3 2.5"/><path d="M12.5 15h4"/>',
+  // Two lines, and a new one below them.
+  'insert-below': '<path d="M4.500 5h15M4.500 9.500h15"/><path d="M12 13.500v6.500M8.750 16.750h6.500"/>',
   list: '<path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.8" cy="6.5" r=".9"/><circle cx="4.8" cy="12" r=".9"/><circle cx="4.8" cy="17.5" r=".9"/>',
   'list-checks': '<path d="m3.8 6.6 1.6 1.6 2.8-3"/><path d="m3.8 15.6 1.6 1.6 2.8-3"/><path d="M11.5 7h8.5M11.5 16h8.5"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',

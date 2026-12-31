@@ -17,17 +17,29 @@ const EARLIER = 4; // sent along
 const TASKS = [['improve', 'wand'], ['fix', 'check-circle'], ['shorter', 'scissors'], ['longer', 'plus'], ['list', 'list'], ['translate', 'languages'], ['summary', 'quote'], ['explain', 'bulb']];
 /** For all of a note; the ones without a task of their own are asked in words. */
 const WHOLE = [['summary', 'quote'], ['todos', 'check-square'], ['unclear', 'search'], ['goOn', 'pencil']];
-/** Of these: text for the note. */
-const ADDS = new Set(['todos', 'goOn']);
-/** Their answer stands beside the passage, not for it. */
-const ABOUT = new Set(['summary', 'explain']);
-/** What an answer is good for: `over` the passage, `add` to the note, `read`, or `unsure`. */
-export function useOf({ args: { task }, about, kind, adds }) {
-  if (about.whole) return adds ? 'add' : 'read';
-  if (task !== 'ask') return ABOUT.has(task) ? 'read' : 'over';
-  // Only the model knows whether own words were a question or a change.
-  return { change: 'over', answer: 'read' }[kind] || 'unsure';
+/** Of these, and of a passage: text for the note. */
+const ADDS = new Set(['summary', 'todos', 'goOn']);
+/**
+ * What an answer is good for: `over` the passage, to `add` to the note, to
+ * `read`, or `unsure`. With own words the model says it: `answer` is text it
+ * made for the note, next to what it `told` the person.
+ */
+export function useOf({ args: { task }, about, kind, answer, adds }) {
+  if (adds || task === 'summary') return 'add';
+  if (task === 'explain') return 'read';
+  if (task !== 'ask') return 'over';
+  if (!answer) return 'read';
+  if (kind === 'new' || (kind === 'change' && about.whole)) return 'add';
+  return kind === 'change' ? 'over' : 'unsure';
 }
+const gone = (x) => [x.view, x.toldView].forEach((v) => v?.destroy());
+/** Whether less than a third of the text is other: parts of wordChanges(). */
+export function isSmall(parts) {
+  const long = (list) => list.reduce((n, x) => n + x.text.length, 0);
+  return !!parts && long(parts.filter((x) => x.how)) < long(parts) / 3;
+}
+/** What of an answer is copied or put into the note. */
+const textOf = (x) => x.answer || x.told;
 const LANGUAGES = [
   ['English', 'English'],
   ['繁體中文', 'Traditional Chinese, as written in Taiwan'],
@@ -210,17 +222,17 @@ export function createAsk({ ai, editor, preview }) {
       emit('toast', { level: 'info', text: t('de.ai.tooLong', { n: LONGEST.toLocaleString() }) });
       return false;
     }
-    const turn = { path, args, says, about, adds, answer: '', state: 'run', changes: args.task === 'fix', since: performance.now() };
-    const earlier = (again ? turns.slice(0, turns.indexOf(again)) : turns).filter((x) => x.answer && x.state === 'done').slice(-EARLIER);
+    const turn = { path, args, says, about, adds, told: '', answer: '', state: 'run', changes: args.task === 'fix', since: performance.now() };
+    const earlier = (again ? turns.slice(0, turns.indexOf(again)) : turns).filter((x) => textOf(x) && x.state === 'done').slice(-EARLIER);
     if (again) turns.splice(turns.indexOf(again), 1, turn);
     else turns.push(turn);
-    if (turns.length > TURNS) turns.shift().view?.destroy();
+    if (turns.length > TURNS) gone(turns.shift());
     kept.set(path, turns);
     running = turn;
     // A model that thinks for long: how long already.
     clearInterval(clock);
-    clock = setInterval(() => (running?.answer === '' ? drawClock(running) : clearInterval(clock)), 1000);
-    again?.view?.destroy();
+    clock = setInterval(() => (running && !textOf(running) ? drawClock(running) : clearInterval(clock)), 1000);
+    if (again) gone(again);
     const said = at?.isConnected ? at.getBoundingClientRect() : box.getBoundingClientRect();
     drawLog();
     drawFoot();
@@ -228,11 +240,15 @@ export function createAsk({ ai, editor, preview }) {
     if (!again) rise(turn, said);
     if (!about.whole) editor()?.working(about);
     const passage = (x) => ({ ...x.args, text: x.about.text, whole: !!x.about.whole, cell: !!x.about.cell });
-    stop = ai.ask({ ...passage(turn), title: path.split('/').pop().replace(/\.(md|markdown)$/i, ''), before: about.before || '', after: about.after || '', earlier: earlier.map((x) => ({ ...passage(x), answer: x.answer, kind: x.kind })) }, (ev) => {
-      if (ev.t === 'text') Object.assign(turn, { answer: ev.text, kind: ev.kind });
+    stop = ai.ask({ ...passage(turn), title: path.split('/').pop().replace(/\.(md|markdown)$/i, ''), before: about.before || '', after: about.after || '', earlier: earlier.map((x) => ({ ...passage(x), say: x.told, answer: x.answer, kind: x.kind })) }, (ev) => {
+      if (ev.t === 'text') Object.assign(turn, { told: ev.say || '', answer: ev.text, kind: ev.kind });
       else if (ev.t === 'done') {
-        Object.assign(turn, { answer: ev.text, kind: ev.kind, cut: !!ev.cut, usage: ev.usage });
-        end(turn, ev.text.trim() ? '' : t('de.ai.empty'));
+        Object.assign(turn, { told: ev.say || '', answer: ev.text, kind: ev.kind, cut: !!ev.cut, usage: ev.usage });
+        // Nothing to improve: the words about it are enough.
+        if (turn.told && turn.answer.trim() === turn.about.text.trim()) turn.answer = '';
+        // Next to an answer, a few changes are marked; many of them could not be read.
+        if (turn.told && turn.kind === 'change') turn.changes = isSmall(compared(turn));
+        end(turn, textOf(turn).trim() ? '' : t('de.ai.empty'));
         return;
       } else {
         end(turn, ev.error);
@@ -264,7 +280,7 @@ export function createAsk({ ai, editor, preview }) {
     const turn = running;
     if (!turn) return;
     stop();
-    if (turn.answer.trim()) end(turn, '');
+    if (textOf(turn).trim()) end(turn, '');
     else {
       turns = turns.filter((x) => x !== turn);
       kept.set(turn.path, turn.path === path ? turns : (kept.get(turn.path) || []).filter((x) => x !== turn));
@@ -287,7 +303,7 @@ export function createAsk({ ai, editor, preview }) {
       clear.type = 'button';
       clear.onclick = () => {
         if (running) halt();
-        for (const x of turns) x.view?.destroy();
+        turns.forEach(gone);
         turns = [];
         kept.delete(path);
         drawLog();
@@ -323,12 +339,15 @@ export function createAsk({ ai, editor, preview }) {
       const ask = make('div', 'da-ask');
       if (!turn.about.whole) ask.append(make('q', '', short(oneLine(turn.about.text), 120)));
       ask.append(make('p', '', turn.says));
+      turn.saidIn = make('div', 'da-told');
       turn.out = make('div', 'da-out');
       turn.acts = make('div', 'da-acts');
-      root.append(ask, turn.out, turn.acts);
+      root.append(ask, turn.saidIn, turn.out, turn.acts);
     }
     const { out } = turn;
-    const kind = turn.state === 'error' ? 'error' : !turn.answer ? 'wait' : turn.state === 'done' && turn.changes && compared(turn) ? 'changes' : 'text';
+    const kind = turn.state === 'error' ? 'error' : !turn.answer ? (turn.told ? 'none' : 'wait') : turn.state === 'done' && turn.changes && compared(turn) ? 'changes' : 'text';
+    if (turn.told && turn.toldView) turn.toldView.grow(turn.told);
+    else if (turn.told) turn.toldView = preview(turn.saidIn, turn.told);
     if (kind !== out.dataset.kind || kind !== 'text') {
       turn.view?.destroy();
       turn.view = null;
@@ -355,8 +374,8 @@ export function createAsk({ ai, editor, preview }) {
         }
       }
       out.append(p);
-    } else if (turn.view) turn.view.grow(turn.answer);
-    else turn.view = preview(out, turn.answer);
+    } else if (kind === 'text' && turn.view) turn.view.grow(turn.answer);
+    else if (kind === 'text') turn.view = preview(out, turn.answer);
     if (turn.state !== 'run') {
       drawActs(turn);
       turn.acts.classList.toggle('is-in', !!turn.ended);
@@ -390,7 +409,7 @@ export function createAsk({ ai, editor, preview }) {
       return b;
     };
     const put = (how) => () => {
-      if (editor()?.put(about, turn.answer, how)) turn.put = how;
+      if (editor()?.put(about, textOf(turn), how)) turn.put = how;
       else emit('toast', { level: 'info', text: t('de.ai.gone') });
       drawActs(turn);
       settleIn(acts.querySelector('.da-done'), { y: 6 });
@@ -405,26 +424,27 @@ export function createAsk({ ai, editor, preview }) {
       else if (can) {
         const over = () => {
           const b = word('over', t('de.ai.over'), put('over'));
-          const gone = !editor().holds(about);
-          b.disabled = gone;
-          if (gone) b.title = t('de.ai.gone');
+          const lost = !editor().holds(about);
+          b.disabled = lost;
+          if (lost) b.title = t('de.ai.gone');
         };
-        const under = () => word('under', t(about.whole ? 'de.ai.toNote' : 'de.ai.under'), put(about.whole ? 'caret' : 'under'));
+        const under = [t(about.whole ? 'de.ai.toNote' : 'de.ai.under'), put(about.whole ? 'caret' : 'under')];
         if (use === 'over') over();
-        under();
-        if (use === 'unsure') over();
-        // An answer to a question is there to be read: nothing is to be pressed.
+        // An answer to a question is there to be read; it can still be kept.
+        if (use === 'read') ico('under', under[0], 'insert-below', under[1]);
+        else word('under', ...under);
+        if (use === 'unsure' && !about.whole) over();
         if (use === 'over' || use === 'add') acts.firstChild.classList.add('is-main');
       }
-      acts.append(make('span', 'da-gap'));
-      if ((use === 'over' || use === 'unsure') && compared(turn)) {
+      if (use !== 'read' || turn.put) acts.append(make('span', 'da-gap'));
+      if ((use === 'over' || use === 'unsure') && !about.whole && compared(turn)) {
         ico('changes', t('de.ai.changes'), 'file-edit', () => {
           turn.changes = !turn.changes;
           drawTurn(turn);
         }).setAttribute('aria-pressed', String(turn.changes));
       }
       const copy = ico('copy', t('de.ai.copy'), 'copy', () => {
-        navigator.clipboard.writeText(turn.answer).then(() => {
+        navigator.clipboard.writeText(textOf(turn)).then(() => {
           setHtml(copy, icon('check', 16));
           settleIn(copy.firstElementChild, { y: 5 });
           setTimeout(() => {
@@ -479,7 +499,7 @@ export function createAsk({ ai, editor, preview }) {
         for (const x of turns) {
           if (x.state !== 'done' || !x.acts) continue;
           // Taken back with ⌘Z: it can be put there again.
-          if (x.put && (x.put === 'over' ? text.startsWith(x.about.text, x.about.from) && !text.startsWith(x.answer, x.about.from) : !text.includes(x.answer))) x.put = null;
+          if (x.put && (x.put === 'over' ? text.startsWith(x.about.text, x.about.from) && !text.startsWith(x.answer, x.about.from) : !text.includes(textOf(x)))) x.put = null;
           if (!x.put) drawActs(x);
         }
       }, 200);

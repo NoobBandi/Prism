@@ -319,9 +319,12 @@ button.dp-word:hover { text-decoration: underline 1px; text-underline-offset: 3p
 .da-ask { margin-bottom: 8px; }
 .da-ask p { margin: 0; font-weight: 550; color: var(--foreground); white-space: pre-wrap; overflow-wrap: anywhere; }
 .da-ask q { display: block; margin-bottom: 4px; padding-left: 9px; border-left: 2px solid var(--border); font-size: 12px; line-height: 1.55; color: var(--muted-foreground); quotes: none; overflow-wrap: anywhere; }
-.da-out { font-size: 14px; line-height: 1.7; color: var(--foreground); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
-.da-out p { margin: 0; white-space: pre-wrap; }
-.da-out .cm-editor .cm-content { padding: 0; font-size: 14px; }
+.da-told, .da-out { font-size: 14px; line-height: 1.7; color: var(--foreground); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.da-told p, .da-out p { margin: 0; white-space: pre-wrap; }
+:is(.da-told, .da-out) .cm-editor .cm-content { padding: 0; font-size: 14px; }
+.da-told:empty, .da-out:empty { display: none; }
+/* the text an answer comes with */
+.da-told:not(:empty) + .da-out { margin-top: 10px; padding-left: 11px; border-left: 2px solid var(--link); }
 .da-out[data-kind="wait"] { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted-foreground); }
 .da-out[data-kind="error"] { font-size: 13px; color: var(--muted-foreground); }
 .da-out del { color: var(--muted-foreground); text-decoration-color: color-mix(in srgb, #e03e3e 70%, transparent); background: color-mix(in srgb, #e03e3e 12%, transparent); border-radius: 3px; }
@@ -332,6 +335,7 @@ button.dp-word:hover { text-decoration: underline 1px; text-underline-offset: 3p
 .da-acts .da-word { height: 28px; padding: 0 9px; border-radius: 7px; white-space: nowrap; }
 .da-acts .da-word:not(:disabled):hover { background: var(--hover-wash); color: var(--foreground); }
 .da-acts .da-word:first-child:not(.is-main) { margin-left: -9px; }
+.da-acts .da-ico:first-child { margin-left: -6px; }
 .da-acts .da-word.is-main { margin-right: 2px; background: var(--foreground); color: var(--background); }
 .da-acts .da-word.is-main:not(:disabled):hover { background: var(--foreground); color: var(--background); opacity: .88; }
 .da .da-ico { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border-radius: 7px; color: var(--muted-foreground); }
@@ -376,7 +380,7 @@ button.dp-word:hover { text-decoration: underline 1px; text-underline-offset: 3p
 .da-time { color: var(--placeholder); font-variant-numeric: tabular-nums; }
 .da-out .ag-v2-live-dot { animation: prCalm 2.4s ease-in-out infinite; }
 #stage:is([data-focus="false"], [data-power="saver"]) .da-out .ag-v2-live-dot { animation-play-state: paused; }
-.da-out .lv-new { animation: prFade 240ms ease-out backwards; }
+:is(.da-told, .da-out) .lv-new { animation: prFade 240ms ease-out backwards; }
 .da-acts.is-in > * { animation: daRow 260ms var(--pr-ease-out) backwards; }
 .da-acts.is-in > :nth-child(2) { animation-delay: 40ms; }
 .da-acts.is-in > :nth-child(n + 3) { animation-delay: 80ms; }

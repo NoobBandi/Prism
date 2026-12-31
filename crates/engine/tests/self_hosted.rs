@@ -430,7 +430,7 @@ async fn listed_levels_reach_the_request() {
     assert_eq!(caps.levels, [Effort::Low, Effort::High, Effort::Max]);
     for (chosen, sent) in [(Effort::Off, "low"), (Effort::Max, "max")] {
         let ask = prism_engine::note_ai::Ask { task: "improve".into(), text: "豆子".into(), effort: Some(chosen), ..Default::default() };
-        eng.note_ai("plain", "always-thinks", &ask, |_, _| {}).await.unwrap();
+        eng.note_ai("plain", "always-thinks", &ask, |_| {}).await.unwrap();
         let log = srv.requests();
         assert_eq!(log.last().unwrap().json()["reasoning_effort"], sent);
     }
