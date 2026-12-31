@@ -7,7 +7,7 @@
 
 import { state, emit, on } from './state.js';
 import { transport } from './transport.js';
-import { html, setHtml, morph, $, debounce, fmtDateTime, lsGet, lsSet } from './util.js';
+import { html, setHtml, morph, $, debounce, fmtDateTime, lsGet, lsSet, prefersReducedMotion } from './util.js';
 import { icon } from './icons.js';
 import { t, onLang, getLang } from './i18n.js';
 import { bytesToBase64 } from './attachments.js';
@@ -22,9 +22,11 @@ import { openUrl } from './providers/chatgpt.js';
 import { tabsHtml, tabName, tabIcon, settleRow, dragTabs } from './docs/tabs.js';
 import { dragRows, mayGo } from './docs/carry.js';
 import { createMap } from './docs/map.js';
+import { createAsk } from './docs/ask.js';
 import { createSide } from './docs/side.js';
 import { createProps } from './docs/props.js';
 import { shape } from './docs/graph-data.js';
+import { noteAi } from './docs-ask.js';
 import { group, treeHtml, recentHtml, foundHtml, hitsHtml, linksHtml, isNote, isPicture, titleOf, nameOf, dirOf } from './docs/tree.js';
 
 const RECENT = 5;
@@ -57,12 +59,14 @@ let naming = null; // the title on its way to being the file's name
 let last = ''; // the note that was in front the last time: the light in the whole graph
 let map = null; // docs/map.js, made when its tab is first opened
 let side = null; // docs/side.js
+let asks = null; // docs/ask.js
 let props = null; // docs/props.js
 let queue = Promise.resolve(); // one tab after the other comes to the front
 
 // The editor is a big module; it is read when the first note is opened.
 let editorMod = null;
-const loadEditor = () => (editorMod ??= import('./docs/editor.js'));
+let editorNow = null;
+const loadEditor = () => (editorMod ??= import('./docs/editor.js').then((mod) => (editorNow = mod)));
 
 const words = (e) => {
   const c = String(e?.message || e).replace(/^Error:\s*/, '');
@@ -100,7 +104,15 @@ export function initDocsView(el, fns) {
   root.addEventListener('click', onClick);
   root.addEventListener('auxclick', onAuxClick);
   root.addEventListener('mousedown', (e) => e.button === 1 && e.target.closest('.dv-row-hit, .dv-tab') && e.preventDefault());
+  asks = createAsk({
+    ai: noteAi,
+    editor: () => editor,
+    preview: (parent, text) => editorNow.createDocEditor({ parent, text, readOnly: true, notes: noteNames, onFollow: followLink, onOpen: openAddress, resolveImage: pictureIn }),
+  });
   side = createSide({
+    ask: asks,
+    beforeTab: () => (laidOut = layoutNow()),
+    onTab: () => draw(),
     load: () => loadGraph(),
     headings: () => editor?.headings() || [],
     topLine: () => editor?.lineAt($('.dv-page', root), 90) || 0,
@@ -368,6 +380,9 @@ async function bring(tab, { quiet = false, title = false, beside = false, line =
       resolveImage: pictureIn,
       loadImage: (url) => call('docs_web_picture', { url }),
       onPictures: takePictures,
+      onPick: () => asks.pick(),
+      onEdit: (changes) => asks.edited(changes),
+      onAsk: () => askAi(),
       onMenu: (e, items) => openMenuAtPoint(e.clientX, e.clientY, items),
     });
     if (tab.snap) {
@@ -742,6 +757,7 @@ async function relocate(cmd, args) {
     const e = await call(cmd, { ...args, links });
     if (e.links.left.length) emit('toast', { level: 'error', text: t('dv.touchLeft', { names: e.links.left.map(titleOf).join(t('dv.comma')) }) });
     const to = (p) => follow(p, args.path, e.path);
+    asks.moved(args.path, e.path);
     opened = new Set([...opened].map(to));
     recent = recent.map(to);
     for (const tab of tabs) tab.path = to(tab.path);
@@ -993,6 +1009,7 @@ function mainHtml() {
       <span class="dv-state" role="status"></span>
       ${note && !keeper.note?.readonly ? html`<button type="button" class="pr-icon-btn" data-dv="table" data-testid="docs-table" aria-haspopup="dialog" aria-label="${t('dv.table')}" title="${t('dv.table')}">${icon('table', 16)}</button>` : ''}
       ${shown?.path || shown?.kind === 'graph' ? html`<button type="button" class="pr-icon-btn" data-dv="${shown.path ? 'menu' : 'graph-menu'}" data-path="${shown.path}" data-testid="docs-more" aria-haspopup="menu" aria-expanded="false" aria-label="${t('dv.more')}" title="${t('dv.more')}">${icon('more', 16)}</button>` : ''}
+      ${note ? html`<button type="button" class="pr-icon-btn" data-dv="ask" data-testid="docs-ask" aria-pressed="${side.open && side.tab === 'ask'}" aria-label="${t('de.ai')}" title="${t('de.ai')} ${/Mac/.test(navigator.platform) ? '⌘J' : 'Ctrl+J'}">${icon('sparkle', 16)}</button>` : ''}
       ${note ? html`<button type="button" class="pr-icon-btn dv-side-btn" data-dv="side" data-testid="docs-side" aria-pressed="${side.open}" aria-label="${t('ds.toggle')}" title="${t('ds.toggle')}">${icon('panel-right', 16)}</button>` : ''}</div>` : ''}
     <div class="dv-alert-slot" data-morph="skip"></div>
     ${note
@@ -1012,8 +1029,38 @@ function mainHtml() {
   </section>${note && side.open ? html`<aside class="dv-side" data-key="side" data-morph="skip" aria-label="${t('ds.toggle')}"></aside>` : ''}`;
 }
 
+/** The panel beside the note comes and goes at its edge, and the text makes room: both slide, nothing jumps. */
+function slideSide(was, now) {
+  if (was.path !== now.path || !now.sheet || prefersReducedMotion() || $('#stage')?.dataset.motion === 'off') return;
+  const low = getComputedStyle(now.side || was.side || now.sheet).position === 'absolute' || !!was.low;
+  const away = low ? 'translateY(24px)' : 'translateX(24px)';
+  const inn = 'cubic-bezier(.23, 1, .32, 1)';
+  if (now.side && !was.side) now.side.animate([{ opacity: 0, transform: away }, { opacity: 1, transform: 'none' }], { duration: 300, easing: inn });
+  else if (was.side && !now.side) {
+    // What was there leaves over the text, out of the page's way.
+    const { left, top, width, height } = was.at;
+    was.side.className = 'dv-side-gone';
+    was.side.setAttribute('aria-hidden', 'true');
+    was.side.inert = true;
+    Object.assign(was.side.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
+    $('#stage').append(was.side);
+    const gone = () => was.side.remove();
+    was.side.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: away }], { duration: 160, easing: 'ease-in', fill: 'forwards' }).finished.then(gone, gone);
+  }
+  const by = was.x - now.x;
+  if (Math.abs(by) > 1) now.sheet.animate([{ transform: `translateX(${by}px)` }, { transform: 'none' }], { duration: 300, easing: inn });
+}
+function layoutNow() {
+  const sheet = $('.dv-sheet', root);
+  const side = $('.dv-side', root);
+  return { path: shown?.path, sheet, x: sheet?.getBoundingClientRect().left, side, at: side?.getBoundingClientRect(), low: side && getComputedStyle(side).position === 'absolute' };
+}
+let laidOut = null; // before the panel was opened, closed or turned
+
 function draw() {
   if (!root) return;
+  const was = laidOut;
+  laidOut = null;
   morph(root, where.exists ? html`<div class="dv" data-key="dv">${listHtml()}${mainHtml()}</div>` : startHtml());
   const f = $('.dv-title', root);
   if (f && f !== document.activeElement) setTitle(f);
@@ -1027,6 +1074,21 @@ function draw() {
     if (fresh) map.refresh().catch(fail);
   }
   drawSide();
+  if (was) slideSide(was, layoutNow());
+}
+
+function toggleSide() {
+  laidOut = layoutNow();
+  side.toggle();
+  draw();
+}
+
+/** Asks an AI beside the note, about what is selected in it. */
+function askAi() {
+  if (shown?.kind !== 'note') return;
+  if (!side.open || side.tab !== 'ask') side.turnTo('ask');
+  asks.pick();
+  asks.focus();
 }
 
 /** The panel waits for the editor: it reads the outline from it. */
@@ -1106,9 +1168,8 @@ async function onClick(e) {
     case 'tab-all': return openMenuAt(a, tabs.map((x) => ({ id: `tab-${x.id}`, icon: x === shown ? 'check' : tabIcon(x), label: tabName(x), run: () => show(x) })), { focus: e.detail === 0 });
     case 'map': return openMap();
     case 'graph-menu': return openMenuAt(a, graphItems(), { focus: e.detail === 0 });
-    case 'side':
-      side.toggle();
-      return draw();
+    case 'side': return toggleSide();
+    case 'ask': return side.open && side.tab === 'ask' ? toggleSide() : askAi();
     case 'table': return editor?.openTableSize(a);
     case 'menu': return openMenuAt(a, menuOf(path), { focus: e.detail === 0 });
     case 'place-menu': return openMenuAt(a, placeMenu(), { focus: e.detail === 0 });
@@ -1195,6 +1256,12 @@ const search = debounce(async () => {
 const composes = (e) => e.isComposing || e.keyCode === 229 || performance.now() - composing < 100;
 
 function onKey(e) {
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j' && !e.defaultPrevented && shown?.kind === 'note') {
+    e.preventDefault();
+    if (e.target.closest('.da')) editor?.focus();
+    else askAi();
+    return;
+  }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && !e.defaultPrevented) {
     e.preventDefault();
     props.flush();

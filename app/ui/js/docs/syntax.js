@@ -1,5 +1,5 @@
 // What the notes know beyond plain Markdown (GPL-3.0-only): links between
-// notes, addresses in the text, ==highlights== and coloured words. The editor,
+// notes, addresses in the text, ==highlights==, underlined and coloured words. The editor,
 // the drawn table cells and marks.js all read a note with this.
 //
 // Colours are written the way Obsidian shows them, too: `==words==` and
@@ -87,8 +87,8 @@ function pair(name, before, code, type) {
   };
 }
 
-const TAG = /^<(\/?)(span|font|mark)((?:\s[^<>]*)?)>/i;
-const tagTypes = Object.fromEntries(['span', 'font', 'mark'].map((tag) => [tag, { resolve: 'Tagged', mark: 'TagMark' }]));
+const TAG = /^<(\/?)(span|font|mark|u)((?:\s[^<>]*)?)>/i;
+const tagTypes = Object.fromEntries(['span', 'font', 'mark', 'u'].map((tag) => [tag, { resolve: 'Tagged', mark: 'TagMark' }]));
 
 const Marks = {
   defineNodes: ['Highlight', 'HighlightMark', 'Tagged', 'TagMark'],
@@ -120,8 +120,9 @@ const LETTERS = new RegExp(`^<(?:span\\s+style\\s*=\\s*"\\s*color\\s*:|font\\s+c
 const BEHIND = new RegExp(`^<mark(?:\\s+style\\s*=\\s*"\\s*background(?:-color)?\\s*:\\s*(${CSS_COLOUR})\\s*;?\\s*"|\\s+class\\s*=\\s*"hltr-([a-z]+)")?\\s*>$`, 'i');
 const named = (name) => COLOURS.find((c) => c.name === name);
 
-/** What a tag gives the words after it: `['color' | 'hl', value]`, or null. */
+/** What a tag gives the words after it: `['color' | 'hl' | 'u', value]`, or null. */
 function tagSays(text) {
+  if (/^<u\s*>$/i.test(text)) return ['u', true];
   let m = LETTERS.exec(text);
   if (m) {
     const css = m[1].toLowerCase();
@@ -134,7 +135,7 @@ function tagSays(text) {
 const KINDS = { StrongEmphasis: 'b', Emphasis: 'i', Strikethrough: 's', InlineCode: 'code' };
 
 /**
- * The formatting a node of the tree stands for: `{ k, v, from, to }`. `k` is b, i, s, code,
+ * The formatting a node of the tree stands for: `{ k, v, from, to }`. `k` is b, i, s, u, code,
  * hl or color, `v` its colour (a name of COLOURS or CSS) or true, `from` and `to` are the
  * words between its marks. Null: it is none, or a tag that says something else.
  */
@@ -164,12 +165,14 @@ export function marksFor(k, v) {
     return named(v) ? [`==${named(v).sign}`, '=='] : [`<mark style="background:${v}">`, '</mark>'];
   }
   if (k === 'color') return [`<span style="color:${named(v)?.hex || v}">`, '</span>'];
+  if (k === 'u') return ['<u>', '</u>'];
   const mark = { b: '**', i: '*', s: '~~' }[k];
   return [mark, mark];
 }
 
 /** How a colour is drawn: `{ class, style }`. */
 export function lookOf(k, v) {
+  if (k === 'u') return { class: 'lv-u' };
   const base = k === 'hl' ? 'lv-hl' : 'lv-c';
   if (named(v)) return { class: `${base} ${base}-${v}` };
   // One of another app: brought closer to the letters of the theme, so it can be read on both.

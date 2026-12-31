@@ -1008,6 +1008,7 @@ function runStatusHtml(view) {
   let label = t('think.streaming');
   if (isSpawn(last) && runningLabel(view)) label = runningLabel(view);
   else if (view.questions?.length) label = t('grp.waitingYou');
+  else if (view.approvals[0]?.sudo && !view.approvals[0].sudo.busy) label = t('prompt.waiting');
   else if (isAssign(last) && handoffRunning(view)) label = t('grp.working', { n: handoffRunning(view) });
   else if (last?.kind === 'tool' && last.status === 'running') label = `${t('tool.running')} · ${last.name}`;
   else if (last?.kind === 'tool' && last.status === 'awaiting') label = t('tool.awaiting');

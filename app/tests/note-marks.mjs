@@ -2,7 +2,7 @@
 // is read again as what was asked for. Run: node app/tests/note-marks.mjs
 import assert from 'node:assert/strict';
 import { EditorState, markdown, markdownLanguage } from '../ui/vendor/codemirror/codemirror.js';
-import { dropLink, formatsNow, setFormat, setLink } from '../ui/js/docs/marks.js';
+import { clearFormat, dropLink, formatsNow, setFormat, setLink } from '../ui/js/docs/marks.js';
 import { noteSyntax } from '../ui/js/docs/syntax.js';
 
 const syntax = markdown({ base: markdownLanguage, extensions: noteSyntax });
@@ -55,6 +55,9 @@ is('看‹[[成本]] 吧›', 'hl', 'blue', '看==🔵‹[[成本]] 吧›==');
 is('看 ‹[[成本]]›', 'color', 'red', '看 ‹[[成本]]›');
 is('用‹x*y›吧', 'code', true, '用`‹x*y›`吧');
 is('用`‹x*y›`吧', 'code', null, '用‹x*y›吧');
+is('先‹不要›做', 'u', true, '先<u>‹不要›</u>做');
+is('先<u>不‹要›做</u>', 'u', null, '先<u>不</u>‹要›<u>做</u>');
+is(`先${RED}‹不要›</span>做`, 'u', true, `先<u>${RED}‹不要›</span></u>做`);
 // Marks of other apps are understood and keep their colour.
 is('a <mark style="background: #FFB86CA6;">‹b›</mark> c', 'b', true, 'a <mark style="background:#ffb86ca6">**‹b›**</mark> c');
 is('a <font color="red">‹b›</font> c', 'color', null, 'a ‹b› c');
@@ -65,6 +68,9 @@ assert.equal(now('‹![[a.png]]›'), null);
 assert.equal(now('‹\n\n›'), null);
 assert.deepEqual([now('==🔵‹a b›==').hl, now('==🔵‹a== b›').hl, now('他「**‹好›**」').b, now('‹「**好**」›的').b], ['blue', null, true, true]);
 assert.deepEqual([now('‹[[a|b]]›').link, now('‹a›').link, now('‹a [[b]]›').canLink, now('‹a\nb›').canLink], [true, false, false, false]);
+
+for (const [from, want] of [[`先==🟢${RED}**‹不要›**</span>==做`, '先‹不要›做'], ['a **b ‹c** <u>d</u>› [[e|f]]', 'a **b** ‹c d› [[e|f]]'], ['- ‹**一**\n- `二`›', '- ‹一\n- 二›'], ['‹**[[a]]**›', '‹[[a]]›']]) assert.equal(shown(apply(open(from), clearFormat(open(from)))), want, from);
+assert.deepEqual([now('‹a› **b**').any, now('‹a **b**›').any, now('<u>‹a›</u>').u], [false, true, true]);
 
 const link = (s, to) => shown(apply(open(s), setLink(open(s), to)));
 assert.equal(link('看‹成本›吧', { target: '成本' }), '看‹[[成本]]›吧');

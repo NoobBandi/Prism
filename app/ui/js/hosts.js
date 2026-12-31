@@ -1,6 +1,6 @@
 // SSH hosts: the saved hosts (Settings › SSH Hosts), their connection state
 // (`ssh_status` events), and which hosts the open conversation — or the
-// next new one — has attached. Login prompts are in ssh-prompt.js.
+// next new one — has attached. Login prompts are in ssh-prompt.js, sudo's in ask-sudo.js.
 //
 // Attaching is per conversation: before the first message the choice sits
 // in the draft (default: the folder's project's hosts); afterwards it is an
@@ -11,6 +11,7 @@ import { transport } from './transport.js';
 import { projectFor, draftFolder } from './projects.js';
 import { t } from './i18n.js';
 import { showPrompt, closePrompt, diffConfirm } from './ssh-prompt.js';
+import { onSudoPrompt, onSudoClosed } from './ask-sudo.js';
 
 /** `list`: rows of `ssh_hosts` (null until loaded). `status`: id → last `ssh_status`. */
 export const hostState = { list: null, error: '', status: new Map() };
@@ -127,9 +128,10 @@ export function onSshEvent(ev) {
     hostState.status.set(ev.host, ev);
     emit('hosts');
   } else if (ev.type === 'ssh_prompt') {
-    showPrompt(ev);
+    if (ev.kind === 'sudo') onSudoPrompt(ev);
+    else showPrompt(ev);
   } else if (ev.type === 'ssh_prompt_closed') {
-    closePrompt(ev.request_id);
+    if (!onSudoClosed(ev.request_id)) closePrompt(ev.request_id);
   }
 }
 

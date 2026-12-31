@@ -24,6 +24,7 @@ pub mod group;
 pub mod images;
 mod loopback;
 pub mod mcp;
+pub mod note_ai;
 pub mod persistent;
 pub mod policy;
 pub mod provider;

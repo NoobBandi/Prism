@@ -2,7 +2,9 @@
 // a new host key, a key passphrase, a password, a one-time code. They come
 // as `ssh_prompt` events, queue like approvals and are answered with
 // `ssh_prompt_answer`. What is typed goes straight to ssh: it is never kept
-// here after the answer is sent.
+// here after the answer is sent. A dialog, because a host is also connected
+// where there is no conversation (Settings); sudo's password is asked in the
+// conversation (ask-sudo.js).
 //
 // Also a small diff confirmation (restoring a remote file from its backup).
 
@@ -16,6 +18,7 @@ import { emit } from './state.js';
 const queue = [];
 let layer = null;
 let shown = null;
+let before = null; // where the cursor was
 
 function stage() {
   return document.getElementById('stage') || document.body;
@@ -50,8 +53,26 @@ function close() {
   const el = layer;
   layer = null;
   shown = null;
+  document.removeEventListener('keydown', onKey, true);
+  if (before?.isConnected) before.focus();
+  before = null;
   el.dataset.closing = '1';
   setTimeout(() => el.remove(), 150);
+}
+
+const focusFirst = () => $('.pr-sp-secret, [type="submit"]', layer)?.focus();
+
+// While it is open the keyboard is the dialog's, wherever the cursor is:
+// a password never lands in the composer, nor does Esc stop the turn.
+function onKey(e) {
+  if (e.key === 'Escape' && !e.isComposing) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    answer(null);
+  } else if (!layer.contains(document.activeElement)) {
+    e.stopImmediatePropagation();
+    focusFirst();
+  }
 }
 
 const KEY_CMD = {
@@ -79,7 +100,7 @@ function secretHtml(p) {
   return html`
     ${body ? html`<p class="pr-sp-lead">${body}</p>` : ''}
     ${p.kind === 'other' || p.kind === 'otp' ? html`<pre class="pr-sp-raw">${p.text}</pre>` : ''}
-    <input class="pv-input pr-sp-secret" name="secret" type="${p.kind === 'otp' || p.kind === 'other' ? 'text' : 'password'}" autocomplete="off" spellcheck="false" data-testid="ssh-secret" ${p.kind === 'otp' ? 'inputmode="numeric"' : ''} />`;
+    <input class="pv-input pr-sp-secret" name="secret" type="${p.kind === 'otp' || p.kind === 'other' ? 'text' : 'password'}" autocomplete="off" spellcheck="false" data-testid="ssh-secret" aria-label="${p.kind === 'otp' ? t('prompt.code') : p.kind === 'other' ? p.text : t('prompt.password')}" ${p.kind === 'otp' ? 'inputmode="numeric"' : ''} />`;
 }
 
 function render(p) {
@@ -110,7 +131,8 @@ function render(p) {
         </div>
       </form>`,
   );
-  requestAnimationFrame(() => (p.kind === 'host_key' ? $('[type="submit"]', layer) : $('.pr-sp-secret', layer))?.focus());
+  // Now, not in the next frame: what is typed until then would go elsewhere.
+  focusFirst();
 }
 
 function sync() {
@@ -145,13 +167,8 @@ function sync() {
         setTimeout(() => label && (label.textContent = t('prompt.copy')), 1300);
       }
     });
-    layer.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !e.isComposing) {
-        e.preventDefault();
-        e.stopPropagation();
-        answer(null);
-      }
-    });
+    before = document.activeElement;
+    document.addEventListener('keydown', onKey, true);
     stage().appendChild(layer);
   }
   if (shown === p.request_id) return;

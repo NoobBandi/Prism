@@ -24,6 +24,7 @@ pub mod logging;
 pub mod media;
 pub mod mock;
 pub mod mock_hosts;
+pub mod note_ai;
 pub mod preview;
 pub mod scratch;
 pub mod skill_files;
@@ -759,6 +760,7 @@ pub struct Bridge {
     /// Videos being made at a provider.
     videos: Arc<prism_engine::images::video::Videos>,
     dictation: dictation::Dictation,
+    note_ai: note_ai::NoteAi,
 }
 
 /// The video jobs, asking with each provider's address and key of the moment
@@ -890,6 +892,7 @@ impl Bridge {
             sink,
             videos,
             dictation: Default::default(),
+            note_ai: Default::default(),
             waker,
             signin: Arc::new(Mutex::new(None)),
             signin_cancel: Arc::new(Mutex::new(None)),
@@ -1480,6 +1483,17 @@ impl Handler for Bridge {
             "default_cwd" => Ok(Value::String(default_cwd())),
             "app_paths" => Ok(app_paths()),
             "sandbox_status" => Ok(sandbox_status()),
+            "note_ai_start" => {
+                let ask: prism_engine::note_ai::Ask = serde_json::from_value(args.clone()).map_err(err)?;
+                let (engine, provider, model) = (self.engine.clone(), str_arg(&args, "provider")?.to_string(), str_arg(&args, "model")?.to_string());
+                Ok(self.note_ai.start(&self.sink, |send| async move {
+                    match engine.note_ai(&provider, &model, &ask, |text| send(json!({ "t": "text", "text": text }))).await {
+                        Ok((text, cut, usage)) => json!({ "t": "done", "text": text, "cut": cut, "usage": usage }),
+                        Err(e) => json!({ "t": "error", "error": e }),
+                    }
+                }))
+            }
+            "note_ai_stop" => Ok(self.note_ai.stop(&args)),
             c if dictation::handles(c) => self.dictation.call(&self.sink, c, &args).await,
             // ── Background processes ─────────────────────────────────────────
             "background_list" => {

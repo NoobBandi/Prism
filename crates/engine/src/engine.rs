@@ -608,6 +608,11 @@ impl Services for Inner {
                 ..Default::default()
             },
         );
+        // The levels the endpoint lists for the model, as the model menu shows them.
+        if let Some(m) = self.cached_model(provider_id, model).filter(|m| m.reasoning.is_some()) {
+            info.reasoning = m.reasoning;
+            info.supports_reasoning = m.supports_reasoning;
+        }
         if info.context_window.is_none() {
             info.context_window = Some(if self_hosted {
                 SELF_HOSTED_FALLBACK_CONTEXT
@@ -1356,6 +1361,56 @@ impl Engine {
             usage.output_tokens = crate::context::estimate_text_tokens(&text);
         }
         Ok(Some((crate::titles::clean(&text), usage)))
+    }
+
+    /// "Ask AI" on selected words of a note. `on_text` gets all of the answer
+    /// so far, now and then; at the end: the answer, whether it was cut off
+    /// (too long for the model), and what it took. Dropping it ends the request.
+    pub async fn note_ai(
+        &self,
+        provider: &str,
+        model: &str,
+        ask: &crate::note_ai::Ask,
+        mut on_text: impl FnMut(String),
+    ) -> Result<(String, bool, prism_protocol::Usage), ProviderErrorInfo> {
+        let bad = |message: String| ProviderErrorInfo { message, ..ProviderErrorInfo::new(ErrorCode::BadRequest) };
+        let mut req = crate::note_ai::request(model, ask).map_err(bad)?;
+        // How much it thinks is only sent as a level the model has.
+        if let Some(info) = self.model_info(provider, model).await {
+            if let Some(caps) = &info.reasoning {
+                req.effort = req.effort.and_then(|e| e.nearest(&caps.levels));
+            }
+            (req.reasoning, req.compat) = (info.reasoning, info.compat);
+        }
+        let input = crate::context::estimate_request_tokens(req.system.as_deref(), &[], &req.messages);
+        let cfg = self.config();
+        let told = |e: ProviderError| contextualize(e.info(), provider, cfg.providers.get(provider));
+        let at = self.services().provider(provider).map_err(|e| bad(format!("{e:#}")))?;
+        let mut stream = at.stream(req).await.map_err(told)?;
+        let (mut raw, mut cut, mut usage) = (String::new(), false, None);
+        let mut told_at = Instant::now();
+        while let Some(ev) = stream.next().await {
+            match ev.map_err(told)? {
+                StreamEvent::TextDelta { text } => {
+                    raw.push_str(&text);
+                    if told_at.elapsed() >= Duration::from_millis(60) {
+                        told_at = Instant::now();
+                        on_text(crate::note_ai::text_in(&raw, ask));
+                    }
+                }
+                StreamEvent::Usage { usage: u } => crate::context::merge_usage(&mut usage, &u),
+                StreamEvent::Done { stop_reason } => cut = stop_reason == prism_protocol::StopReason::MaxTokens,
+                _ => {}
+            }
+        }
+        let mut usage = usage.unwrap_or_default();
+        if usage.input_tokens == 0 {
+            usage.input_tokens = input;
+        }
+        if usage.output_tokens == 0 {
+            usage.output_tokens = crate::context::estimate_text_tokens(&raw);
+        }
+        Ok((crate::note_ai::text_in(&raw, ask), cut, usage))
     }
 
     pub fn delete_thread(&self, thread_id: &str) -> anyhow::Result<()> {

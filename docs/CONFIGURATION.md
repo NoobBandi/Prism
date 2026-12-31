@@ -159,9 +159,15 @@ attached hosts only.
   it) with the `PATH` the user's interactive login shell sets, read once
   when Prism connects, so nvm, pyenv or `~/.local/bin` tools are found.
   `login_shell = true` runs them through `"$SHELL" -l` instead.
-- **sudo** works only as `sudo -n` (it never waits for a password) and asks
-  every time, Full auto included. When the host's sudo wants a password,
-  Prism tells the agent and remembers it for that host.
+- **sudo** asks for approval every time, Full auto included. When the host's
+  sudo wants a password, the approval turns into a field for it, in the
+  conversation and with the command above it (it waits ten minutes). It goes to sudo on the host over ssh's stdin, never into a command,
+  a file, a log or a message to the model, and is kept in memory until it
+  hasn't been used for 15 minutes or the host disconnects. The command then
+  runs on a terminal of its own, so that sudo counts the password for all of
+  it (scripts and subshells too). There is no root shell to stay in: each
+  command says `sudo` itself. `su`, `pkexec`, `sudo -S` and `sudo -A` are
+  refused.
 - **Host keys** are checked against your `~/.ssh/known_hosts`. A new key is
   shown with its fingerprint and needs **Trust and connect**; a changed key is
   refused (fix it in a terminal with `ssh-keygen -R <host>`).

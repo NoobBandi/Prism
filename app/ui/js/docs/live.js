@@ -13,7 +13,7 @@ import {
   Decoration, EditorSelection, EditorState, EditorView, Prec, StateEffect, StateField, ViewPlugin, WidgetType, completionStatus, keymap, startCompletion, syntaxTree,
 } from '../../vendor/codemirror/codemirror.js';
 import { t } from '../i18n.js';
-import { lastColour, onSelection, selectionBar, toggleFormat } from './bar.js';
+import { become, lastColour, onSelection, selectionBar, toggleFormat } from './bar.js';
 import { PICTURE_FILE, pictureEl, sizeIn, widthChange } from './picture.js';
 import { frontEnd, frontMatter } from './front.js';
 import { formatOf, lookOf } from './syntax.js';
@@ -530,7 +530,7 @@ export const isComposing = (view) => !!(view.plugin(textPreview) || view.plugin(
 // ── Typing helpers ──────────────────────────────────────────────────────────
 
 /** Puts `[[` over `from`–`to`, closes it, and offers the notes. */
-function openLink(view, from, to) {
+export function openLink(view, from, to) {
   const closed = view.state.sliceDoc(to, to + 2) === ']]';
   view.dispatch({ changes: { from, to, insert: closed ? '[[' : '[[]]' }, selection: { anchor: from + 2 }, userEvent: 'input.type' });
   startCompletion(view);
@@ -624,12 +624,12 @@ const besideTag = (forward) => (view) => {
 const emptied = EditorState.transactionFilter.of((tr) => {
   if (!tr.docChanged || !tr.isUserEvent('delete')) return tr;
   const { head } = tr.newSelection.main;
-  const before = /(?:<(?:span|font|mark)[^<>]*>|==[\p{S}]?)$/iu.exec(tr.newDoc.sliceString(Math.max(0, head - 120), head));
-  const after = before && /^(?:<\/(?:span|font|mark)>|==)/i.exec(tr.newDoc.sliceString(head, head + 8));
+  const before = /(?:<(?:span|font|mark|u)[^<>]*>|==[\p{S}]?)$/iu.exec(tr.newDoc.sliceString(Math.max(0, head - 120), head));
+  const after = before && /^(?:<\/(?:span|font|mark|u)>|==)/i.exec(tr.newDoc.sliceString(head, head + 8));
   if (!after || (before[0][0] === '=') !== (after[0] === '==')) return tr;
   // Of one that had words until now.
   const was = tr.changes.invertedDesc.mapPos(head, -1);
-  if (!around(tr.startState, was).some((x) => (x.k === 'hl' || x.k === 'color') && x.from < x.to)) return tr;
+  if (!around(tr.startState, was).some((x) => ['hl', 'color', 'u'].includes(x.k) && x.from < x.to)) return tr;
   return [tr, { changes: { from: head - before[0].length, to: head + after[0].length }, sequential: true }];
 });
 
@@ -679,10 +679,14 @@ const formatKeys = Prec.high(keymap.of([
   { key: 'Delete', run: besideTag(true) },
   { key: 'Mod-b', run: toggleMark('b', '**'), stopPropagation: true },
   { key: 'Mod-i', run: toggleMark('i', '*'), stopPropagation: true },
+  { key: 'Mod-u', run: onSelection((view) => toggleFormat(view, 'u')), stopPropagation: true },
   { key: 'Mod-e', run: onSelection((view) => toggleFormat(view, 'code')), stopPropagation: true },
   { key: 'Mod-Shift-x', run: onSelection((view) => toggleFormat(view, 's')), stopPropagation: true },
   { key: 'Mod-Shift-h', run: onSelection(lastColour), stopPropagation: true },
 ]));
+
+// ⌥⌘ and a number, as in Notion.
+const blockKeys = ['text', 'h1', 'h2', 'h3', 'todo', 'ul', 'ol'].map((kind, n) => ({ key: `Mod-Alt-${n}`, preventDefault: true, stopPropagation: true, run: (view) => become(view, kind) }));
 
 // ── Following links ─────────────────────────────────────────────────────────
 
@@ -729,6 +733,6 @@ const following = EditorView.domEventHandlers({
 
 /** Everything for the text of a note, or for the text of one table cell. */
 export const livePreview = ({ inCell = false } = {}) => [
-  pictures, inCell ? cellPreview : textPreview, typing, formatKeys, emptied, following, selectionBar(isComposing),
-  inCell ? [] : [Prec.highest(keymap.of([{ key: 'Enter', run: splitLine }])), frontMatter, tableEditing],
+  pictures, inCell ? cellPreview : textPreview, typing, formatKeys, emptied, following, selectionBar(isComposing, inCell),
+  inCell ? [] : [Prec.highest(keymap.of([{ key: 'Enter', run: splitLine }, ...blockKeys])), frontMatter, tableEditing],
 ];

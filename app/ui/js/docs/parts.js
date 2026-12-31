@@ -10,7 +10,7 @@ const BLOCK = /(?:^|\s)\^([\w-]+)\s*$/;
 const plain = (s) => s
   .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_, name, words) => words || name)
   .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-  .replace(/<\/?(?:span|font|mark)(?:\s[^<>]*)?>/gi, '')
+  .replace(/<\/?(?:span|font|mark|u)(?:\s[^<>]*)?>/gi, '')
   .replace(/==[🔴🟠🟡🟢🔵🟣](?=[^=])/gu, '==')
   .replace(/(\*\*|__|~~|==|`)(.+?)\1/g, '$2')
   .replace(/(^|\W)([*_])(\S(?:.*?\S)?)\2(?=\W|$)/g, '$1$3')

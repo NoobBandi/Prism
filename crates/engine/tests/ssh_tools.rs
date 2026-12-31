@@ -107,34 +107,164 @@ async fn remote_command_asks_with_the_host_and_runs_after_approval() {
     assert!(!log[0].to_string().contains("active (running)"), "no output in the log");
 }
 
+/// Answer the prompts that come, in order (`None`: the user closes it);
+/// what each asked: (kind, text, retry).
+fn answer_with(s: &Setup, answers: &[Option<&str>]) -> tokio::task::JoinHandle<Vec<(SshPromptKind, String, bool)>> {
+    let (mut ev, mgr) = (s.mgr.subscribe(), s.mgr.clone());
+    let answers: Vec<Option<String>> = answers.iter().map(|a| a.map(str::to_string)).collect();
+    tokio::spawn(async move {
+        let mut asked = Vec::new();
+        while asked.len() < answers.len() {
+            if let Ok(SshEvent::SshPrompt { prompt }) = ev.recv().await {
+                mgr.answer_prompt(&prompt.request_id, answers[asked.len()].clone());
+                asked.push((prompt.kind, prompt.text, prompt.retry));
+            }
+        }
+        asked
+    })
+}
+
+fn sudo_host() -> FakeHost {
+    FakeHost { sudo: Some("open sesame".into()), ..Default::default() }.command("sudo id", "uid=0(root)\n", 0).command("sudo apt-get update", "updated\n", 0)
+}
+
 #[tokio::test]
-async fn sudo_asks_each_time_and_a_password_prompt_is_remembered() {
-    // No per-host sudo setting: `sudo -n` asks (Full auto included) and runs.
-    let fake = FakeHost::default().command("sudo -n systemctl restart nginx", "sudo: a password is required\n", 1).command("sudo -n true", "", 0);
-    let s = setup(&[("staging", HostAccess::Trusted)], fake);
+async fn sudo_asks_the_user_for_the_password_and_keeps_it_out_of_everything() {
+    let s = setup(&[("staging", HostAccess::Trusted)], sudo_host());
+    let asked = answer_with(&s, &[Some("opensesame"), Some("open sesame")]);
     let mut h = start(
         vec![
-            Step::Events(calls(&[("c1", "ssh_exec", r#"{"host":"staging","command":"sudo -n systemctl restart nginx"}"#)])),
-            Step::Events(text("it needs a password")),
-            Step::Events(calls(&[("c2", "ssh_exec", r#"{"host":"staging","command":"sudo -n true"}"#)])),
-            Step::Events(text("works now")),
+            Step::Events(calls(&[("c1", "ssh_exec", r#"{"host":"staging","command":"sudo id"}"#)])),
+            Step::Events(calls(&[("c2", "ssh_exec", r#"{"host":"staging","command":"sudo apt-get update && ls"}"#)])),
+            Step::Events(text("done")),
         ],
         opts(&s, &["staging"], ApprovalPolicy::FullAuto),
     );
-    h.say("restart nginx");
-    let kind = approve_next(&mut h, ApprovalDecision::Approve).await;
-    assert!(matches!(&kind, ApprovalKind::RemoteCommand { session_ok: false, .. }), "{kind:?}");
+    h.say("work as root");
+    // Each command asks for approval, Full auto included, never for the chat.
+    for _ in 0..2 {
+        let kind = approve_next(&mut h, ApprovalDecision::Approve).await;
+        // Nothing is known of sudo there yet; then the password is kept.
+        assert!(matches!(&kind, ApprovalKind::RemoteCommand { session_ok: false, asks_password: false, .. }), "{kind:?}");
+    }
+    let (evs, _) = h.until_turn_complete().await;
+    let (out, err) = end_of(&evs, "c2");
+    assert!(!err && out.contains("updated"), "{out}");
+    // Typed wrong once; the second command used the same answer.
+    let asked = tokio::time::timeout(Duration::from_secs(2), asked).await.unwrap().unwrap();
+    assert_eq!(asked, [(SshPromptKind::Sudo, "sudo id".to_string(), false), (SshPromptKind::Sudo, "sudo id".to_string(), true)]);
+    assert!(s.mgr.facts("staging").unwrap().sudo_password);
+    // The password is in nothing the model, the log or the disk sees.
+    let mut files = String::new();
+    for f in ["audit.jsonl", "facts.json"] {
+        files += &std::fs::read_to_string(s.home.path().join("ssh").join(f)).unwrap();
+    }
+    let seen = format!("{evs:?}{:?}{files}", h.provider.requests());
+    assert!(!seen.contains("sesame"), "{seen}");
+    let exec = h.provider.requests()[0].tools.iter().find(|t| t.name == "ssh_exec").unwrap().description.clone();
+    assert!(exec.contains("you CAN use sudo") && !exec.contains("nobody can type"), "{exec}");
+    // Disconnecting forgets it, and an approval says that it will be asked for.
+    assert!(s.mgr.kept_sudo("staging").is_some() && !s.mgr.will_ask_sudo("staging"));
+    s.mgr.disconnect("staging").await;
+    assert!(s.mgr.kept_sudo("staging").is_none() && s.mgr.will_ask_sudo("staging"));
+}
+
+#[tokio::test]
+async fn a_wrong_password_is_asked_again_by_the_same_prompt_in_its_conversation() {
+    let s = setup(&[("staging", HostAccess::Ask)], sudo_host());
+    let mut ev = s.mgr.subscribe();
+    let mut h = start(vec![Step::Events(calls(&[("c1", "ssh_exec", r#"{"host":"staging","command":"sudo id"}"#)])), Step::Events(text("ok"))], opts(&s, &["staging"], ApprovalPolicy::AlwaysAsk));
+    h.say("go");
+    approve_next(&mut h, ApprovalDecision::Approve).await;
+    let mut seen = Vec::new();
+    let wait = async {
+        loop {
+            match ev.recv().await.unwrap() {
+                SshEvent::SshPrompt { prompt } => {
+                    let typed = if prompt.retry { "open sesame" } else { "no" };
+                    assert!(s.mgr.answer_prompt(&prompt.request_id, Some(typed.into())));
+                    seen.push((prompt.request_id, prompt.thread_id, prompt.retry));
+                }
+                SshEvent::SshPromptClosed { request_id } => return request_id,
+                _ => {}
+            }
+        }
+    };
+    let closed = tokio::time::timeout(Duration::from_secs(5), wait).await.unwrap();
+    let (evs, _) = h.until_turn_complete().await;
+    assert!(!end_of(&evs, "c1").1);
+    let ids: Vec<_> = seen.iter().map(|(id, thread, retry)| (id == &closed, thread.is_some() && thread == &seen[0].1, *retry)).collect();
+    assert_eq!(ids, [(true, true, false), (true, true, true)]);
+}
+
+#[tokio::test]
+async fn without_the_password_nothing_runs() {
+    let s = setup(&[("staging", HostAccess::Ask)], sudo_host());
+    let asked = answer_with(&s, &[None, Some("a"), Some("b"), Some("c")]);
+    let mut h = start(
+        vec![
+            Step::Events(calls(&[("c1", "ssh_exec", r#"{"host":"staging","command":"touch /tmp/a && sudo id"}"#)])),
+            Step::Events(calls(&[("c2", "ssh_exec", r#"{"host":"staging","command":"sudo id"}"#)])),
+            Step::Events(text("ok")),
+        ],
+        opts(&s, &["staging"], ApprovalPolicy::AlwaysAsk),
+    );
+    h.say("go");
+    approve_next(&mut h, ApprovalDecision::Approve).await;
+    approve_next(&mut h, ApprovalDecision::Approve).await;
+    let (evs, _) = h.until_turn_complete().await;
+    let all = [&h.provider.requests()[1], &h.provider.requests()[2]].map(|r| format!("{r:?}"));
+    assert!(all[0].contains("nothing ran: the user didn't give the sudo password"), "{}", all[0]);
+    let (out, err) = end_of(&evs, "c2");
+    assert!(err && out.contains("wrong each time"), "{out}");
+    assert_eq!(asked.await.unwrap().len(), 4);
+    assert!(!s.fake.ran().iter().any(|c| c.starts_with("touch")), "{:?}", s.fake.ran());
+    assert_eq!(s.mgr.pending_prompts(), 0);
+}
+
+#[tokio::test]
+async fn sudo_without_a_password_or_without_the_right_never_asks_twice() {
+    // No password wanted: no prompt.
+    let s = setup(&[("staging", HostAccess::Ask)], FakeHost::default().command("sudo true", "", 0));
+    let mut h = start(vec![Step::Events(calls(&[("c1", "ssh_exec", r#"{"host":"staging","command":"sudo true; ls"}"#)])), Step::Events(text("ok"))], opts(&s, &["staging"], ApprovalPolicy::AlwaysAsk));
+    h.say("go");
+    approve_next(&mut h, ApprovalDecision::Approve).await;
+    let (evs, _) = h.until_turn_complete().await;
+    assert!(!end_of(&evs, "c1").1 && !s.mgr.facts("staging").unwrap().sudo_password);
+    // Not a sudoer: said once, with sudo's own words.
+    let s = setup(&[("staging", HostAccess::Ask)], FakeHost { sudo_refuses: Some("Sorry, user deploy may not run sudo on web.\n".into()), ..sudo_host() });
+    let asked = answer_with(&s, &[Some("open sesame")]);
+    let mut h = start(vec![Step::Events(calls(&[("c1", "ssh_exec", r#"{"host":"staging","command":"sudo id"}"#)])), Step::Events(text("ok"))], opts(&s, &["staging"], ApprovalPolicy::AlwaysAsk));
+    h.say("go");
+    approve_next(&mut h, ApprovalDecision::Approve).await;
     let (evs, _) = h.until_turn_complete().await;
     let (out, err) = end_of(&evs, "c1");
-    assert!(err && out.contains("needs a password") && out.contains("Don't try sudo again"), "{out}");
-    assert!(s.mgr.facts("staging").unwrap().sudo_password);
-    let exec = h.provider.requests()[0].tools.iter().find(|t| t.name == "ssh_exec").unwrap().description.clone();
-    assert!(exec.contains("sudo only as `sudo -n`") && exec.contains("commands run in bash"), "{exec}");
-    // Once it works (NOPASSWD set up since), it is forgotten.
-    h.say("try again");
+    assert!(err && out.contains("may not run sudo"), "{out}");
+    assert_eq!(asked.await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn stopping_the_turn_takes_the_sudo_prompt_back() {
+    let s = setup(&[("staging", HostAccess::Ask)], sudo_host());
+    let mut ev = s.mgr.subscribe();
+    let mut h = start(vec![Step::Events(calls(&[("c1", "ssh_exec", r#"{"host":"staging","command":"sudo id"}"#)]))], opts(&s, &["staging"], ApprovalPolicy::AlwaysAsk));
+    h.say("go");
     approve_next(&mut h, ApprovalDecision::Approve).await;
-    h.until_turn_complete().await;
-    assert!(!s.mgr.facts("staging").unwrap().sudo_password);
+    let mut id = String::new();
+    let wait = async {
+        loop {
+            match ev.recv().await.unwrap() {
+                SshEvent::SshPrompt { prompt } => {
+                    id = prompt.request_id;
+                    h.send(Op::Interrupt);
+                }
+                SshEvent::SshPromptClosed { request_id } if request_id == id => return,
+                _ => {}
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), wait).await.expect("the prompt closes");
+    assert_eq!(s.mgr.pending_prompts(), 0);
 }
 
 #[tokio::test]

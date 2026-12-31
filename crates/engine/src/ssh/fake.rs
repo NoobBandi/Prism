@@ -12,7 +12,7 @@ use prism_protocol::{SshErrorCode, SshErrorInfo};
 use tokio_util::sync::CancellationToken;
 
 use super::argv::ResolvedHost;
-use super::remote::{RemoteOp, RemotePath, EXIT_NO_DIR, EXIT_STALE};
+use super::remote::{RemoteOp, RemotePath, EXIT_NO_DIR, EXIT_STALE, EXIT_SUDO};
 use super::transport::{ConnectCtx, ExecHandle, ExecRequest, LostHook, Sink, Stream, Transport};
 
 /// A command the fake host answers.
@@ -44,6 +44,10 @@ pub struct FakeHost {
     pub prompts: Vec<String>,
     /// The `Facts` output.
     pub facts: String,
+    /// sudo wants this password (`None`: none).
+    pub sudo: Option<String>,
+    /// What sudo says to every password instead (not in the sudoers file …).
+    pub sudo_refuses: Option<String>,
 }
 
 impl Default for FakeHost {
@@ -59,6 +63,8 @@ impl Default for FakeHost {
             commands: Vec::new(),
             fail: None,
             prompts: Vec::new(),
+            sudo: None,
+            sudo_refuses: None,
             facts: "os=Linux\narch=x86_64\npretty=Ubuntu 24.04 LTS\nshell=/bin/bash\nhas=git\nhas=sudo\nhas=sha256sum\n".into(),
         }
     }
@@ -260,14 +266,36 @@ impl Transport for FakeTransport {
                 sink(Stream::Out, b"PRISM-REMOVED\n");
                 Ok(done(0))
             }
-            RemoteOp::Kill { pid, signal } => {
+            RemoteOp::Sudo { password } => {
+                let typed = req.stdin.map(|b| String::from_utf8_lossy(&b).trim_end_matches('\n').to_string());
+                let (code, says) = match (&h.sudo, password) {
+                    (None, _) => (0, String::new()),
+                    (Some(_), false) => (1, "sudo: a password is required\n".to_string()),
+                    (Some(_), true) if h.sudo_refuses.is_some() => (1, h.sudo_refuses.clone().unwrap_or_default()),
+                    (Some(p), true) if typed.as_ref() == Some(p) => (0, String::new()),
+                    _ => (1, "Sorry, try again.\nsudo: no password was provided\nsudo: 1 incorrect password attempt\n".to_string()),
+                };
+                sink(Stream::Err, says.as_bytes());
+                Ok(done(code))
+            }
+            RemoteOp::Kill { pid, signal, .. } => {
                 self.kills.lock().unwrap().push((pid, signal.to_string()));
                 if let Some(t) = self.running.lock().unwrap().get(&pid) {
                     t.cancel();
                 }
                 Ok(done(0))
             }
-            RemoteOp::Command { command, cwd, .. } => {
+            RemoteOp::Command { command, cwd, sudo, .. } => {
+                if let Some(p) = h.sudo.as_ref().filter(|_| command.contains("sudo ")) {
+                    if !sudo {
+                        sink(Stream::Err, b"sudo: a password is required\n");
+                        return Ok(done(1));
+                    }
+                    if req.stdin.as_deref() != Some(format!("{p}\n").as_bytes()) {
+                        sink(Stream::Err, b"prism: sudo refused the password\n");
+                        return Ok(done(EXIT_SUDO));
+                    }
+                }
                 let dir = h.abs(&cwd);
                 if !h.dirs.contains(&dir) {
                     sink(Stream::Err, format!("prism: no such directory: {}\n", cwd.display()).as_bytes());

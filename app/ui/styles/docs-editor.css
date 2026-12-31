@@ -24,6 +24,7 @@
 
 .lv-b { font-weight: 680; }
 .lv-i { font-style: italic; }
+#stage .lv-u { text-decoration: underline 1px; text-underline-offset: 3px; }
 .lv-s { text-decoration: line-through; color: var(--muted-foreground); }
 .lv-code { padding: 2px 5px; border-radius: 5px; font: .88em var(--ag-v2-font-mono); background: var(--hover-wash); }
 /* Colours: one name, a shade for each theme. */
@@ -158,6 +159,16 @@
 .de-bar button[aria-pressed="true"] { color: var(--link); }
 .de-bar button:disabled { opacity: .35; background: none; cursor: default; }
 .de-bar hr { width: 1px; height: 15px; margin: 0 3px; border: 0; background: var(--border); }
+#stage .de-bar [hidden] { display: none; }
+#stage .de-bar .de-words { display: flex; align-items: center; gap: 4px; width: auto; padding: 0 6px 0 8px; font: 500 12.5px/1 var(--ag-v2-font-sans); white-space: nowrap; color: var(--secondary-foreground); }
+#stage .de-bar .de-words:hover { color: var(--foreground); }
+.de-words svg { color: var(--placeholder); }
+#stage .de-kinds { min-width: 158px; z-index: 201; }
+.de-kinds button { display: flex; align-items: center; gap: 9px; }
+.de-kinds button b, .de-kinds button .pr-ico { flex: none; width: 16px; color: var(--placeholder); }
+.de-kinds button b { font: 620 11.5px/1 var(--ag-v2-font-sans); text-align: center; }
+.de-kinds button[aria-checked="true"] { color: var(--foreground); }
+.de-kinds button .de-tick { margin-left: auto; }
 .de-a { min-width: 17px; padding: 2px 3px; border-radius: 4px; font: 620 14px/15px var(--ag-v2-font-sans); text-align: center; }
 #stage :is(.de-colours, .de-linkto) { z-index: 201; min-width: 0; }
 #stage .de-colours { padding: 9px 10px 10px; }
@@ -182,12 +193,14 @@
 .de-linkto button :is(svg, .pr-ico) { flex: none; }
 .de-linkto button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .de-linkto small { flex: none; max-width: 40%; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--placeholder); }
+
 #stage[data-motion="off"] .de-bar { animation: none; }
 @media (prefers-reduced-motion: reduce) { #stage .de-bar { animation: none; } }
 
 #stage .de-list { overflow: hidden; }
 #stage .de-list > ul { min-width: 200px; max-height: 246px; font: 12.5px/18px var(--ag-v2-font-sans); }
-#stage .de-list > ul:has(.de-ico) { min-width: 132px; }
+#stage .de-list > ul:has(.de-ico) { min-width: 132px; max-height: 330px; }
+.de-ico b { display: block; width: 16px; font: 620 11px/16px var(--ag-v2-font-sans); text-align: center; }
 #stage .de-list > ul > li { padding: 3px 8px; border-radius: 6px; color: var(--secondary-foreground); }
 #stage .de-list > ul > li[aria-selected] { background: var(--hover-wash); color: var(--foreground); }
 #stage .de-list .de-ico { display: inline-flex; margin-right: 8px; vertical-align: -3.5px; color: var(--placeholder); }
@@ -218,3 +231,10 @@
 .pk-card .de-editor.cm-editor .lv-h2 { font-size: 16px; padding-top: 7px; }
 .pk-card .de-editor.cm-editor .lv-h3 { font-size: 14.5px; padding-top: 5px; }
 .pk-card .de-editor.cm-editor .cm-line:first-child { padding-top: 0; }
+
+/* Words an AI is working on, and the ones it has just written (docs/glow.js) */
+.lv-asked { border-radius: 3px; background: color-mix(in srgb, var(--link) 13%, transparent); animation: lvAsked 260ms ease backwards; }
+@keyframes lvAsked { from { background-color: transparent; } }
+.lv-fresh { border-radius: 3px; animation: lvFresh 1500ms var(--pr-ease-soft); }
+@keyframes lvFresh { from { opacity: .15; background-color: color-mix(in srgb, var(--link) 26%, transparent); } 25% { opacity: 1; background-color: color-mix(in srgb, var(--link) 26%, transparent); } }
+.tb td.is-fresh, .tb th.is-fresh { animation: lvFresh 1500ms var(--pr-ease-soft); }

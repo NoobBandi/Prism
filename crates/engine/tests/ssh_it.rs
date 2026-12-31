@@ -164,7 +164,7 @@ async fn ssh_it_host_key_master_reuse_kill_and_files() {
     assert!(m.facts("it").unwrap().os.len() > 2);
 
     // Commands reuse the master: the second one is fast.
-    let echo = || RemoteOp::Command { command: "echo \"hi $USER\"".into(), cwd: RemotePath::dir(""), login_shell: false, path: None };
+    let echo = || RemoteOp::Command { command: "echo \"hi $USER\"".into(), cwd: RemotePath::dir(""), login_shell: false, path: None, sudo: false };
     let r = m.run("it", echo(), None, Duration::from_secs(20)).await.unwrap();
     assert!(String::from_utf8_lossy(&r.stdout).starts_with("hi "));
     let t0 = Instant::now();
@@ -175,7 +175,7 @@ async fn ssh_it_host_key_master_reuse_kill_and_files() {
 
     // A long command reports its pid; killing its group ends it.
     let sink: prism_engine::ssh::Sink = Arc::new(|_, _| {});
-    let h = m.start("it", RemoteOp::Command { command: "sleep 30 & sleep 30; wait".into(), cwd: RemotePath::dir(""), login_shell: false, path: None }, None, sink).await.unwrap();
+    let h = m.start("it", RemoteOp::Command { command: "sleep 30 & sleep 30; wait".into(), cwd: RemotePath::dir(""), login_shell: false, path: None, sudo: false }, None, sink).await.unwrap();
     let t0 = Instant::now();
     while h.remote_pid.get().is_none() {
         assert!(t0.elapsed() < Duration::from_secs(5), "no pid");
@@ -243,6 +243,64 @@ async fn ssh_it_passphrase_and_refused_key() {
         _ => None,
     });
     m.connect("it").await.expect("connects with the passphrase");
+    m.shutdown().await;
+    asked.abort();
+}
+
+/// A stand-in for sudo that remembers a password for the terminal, as sudo
+/// does, on a real `ssh -tt`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts a local sshd; run with PRISM_SSH_IT=1 … -- --ignored"]
+async fn ssh_it_sudo_password() {
+    if !enabled() {
+        return;
+    }
+    let s = setup("");
+    let m = manager(&s);
+    let bin = s.p("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let seen = s.p("ticket").display().to_string();
+    // `-S`: slow to turn echo off itself, so an echo of the password would show.
+    std::fs::write(
+        bin.join("sudo"),
+        format!(
+            "#!/bin/sh\nt=$(ps -o tty= -p $$)\n[ \"$1\" = -n ] && shift\n\
+             if [ \"$1\" = -S ]; then IFS= read -r p; [ \"$p\" = '~.pass word' ] || {{ echo 'Sorry, try again.' >&2; exit 1; }}; [ \"$4\" = -v ] && echo \"$t\" > '{seen}'; exit 0; fi\n\
+             case \"$t\" in *'?'*) t=none ;; esac\n\
+             [ \"$(cat '{seen}' 2>/dev/null)\" = \"$t\" ] || {{ echo 'sudo: a password is required' >&2; exit 1; }}\nexec \"$@\"\n"
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(bin.join("sudo"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let path = Some(format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", bin.display()));
+    let asked = answer_prompts(&m, |_, _| Some("yes".into()));
+    m.connect("it").await.expect("connects");
+    let op = |c: &str| RemoteOp::Command { command: c.into(), cwd: RemotePath::dir(&s.dir.path().display().to_string()), login_shell: false, path: path.clone(), sudo: true };
+    std::fs::write(s.p("nested.sh"), "sudo echo from-a-script\n").unwrap();
+    for (c, want, exit) in [
+        ("sudo echo one; echo err >&2", "one\nerr\n", 0),
+        ("x=$(sudo echo two); echo $x; (sudo echo three) | cat", "two\nthree\n", 0),
+        ("sh ./nested.sh && exit 7", "from-a-script\n", 7),
+        ("[ -t 0 ] || [ -t 1 ] || [ -t 2 ] || echo no-terminal; cat; seq 1 3", "no-terminal\n1\n2\n3\n", 0),
+        ("head -c 300000 /dev/zero | tr '\\0' x | wc -c | tr -d ' '", "300000\n", 0),
+    ] {
+        let r = m.run("it", op(c), Some(b"~.pass word\n".to_vec()), Duration::from_secs(20)).await.unwrap();
+        assert_eq!((String::from_utf8_lossy(&r.stdout).as_ref(), r.stderr.as_str(), r.code), (want, "", exit), "{c}");
+    }
+    // Wrong: the command doesn't run, and the password isn't in what comes back.
+    let r = m.run("it", op("echo ran"), Some(b"not it\n".to_vec()), Duration::from_secs(20)).await.unwrap();
+    let all = format!("{}{}", String::from_utf8_lossy(&r.stdout), r.stderr);
+    assert_eq!(r.code, prism_engine::ssh::remote::EXIT_SUDO);
+    assert!(all.contains("prism: sudo refused") && !all.contains("not it") && !all.contains("ran\n") && !all.contains("PRISM-"), "{all:?}");
+    // Its pid is known, and killing it ends it.
+    let h = m.start("it", op("sleep 30"), Some(b"~.pass word\n".to_vec()), Arc::new(|_, _| {})).await.unwrap();
+    let t0 = Instant::now();
+    while h.remote_pid.get().is_none() {
+        assert!(t0.elapsed() < Duration::from_secs(5), "no pid");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    m.kill("it", *h.remote_pid.get().unwrap()).await;
+    tokio::time::timeout(Duration::from_secs(8), h.exit).await.expect("ended after the kill").ok();
     m.shutdown().await;
     asked.abort();
 }

@@ -1,6 +1,6 @@
 /* The Prism logo on a new conversation: a book drawn by js/home-book.js on a canvas
    that is larger than the book, so its pages have room to turn. */
-.pr-home-mark { position: relative; display: block; width: 156px; height: 112px; margin: 0 auto; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.pr-home-mark { position: relative; display: block; width: 134px; height: 96px; margin: 0 auto; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
 .pr-home-mark[data-held] { cursor: grabbing; }
 .pr-home-mark canvas { position: absolute; pointer-events: none; }
-.pr-home-mark img { display: block; width: 150px; margin: 3px auto 0; }
+.pr-home-mark img { display: block; width: 129px; margin: 2px auto 0; }

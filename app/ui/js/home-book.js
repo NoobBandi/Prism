@@ -7,8 +7,8 @@
 // the table. A sheet lies on the right at t = 0 and on the left at t = 1.
 
 const H = 0.7625;
-export const PX = 70; // CSS pixels to a page's width
-export const VIEW = { w: 250, h: 214, x: 125, y: 122 }; // the canvas, and where the book's middle is on it
+export const PX = 60; // CSS pixels to a page's width
+export const VIEW = { w: 214, h: 184, x: 107, y: 105 }; // the canvas, and where the book's middle is on it
 const TILT = -34; // degrees the book leans back
 const SHEETS = 7; // on each side, under the open pages
 const GAP = 0.013; // between two sheets

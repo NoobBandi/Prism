@@ -151,6 +151,17 @@ export function dropAt(view, items, x, y) {
   take(view, items, pos);
 }
 
+/** Has pictures chosen in the system's window and puts them where the caret is. */
+export function choosePictures(view) {
+  const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', multiple: true });
+  input.onchange = () => {
+    if (!view.dom.isConnected || view.state.readOnly || !input.files.length) return;
+    view.focus();
+    take(view, [...input.files].map((file) => ({ file })), view.state.selection.main.head);
+  };
+  input.click();
+}
+
 const carriesFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
 
 export const intake = [

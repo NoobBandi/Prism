@@ -14,6 +14,9 @@
 // work goes on) and the hint is 「告訴 Prism 要改成怎麼做…」: what is typed
 // reaches the agent before its next step.
 //
+// A command whose sudo wants a password turns into the field for it, in the
+// same box (ask-sudo.js).
+//
 // No modal, no backdrop: the conversation stays readable and scrollable.
 // Answered, the box folds away; the next request in the queue takes its place
 // without the box jumping (its height eases to the new one).
@@ -40,6 +43,7 @@ import { moreBelow } from './more-below.js';
 import { titleOf as noteTitle } from './docs/tree.js';
 import { hostById } from './hosts.js';
 import { isActive } from './persist.js';
+import { expectSudo, cancelSudo, sudoForm, paintSudo, focusSudo, sudoSubmit, sudoClick } from './ask-sudo.js';
 
 let root;
 let shownId = null;
@@ -67,11 +71,13 @@ export function initApproval() {
   root.setAttribute('data-persist', '');
   root.addEventListener('click', onClick);
   root.addEventListener('keydown', onKey);
+  root.addEventListener('submit', onSubmit);
   document.addEventListener('keydown', onOuterKey, true);
   // In a room the box sits outside the composer, so the composer's "jump to
   // latest" pill rises with it (the chat's pill already sits above it).
   new ResizeObserver(lift).observe(root);
   on('active', () => syncApproval());
+  on('sudo', onSudo);
   on('blocks', (id) => {
     if (hints.has(id) && userCount(getView(id)) !== hints.get(id).users) {
       hints.delete(id);
@@ -84,6 +90,23 @@ export function initApproval() {
 function current() {
   const v = activeView();
   return v && v.approvals.length ? { view: v, req: v.approvals[0] } : null;
+}
+
+/** The sudo password being asked for here, if that is what shows. */
+const asksSudo = () => {
+  const c = current();
+  return c?.req.sudo && !leaving ? c : null;
+};
+
+/** It came, was wrong, or is done with (ask-sudo.js). */
+function onSudo(id) {
+  emit('waiting', id);
+  if (id !== state.activeId) return;
+  const place = root.dataset.place;
+  const hadFocus = root.contains(document.activeElement) || document.activeElement === document.body;
+  const was = shownId;
+  sync();
+  if (was && !current() && hadFocus) focusComposer(place);
 }
 
 const userCount = (v) => (v?.blocks || []).reduce((n, b) => n + (b.kind === 'user'), 0);
@@ -186,6 +209,7 @@ async function decide(decision, { tell = false, stop = false } = {}) {
   const same = always ? view.approvals.filter((r) => r.approval?.always?.length && r.approval.always.every((k) => always.includes(k))) : [];
   view.approvals = view.approvals.filter((r) => !same.includes(r));
   for (const r of [req, ...same]) markAnswered(view, r, decision);
+  if (decision === 'approve' && req.approval.asks_password) expectSudo(view.id, req);
   // The hint lasts until the next message, or until another request is allowed (you moved on).
   if (tell || hints.has(view.id)) {
     if (tell) hints.set(view.id, { users: userCount(view), stop });
@@ -193,6 +217,7 @@ async function decide(decision, { tell = false, stop = false } = {}) {
     emit('approval-hint', view.id);
   }
   emit('blocks', view.id);
+  emit('waiting', view.id);
   // "Tell Prism": the composer, with its hint (a next request still shows, and waits).
   sync({ focus: tell ? false : hadFocus });
   if (tell) focusComposer(place);
@@ -245,7 +270,21 @@ function select(i, { focus = true } = {}) {
   if (focus) list[sel].focus({ preventScroll: true });
 }
 
+/** The keyboard goes into the box: the highlighted answer, or the password. */
+function enter() {
+  if (asksSudo()) focusSudo(root);
+  else select(sel);
+}
+
+function onSubmit(e) {
+  e.preventDefault();
+  const c = asksSudo();
+  if (c) sudoSubmit(root, c.view.id, c.req);
+}
+
 function onClick(e) {
+  const c = asksSudo();
+  if (c && e.target.closest('[data-sudo]')) return sudoClick(e, root, c.view.id, c.req);
   const tog = e.target.closest('[data-ap-toggle]');
   if (tog) return toggle(tog);
   const btn = e.target.closest('.pr-ap-opt');
@@ -272,6 +311,13 @@ const composing = (e) => e.isComposing || e.keyCode === 229;
 
 function onKey(e) {
   if (composing(e) || leaving) return;
+  const c = asksSudo();
+  if (c) {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    return cancelSudo(c.view.id, c.req);
+  }
   const list = opts();
   if (!list.length) return;
   const at = Math.max(0, list.indexOf(e.target.closest('.pr-ap-opt')));
@@ -321,14 +367,16 @@ function onOuterKey(e) {
   if (popupOpen()) return;
   e.preventDefault();
   e.stopPropagation();
-  if (e.key === 'ArrowUp') select(sel);
+  const c = asksSudo();
+  if (e.key === 'ArrowUp') enter();
+  else if (c) cancelSudo(c.view.id, c.req);
   else pick(opts().at(-1));
 }
 
 /** Keep working's 查看: the live request, when one waits here (false: none). */
 export function focusApproval() {
   if (!root || root.hidden || leaving || !root.getClientRects().length) return false;
-  select(sel);
+  enter();
   return true;
 }
 
@@ -484,7 +532,24 @@ export function askedHtml(approval, tool) {
   return html`<div class="pr-approve is-inline is-card">${bodyHtml({ tool, approval: readable(approval) }, false)}</div>`;
 }
 
+const fromHtml = (view, req) => (req.subagent ? html`<span class="pr-approve-from">${icon('agents', 12)}${view.group ? req.subagent.label.split(' · ')[0] : t('agents.askedBy', { label: req.subagent.label })}</span>` : '');
+
+/** The password a command's sudo wants: the command it is for, then the field. */
+function sudoHtml(view, asked) {
+  const s = readable(asked.sudo);
+  return html`<section class="pr-approve is-inline" role="group" aria-labelledby="pr-approve-title" data-kind="sudo" data-prod="${!!hostById(s.host)?.production}" data-request="${asked.request_id}" data-testid="sudo-box">
+    <div class="pr-ap-head">
+      <span class="pr-approve-glyph" aria-hidden="true">${icon('key', 15)}</span>
+      <div class="pr-approve-title" id="pr-approve-title">${fromHtml(view, asked)}${t('prompt.sudoTitle', { host: s.host_label || s.host })}</div>
+      ${queueHtml(view.approvals.length - 1)}
+    </div>
+    <div class="pr-ap-body">${cmdInset(s.text, html`<div class="pr-approve-where">${hostBadge(s)}<span class="pr-mono pr-approve-target">${s.target}</span></div>`)}</div>${moreBelow(false)}
+    ${sudoForm(asked)}
+  </section>`;
+}
+
 function boxHtml(view, asked) {
+  if (asked.sudo) return sudoHtml(view, asked);
   const req = { ...readable(asked), request_id: asked.request_id };
   const a = req.approval || {};
   const kind = a.kind;
@@ -500,7 +565,7 @@ function boxHtml(view, asked) {
     <div class="pr-ap-head">
       <span class="pr-approve-glyph" aria-hidden="true">${icon(glyph, 15)}</span>
       <div class="pr-approve-title" id="pr-approve-title">
-        ${req.subagent ? html`<span class="pr-approve-from">${icon('agents', 12)}${view.group ? req.subagent.label.split(' · ')[0] : t('agents.askedBy', { label: req.subagent.label })}</span>` : ''}
+        ${fromHtml(view, req)}
         ${titleOf(req)}
       </div>
       ${queueHtml(more)}
@@ -550,6 +615,7 @@ function sync({ focus = null } = {}) {
   const { view, req } = cur;
   if (shownId === req.request_id && !root.hidden && !leaving) {
     syncQueue(view);
+    if (req.sudo) paintSudo(root, req);
     return;
   }
   const wasOpen = !root.hidden && !leaving && !swap;
@@ -572,7 +638,7 @@ function sync({ focus = null } = {}) {
     reveal(root, true, { ms: [openMs(root.offsetHeight), 180], ease: EASE_OPEN });
   }
   lift();
-  if (take) select(0);
+  if (take) enter();
 }
 
 function fold(instant = false) {
@@ -594,6 +660,7 @@ function fold(instant = false) {
   // Answered: nothing in it offers a choice any more, and it is hidden for
   // the e2e's `:not([hidden])` at once (CSS keeps it drawn while it folds).
   for (const b of root.querySelectorAll('[data-decision]')) b.removeAttribute('data-decision');
+  for (const x of root.querySelectorAll('.pr-ap-secret input')) x.value = '';
   leaving = true;
   root.dataset.leaving = 'true';
   root.hidden = true;

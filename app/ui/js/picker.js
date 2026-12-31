@@ -13,7 +13,7 @@
 //          (green = better for you, rose = worse)
 // The reasoning-effort slider sits underneath, unchanged.
 // Keys: type to search · ↑↓ move · ←→ switch family · Enter choose · Esc close.
-// Modified for the Prism desktop app (changed from the Obsidian Prism original): 2026-11-28 to 2026-12-28.
+// Modified for the Prism desktop app (changed from the Obsidian Prism original): 2026-11-28 to 2026-12-29.
 
 import { state, emit, on } from './state.js';
 import { transport } from './transport.js';
@@ -23,12 +23,16 @@ import { t } from './i18n.js';
 import { current, setModel, setEffort, setExtraPrompt } from './session.js';
 import { presets as promptPresets, modelPrompt, choiceLabel } from './prompts.js';
 import { mountEffortSlider, effortLabel, reasoningMode } from './effort.js';
-import { levelsFor, GENERIC_LEVELS, modelInfo as modelInfoOf } from './reasoning.js';
+import { levelsFor, nearest, GENERIC_LEVELS, modelInfo as modelInfoOf } from './reasoning.js';
 import { glideTo } from './motion.js';
 import { loadModels as loadProviderModels, enabledOf, isSelfHosted, hostOf, providerLabel, hasProviders, picon, ctxText, chats } from './providers/core.js';
 import { openAddPalette } from './providers/palette.js';
 import { planProviderId, isPlanProvider, USAGE_URL } from './providers/chatgpt.js';
 
+/** Whose model is chosen: the conversation's, or another one with the same
+ *  three functions (a place without `setExtraPrompt` offers no prompts). */
+const chat = { current, setModel, setEffort, setExtraPrompt };
+let who = chat;
 let pop = null;
 let mini = null; // compact menu
 let sub = null; // its flyout (effort levels or extra prompts)
@@ -142,7 +146,7 @@ const lg = (v, a, b) => (v == null || v <= 0 ? 0 : Math.max(0.02, Math.min(1, (M
 // ── Templates ───────────────────────────────────────────────────────────────
 
 function railHtml(fams, models) {
-  const cur = current();
+  const cur = who.current();
   const curFam = modelFamily(cur.model);
   const tabBtn = (key, inner, label, extra = '') =>
     html`<button type="button" class="pr-fk-tab ${extra}" data-tab="${key}" data-on="${tab === key && !query.trim()}" title="${label}" aria-label="${label}">${inner}</button>`;
@@ -176,7 +180,7 @@ function rowHtml(m, cur, favs) {
 }
 
 function listHtml(models, fams) {
-  const cur = current();
+  const cur = who.current();
   const favs = favKeys();
   const q = query.trim().toLowerCase();
   const st = providerStatus();
@@ -278,7 +282,7 @@ function render() {
   const models = allModels();
   const fams = families(models);
   if (!tab || (!['fav', 'recent', 'see', 'self'].includes(tab) && !fams.includes(tab)) || (tab === 'self' && !selfProviders().length)) {
-    const cur = current();
+    const cur = who.current();
     const curFam = modelFamily(cur.model);
     tab = isSelfHosted(state.config?.providers?.[cur.provider]) ? 'self' : fams.includes(curFam) ? curFam : fams[0] || 'recent';
   }
@@ -290,7 +294,7 @@ function render() {
 
 function renderSheet(models = allModels()) {
   if (!pop) return;
-  const cur = current();
+  const cur = who.current();
   const curM = models.find((m) => m.provider_id === cur.provider && m.id === cur.model);
   const m = (hoverKey && models.find((x) => x.key === hoverKey)) || curM;
   morph($('.pr-fk-side', pop), sheetHtml(m, curM));
@@ -318,9 +322,11 @@ function placeIndicator() {
 
 // ── Popover ─────────────────────────────────────────────────────────────────
 
-/** `see`: straight to the models that see pictures (one is waiting to be sent). */
-export function togglePicker(anchorWrap, { see = false } = {}) {
+/** `see`: straight to the models that see pictures (one is waiting to be sent);
+ *  `of`: whose model it is, see `chat`. `anchorWrap` holds the chip. */
+export function togglePicker(anchorWrap, { see = false, of = chat } = {}) {
   if (pop || mini) return closePicker();
+  who = of;
   // Nothing configured yet: the model chip reads 「選擇模型」 and opens the add palette.
   if (!hasProviders()) {
     openAddPalette();
@@ -334,7 +340,7 @@ export function togglePicker(anchorWrap, { see = false } = {}) {
 
 /** Models for the compact menu: [plan models, quick models]. */
 function miniGroups() {
-  const cur = current();
+  const cur = who.current();
   const models = allModels();
   const planPid = planProviderId();
   const plan = planPid ? models.filter((m) => m.provider_id === planPid && agentReady(m)).slice(0, 5) : [];
@@ -367,7 +373,7 @@ function miniRowHtml(m, curKey) {
 }
 
 function effortInfo() {
-  const cur = current();
+  const cur = who.current();
   const levels = levelsFor(cur.provider, cur.model);
   const mode = reasoningMode(levels, modelInfoOf(cur.provider, cur.model));
   const lv = levels || GENERIC_LEVELS;
@@ -378,7 +384,7 @@ function miniHtml() {
   const { plan, quick, curKey } = miniGroups();
   const st = providerStatus();
   const eff = effortInfo();
-  const cur = current();
+  const cur = who.current();
   return html`<div class="ag-v2-popover-inner pr-mini-inner" role="menu">
     ${plan.length ? html`<div class="pr-mini-label">${t('pk.planGroup')}</div>${plan.map((m) => miniRowHtml(m, curKey))}` : ''}
     ${quick.length ? html`<div class="pr-mini-label">${plan.length ? t('pk.otherModels') : t('picker.recent')}</div>${quick.map((m) => miniRowHtml(m, curKey))}` : ''}
@@ -392,7 +398,7 @@ function miniHtml() {
           <span class="pr-mini-val">${eff.value}</span>
           <span class="pr-mini-chev">${eff.mode === 'fixed' ? '' : icon('chevron-right', 13)}</span>
         </button>`}
-    ${promptRowHtml(cur)}
+    ${who.setExtraPrompt ? promptRowHtml(cur) : ''}
     <button type="button" class="pr-mini-row is-nav" data-mini="more" aria-haspopup="dialog">
       <span class="pr-mini-ico">${icon('list', 14)}</span>
       <span class="pr-mini-name">${t('pk.more')}</span>
@@ -423,7 +429,7 @@ const firstLine = (s, n = 46) => {
 };
 
 function promptSubHtml() {
-  const cur = current();
+  const cur = who.current();
   const ch = cur.extra_prompt || null;
   const own = modelPrompt(cur.provider, cur.model);
   const item = (key, name, desc, sel) => html`<button type="button" class="pr-mini-row pr-mini-level" role="menuitemradio" data-prompt="${key}" data-selected="${sel}" aria-checked="${sel}">
@@ -552,14 +558,14 @@ function openSub(focus, kind = 'effort') {
       const b = e.target.closest('[data-level], [data-prompt]');
       if (!b) return;
       const back = subKind;
-      if (b.dataset.level) setEffort(b.dataset.level);
+      if (b.dataset.level) who.setEffort(b.dataset.level);
       else if (b.dataset.prompt === 'manage') {
         closePicker();
         emit('open-settings', 'general');
         return;
       } else {
         const v = b.dataset.prompt;
-        setExtraPrompt(v === 'model' ? null : v === 'off' ? { type: 'off' } : { type: 'preset', id: v.slice('preset:'.length) });
+        who.setExtraPrompt(v === 'model' ? null : v === 'off' ? { type: 'off' } : { type: 'preset', id: v.slice('preset:'.length) });
       }
       closeSub();
       renderMini();
@@ -623,12 +629,13 @@ async function chooseKey(key) {
     return;
   }
   if (!pid || !mid) return;
+  const at = who;
   rememberRecent(key);
   const m = allModels().find((x) => x.key === key);
   let info = m && m.context_window ? m : null;
   if (!info) info = await transport.call('model_info', { provider_id: pid, model: mid }).catch(() => null);
   try {
-    await setModel(pid, mid, info);
+    await at.setModel(pid, mid, info);
   } finally {
     closePicker();
   }
@@ -658,7 +665,7 @@ function openFull(anchorWrap, initialQuery = '', first = null) {
   pop = document.createElement('div');
   pop.className = 'ag-v2-popover ag-v2-popover-docked is-left pr-picker pr-fk';
   pop.dataset.testid = 'model-selector-panel';
-  const cur = current();
+  const cur = who.current();
   const curLevels = levelsFor(cur.provider, cur.model);
   setHtml(
     pop,
@@ -798,12 +805,13 @@ function openFull(anchorWrap, initialQuery = '', first = null) {
     }
     if (!pid || !mid) return;
     choosing = true;
+    const at = who;
     rememberRecent(key);
     const m = allModels().find((x) => x.key === key);
     let info = m && m.context_window ? m : null;
     if (!info) info = await transport.call('model_info', { provider_id: pid, model: mid }).catch(() => null);
     try {
-      await setModel(pid, mid, info);
+      await at.setModel(pid, mid, info);
     } finally {
       choosing = false;
       closePicker();
@@ -814,7 +822,7 @@ function openFull(anchorWrap, initialQuery = '', first = null) {
   const desc = $('.pr-effort-desc', pop);
   const describeEffort = (e) => {
     if (!desc) return;
-    const lv = levelsFor(current().provider, current().model) || GENERIC_LEVELS;
+    const lv = levelsFor(who.current().provider, who.current().model) || GENERIC_LEVELS;
     desc.textContent = lv.length === 2 && lv[0] === 'off' && e !== 'off' ? t('effort.d.toggleOn') : t(`effort.d.${e}`);
   };
   const rmode = reasoningMode(curLevels, modelInfoOf(cur.provider, cur.model));
@@ -834,15 +842,15 @@ function openFull(anchorWrap, initialQuery = '', first = null) {
       lab?.insertAdjacentHTML('beforeend', `<span class="pr-effort-fixed">${t('effort.fixedOn')}</span>`);
     }
     slider = mountEffortSlider(mount, {
-      get: () => current().effort || 'medium',
+      get: () => who.current().effort || 'medium',
       set: (e) => {
-        setEffort(e);
+        who.setEffort(e);
         const v = $('.pr-effort-value', pop);
         if (v) v.textContent = effortLabel(e, curLevels || GENERIC_LEVELS);
         describeEffort(e);
       },
-      brand: () => modelBrand(current().provider, current().model),
-      name: () => current().model || '',
+      brand: () => modelBrand(who.current().provider, who.current().model),
+      name: () => who.current().model || '',
       levels: () => curLevels || GENERIC_LEVELS,
     });
     describeEffort(cur.effort || 'medium');
@@ -884,6 +892,21 @@ export function closePicker() {
   emit('picker-toggle', false);
 }
 
-export function isPickerOpen() {
-  return !!pop || !!mini;
+/** `of`: only when it is that one's. */
+export function isPickerOpen(of = null) {
+  return (!!pop || !!mini) && (!of || of === who);
+}
+
+/** The chip that opens it: logo, name and reasoning effort. */
+export function modelChipHtml({ of = chat, testid = 'model-selector-trigger' } = {}) {
+  const cur = of.current();
+  const levels = levelsFor(cur.provider, cur.model);
+  const effort = levels && levels.length ? nearest(cur.effort || 'medium', levels) : cur.effort || 'medium';
+  const noReasoning = Array.isArray(levels) && levels.length === 0;
+  return html`<button type="button" class="pr-folder-chip pr-model-pill" data-testid="${testid}" data-action="open-picker" data-brand="${modelBrand(cur.provider, cur.model)}" aria-haspopup="menu" aria-expanded="${isPickerOpen(of)}" title="${t('composer.model')}">
+    <span class="pr-model-glyph" data-tier="${effort}">${modelLogo(cur.provider, cur.model, 14)}</span>
+    <span class="ag-v2-model-trigger-name">${cur.model ? modelLabel(cur.provider, cur.model) : t('composer.noModel')}</span>
+    ${noReasoning ? '' : html`<span class="ag-v2-effort-tag pr-effort-tag" data-tier="${effort}" data-high="${['high', 'xhigh', 'max'].includes(effort)}">${effortLabel(effort, levels || GENERIC_LEVELS)}</span>`}
+    ${icon('chevron-down', 12, 'pr-fc-chev')}
+  </button>`;
 }

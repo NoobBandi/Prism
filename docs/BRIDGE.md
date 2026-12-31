@@ -199,7 +199,9 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
     the summarized turns and rewinding drops those after the cut.
   - Calls on SSH hosts ask with their own kinds, so an older renderer can't
     show them as local: `approval.kind == "remote_command"` (`{host,
-    host_label, target, command, cwd, session_ok}`), `"remote_file_change"`
+    host_label, target, command, cwd, session_ok, asks_password?}`;
+    `asks_password`: it uses `sudo`, and once allowed an `ssh_prompt` of kind
+    `sudo` is expected), `"remote_file_change"`
     (`{host, host_label, target, path, diff, session_ok}`; `path` may be a
     comma-joined list) and `"remote_file_read"` (`{host, host_label, target,
     path}`, a sensitive file). Hide "allow for this chat" when `session_ok`
@@ -220,10 +222,14 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
     with `ssh_restore`); background jobs on a host have `host`.
 - **SSH events** (`thread_id: null`; they belong to a connection):
   `{"type":"ssh_status","host":"staging","state":"idle"|"connecting"|"connected"|"failed","latency_ms"?,"error"?}`,
-  `{"type":"ssh_prompt","request_id","host","host_label","target","kind":"host_key"|"passphrase"|"password"|"otp"|"other","text","fingerprint"?,"key_type"?,"key_path"?}`
-  (answer with `ssh_prompt_answer`; nothing typed is stored or logged) and
+  `{"type":"ssh_prompt","request_id","host","host_label","target","kind":"host_key"|"passphrase"|"password"|"otp"|"sudo"|"other","text","thread_id"?,"retry"?,"fingerprint"?,"key_type"?,"key_path"?}`
+  (answer with `ssh_prompt_answer`; nothing typed is stored or logged; `sudo`:
+  the user's password for sudo on the host, asked in the conversation
+  `thread_id`, `text` is the command that needs it; a wrong password sends the
+  prompt again with the same `request_id` and `retry`) and
   `{"type":"ssh_prompt_closed","request_id"}` (answered, cancelled or timed
-  out after two minutes). `error`: `{code, message, detail?, known_hosts_line?}`
+  out after two minutes; `sudo`: after ten, and once a password was right or
+  the tries are used up). `error`: `{code, message, detail?, known_hosts_line?}`
   with `code` one of `ssh_not_found`, `dns`, `refused`, `timeout`,
   `auth_failed`, `host_key_unknown`, `host_key_changed`, `prompt_cancelled`,
   `connection_lost`, `unsupported_os`, `other`.
@@ -233,6 +239,10 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
   text so far, as recognised; the UI mends Chinese, `dictation-text.js`), and as
   the last one `done` or `error` (`code`: `mic_denied` | `no_mic` | `download` |
   `unsupported` | `failed`, `message`).
+- **Note AI events** (`thread_id: null`): `{"type":"note_ai","id":1,"t":…}` with `t`:
+  `text` (`text`: all of the answer so far), and as the last one `done` (`text`,
+  `cut`: the model stopped at its limit, `usage`) or `error` (`error`: as in the
+  `error` event). After `note_ai_stop` nothing more comes.
 - **Config events** (`thread_id: null`; older UI code ignores them):
 
   ```json
@@ -606,6 +616,8 @@ One folder of Markdown notes. Paths are relative to it, with `/`; names that sta
 | `docs_keep` | `{ path, text }` | `null` — keeps a text as an old version without saving it (the side of a conflict that was not chosen) |
 | `docs_add_picture` | `{ dir, name, data }` or `{ dir, path }` | `Entry` — puts a picture (base64, or a file on this computer) into `dir`, made when missing; the same picture under the same name is used again, a taken name gets a number, and one from inside the folder is not copied. A file and its picture share their place on a disk that can do that (APFS). Errors: `not_a_picture`, `picture_too_large` (over 25 MB), `not_found` |
 | `docs_web_picture` | `{ url }` | a `data:` address of a picture on the web, for showing only; asked for with a click, and only from public addresses |
+| `note_ai_start` | `{ provider, model, effort?, task, text, before?, after?, title?, language?, wish?, cell?, whole?, earlier? }` | `{ id }` — asks a model about a note or selected words of it; then `note_ai` events. One request, no tools, nothing is saved or written. `task`: `improve`, `fix`, `shorter`, `longer`, `list`, `summary`, `explain`, `translate` (into `language`, a name) or `ask` (`wish`). `effort`: as in `set_effort`, `off` when missing. `whole`: `text` is all of the note. `earlier`: what was asked before, the same fields with an `answer`; as much as fits is sent. `text`: at most 24,000 characters; of `before` and `after` the closest 600 are sent |
+| `note_ai_stop` | `{ id }` | `null` — ends that request, at the provider too |
 | `docs_open_file` | `{ path }` | `null` — opens it in the system's app for it (desktop app only; notes, pictures, PDF, Office, sound and video) |
 
 Other errors: `no_folder`, `bad_path`, `bad_name`, `not_a_note`, `too_large`, `permission_denied`, `into_itself`, `no_version: …` (the old text could not be kept, so nothing was saved).

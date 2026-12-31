@@ -317,6 +317,7 @@ export function initSidebar(el, acts) {
   on('groups', render);
   on('active', render);
   on('running', renderSessions);
+  on('waiting', renderSessions);
   // Keep working: a chat's run rests, needs you, pauses (the row's mark).
   on('persist', renderSessions);
   on('persist-summary', renderSessions);
@@ -493,9 +494,12 @@ const KW_ROW = { working: ['infinity', 'kw.st.working'], resting: ['moon', 'kw.s
 function rowHtml(th) {
   if (th.kind === 'image') return imageRowHtml(th);
   const active = th.id === state.activeId && state.view === 'chat';
-  const running = !!state.views.get(th.id)?.running;
+  const v = state.views.get(th.id);
+  // An approval, a sudo password or a question for you: the bell in the dots' place.
+  const waits = !!(v?.approvals.length || v?.questions.length);
+  const running = !!v?.running;
   const kw = runStatusOf(th.id, th.persistent);
-  const mark = !running && KW_ROW[kw];
+  const mark = waits ? KW_ROW.needs_you : !running && KW_ROW[kw];
   if (selecting) {
     // A checkbox instead of the row's buttons; a running one can't be picked.
     const on = selected.has(th.id);
@@ -505,11 +509,11 @@ function rowHtml(th) {
       ${running ? html`<span class="ag-v2-row-spinner-wrap"><span data-testid="status-loading-spinner"><span data-agent-state-dot></span><span data-agent-state-dot></span><span data-agent-state-dot></span></span></span>` : ''}
     </button>`;
   }
-  return html`<button type="button" data-testid="conversation-row-sidebar" data-glide-row data-action="open" data-id="${th.id}" data-active="${active}" data-running="${running}" data-kw="${mark ? kw : ''}" data-pinned="${isPinned(th.id)}" title="${th.cwd}">
+  return html`<button type="button" data-testid="conversation-row-sidebar" data-glide-row data-action="open" data-id="${th.id}" data-active="${active}" data-running="${running}" data-kw="${waits ? 'needs_you' : mark ? kw : ''}" data-pinned="${isPinned(th.id)}" title="${th.cwd}">
     ${active ? html`<span class="ag-v2-glide-bg" aria-hidden="true"></span>` : ''}
     <span class="ag-v2-row-title" data-title-of="${th.id}">${th.title || t('sidebar.untitled')}</span>
-    ${mark ? html`<span class="pr-row-kw" data-kw="${kw}" data-testid="sidebar-kw" title="${t(mark[1])}" aria-label="${t(mark[1])}">${icon(mark[0], 11)}</span>` : ''}
-    ${running ? html`<span class="ag-v2-row-spinner-wrap"><span data-testid="status-loading-spinner"><span data-agent-state-dot></span><span data-agent-state-dot></span><span data-agent-state-dot></span></span></span>` : ''}
+    ${mark ? html`<span class="pr-row-kw" data-kw="${waits ? 'needs_you' : kw}" data-testid="sidebar-kw" title="${t(mark[1])}" aria-label="${t(mark[1])}">${icon(mark[0], 11)}</span>` : ''}
+    ${running && !waits ? html`<span class="ag-v2-row-spinner-wrap"><span data-testid="status-loading-spinner"><span data-agent-state-dot></span><span data-agent-state-dot></span><span data-agent-state-dot></span></span></span>` : ''}
     <span class="ag-v2-row-more pr-row-copy" data-action="copy-id" data-testid="conversation-copy-id" data-id="${th.id}" title="${t('sidebar.copyId')}" role="button">${icon('copy', 12)}</span>
     <span class="ag-v2-row-more pr-row-del" data-action="delete" data-id="${th.id}" title="${t('sidebar.delete')}" role="button">${icon('trash', 13)}</span>
   </button>`;

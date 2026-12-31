@@ -32,6 +32,7 @@ import { loadHosts, draftHosts, onSshEvent } from './hosts.js';
 import { initGlide } from './motion.js';
 import { initUpdater } from './updater.js';
 import { onDictationEvent } from './dictation.js';
+import { onNoteAiEvent } from './docs-ask.js';
 import { initPower } from './power.js';
 import { initNotify } from './notify.js';
 import { initPersist, cameBackFrom, setAway } from './persist.js';
@@ -362,6 +363,10 @@ transport.on((payload) => {
     onDictationEvent(payload.event);
     return;
   }
+  if (payload && !payload.thread_id && payload.event?.type === 'note_ai') {
+    onNoteAiEvent(payload.event);
+    return;
+  }
   if (payload && !payload.thread_id && payload.event?.type === 'update_progress') {
     emit('update-progress', payload.event);
     return;
@@ -379,7 +384,7 @@ transport.on((payload) => {
     ev = { ...ev, message: words.text, detail: words.more };
     // The error line already says the provider was deleted; just offer another model.
     if (ev.error.code === 'provider_deleted' && id === state.activeId) {
-      setTimeout(() => $('[data-action="open-picker"]')?.click(), 0);
+      setTimeout(() => $('#composer-wrap [data-action="open-picker"]')?.click(), 0);
     }
   }
   const view = getView(id);
@@ -402,6 +407,7 @@ transport.on((payload) => {
     }
   }
   if (hint.approval && isActive) syncApproval();
+  if (hint.approval || ev.type === 'question') emit('waiting', id);
   // Work that waits for the person (notify.js tells them if they look elsewhere).
   if (ev.type === 'approval_request') emit('attention', { id, kind: 'approve' });
   if (ev.type === 'question') emit('attention', { id, kind: 'answer' });

@@ -21,6 +21,7 @@ fn rc(command: &str, session_ok: bool) -> ApprovalKind {
         command: command.into(),
         cwd: "/srv/app".into(),
         session_ok,
+        asks_password: false,
     }
 }
 
@@ -99,7 +100,7 @@ fn deny_rules_reject_everywhere() {
 
 #[test]
 fn sudo_rows() {
-    // No setting for it: `sudo -n` asks every time, Full auto included
+    // No setting for it: sudo asks every time, Full auto included
     // (read only refuses it). The old per-host switch changes nothing.
     let h = host(Ask);
     row(&rc("sudo -n systemctl restart nginx", false), h.clone(), [R, Q, Q, Q, Q]);
@@ -107,10 +108,12 @@ fn sudo_rows() {
     on.sudo = true;
     row(&rc("sudo -n systemctl restart nginx", false), on, [R, Q, Q, Q, Q]);
     row(&rc("sudo -n tail /var/log/syslog | grep x", false), h.clone(), [R, Q, Q, Q, Q]);
-    // Without -n it would wait for a password: refused, with a hint.
-    row(&rc("sudo systemctl restart nginx", false), h.clone(), [R, R, R, R, R]);
-    let Decision::Reject(why) = eval(&rc("sudo systemctl restart nginx", false), &h, AlwaysAsk) else { panic!() };
-    assert!(why.contains("sudo -n"), "{why}");
+    // The same without -n: Prism asks the user for the password.
+    row(&rc("sudo systemctl restart nginx", false), h.clone(), [R, Q, Q, Q, Q]);
+    // A password in the command, or another way to become root: refused.
+    row(&rc("echo pw | sudo -S systemctl restart nginx", false), h.clone(), [R, R, R, R, R]);
+    let Decision::Reject(why) = eval(&rc("su -c reboot-later", false), &h, AlwaysAsk) else { panic!() };
+    assert!(why.contains("sudo <command>"), "{why}");
     // Never remembered.
     let mut s = SessionApprovals::default();
     s.record("ssh_exec", &rc("sudo -n systemctl restart nginx", true));
@@ -163,7 +166,7 @@ fn session_approvals_are_keyed_by_host() {
     assert_eq!(d(eval_with(&rc("systemctl restart php-fpm", true), &h, AlwaysAsk, &s)), A, "same prefix, same host");
     assert_eq!(d(eval_with(&rc("systemctl stop-all x", true), &h, AlwaysAsk, &s)), Q);
     // The same command on another host still asks.
-    let other = ApprovalKind::RemoteCommand { host: "prod".into(), host_label: "Prod".into(), target: "prod".into(), command: "systemctl restart nginx".into(), cwd: "/".into(), session_ok: true };
+    let other = ApprovalKind::RemoteCommand { host: "prod".into(), host_label: "Prod".into(), target: "prod".into(), command: "systemctl restart nginx".into(), cwd: "/".into(), session_ok: true, asks_password: false };
     let global = ShellRules::default();
     let ssh = SshConfig::default();
     let r = evaluate_remote("ssh_exec", &other, AlwaysAsk, &s, &RemoteRules { global: &global, ssh: &ssh, host_id: "prod", host: &h });

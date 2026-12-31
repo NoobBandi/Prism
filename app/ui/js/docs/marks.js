@@ -114,7 +114,7 @@ function read(state, from, to) {
 
 // ── Writing the marks ───────────────────────────────────────────────────────
 
-const ALL = ['hl', 'color', 's', 'b', 'i', 'code'];
+const ALL = ['hl', 'u', 'color', 's', 'b', 'i', 'code'];
 
 const isSpace = (part) => part !== undefined && typeof part !== 'string' && /^\s+$/.test(part.src);
 
@@ -182,10 +182,10 @@ function shortest(units, kinds, last) {
 // Obsidian does not format what is inside of a tag while a note is written.
 // Beside letters `**` must touch the words, so there it goes outside.
 const WAYS = [
-  (units) => shortest(units, ['hl', 's', 'b', 'i'], ['color', 'code']),
-  (units) => shortest(units, ['hl', 'color', 's', 'b', 'i'], ['code']),
+  (units) => shortest(units, ['hl', 's', 'b', 'i'], ['u', 'color', 'code']),
+  (units) => shortest(units, ['hl', 'u', 'color', 's', 'b', 'i'], ['code']),
   (units) => strict(units, ALL),
-  (units) => strict(units, ['hl', 'color', 's', 'i', 'b', 'code']),
+  (units) => strict(units, ['hl', 'u', 'color', 's', 'i', 'b', 'code']),
 ];
 
 /** 'space', 'sign' or 'letter': what the rules of Markdown go by. */
@@ -306,8 +306,11 @@ export function setFormat(state, k, v) {
   return change(state, (units) => units.map((u) => set(said(u))), !v);
 }
 
+/** The transaction that takes all formatting from the selected words; a link stays one. */
+export const clearFormat = (state) => change(state, (units) => units.map((u) => ({ ...u, f: {} })), true);
+
 /**
- * What the selected words are: `{ b, i, s, code }` true or false, `hl` and
+ * What the selected words are: `{ b, i, u, s, code }` true or false, `any` of it on some of them, `hl` and
  * `color` a value or null, `link` whether they are in one. Null: there are no words.
  */
 export function formatsNow(state) {
@@ -326,10 +329,12 @@ export function formatsNow(state) {
   return {
     b: !!all('b'),
     i: !!all('i'),
+    u: !!all('u'),
     s: !!all('s'),
     code: !!all('code'),
     hl: all('hl'),
     color: all('color'),
+    any: picked.some((u) => Object.keys(u.f).length > 0),
     link: !!only && only !== 'WebLink' && only !== 'Autolink',
     canLink: !!only || picked.every((u) => !u.link && !(u.whole && /^!?\[/.test(u.src))) && !/\n/.test(state.sliceDoc(main.from, main.to)),
   };

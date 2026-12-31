@@ -307,7 +307,7 @@ fn without_colours(s: &str) -> String {
     while let Some(i) = rest.find('<') {
         let at = &rest[i..];
         let name = at[1..].trim_start_matches('/');
-        let tag = ["span", "font", "mark"].iter().any(|t| name.get(..t.len()).is_some_and(|n| n.eq_ignore_ascii_case(t)) && name[t.len()..].starts_with([' ', '>']));
+        let tag = ["span", "font", "mark", "u"].iter().any(|t| name.get(..t.len()).is_some_and(|n| n.eq_ignore_ascii_case(t)) && name[t.len()..].starts_with([' ', '>']));
         let end = at.find('>').filter(|&e| tag && !at[1..e].contains('<'));
         out.push_str(&rest[..i]);
         if end.is_none() {
@@ -451,7 +451,7 @@ mod tests {
             ("[站](https://a.b) ![圖](x.png)", "站 圖"),
             ("snake_case_name _x_", "snake_case_name x"),
             ("價格 ^p1", "價格"),
-            ("==🟢重點== 和 <span style=\"color:#e03e3e\">**紅**</span> a <b", "重點 和 紅 a <b"),
+            ("==🟢重點== 和 <span style=\"color:#e03e3e\">**紅**</span> <u>底</u> a <b", "重點 和 紅 底 a <b"),
             ("a ** b", "a ** b"),
             ("[ ] x [", "[ ] x ["),
         ] {

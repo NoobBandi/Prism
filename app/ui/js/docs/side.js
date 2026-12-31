@@ -1,21 +1,24 @@
 // The panel beside a note: its outline, and the notes around it. It is one
 // piece of page that is kept; closed, it works out nothing.
 
-import { html, setHtml, $, debounce, lsGet, lsSet } from '../util.js';
+import { html, setHtml, $, debounce, lsGet, lsSet, settleIn } from '../util.js';
 import { t, onLang } from '../i18n.js';
 import { createGraph } from './graph.js';
 import { around } from './graph-data.js';
 
+const TABS = ['outline', 'graph', 'ask'];
+
 /**
  * `load()`: the shaped graph; `headings()`: `[{ level, text, line }]` of the note;
+ * `ask`: see ask.js; `beforeTab()`, `onTab()`: around another tab coming to the front.
  * `topLine()`: the line at the top of what is read; `goTo(line)`.
  */
-export function createSide({ load, headings, topLine, goTo, onOpen, onMenu, onMap }) {
+export function createSide({ load, headings, topLine, goTo, onOpen, onMenu, onMap, ask, beforeTab, onTab }) {
   const el = document.createElement('div');
   el.className = 'ds';
   const kept = lsGet('docsSide', null) || {};
   let open = !!kept.open;
-  let tab = kept.tab === 'graph' ? 'graph' : 'outline';
+  let tab = TABS.includes(kept.tab) ? kept.tab : 'outline';
   let far = [1, 2, 3].includes(kept.far) ? kept.far : 1;
   let path = '';
   let data = null;
@@ -26,10 +29,12 @@ export function createSide({ load, headings, topLine, goTo, onOpen, onMenu, onMa
   const remember = () => lsSet('docsSide', { open, tab, far });
   const drawn = () => open && el.isConnected;
 
-  setHtml(el, html`<div class="ds-tabs" role="tablist">${['outline', 'graph'].map((k) => html`<button type="button" role="tab" class="ds-tab" data-ds="${k}"></button>`)}</div>
+  setHtml(el, html`<div class="ds-tabs" role="tablist">${TABS.map((k) => html`<button type="button" role="tab" class="ds-tab" data-ds="${k}"></button>`)}</div>
     <div class="ds-outline ag-v2-scroll" role="tabpanel"></div>
     <div class="ds-graph" role="tabpanel"><div class="dg-box"></div><p class="dg-hint" hidden></p>
       <div class="ds-foot"><span class="ds-far" role="group"></span><button type="button" class="ds-word" data-ds="map"></button></div></div>`);
+  ask.el.setAttribute('role', 'tabpanel');
+  el.append(ask.el);
   const box = $('.dg-box', el);
 
   function words() {
@@ -96,12 +101,34 @@ export function createSide({ load, headings, topLine, goTo, onOpen, onMenu, onMa
     if (drawn() && tab === 'graph') settle(stay);
   }
 
+  /** The line under the tab in front slides to it. */
+  function underline(tabs = $('.ds-tabs', el)) {
+    const on = $('[aria-selected="true"]', tabs);
+    if (!on?.offsetWidth) return;
+    tabs.style.setProperty('--x', `${on.offsetLeft + 8}px`);
+    tabs.style.setProperty('--w', String(on.offsetWidth - 16));
+    if (!tabs.dataset.placed) requestAnimationFrame(() => (tabs.dataset.placed = '1'));
+  }
   function show() {
+    underline();
     if (tab === 'outline') outline();
+    else if (tab === 'ask') ask.show(path);
     else {
       graph.mount(box);
       graphAgain();
     }
+  }
+
+  function turnTo(next) {
+    beforeTab();
+    tab = next;
+    remember();
+    words();
+    if (el.isConnected) {
+      show();
+      settleIn($(tab === 'ask' ? '.da' : `.ds-${tab}`, el), { y: 6 });
+    }
+    onTab();
   }
 
   el.addEventListener('click', (e) => {
@@ -115,19 +142,14 @@ export function createSide({ load, headings, topLine, goTo, onOpen, onMenu, onMa
       $(`[data-far="${far}"]`, el).focus();
       settle();
     } else if (b.dataset.ds === 'map') onMap();
-    else if (b.dataset.ds !== tab) {
-      tab = b.dataset.ds;
-      remember();
-      words();
-      show();
-    }
+    else if (b.dataset.ds && b.dataset.ds !== tab) turnTo(b.dataset.ds);
   });
   el.addEventListener('keydown', (e) => {
     const tabs = [...el.querySelectorAll('.ds-tab')];
     const heads = [...el.querySelectorAll('.ds-head')];
     const row = e.target.closest('.ds-head');
     if (e.target.closest('.ds-tab') && /^Arrow(Left|Right)$/.test(e.key)) {
-      const other = tabs.find((b) => b !== e.target);
+      const other = tabs[(tabs.indexOf(e.target) + (e.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length];
       other.click();
       other.focus();
     } else if (row && /^Arrow(Up|Down)$/.test(e.key)) heads[heads.indexOf(row) + (e.key === 'ArrowUp' ? -1 : 1)]?.focus();
@@ -140,9 +162,17 @@ export function createSide({ load, headings, topLine, goTo, onOpen, onMenu, onMa
     get open() {
       return open;
     },
+    get tab() {
+      return tab;
+    },
     toggle() {
       open = !open;
       remember();
+    },
+    /** Open, with this tab in front. */
+    turnTo(next) {
+      open = true;
+      turnTo(next);
     },
     /** Puts it into `slot` beside the note `note`. */
     mount(slot, note) {

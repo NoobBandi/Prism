@@ -10,6 +10,7 @@ import {
 } from '../../vendor/codemirror/codemirror.js';
 import { getLang, t } from '../i18n.js';
 import { difference } from './difference.js';
+import { passageAt } from './passage.js';
 import { PICTURE_FILE, pictureEl, sizeIn } from './picture.js';
 import { formatOf, lookOf, noteParser } from './syntax.js';
 
@@ -35,7 +36,9 @@ const synced = Annotation.define();
 
 /** A cell's source ↔ the text shown in it: `\|` is a pipe, `<br>` a line break. */
 const decode = (s) => s.trim().replace(/\\\|/g, '|').replace(/<br\s*\/?>/gi, '\n');
-const encode = (s) => s.trim().replace(/\\?\|/g, '\\|').replace(/\n/g, '<br>');
+/** Text as it stands in a cell of a table. */
+export const inTable = (s) => s.replace(/\\?\|/g, '\\|').replace(/\n/g, '<br>');
+const encode = (s) => inTable(s.trim());
 
 /** The pieces between the pipes of one line, as `{ from, to }` counted from `base`. */
 function splitRow(text, base = 0) {
@@ -179,7 +182,7 @@ function linkUnder(e) {
   return target || address ? { target, address } : null;
 }
 
-const FORMATS = { b: 'lv-b', i: 'lv-i', s: 'lv-s', code: 'lv-code' };
+const FORMATS = { b: 'lv-b', i: 'lv-i', s: 'lv-s', code: 'lv-code', u: 'lv-u' };
 
 /** Draws a cell's text with its links and text styles, as live.js does while it is open. */
 function drawText(el, text, host, sized) {
@@ -524,6 +527,19 @@ class Table {
     view.focus();
     td.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     this.box.dataset.edit = '1';
+  }
+
+  /** The words selected in the open cell, as the note has them: `{ from, to, text }`, or null. */
+  passage() {
+    if (!this.at) return null;
+    const { r, c, view } = this.at;
+    const at = passageAt(view.state);
+    const cell = at && this.read()?.rows[r]?.cells[c];
+    if (!cell) return null;
+    const source = this.view.state.sliceDoc(cell.from, cell.to);
+    const from = cell.from + source.length - source.trimStart().length + inTable(view.state.sliceDoc(0, at.from)).length;
+    const text = inTable(view.state.sliceDoc(at.from, at.to));
+    return this.view.state.sliceDoc(from, from + text.length) === text ? { from, to: from + text.length, text } : null;
   }
 
   close(focus = true) {

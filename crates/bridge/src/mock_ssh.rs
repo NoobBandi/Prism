@@ -147,7 +147,7 @@ impl MockBridge {
         let a4 = json!({ "host": id, "command": c4 });
         self.emit(tid, Event::ToolCallBegin { call_id: "call_ssh4".into(), name: "ssh_exec".into(), arguments: a4.clone(), read_only: false });
         let cwd = if h.default_dir.is_empty() { "~".to_string() } else { h.default_dir.clone() };
-        let kind = ApprovalKind::RemoteCommand { host: id.clone(), host_label: label.clone(), target: target.clone(), command: c4.into(), cwd, session_ok: !h.is_production() };
+        let kind = ApprovalKind::RemoteCommand { host: id.clone(), host_label: label.clone(), target: target.clone(), command: c4.into(), cwd, session_ok: !h.is_production(), asks_password: false };
         let d4 = self.remote_ok(tid, "call_ssh4", "ssh_exec", kind, &h).await?;
         let ok4 = matches!(d4, Ok(ApprovalDecision::Approve | ApprovalDecision::ApproveForSession));
         if ok4 && !Self::pause(cancel, 400).await {
