@@ -236,3 +236,58 @@ impl std::fmt::Display for ProviderErrorInfo {
 }
 
 impl std::error::Error for ProviderErrorInfo {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL: [ErrorCode; 26] = [
+        ErrorCode::AuthFailed,
+        ErrorCode::NeedsKey,
+        ErrorCode::MissingKey,
+        ErrorCode::NotFound,
+        ErrorCode::ModelNotFound,
+        ErrorCode::RateLimited,
+        ErrorCode::ConnectionRefused,
+        ErrorCode::Timeout,
+        ErrorCode::DnsFailed,
+        ErrorCode::TlsFailed,
+        ErrorCode::Network,
+        ErrorCode::ServerError,
+        ErrorCode::BadRequest,
+        ErrorCode::ContextLengthExceeded,
+        ErrorCode::BadResponse,
+        ErrorCode::InvalidUrl,
+        ErrorCode::InvalidConfig,
+        ErrorCode::UnknownProvider,
+        ErrorCode::ProviderDeleted,
+        ErrorCode::KeyringFailed,
+        ErrorCode::Unsupported,
+        ErrorCode::PlanUsageLimit,
+        ErrorCode::PlanUnavailable,
+        ErrorCode::SignInRequired,
+        ErrorCode::InsufficientCredit,
+        ErrorCode::Other,
+    ];
+
+    /// The UI looks its words up by the code: both ways of writing it agree.
+    #[test]
+    fn a_code_is_written_the_same_everywhere() {
+        for c in ALL {
+            assert_eq!(serde_json::to_string(&c).unwrap(), format!("\"{}\"", c.as_str()));
+            assert_eq!(serde_json::from_str::<ErrorCode>(&format!("\"{c}\"")).unwrap(), c);
+            assert!(c.default_message().ends_with('.') || c.default_message().ends_with('?'), "{c}");
+        }
+    }
+
+    #[test]
+    fn only_what_is_known_is_sent() {
+        let e = ProviderErrorInfo::new(ErrorCode::Timeout).with_detail("");
+        let v: serde_json::Value = serde_json::from_str(&e.to_json_string()).unwrap();
+        assert_eq!(v.as_object().unwrap().len(), 2, "{v}");
+        assert_eq!(v["code"], "timeout");
+        let e = e.with_status(504).with_provider("p").with_field("base_url").with_message("Slow.").with_detail("upstream");
+        assert_eq!(serde_json::from_str::<ProviderErrorInfo>(&e.to_json_string()).unwrap(), e);
+        assert_eq!(e.to_string(), "Slow. (upstream)");
+    }
+}
