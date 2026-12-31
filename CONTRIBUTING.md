@@ -82,12 +82,13 @@ Run these before you open a pull request. CI runs the same checks.
 cargo test --workspace --exclude prism-app    # engine, config, bridge, CLI tests
 cargo check -p prism-app                      # desktop shell compiles
 for f in $(find app/ui/js -name '*.js'); do node --check "$f"; done   # UI syntax check
+node --test 'app/tests/*.mjs'                 # UI unit tests (Node 22 or later)
 ```
 
 ## Making changes
 
 - **Follow the style of the surrounding code.** The code base is not run through `rustfmt`, so do not reformat whole files; a diff should only touch the lines your change needs.
-- **Add tests** for engine, config and bridge changes. Test behaviour, not implementation details.
+- **Add tests** for engine, config and bridge changes, and for UI logic that works without a page (`app/tests/`). Test behaviour, not implementation details.
 - **Translate new UI text.** Every string shown in the UI goes through `t()` and needs both a `zhTW` and an `en` entry (see `app/ui/js/i18n.js` and `app/ui/js/i18n/`).
 - **Test UI changes by hand**, in the app or in the mock devserver, in both languages and in light and dark themes where it matters.
 - **Respect the upstream license.** Parts of the UI come from [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism) (GPL-3.0-only), whose terms require modified files to say so:
