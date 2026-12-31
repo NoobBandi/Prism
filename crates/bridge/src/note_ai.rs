@@ -48,7 +48,8 @@ impl NoteAi {
     }
 }
 
-/// The mock's answer, in pieces. A wish with "error" in it fails.
+/// The mock's answer, in pieces. A wish with "error" in it fails, one
+/// with a question mark is a question, one with "untold" comes without its kind.
 pub async fn mock(args: Value, send: Send1) -> Value {
     let s = |k: &str| args[k].as_str().unwrap_or("").to_string();
     let (text, wish) = (s("text"), s("wish"));
@@ -56,18 +57,22 @@ pub async fn mock(args: Value, send: Send1) -> Value {
     if wish.contains("error") {
         return json!({ "t": "error", "error": { "code": "rate_limited", "message": "rate limited", "provider": s("provider") } });
     }
+    let asked = s("task") == "ask" && args["whole"] != true && !wish.contains("untold");
+    let question = wish.contains(['?', '？']);
+    let kind = asked.then_some(if question { "answer" } else { "change" });
     let answer = match s("task").as_str() {
         "shorter" => text.chars().take(text.chars().count().div_ceil(2)).collect(),
         "translate" => format!("({}) {text}", s("language")),
+        "ask" if question => format!("在講「{}」。", text.chars().take(12).collect::<String>()),
         "ask" => format!("{text}（{wish}）"),
         _ => format!("{text}（改過）"),
     };
     let all: Vec<char> = answer.chars().collect();
     for n in (4..all.len()).step_by((all.len() / 80).max(4)) {
-        send(json!({ "t": "text", "text": all[..n].iter().collect::<String>() }));
+        send(json!({ "t": "text", "text": all[..n].iter().collect::<String>(), "kind": kind }));
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
-    json!({ "t": "done", "text": answer, "cut": false, "usage": { "input_tokens": 420, "output_tokens": all.len() } })
+    json!({ "t": "done", "text": answer, "kind": kind, "cut": false, "usage": { "input_tokens": 420, "output_tokens": all.len() } })
 }
 
 #[cfg(test)]

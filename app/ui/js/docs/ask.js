@@ -17,8 +17,17 @@ const EARLIER = 4; // sent along
 const TASKS = [['improve', 'wand'], ['fix', 'check-circle'], ['shorter', 'scissors'], ['longer', 'plus'], ['list', 'list'], ['translate', 'languages'], ['summary', 'quote'], ['explain', 'bulb']];
 /** For all of a note; the ones without a task of their own are asked in words. */
 const WHOLE = [['summary', 'quote'], ['todos', 'check-square'], ['unclear', 'search'], ['goOn', 'pencil']];
+/** Of these: text for the note. */
+const ADDS = new Set(['todos', 'goOn']);
 /** Their answer stands beside the passage, not for it. */
 const ABOUT = new Set(['summary', 'explain']);
+/** What an answer is good for: `over` the passage, `add` to the note, `read`, or `unsure`. */
+export function useOf({ args: { task }, about, kind, adds }) {
+  if (about.whole) return adds ? 'add' : 'read';
+  if (task !== 'ask') return ABOUT.has(task) ? 'read' : 'over';
+  // Only the model knows whether own words were a question or a change.
+  return { change: 'over', answer: 'read' }[kind] || 'unsure';
+}
 const LANGUAGES = [
   ['English', 'English'],
   ['繁體中文', 'Traditional Chinese, as written in Taiwan'],
@@ -99,7 +108,7 @@ export function createAsk({ ai, editor, preview }) {
 
   const suggestions = () => (picked
     ? TASKS.map(([id, ico]) => ({ label: t(`de.ai.${id}`) + (id === 'translate' ? '…' : ''), ico, run: id === 'translate' ? (at) => languages(at) : (at) => ask({ task: id }, t(`de.ai.${id}`), { at }) }))
-    : WHOLE.map(([id, ico]) => ({ label: t(`de.ai.${id}`), ico, run: (at) => ask(id === 'summary' ? { task: id } : { task: 'ask', wish: t(`de.ai.${id}Wish`) }, t(`de.ai.${id}`), { at }) })));
+    : WHOLE.map(([id, ico]) => ({ label: t(`de.ai.${id}`), ico, run: (at) => ask(id === 'summary' ? { task: id } : { task: 'ask', wish: t(`de.ai.${id}Wish`) }, t(`de.ai.${id}`), { at, adds: ADDS.has(id) }) })));
   function menu(at, label, list) {
     const p = popup('da-menu', label, () => input.focus());
     for (const { label: name, ico, run } of list) {
@@ -181,7 +190,7 @@ export function createAsk({ ai, editor, preview }) {
   // ── Asking ──
 
   /** `args`: the task; `says`: how it stands in the conversation; `again`: the turn it takes the place of; `at`: where it was said. */
-  function ask(args, says, { again = null, at = null } = {}) {
+  function ask(args, says, { again = null, at = null, adds = false } = {}) {
     if (!ai.chosen()) {
       ai.setUp();
       return false;
@@ -201,7 +210,7 @@ export function createAsk({ ai, editor, preview }) {
       emit('toast', { level: 'info', text: t('de.ai.tooLong', { n: LONGEST.toLocaleString() }) });
       return false;
     }
-    const turn = { path, args, says, about, answer: '', state: 'run', changes: args.task === 'fix', since: performance.now() };
+    const turn = { path, args, says, about, adds, answer: '', state: 'run', changes: args.task === 'fix', since: performance.now() };
     const earlier = (again ? turns.slice(0, turns.indexOf(again)) : turns).filter((x) => x.answer && x.state === 'done').slice(-EARLIER);
     if (again) turns.splice(turns.indexOf(again), 1, turn);
     else turns.push(turn);
@@ -219,10 +228,10 @@ export function createAsk({ ai, editor, preview }) {
     if (!again) rise(turn, said);
     if (!about.whole) editor()?.working(about);
     const passage = (x) => ({ ...x.args, text: x.about.text, whole: !!x.about.whole, cell: !!x.about.cell });
-    stop = ai.ask({ ...passage(turn), title: path.split('/').pop().replace(/\.(md|markdown)$/i, ''), before: about.before || '', after: about.after || '', earlier: earlier.map((x) => ({ ...passage(x), answer: x.answer })) }, (ev) => {
-      if (ev.t === 'text') turn.answer = ev.text;
+    stop = ai.ask({ ...passage(turn), title: path.split('/').pop().replace(/\.(md|markdown)$/i, ''), before: about.before || '', after: about.after || '', earlier: earlier.map((x) => ({ ...passage(x), answer: x.answer, kind: x.kind })) }, (ev) => {
+      if (ev.t === 'text') Object.assign(turn, { answer: ev.text, kind: ev.kind });
       else if (ev.t === 'done') {
-        Object.assign(turn, { answer: ev.text, cut: !!ev.cut, usage: ev.usage });
+        Object.assign(turn, { answer: ev.text, kind: ev.kind, cut: !!ev.cut, usage: ev.usage });
         end(turn, ev.text.trim() ? '' : t('de.ai.empty'));
         return;
       } else {
@@ -366,6 +375,7 @@ export function createAsk({ ai, editor, preview }) {
   function drawActs(turn) {
     const { acts, about } = turn;
     acts.replaceChildren();
+    const use = useOf(turn);
     const can = !!editor() && !editor().view.state.readOnly;
     const word = (id, says, run) => {
       const b = popupButton('da-word', says, run);
@@ -400,18 +410,14 @@ export function createAsk({ ai, editor, preview }) {
           if (gone) b.title = t('de.ai.gone');
         };
         const under = () => word('under', t(about.whole ? 'de.ai.toNote' : 'de.ai.under'), put(about.whole ? 'caret' : 'under'));
-        if (about.whole) under();
-        else if (ABOUT.has(turn.args.task)) {
-          under();
-          over();
-        } else {
-          over();
-          under();
-        }
-        acts.firstChild.classList.add('is-main');
+        if (use === 'over') over();
+        under();
+        if (use === 'unsure') over();
+        // An answer to a question is there to be read: nothing is to be pressed.
+        if (use === 'over' || use === 'add') acts.firstChild.classList.add('is-main');
       }
       acts.append(make('span', 'da-gap'));
-      if (!about.whole && !ABOUT.has(turn.args.task) && compared(turn)) {
+      if ((use === 'over' || use === 'unsure') && compared(turn)) {
         ico('changes', t('de.ai.changes'), 'file-edit', () => {
           turn.changes = !turn.changes;
           drawTurn(turn);
@@ -428,7 +434,7 @@ export function createAsk({ ai, editor, preview }) {
         }, () => {});
       });
     }
-    ico('retry', t('de.ai.retry'), 'refresh', () => ask(turn.args, turn.says, { again: turn }));
+    ico('retry', t('de.ai.retry'), 'refresh', () => ask(turn.args, turn.says, { again: turn, adds: turn.adds }));
     if (turn.state === 'done') {
       const note = [turn.cut && t('de.ai.cut'), about.cut && t('de.ai.cutNote', { n: LONGEST.toLocaleString() }), turn.usage && t('de.ai.took', { i: fmtTokens(turn.usage.input_tokens), o: fmtTokens(turn.usage.output_tokens) })].filter(Boolean);
       for (const x of note) acts.append(make('small', '', x));

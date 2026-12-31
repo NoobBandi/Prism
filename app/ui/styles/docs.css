@@ -331,6 +331,7 @@ button.dp-word:hover { text-decoration: underline 1px; text-underline-offset: 3p
 .da-acts:empty { display: none; }
 .da-acts .da-word { height: 28px; padding: 0 9px; border-radius: 7px; white-space: nowrap; }
 .da-acts .da-word:not(:disabled):hover { background: var(--hover-wash); color: var(--foreground); }
+.da-acts .da-word:first-child:not(.is-main) { margin-left: -9px; }
 .da-acts .da-word.is-main { margin-right: 2px; background: var(--foreground); color: var(--background); }
 .da-acts .da-word.is-main:not(:disabled):hover { background: var(--foreground); color: var(--background); opacity: .88; }
 .da .da-ico { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border-radius: 7px; color: var(--muted-foreground); }
