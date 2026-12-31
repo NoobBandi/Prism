@@ -209,3 +209,59 @@ pub fn for_request(paths: &[&Path], each_mb: u32, clear: bool) -> anyhow::Result
     }
     Ok(out.iter().map(|(b, m)| data_url_of(m, b)).collect())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{Rgb, RgbImage, Rgba, RgbaImage};
+
+    fn bytes(img: impl Into<DynamicImage>, f: ImageFormat) -> Vec<u8> {
+        let mut out = Cursor::new(Vec::new());
+        img.into().write_to(&mut out, f).unwrap();
+        out.into_inner()
+    }
+
+    /// The kind comes from what a file holds, whatever it is called.
+    #[test]
+    fn what_a_picture_is() {
+        let png = bytes(RgbImage::new(30, 20), ImageFormat::Png);
+        assert_eq!((extension(&png).unwrap(), dimensions(&png).unwrap()), ("png", (30, 20)));
+        assert_eq!(extension(&bytes(RgbImage::new(3, 2), ImageFormat::Jpeg)).unwrap(), "jpg");
+        assert!(extension(b"%PDF-1.7").is_err());
+        assert!(dimensions(b"<svg/>").is_err() && decode(&png[..40]).is_err());
+    }
+
+    #[test]
+    fn what_was_transparent_is_white() {
+        let clear = DynamicImage::ImageRgba8(RgbaImage::from_pixel(16, 16, Rgba([255, 0, 0, 0])));
+        let px = decode(&jpeg(&clear, 100, 90).unwrap()).unwrap().to_rgb8();
+        assert!(px.get_pixel(8, 8).0.iter().all(|c| *c > 250), "{:?}", px.get_pixel(8, 8));
+    }
+
+    #[test]
+    fn smaller_when_asked_never_larger() {
+        let img = DynamicImage::ImageRgb8(RgbImage::from_pixel(400, 200, Rgb([9, 9, 9])));
+        assert_eq!(dimensions(&jpeg(&img, 100, 80).unwrap()).unwrap(), (100, 50));
+        assert_eq!(dimensions(&jpeg(&img, 1000, 80).unwrap()).unwrap(), (400, 200));
+    }
+
+    #[test]
+    fn references_go_as_they_are_where_they_can() {
+        let d = tempfile::tempdir().unwrap();
+        let file = |name: &str, b: Vec<u8>| {
+            let p = d.path().join(name);
+            std::fs::write(&p, b).unwrap();
+            p
+        };
+        let plain = file("plain.png", bytes(RgbImage::new(8, 8), ImageFormat::Png));
+        let clear = file("clear.png", bytes(RgbaImage::new(8, 8), ImageFormat::Png));
+        let kinds = |clear_ok| {
+            let urls = for_request(&[&plain, &clear], 10, clear_ok).unwrap();
+            urls.iter().map(|u| u.split(';').next().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(kinds(true), ["data:image/png", "data:image/png"]);
+        assert_eq!(kinds(false), ["data:image/png", "data:image/jpeg"]);
+        let e = for_request(&[&d.path().join("gone.png")], 10, true).unwrap_err().to_string();
+        assert!(e.contains("reference image is gone") && e.contains("gone.png") && !e.contains(&*d.path().to_string_lossy()), "{e}");
+    }
+}
