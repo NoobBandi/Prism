@@ -199,7 +199,9 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
     the summarized turns and rewinding drops those after the cut.
   - Calls on SSH hosts ask with their own kinds, so an older renderer can't
     show them as local: `approval.kind == "remote_command"` (`{host,
-    host_label, target, command, cwd, session_ok}`), `"remote_file_change"`
+    host_label, target, command, cwd, session_ok, asks_password?}`;
+    `asks_password`: it uses `sudo`, and once allowed an `ssh_prompt` of kind
+    `sudo` is expected), `"remote_file_change"`
     (`{host, host_label, target, path, diff, session_ok}`; `path` may be a
     comma-joined list) and `"remote_file_read"` (`{host, host_label, target,
     path}`, a sensitive file). Hide "allow for this chat" when `session_ok`
@@ -220,12 +222,14 @@ Payload: `{ "thread_id": "<id>" | null, "event": {...} }`.
     with `ssh_restore`); background jobs on a host have `host`.
 - **SSH events** (`thread_id: null`; they belong to a connection):
   `{"type":"ssh_status","host":"staging","state":"idle"|"connecting"|"connected"|"failed","latency_ms"?,"error"?}`,
-  `{"type":"ssh_prompt","request_id","host","host_label","target","kind":"host_key"|"passphrase"|"password"|"otp"|"sudo"|"other","text","retry"?,"fingerprint"?,"key_type"?,"key_path"?}`
+  `{"type":"ssh_prompt","request_id","host","host_label","target","kind":"host_key"|"passphrase"|"password"|"otp"|"sudo"|"other","text","thread_id"?,"retry"?,"fingerprint"?,"key_type"?,"key_path"?}`
   (answer with `ssh_prompt_answer`; nothing typed is stored or logged; `sudo`:
-  the user's password for sudo on the host, `text` is the command that needs
-  it, `retry` when the one before was wrong) and
+  the user's password for sudo on the host, asked in the conversation
+  `thread_id`, `text` is the command that needs it; a wrong password sends the
+  prompt again with the same `request_id` and `retry`) and
   `{"type":"ssh_prompt_closed","request_id"}` (answered, cancelled or timed
-  out after two minutes). `error`: `{code, message, detail?, known_hosts_line?}`
+  out after two minutes; `sudo`: after ten, and once a password was right or
+  the tries are used up). `error`: `{code, message, detail?, known_hosts_line?}`
   with `code` one of `ssh_not_found`, `dns`, `refused`, `timeout`,
   `auth_failed`, `host_key_unknown`, `host_key_changed`, `prompt_cancelled`,
   `connection_lost`, `unsupported_os`, `other`.

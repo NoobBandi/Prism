@@ -78,6 +78,10 @@ pub enum ApprovalKind {
         /// "Allow for this chat" may be offered (not for production hosts or `sudo`).
         #[serde(default)]
         session_ok: bool,
+        /// It uses `sudo`, which is known to want a password there, and none
+        /// is kept: allowed, Prism asks for it next (`ssh_prompt`, `sudo`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        asks_password: bool,
     },
     /// Writing files on an attached host (`ssh_write_file`, `ssh_apply_patch`,
     /// restoring a backup). `path` may be a comma-joined list.

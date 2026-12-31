@@ -144,7 +144,8 @@ async fn sudo_asks_the_user_for_the_password_and_keeps_it_out_of_everything() {
     // Each command asks for approval, Full auto included, never for the chat.
     for _ in 0..2 {
         let kind = approve_next(&mut h, ApprovalDecision::Approve).await;
-        assert!(matches!(&kind, ApprovalKind::RemoteCommand { session_ok: false, .. }), "{kind:?}");
+        // Nothing is known of sudo there yet; then the password is kept.
+        assert!(matches!(&kind, ApprovalKind::RemoteCommand { session_ok: false, asks_password: false, .. }), "{kind:?}");
     }
     let (evs, _) = h.until_turn_complete().await;
     let (out, err) = end_of(&evs, "c2");
@@ -162,10 +163,38 @@ async fn sudo_asks_the_user_for_the_password_and_keeps_it_out_of_everything() {
     assert!(!seen.contains("sesame"), "{seen}");
     let exec = h.provider.requests()[0].tools.iter().find(|t| t.name == "ssh_exec").unwrap().description.clone();
     assert!(exec.contains("you CAN use sudo") && !exec.contains("nobody can type"), "{exec}");
-    // Disconnecting forgets it.
-    assert!(s.mgr.kept_sudo("staging").is_some());
+    // Disconnecting forgets it, and an approval says that it will be asked for.
+    assert!(s.mgr.kept_sudo("staging").is_some() && !s.mgr.will_ask_sudo("staging"));
     s.mgr.disconnect("staging").await;
-    assert!(s.mgr.kept_sudo("staging").is_none());
+    assert!(s.mgr.kept_sudo("staging").is_none() && s.mgr.will_ask_sudo("staging"));
+}
+
+#[tokio::test]
+async fn a_wrong_password_is_asked_again_by_the_same_prompt_in_its_conversation() {
+    let s = setup(&[("staging", HostAccess::Ask)], sudo_host());
+    let mut ev = s.mgr.subscribe();
+    let mut h = start(vec![Step::Events(calls(&[("c1", "ssh_exec", r#"{"host":"staging","command":"sudo id"}"#)])), Step::Events(text("ok"))], opts(&s, &["staging"], ApprovalPolicy::AlwaysAsk));
+    h.say("go");
+    approve_next(&mut h, ApprovalDecision::Approve).await;
+    let mut seen = Vec::new();
+    let wait = async {
+        loop {
+            match ev.recv().await.unwrap() {
+                SshEvent::SshPrompt { prompt } => {
+                    let typed = if prompt.retry { "open sesame" } else { "no" };
+                    assert!(s.mgr.answer_prompt(&prompt.request_id, Some(typed.into())));
+                    seen.push((prompt.request_id, prompt.thread_id, prompt.retry));
+                }
+                SshEvent::SshPromptClosed { request_id } => return request_id,
+                _ => {}
+            }
+        }
+    };
+    let closed = tokio::time::timeout(Duration::from_secs(5), wait).await.unwrap();
+    let (evs, _) = h.until_turn_complete().await;
+    assert!(!end_of(&evs, "c1").1);
+    let ids: Vec<_> = seen.iter().map(|(id, thread, retry)| (id == &closed, thread.is_some() && thread == &seen[0].1, *retry)).collect();
+    assert_eq!(ids, [(true, true, false), (true, true, true)]);
 }
 
 #[tokio::test]

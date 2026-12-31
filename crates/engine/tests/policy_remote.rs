@@ -21,6 +21,7 @@ fn rc(command: &str, session_ok: bool) -> ApprovalKind {
         command: command.into(),
         cwd: "/srv/app".into(),
         session_ok,
+        asks_password: false,
     }
 }
 
@@ -165,7 +166,7 @@ fn session_approvals_are_keyed_by_host() {
     assert_eq!(d(eval_with(&rc("systemctl restart php-fpm", true), &h, AlwaysAsk, &s)), A, "same prefix, same host");
     assert_eq!(d(eval_with(&rc("systemctl stop-all x", true), &h, AlwaysAsk, &s)), Q);
     // The same command on another host still asks.
-    let other = ApprovalKind::RemoteCommand { host: "prod".into(), host_label: "Prod".into(), target: "prod".into(), command: "systemctl restart nginx".into(), cwd: "/".into(), session_ok: true };
+    let other = ApprovalKind::RemoteCommand { host: "prod".into(), host_label: "Prod".into(), target: "prod".into(), command: "systemctl restart nginx".into(), cwd: "/".into(), session_ok: true, asks_password: false };
     let global = ShellRules::default();
     let ssh = SshConfig::default();
     let r = evaluate_remote("ssh_exec", &other, AlwaysAsk, &s, &RemoteRules { global: &global, ssh: &ssh, host_id: "prod", host: &h });

@@ -1,8 +1,10 @@
 // Login prompts ssh asks while connecting a host (the askpass bridge): trust
-// a new host key, a key passphrase, a password, a one-time code; and the
-// password sudo wants there. They come as `ssh_prompt` events, queue like
-// approvals and are answered with `ssh_prompt_answer`. What is typed goes
-// straight to ssh or sudo: it is never kept here after the answer is sent.
+// a new host key, a key passphrase, a password, a one-time code. They come
+// as `ssh_prompt` events, queue like approvals and are answered with
+// `ssh_prompt_answer`. What is typed goes straight to ssh: it is never kept
+// here after the answer is sent. A dialog, because a host is also connected
+// where there is no conversation (Settings); sudo's password is asked in the
+// conversation (ask-sudo.js).
 //
 // Also a small diff confirmation (restoring a remote file from its backup).
 
@@ -94,13 +96,11 @@ function hostKeyHtml(p) {
 }
 
 function secretHtml(p) {
-  const body = p.kind === 'passphrase' ? t('prompt.passphraseBody', { key: p.key_path || 'key' }) : p.kind === 'password' ? t('prompt.passwordBody') : p.kind === 'sudo' ? t('prompt.sudoBody') : '';
+  const body = p.kind === 'passphrase' ? t('prompt.passphraseBody', { key: p.key_path || 'key' }) : p.kind === 'password' ? t('prompt.passwordBody') : '';
   return html`
-    ${p.kind === 'sudo' ? html`<pre class="pr-sp-raw pr-selectable" data-testid="sudo-command">${p.text}</pre>` : ''}
     ${body ? html`<p class="pr-sp-lead">${body}</p>` : ''}
-    ${p.retry ? html`<p class="pr-sp-wrong" role="alert" id="pr-sp-wrong">${icon('alert-triangle', 14)}<span>${t('prompt.wrong')}</span></p>` : ''}
     ${p.kind === 'other' || p.kind === 'otp' ? html`<pre class="pr-sp-raw">${p.text}</pre>` : ''}
-    <input class="pv-input pr-sp-secret" name="secret" type="${p.kind === 'otp' || p.kind === 'other' ? 'text' : 'password'}" autocomplete="off" spellcheck="false" data-testid="ssh-secret" aria-label="${p.kind === 'otp' ? t('prompt.code') : p.kind === 'other' ? p.text : t('prompt.password')}" ${p.retry ? 'aria-invalid="true" aria-describedby="pr-sp-wrong"' : ''} ${p.kind === 'otp' ? 'inputmode="numeric"' : ''} />`;
+    <input class="pv-input pr-sp-secret" name="secret" type="${p.kind === 'otp' || p.kind === 'other' ? 'text' : 'password'}" autocomplete="off" spellcheck="false" data-testid="ssh-secret" aria-label="${p.kind === 'otp' ? t('prompt.code') : p.kind === 'other' ? p.text : t('prompt.password')}" ${p.kind === 'otp' ? 'inputmode="numeric"' : ''} />`;
 }
 
 function render(p) {
@@ -109,7 +109,6 @@ function render(p) {
     : p.kind === 'passphrase' ? t('prompt.passphraseTitle', { host })
     : p.kind === 'password' ? t('prompt.passwordTitle', { host })
     : p.kind === 'otp' ? t('prompt.otpTitle', { host })
-    : p.kind === 'sudo' ? t('prompt.sudoTitle', { host })
     : t('prompt.otherTitle', { host });
   const more = queue.length - 1;
   setHtml(

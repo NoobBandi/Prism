@@ -135,7 +135,11 @@ pub struct SshPrompt {
     pub kind: SshPromptKind,
     /// ssh's prompt text.
     pub text: String,
-    /// `sudo`: the password typed before was wrong.
+    /// `sudo`: the conversation whose command needs it (asked there).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    /// `sudo`: the password typed before was wrong (the same `request_id`
+    /// asks again; it is closed when a password was right or none came).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retry: bool,
     /// `host_key`: `SHA256:…`.

@@ -46,6 +46,9 @@ pub const OP_TIMEOUT: Duration = Duration::from_secs(60);
 pub const SUDO_KEEP: Duration = Duration::from_secs(15 * 60);
 /// How often a wrong sudo password can be typed again.
 const SUDO_TRIES: usize = 3;
+/// How long Prism waits for a sudo password. Nothing on the host waits with
+/// it (unlike a login), so there is time to look something up.
+const SUDO_WAIT: Duration = Duration::from_secs(10 * 60);
 
 /// A password the user typed; wiped when dropped.
 pub type Secret = Arc<Zeroizing<String>>;
@@ -321,7 +324,7 @@ impl SshManager {
         let parsed = askpass::parse_prompt(text);
         let kind = parsed.kind;
         let t0 = Instant::now();
-        let answer = self.ask_user(host, parsed, text, false).await;
+        let answer = self.ask_user(host, parsed, text).await;
         *self.waited.lock().unwrap().entry(host.to_string()).or_default() += t0.elapsed();
         if answer.is_none() {
             self.cancelled.lock().unwrap().insert(host.to_string(), kind);
@@ -329,26 +332,38 @@ impl SshManager {
         answer
     }
 
-    async fn ask_user(&self, host: &str, parsed: askpass::Parsed, text: &str, retry: bool) -> Option<String> {
+    async fn ask_user(&self, host: &str, parsed: askpass::Parsed, text: &str) -> Option<String> {
+        let mut prompt = self.prompt(host, parsed.kind, text);
+        prompt.fingerprint = parsed.fingerprint;
+        prompt.key_type = parsed.key_type;
+        prompt.key_path = parsed.key_path;
+        let _asking = Asking { mgr: self, request_id: prompt.request_id.clone() };
+        self.put(prompt, askpass::PROMPT_TIMEOUT).await
+    }
+
+    fn prompt(&self, host: &str, kind: SshPromptKind, text: &str) -> SshPrompt {
         let rh = self.resolved(host).ok();
-        let request_id = uuid::Uuid::new_v4().to_string();
-        let (tx, rx) = oneshot::channel();
-        self.prompts.lock().unwrap().insert(request_id.clone(), (host.to_string(), parsed.kind, tx));
-        let prompt = SshPrompt {
-            request_id: request_id.clone(),
+        SshPrompt {
+            request_id: uuid::Uuid::new_v4().to_string(),
             host: host.to_string(),
             host_label: rh.as_ref().map(|r| r.label.clone()).unwrap_or_else(|| host.to_string()),
             target: rh.as_ref().map(|r| r.display.clone()).unwrap_or_default(),
-            kind: parsed.kind,
+            kind,
             text: text.trim().to_string(),
-            retry,
-            fingerprint: parsed.fingerprint,
-            key_type: parsed.key_type,
-            key_path: parsed.key_path,
-        };
-        let _asking = Asking { mgr: self, request_id };
+            thread_id: None,
+            retry: false,
+            fingerprint: None,
+            key_type: None,
+            key_path: None,
+        }
+    }
+
+    /// Show a prompt and wait for its answer. The caller holds its [`Asking`].
+    async fn put(&self, prompt: SshPrompt, wait: Duration) -> Option<String> {
+        let (tx, rx) = oneshot::channel();
+        self.prompts.lock().unwrap().insert(prompt.request_id.clone(), (prompt.host.clone(), prompt.kind, tx));
         let _ = self.events.send(SshEvent::SshPrompt { prompt });
-        tokio::time::timeout(askpass::PROMPT_TIMEOUT, rx).await.ok().and_then(|r| r.ok()).flatten()
+        tokio::time::timeout(wait, rx).await.ok().and_then(|r| r.ok()).flatten()
     }
 
     // ── sudo ────────────────────────────────────────────────────────────────
@@ -362,6 +377,13 @@ impl SshManager {
         Some(p.clone())
     }
 
+    /// Whether a sudo command on host `id` will have the user asked for a
+    /// password, as far as is known before it runs.
+    pub fn will_ask_sudo(&self, id: &str) -> bool {
+        let kept = self.sudo.lock().unwrap().get(id).is_some_and(|(_, used)| used.elapsed() < SUDO_KEEP);
+        !kept && self.facts(id).is_some_and(|f| f.sudo_password)
+    }
+
     pub fn forget_sudo(&self, id: &str) {
         self.sudo.lock().unwrap().remove(id);
     }
@@ -373,16 +395,20 @@ impl SshManager {
     }
 
     /// The user's sudo password for host `id`, which sudo there accepted:
-    /// the one kept, else the user is asked, seeing `command`.
-    pub async fn sudo_password(&self, id: &str, command: &str) -> Result<Secret, NoSudo> {
+    /// the one kept, else the user is asked in `conversation`, seeing
+    /// `command`. One request for all the tries: it closes when they end.
+    pub async fn sudo_password(&self, id: &str, conversation: &str, command: &str) -> Result<Secret, NoSudo> {
         let lock = self.sudo_locks.lock().unwrap().entry(id.to_string()).or_default().clone();
         let _one = lock.lock().await;
         if let Some(p) = self.kept_sudo(id) {
             return Ok(p);
         }
-        for n in 0..SUDO_TRIES {
-            let parsed = askpass::Parsed { kind: SshPromptKind::Sudo, fingerprint: None, key_type: None, key_path: None };
-            let typed = self.ask_user(id, parsed, command, n > 0).await.ok_or(NoSudo::Cancelled)?;
+        let mut prompt = self.prompt(id, SshPromptKind::Sudo, command);
+        prompt.thread_id = Some(conversation.to_string());
+        let _asking = Asking { mgr: self, request_id: prompt.request_id.clone() };
+        for _ in 0..SUDO_TRIES {
+            let typed = self.put(prompt.clone(), SUDO_WAIT).await.ok_or(NoSudo::Cancelled)?;
+            prompt.retry = true;
             let p: Secret = Arc::new(Zeroizing::new(typed));
             let r = self.run(id, RemoteOp::Sudo { password: true }, Some(sudo_line(&p)), OP_TIMEOUT).await.map_err(NoSudo::Host)?;
             if r.code == 0 {

@@ -1094,7 +1094,7 @@ mod tests {
         assert!(!hard_ask(&ApprovalKind::FileChange { path: "src/main.rs".into(), diff: String::new() }));
         assert!(hard_ask(&ApprovalKind::McpTool { server: "slack".into(), tool: "post".into(), arguments: "{}".into() }));
         assert!(hard_ask(&ApprovalKind::Command { command: "make deploy".into(), cwd: "/w".into(), sandbox_denied: None, always: vec![], ssh: true }), "reaches another computer");
-        assert!(hard_ask(&ApprovalKind::RemoteCommand { host: "web".into(), host_label: "web".into(), target: "u@web".into(), command: "ls".into(), cwd: "/".into(), session_ok: true }));
+        assert!(hard_ask(&ApprovalKind::RemoteCommand { host: "web".into(), host_label: "web".into(), target: "u@web".into(), command: "ls".into(), cwd: "/".into(), session_ok: true, asks_password: false }));
     }
 
     #[test]

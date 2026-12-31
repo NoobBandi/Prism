@@ -132,6 +132,29 @@ pr-more-below[hidden] { display: none; }
 .pr-ap-opt:not([data-tell]):not([data-selected="true"]) .pr-ap-key,
 .pr-approve.is-inline:not(:focus-within) .pr-ap-opt:not([data-tell]) .pr-ap-key { visibility: hidden; }
 
+/* ── sudo's password, in the answers' place ─────────────────────────────── */
+.pr-ap-secret { flex: none; display: flex; flex-direction: column; gap: 10px; margin: 0; }
+.pr-ap-field { position: relative; }
+.prism-app .pr-ap-field input {
+  all: unset; box-sizing: border-box; display: block; width: 100%; height: 38px; padding: 0 42px 0 12px; border-radius: 10px;
+  font: 14px/1.4 var(--ag-v2-font-sans); color: var(--foreground); box-shadow: inset 0 0 0 1px var(--border); transition: box-shadow 120ms ease;
+}
+.pr-ap-field input::placeholder { color: var(--placeholder); }
+/* One line round the field: it is the focus mark, and red when it was wrong. */
+.prism-app .pr-ap-field input:focus { outline: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 42%, transparent); }
+.prism-app .pr-ap-secret[data-wrong="true"] .pr-ap-field input { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 70%, transparent); }
+.pr-ap-secret[data-busy="true"] .pr-ap-field input { color: var(--placeholder); }
+.pr-ap-eye { all: unset; position: absolute; top: 0; right: 0; display: grid; place-items: center; width: 40px; height: 38px; border-radius: 10px; cursor: pointer; color: var(--placeholder); transition: color 120ms ease; }
+.pr-ap-eye:hover, .pr-ap-eye[aria-pressed="true"] { color: var(--foreground); }
+.prism-app .pr-ap-eye:focus-visible { outline: none; color: var(--foreground); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 22%, transparent); }
+.pr-ap-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding-left: 6px; }
+.pr-ap-foot p { flex: 1 1 240px; min-width: 0; margin: 0; font: 12px/1.45 var(--ag-v2-font-sans); color: var(--muted-foreground); }
+.pr-ap-secret[data-wrong="true"] .pr-ap-foot p { color: var(--danger); }
+.pr-ap-foot .pr-btn { height: 30px; gap: 8px; }
+.pr-ap-foot .pr-btn.is-primary { box-shadow: none; }
+.pr-ap-foot .pr-btn kbd { padding: 0; background: none; box-shadow: none; font: 500 11px/1 var(--ag-v2-font-mono); color: inherit; opacity: 0.55; }
+.pr-ap-secret[data-busy="true"] .pr-ap-foot .pr-btn { opacity: 0.5; pointer-events: none; }
+
 @media (prefers-reduced-motion: reduce) {
   .pr-ap-fold, .pr-ap-chev, .pr-approve.is-inline .pr-approve-cmd.is-json { transition: none; }
 }

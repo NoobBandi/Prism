@@ -160,8 +160,8 @@ attached hosts only.
   when Prism connects, so nvm, pyenv or `~/.local/bin` tools are found.
   `login_shell = true` runs them through `"$SHELL" -l` instead.
 - **sudo** asks for approval every time, Full auto included. When the host's
-  sudo wants a password, Prism asks you for it in a dialog that shows the
-  command. It goes to sudo on the host over ssh's stdin, never into a command,
+  sudo wants a password, the approval turns into a field for it, in the
+  conversation and with the command above it (it waits ten minutes). It goes to sudo on the host over ssh's stdin, never into a command,
   a file, a log or a message to the model, and is kept in memory until it
   hasn't been used for 15 minutes or the host disconnects. The command then
   runs on a terminal of its own, so that sudo counts the password for all of
