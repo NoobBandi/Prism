@@ -326,6 +326,7 @@ async function answer(requestId, text, picks = null, threadId = null) {
   v.questions = v.questions.filter((q) => q.request_id !== requestId);
   emit('blocks', v.id);
   emit('group', v.id);
+  emit('waiting', v.id);
   try {
     await transport.call('submit', { thread_id: v.id, op: { type: 'answer', request_id: requestId, answer: text ?? null, ...(picks ? { picks } : {}) } });
   } catch (e) {

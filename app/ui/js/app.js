@@ -407,6 +407,7 @@ transport.on((payload) => {
     }
   }
   if (hint.approval && isActive) syncApproval();
+  if (hint.approval || ev.type === 'question') emit('waiting', id);
   // Work that waits for the person (notify.js tells them if they look elsewhere).
   if (ev.type === 'approval_request') emit('attention', { id, kind: 'approve' });
   if (ev.type === 'question') emit('attention', { id, kind: 'answer' });
