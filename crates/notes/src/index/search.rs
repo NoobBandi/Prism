@@ -260,3 +260,41 @@ impl Index {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn marked(text: &str, words: &[&str]) -> Vec<String> {
+        let words: Vec<Word> = words.iter().map(|w| Word::new(fold(w))).collect();
+        matches(text, &words).into_iter().map(|(a, b)| text[a..b].to_string()).collect()
+    }
+
+    #[test]
+    fn words_in_any_case_and_script() {
+        assert_eq!(marked("Prism, PRISM and prisms", &["prism"]), ["Prism", "PRISM", "prism"]);
+        assert_eq!(marked("筆記：讀書筆記", &["筆記"]), ["筆記", "筆記"]);
+        assert_eq!(marked("nothing here", &["zebra"]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn words_over_each_other_are_marked_once() {
+        assert_eq!(marked("notebook", &["note", "tebo"]), ["notebo"]);
+        assert_eq!(marked("aaaa", &["aa"]), ["aa", "aa"]);
+        assert_eq!(marked("a b", &["b", "a"]), ["a", "b"]);
+    }
+
+    /// The page counts characters, Rust bytes.
+    #[test]
+    fn places_are_counted_in_characters() {
+        let text = "讀 book 書";
+        let r = matches(text, &[Word::new("book".into()), Word::new("書".into())]);
+        assert_eq!(in_chars(text, &r), [[2, 6], [7, 8]]);
+    }
+
+    #[test]
+    fn scripts_with_spaces_between_words() {
+        assert!("aé9ж".chars().all(spaced));
+        assert!(!"書かกက한 -".chars().any(spaced));
+    }
+}

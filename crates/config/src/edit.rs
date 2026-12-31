@@ -301,3 +301,60 @@ pub fn upsert(
         warnings,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn null_takes_a_setting_away() {
+        let mut v = json!({"a": 1, "b": {"x": 1}, "c": 3});
+        overlay(&mut v, &json!({"a": null, "b": {"y": 2}, "d": 4, "gone": null}));
+        assert_eq!(v, json!({"b": {"y": 2}, "c": 3, "d": 4}));
+        overlay(&mut v, &json!("no object"));
+        assert_eq!(v["d"], 4);
+    }
+
+    /// A key only ever comes through `api_key`, never with the settings.
+    #[test]
+    fn a_key_among_the_settings_is_not_taken() {
+        let mut c = Config::default();
+        let made = upsert(&mut c, Some("mine"), &json!({"base_url": "https://api.x.dev/v1", "api_key": "not-a-key", "id": "other"})).unwrap();
+        assert_eq!((made.id.as_str(), made.created), ("mine", true));
+        assert!(c.providers["mine"].api_key.is_none());
+        c.providers.get_mut("mine").unwrap().api_key = Some("kept".into());
+        let again = upsert(&mut c, Some("mine"), &json!({"name": "Mine", "api_key": null})).unwrap();
+        assert!(!again.created);
+        assert_eq!(c.providers["mine"].api_key.as_deref(), Some("kept"));
+    }
+
+    #[test]
+    fn what_cannot_be_used_changes_nothing() {
+        let mut c = Config::default();
+        upsert(&mut c, Some("mine"), &json!({"base_url": "https://api.x.dev/v1"})).unwrap();
+        let before = serde_json::to_value(&c).unwrap();
+        for (id, bad, field) in [
+            (Some("mine"), json!([1]), "provider"),
+            (None, json!({"preset": "no-such-preset"}), "preset"),
+            (Some("not an id!"), json!({"base_url": "https://a.dev/v1"}), "id"),
+            (Some("mine"), json!({"kind": 7}), "provider"),
+        ] {
+            let e = upsert(&mut c, id, &bad).unwrap_err();
+            assert_eq!((e.code, e.field.as_deref()), (ErrorCode::InvalidConfig, Some(field)), "{bad}");
+        }
+        assert_eq!(serde_json::to_value(&c).unwrap(), before);
+    }
+
+    #[test]
+    fn a_name_says_what_is_not_usual() {
+        let name = |v: Value| {
+            let mut c = Config::default();
+            let id = upsert(&mut c, None, &v).unwrap().id;
+            c.providers[&id].name.clone().unwrap()
+        };
+        assert_eq!(name(json!({"preset": "ollama", "location": "lan", "host": "box:11434"})), "Ollama · box");
+        assert_eq!(name(json!({"preset": "ollama", "location": "lan", "host": "box:9"})), "Ollama · box:9");
+        assert_eq!(name(json!({"preset": "ollama", "name": " "})).split(" · ").next(), Some("Ollama"));
+    }
+}

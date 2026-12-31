@@ -94,3 +94,54 @@ impl ToolRegistry {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tools::{Grep, ListDir, Shell, WriteFile};
+
+    #[test]
+    fn a_tool_that_comes_later_never_takes_the_place_of_a_fixed_one() {
+        let mut r = ToolRegistry::new();
+        let fixed: DynTool = Arc::new(Grep);
+        r.register(fixed.clone());
+        r.set_dynamic(Arc::new(|| vec![Arc::new(Grep) as DynTool, Arc::new(ListDir)]));
+        assert_eq!(r.names(), ["grep", "list_dir"]);
+        assert!(Arc::ptr_eq(&r.get("grep").unwrap(), &fixed));
+        assert!(r.get("shell").is_none());
+    }
+
+    #[test]
+    fn dynamic_tools_are_asked_for_every_time_through_a_filter_too() {
+        let on = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut r = ToolRegistry::new();
+        r.register(Arc::new(WriteFile));
+        let now = on.clone();
+        r.set_dynamic(Arc::new(move || if now.load(std::sync::atomic::Ordering::Relaxed) { vec![Arc::new(ListDir) as DynTool, Arc::new(Shell)] } else { vec![] }));
+        let reads = r.filtered(Arc::new(|t| t.is_read_only()));
+        assert!(reads.names().is_empty());
+        on.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(reads.names(), ["list_dir"]);
+        assert_eq!(r.names(), ["list_dir", "shell", "write_file"]);
+    }
+
+    #[test]
+    fn a_plan_is_made_without_tools_that_change_files() {
+        let r = ToolRegistry::builtin();
+        let names = |mode| r.specs(mode).into_iter().map(|s| s.name).collect::<Vec<_>>();
+        let plan = names(AgentMode::Plan);
+        assert!(plan.iter().any(|n| n == "read_file") && plan.iter().any(|n| n == "update_plan"));
+        for n in ["write_file", "apply_patch", "shell"] {
+            assert!(!plan.iter().any(|p| p == n), "{n}");
+            assert!(names(AgentMode::Build).iter().any(|p| p == n), "{n}");
+        }
+        assert!(!r.is_read_only("shell") && !r.is_read_only("made_up"));
+    }
+
+    #[test]
+    fn tools_can_be_taken_out() {
+        let mut r = ToolRegistry::builtin();
+        r.remove_where(|n| n.starts_with("shell"));
+        assert!(r.names().iter().all(|n| !n.starts_with("shell")) && r.get("grep").is_some());
+    }
+}

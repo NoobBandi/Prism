@@ -157,3 +157,39 @@ fn search(cwd: &Path, a: Args, cancel: &CancellationToken) -> Result<ToolOutput,
     }
     Ok(ToolOutput::ok(out))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(pattern: &str) -> Args {
+        Args { pattern: pattern.into(), path: None, glob: None, case_insensitive: None, max_results: None }
+    }
+
+    #[test]
+    fn stopped_when_the_person_stops_it() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("a"), "x").unwrap();
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        assert!(matches!(search(d.path(), args("x"), &cancel), Err(ToolError::Cancelled)));
+    }
+
+    #[test]
+    fn windows_line_ends_and_very_long_lines() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("a.txt"), format!("one\r\n{}\n", "y".repeat(5000))).unwrap();
+        let run = |p: &str| search(d.path(), args(p), &CancellationToken::new()).unwrap().content;
+        assert!(run("one$").starts_with("a.txt:1: one\n"));
+        assert!(run("yyy").lines().next().unwrap().chars().count() < 400);
+    }
+
+    #[test]
+    fn wrong_places_and_patterns() {
+        let d = tempfile::tempdir().unwrap();
+        let none = CancellationToken::new();
+        assert!(search(d.path(), Args { path: Some("nope".into()), ..args("x") }, &none).unwrap().is_error);
+        assert!(matches!(search(d.path(), Args { glob: Some("a{".into()), ..args("x") }, &none), Err(ToolError::InvalidArgs(_))));
+        assert!(search(d.path(), Args { path: Some("..".into()), ..args("x") }, &none).is_err());
+    }
+}

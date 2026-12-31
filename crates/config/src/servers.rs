@@ -153,3 +153,28 @@ pub const SERVERS: &[ServerSpec] = &[
 pub fn spec(id: &str) -> Option<&'static ServerSpec> {
     SERVERS.iter().find(|s| s.id == id)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_server_can_be_told_apart_and_joined_to_a_host() {
+        let mut ids: Vec<_> = SERVERS.iter().map(|s| s.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), SERVERS.len());
+        for s in SERVERS {
+            assert!(s.api_path.starts_with('/') && !s.api_path.ends_with('/'), "{}", s.id);
+            assert!(s.default_port > 1023 && !s.legacy_ports.contains(&s.default_port), "{}", s.id);
+            assert!(s.cloud_url.is_none_or(|u| u.starts_with("https://") && !u.ends_with('/')), "{}", s.id);
+        }
+    }
+
+    #[test]
+    fn found_by_its_exact_id() {
+        assert_eq!(spec("lmstudio").unwrap().default_port, 1234);
+        assert!(spec("openai-compatible").unwrap().keep_path);
+        assert!(spec("LMStudio").is_none() && spec("").is_none());
+    }
+}

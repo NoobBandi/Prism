@@ -44,5 +44,5 @@ export function addressAt(text, before = '') {
 /** Where the target of a link leads: a web page (or an e-mail address) as an address to open, or ''. */
 export function webPage(target) {
   if (/^(https?:\/\/|mailto:)\S/i.test(target)) return target;
-  return !/\s/.test(target) && addressAt(target) === target ? `https://${target}` : '';
+  return target && !/\s/.test(target) && addressAt(target) === target ? `https://${target}` : '';
 }

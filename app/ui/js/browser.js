@@ -23,7 +23,7 @@ export function toUrl(input) {
   const s = String(input || '').trim();
   if (!s) return null;
   if (/^https?:\/\//i.test(s)) return s;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(s) && !/^localhost:\d/i.test(s)) return null; // other schemes: not here
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s) && !/^(localhost|[a-z0-9.-]+\.[a-z]{2,}):\d{1,5}([/?#]|$)/i.test(s)) return null; // other schemes: not here
   if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(s)) return `http://${s}`;
   if (!/\s/.test(s) && /^[^/]+\.[a-z]{2,}(:\d+)?(\/.*)?$/i.test(s)) return `https://${s}`;
   return `https://duckduckgo.com/?q=${encodeURIComponent(s)}`;

@@ -58,8 +58,9 @@ export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel
 export function fmtTokens(n) {
   if (n == null || !Number.isFinite(+n)) return '—';
   n = +n;
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M`;
-  if (n >= 1000) return `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1)}K`;
+  // Each step starts where the one below would round up to it.
+  if (n >= 999_500) return `${(n / 1_000_000).toFixed(n >= 9_950_000 ? 0 : 1)}M`;
+  if (n >= 999.5) return `${(n / 1000).toFixed(n >= 99_950 ? 0 : 1)}K`;
   return String(Math.round(n));
 }
 
@@ -75,8 +76,9 @@ export function fmtDuration(ms) {
   if (ms == null) return '';
   if (ms < 1000) return `${ms}ms`;
   const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(s < 10 ? 1 : 0)}s`;
-  return `${Math.floor(s / 60)}m${Math.round(s % 60)}s`;
+  if (s < 59.5) return `${s.toFixed(s < 9.95 ? 1 : 0)}s`;
+  const whole = Math.round(s);
+  return `${Math.floor(whole / 60)}m${whole % 60}s`;
 }
 
 /** "12s", "4m", "2h" since an RFC 3339 time (for live things). */

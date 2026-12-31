@@ -218,3 +218,43 @@ pub(crate) async fn start(o: Order) -> anyhow::Result<Drawn> {
     });
     Ok(pending)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn group(titles: &[&str]) -> Group {
+        let members: Vec<_> = titles.iter().enumerate().map(|(i, t)| serde_json::json!({"id": format!("m{i}"), "name": format!("Name {i}"), "title": t, "provider": "p", "model": "m"})).collect();
+        serde_json::from_value(serde_json::json!({"id": "g", "name": "Site\nteam", "description": "Builds  the site", "members": members, "lead": "m0"})).unwrap()
+    }
+
+    #[test]
+    fn the_prompt_says_who_the_group_is() {
+        let p = prompt(&group(&["Editor", "", "Editor"]), "", "");
+        assert!(p.starts_with("Site team: app icon"), "{p}");
+        assert!(p.contains("Builds the site; roles: Editor, Name 1)"), "{p}");
+        assert!(p.contains("one concrete") && p.contains("cut-paper"), "{p}");
+    }
+
+    #[test]
+    fn the_persons_words_and_style_come_first() {
+        let p = prompt(&group(&["Editor"]), " a red\nfox ", "pixel");
+        assert!(p.contains("The person asked for: a red fox."), "{p}");
+        assert!(p.contains("pixel art") && !p.contains("cut-paper"), "{p}");
+        assert!(prompt(&group(&["Editor"]), &"x".repeat(5000), "").len() < 2000);
+    }
+
+    #[test]
+    fn one_at_a_time_for_a_group() {
+        let icons = Icons::default();
+        let mut told = icons.subscribe();
+        let d = Drawn { session_id: "s".into(), generation: Generation::default() };
+        icons.begin("g", d.clone()).unwrap();
+        assert_eq!(icons.begin("g", d.clone()).unwrap_err().to_string(), BUSY);
+        icons.begin("other", d.clone()).unwrap();
+        icons.end("g", d.clone());
+        icons.begin("g", d).unwrap();
+        // The one refused was not told to anybody.
+        assert_eq!(std::iter::from_fn(|| told.try_recv().ok()).count(), 4);
+    }
+}

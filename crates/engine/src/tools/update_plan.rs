@@ -102,3 +102,27 @@ impl Tool for UpdatePlan {
         Ok(ToolOutput::ok(out))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Models write a status in their own way.
+    #[test]
+    fn a_status_in_other_words() {
+        for (said, status) in [
+            (None, PlanStatus::Pending),
+            (Some("TODO"), PlanStatus::Pending),
+            (Some("not started"), PlanStatus::Pending),
+            (Some("In Progress"), PlanStatus::InProgress),
+            (Some("in-progress"), PlanStatus::InProgress),
+            (Some("doing"), PlanStatus::InProgress),
+            (Some(" done "), PlanStatus::Completed),
+            (Some("Complete"), PlanStatus::Completed),
+        ] {
+            assert_eq!(parse_status(said).unwrap(), status, "{said:?}");
+        }
+        let e = parse_status(Some("blocked")).unwrap_err().to_string();
+        assert!(e.contains("blocked") && e.contains("in_progress"), "{e}");
+    }
+}
