@@ -18,7 +18,7 @@ import { t } from '../i18n.js';
 import { icon } from '../icons.js';
 import { setHtml } from '../util.js';
 import { difference } from './difference.js';
-import { asText, byForm, front, underFront } from './front.js';
+import { asText, byForm, front, frontEnd, underFront } from './front.js';
 import { choosePictures, dropAt, intake, showDrop } from './intake.js';
 import { isComposing, livePreview, onPicture, openLink } from './live.js';
 import { headingsOf, lineOfPart, nameFor, newName, partsOf } from './parts.js';
@@ -672,7 +672,7 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
       forget();
       given = [];
       heads.forget();
-      view.setState(state.update({ effects: [hostSlot.reconfigure(provide()), unlight('asked'), unlight('fresh')] }).state);
+      view.setState(state.update({ effects: [hostSlot.reconfigure(provide()), unlight('asked'), unlight('fresh'), unlight('edit'), unlight('edit-on')] }).state);
       goTo(view, place);
     },
     /** Puts changes worked out for `text` in; false: it says something else now, or a word is being composed. */
@@ -729,6 +729,28 @@ export function createDocEditor({ parent, text = '', readOnly = false, notes = (
       }
       view.focus();
       return true;
+    },
+    /** Where the text begins, after its properties. */
+    start: () => frontEnd(view.state),
+    /** Makes changes `{ at, from, to }` in one step; the words have to stand there. */
+    change(list) {
+      if (view.state.readOnly || !list.length || list.some(({ at, from }) => view.state.sliceDoc(at, at + from.length) !== from)) return false;
+      openCell()?.close(false);
+      const changes = view.state.changes(list.map(({ at, from, to }) => ({ from: at, to: at + from.length, insert: to })));
+      view.dispatch({ changes, userEvent: 'input.ai' });
+      view.dispatch({ effects: list.filter((x) => x.to).map(({ at, to }) => light('fresh', changes.mapPos(at, -1), changes.mapPos(at, -1) + to.length)) });
+      clearTimeout(freshFor);
+      freshFor = setTimeout(() => view.dispatch({ effects: unlight('fresh') }), 1600);
+      return true;
+    },
+    /** Marks the words of changes that are proposed, `{ at, from, id }`; `on`: the id of the one that is looked at. */
+    propose(list, on = 0) {
+      const marks = (kind, some) => some.map(({ at, from, id }) => light(kind, at, at + from.length, id));
+      view.dispatch({ effects: [unlight('edit'), unlight('edit-on'), ...marks('edit', list), ...marks('edit-on', list.filter((x) => x.id === on))] });
+    },
+    /** Brings a place of the text into sight. */
+    reveal(at) {
+      view.dispatch({ effects: EditorView.scrollIntoView(Math.min(at, view.state.doc.length), { y: 'nearest', yMargin: 120 }) });
     },
     /** Marks the words an AI is working on; null: none any more. */
     working(passage) {

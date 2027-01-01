@@ -51,6 +51,7 @@ impl NoteAi {
 /// The mock's answer, in pieces. A wish with "error" in it fails; one with a
 /// question mark is answered, with a changed text too when it has "better" or
 /// "錯字" in it; "三個" asks for new text; "untold" comes without its kind.
+/// For a whole note, the task "fix" and "錯字" change single places: each "因該", "來不急" and "[]" in it.
 pub async fn mock(args: Value, send: Send1) -> Value {
     let s = |k: &str| args[k].as_str().unwrap_or("").to_string();
     let (text, wish) = (s("text"), s("wish"));
@@ -61,6 +62,20 @@ pub async fn mock(args: Value, send: Send1) -> Value {
     let (own, whole) = (s("task") == "ask" && !wish.contains("untold"), args["whole"] == true);
     let question = own && wish.contains(['?', '？']);
     let both = question && ["better", "錯字"].iter().any(|w| wish.contains(w));
+    if whole && (s("task") == "fix" || wish.contains("錯字")) {
+        let mut edits: Vec<Value> = Vec::new();
+        for line in text.lines() {
+            for (from, to) in [("因該", "應該"), ("來不急", "來不及"), ("（刪）", "")] {
+                edits.extend(line.matches(from).map(|_| json!({ "from": from, "to": to, "why": if to.is_empty() { "多餘" } else { "錯字" } })));
+            }
+        }
+        let say = if edits.is_empty() { "沒有錯字。" } else if question { "有幾個錯字。" } else { "" };
+        for n in 0..edits.len() {
+            send(json!({ "t": "text", "say": say, "text": "", "kind": null, "edits": edits[..n] }));
+            tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        }
+        return json!({ "t": "done", "say": say, "text": "", "kind": null, "edits": edits, "cut": false, "usage": { "input_tokens": 420, "output_tokens": 30 } });
+    }
     let say = if question { format!("在講「{}」。", text.chars().take(12).collect::<String>()) } else { String::new() };
     let kind = (own && (!question || both)).then_some(if whole || wish.contains("三個") { "new" } else { "change" });
     let answer = match s("task").as_str() {
@@ -68,6 +83,7 @@ pub async fn mock(args: Value, send: Send1) -> Value {
         "translate" => format!("({}) {text}", s("language")),
         "ask" if question && !both => String::new(),
         "ask" if wish.contains("三個") => "1. 甲\n2. 乙\n3. 丙".into(),
+        "ask" if whole => format!("{text}\n\n{text}（{wish}）"),
         "ask" => format!("{text}（{wish}）"),
         _ => format!("{text}（改過）"),
     };

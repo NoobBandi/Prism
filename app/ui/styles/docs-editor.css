@@ -235,6 +235,9 @@
 /* Words an AI is working on, and the ones it has just written (docs/glow.js) */
 .lv-asked { border-radius: 3px; background: color-mix(in srgb, var(--link) 13%, transparent); animation: lvAsked 260ms ease backwards; }
 @keyframes lvAsked { from { background-color: transparent; } }
+/* Words a proposed change is about, while the proposals are beside the note */
+.dv:has(.ds[data-tab="ask"]) .lv-edit { cursor: pointer; text-decoration: underline 1.5px color-mix(in srgb, var(--link) 70%, transparent); text-underline-offset: 4px; text-decoration-skip-ink: none; }
+.dv:has(.ds[data-tab="ask"]) .lv-edit-on { border-radius: 3px; background: color-mix(in srgb, var(--link) 20%, transparent); }
 .lv-fresh { border-radius: 3px; animation: lvFresh 1500ms var(--pr-ease-soft); }
 @keyframes lvFresh { from { opacity: .15; background-color: color-mix(in srgb, var(--link) 26%, transparent); } 25% { opacity: 1; background-color: color-mix(in srgb, var(--link) 26%, transparent); } }
 .tb td.is-fresh, .tb th.is-fresh { animation: lvFresh 1500ms var(--pr-ease-soft); }

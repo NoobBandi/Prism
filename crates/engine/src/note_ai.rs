@@ -36,20 +36,53 @@ pub struct Reply {
     pub say: String,
     pub text: String,
     pub kind: Option<Kind>,
+    /// Changes to single places of a whole note.
+    pub edits: Vec<Edit>,
 }
 
+/// One of them: `from`, as it stands in the note, becomes `to`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Edit {
+    pub from: String,
+    pub to: String,
+    pub why: String,
+}
+
+impl Edit {
+    /// What stands in an `<edit>`; None: it has no words to look for, or changes nothing.
+    fn read(block: &str) -> Option<Self> {
+        let part = |tag: &str| {
+            let (_, rest) = block.split_once(&format!("<{tag}>"))?;
+            Some(rest.split_once(&format!("</{tag}>"))?.0.trim_matches('\n').to_string())
+        };
+        let edit = Edit { from: part("from")?, to: part("to")?, why: part("why").unwrap_or_default().trim().into() };
+        (!edit.from.trim().is_empty() && edit.from != edit.to).then_some(edit)
+    }
+}
+
+const EDIT: (&str, &str) = ("<edit>", "</edit>");
 const TAGS: [(&str, &str, Option<Kind>); 3] =
     [("<answer>", "</answer>", None), ("<change>", "</change>", Some(Kind::Change)), ("<new>", "</new>", Some(Kind::New))];
 
-/// How own words are answered. The first line is for a passage only.
-const FORMS: [&str; 5] = [
-    "<change>…</change>: the whole passage, changed, ready to take its place; nothing else in it.",
-    "<new>…</new>: new text made for the note, such as titles, a conclusion, a table, a list or examples; nothing else in it.",
-    "<answer>…</answer>: what you tell the person, short, in the language they asked in.",
-    "Asked only to understand or to know something: <answer> alone. Asked to write something new: <new> alone.",
-    "Asked to change, shorten or translate the passage: <change> alone. Asked whether it has mistakes, is clear or could be better: \
-first <answer>, then, if there is something to improve, <change> with the improved passage.",
-];
+/// How own words about a passage are answered.
+const FORMS: &str = "<change>…</change>: the whole passage, changed, ready to take its place; nothing else in it.
+<new>…</new>: new text made for the note, such as titles, a conclusion, a table, a list or examples; nothing else in it.
+<answer>…</answer>: what you tell the person, short, in the language they asked in.
+Asked only to understand or to know something: <answer> alone. Asked to write something new: <new> alone.
+Asked to change, shorten or translate the passage: <change> alone. Asked whether it has mistakes, is clear or could be better: \
+first <answer>, then, if there is something to improve, <change> with the improved passage.";
+
+/// The same for a whole note: it is changed place by place.
+const NOTE_FORMS: &str = "<edit><from>…</from><to>…</to><why>…</why></edit>: one change at one place of the note, one block for each place, in the order of the note. \
+from: the words as they stand there, copied exactly, with their Markdown marks; short, but enough words that they stand in the note only once. \
+to: what stands there afterwards; empty to delete them. why: the reason, in a few words, in the language the person asked in.
+<new>…</new>: new text made for the note, such as titles, a conclusion, a table, a list or examples; nothing else in it.
+<answer>…</answer>: what you tell the person, short, in the language they asked in.
+Asked only to understand or to know something: <answer> alone. Asked to write something new: <new> alone.
+Asked to change, correct or improve the note: <edit> blocks alone, never the whole note. \
+Asked whether it has mistakes, or where it is unclear or could be better: first <answer> in one or two sentences, then an <edit> for each place you can improve. \
+With nothing to change: <answer> that says so.";
 
 /// What the page asks for.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -63,7 +96,7 @@ pub struct Ask {
     pub title: String,
     /// How long the model thinks first; not at all when nothing is said.
     pub effort: Option<Effort>,
-    /// The language to translate into, by its name.
+    /// The language to translate into, by its name; for the mistakes of a whole note, the one to say them in.
     pub language: String,
     pub wish: String,
     /// The passage is one cell of a table.
@@ -77,11 +110,13 @@ pub struct Ask {
     pub answer: String,
     pub say: String,
     pub kind: Option<Kind>,
+    pub edits: Vec<Edit>,
 }
 
 impl Ask {
-    fn own_words(&self) -> bool {
-        self.task == "ask"
+    /// Is it answered in parts, with tags?
+    fn in_parts(&self) -> bool {
+        self.task == "ask" || (self.task == "fix" && self.whole)
     }
 
     /// Its answer as the model wrote it. Without the tags the next one would come without them, too.
@@ -92,16 +127,21 @@ impl Ask {
                 continue;
             }
             match TAGS.iter().find(|t| t.2 == kind) {
-                Some((open, close, _)) if self.own_words() && (kind.is_some() || std::ptr::eq(text, &self.say)) => parts.push(format!("{open}\n{text}\n{close}")),
+                Some((open, close, _)) if self.in_parts() && (kind.is_some() || std::ptr::eq(text, &self.say)) => parts.push(format!("{open}\n{text}\n{close}")),
                 _ => parts.push(text.clone()),
             }
         }
+        parts.extend(self.edits.iter().map(|e| format!("<edit><from>{}</from><to>{}</to><why>{}</why></edit>", e.from, e.to, e.why)));
         parts.join("\n")
     }
 
     fn task(&self) -> Result<String, String> {
         Ok(match self.task.as_str() {
             "improve" => "Rewrite the passage so that it reads clearly and naturally. Keep its meaning, its tone and about its length.".into(),
+            "fix" if self.whole => {
+                let language = if self.language.trim().is_empty() { "the language of the note".into() } else { clip(self.language.trim(), 40) };
+                format!("Correct the spelling, typing, grammar and punctuation mistakes in the note. Change nothing else, not even the style. Write each <why> and <answer> in {language}.\n\nAnswer in these forms, always with their tags:\n{NOTE_FORMS}")
+            }
             "fix" => "Correct spelling, typing, grammar and punctuation mistakes in the passage. Change nothing else, not even the style. Without mistakes, give it back as it is.".into(),
             "shorter" => "Make the passage clearly shorter, about half as long. Keep what matters most.".into(),
             "longer" => "Work the passage out in more detail, up to about twice as long. Do not make up facts, names or numbers.".into(),
@@ -112,7 +152,7 @@ impl Ask {
             "summary" => "Sum the passage up in one to three sentences.".into(),
             "explain" => "Explain what the passage means, briefly and in simple words, in the language of the passage.".into(),
             "ask" if !self.wish.trim().is_empty() => {
-                let forms = if self.whole { [FORMS[1], FORMS[2], FORMS[3]].join("\n") } else { FORMS.join("\n") };
+                let forms = if self.whole { NOTE_FORMS } else { FORMS };
                 format!("{}\n\nAnswer in these forms, always with their tags:\n{forms}", self.wish.trim())
             }
             other => return Err(format!("unknown task '{other}'")),
@@ -164,7 +204,7 @@ pub fn request(model: &str, ask: &Ask) -> Result<ModelRequest, String> {
     let mut first = ask.earlier.len();
     while first > 0 {
         let e = &ask.earlier[first - 1];
-        let long = e.text.chars().count() + e.answer.chars().count() + e.say.chars().count();
+        let long = e.text.chars().count() + e.answered().chars().count();
         if long > room || e.answered().is_empty() {
             break;
         }
@@ -196,11 +236,32 @@ pub fn reply_in(raw: &str, ask: &Ask) -> Reply {
         s = after;
     }
     s = s.trim();
-    if !ask.own_words() {
+    if !ask.in_parts() {
         return Reply { text: undressed(s, ask), ..Default::default() };
     }
     let mut reply = Reply::default();
     let mut tagged = false;
+    // The single changes first, wherever they stand.
+    let rest;
+    if ask.whole && s.contains(EDIT.0) {
+        tagged = true;
+        let mut others = String::new();
+        while let Some((before, block)) = s.split_once(EDIT.0) {
+            others.push_str(before);
+            let Some((block, after)) = block.split_once(EDIT.1) else {
+                s = ""; // still being written
+                break;
+            };
+            reply.edits.extend(Edit::read(block));
+            s = after;
+        }
+        others.push_str(before_start_of(s, &[EDIT.0]));
+        rest = others;
+        s = rest.trim();
+        if !TAGS.iter().any(|t| s.contains(t.0)) {
+            add(&mut reply.say, s); // said without a tag
+        }
+    }
     while let Some((at, (open, close, kind))) = TAGS.iter().filter_map(|t| Some((s.find(t.0)?, t))).min_by_key(|(at, _)| *at) {
         if !tagged {
             add(&mut reply.say, &s[..at]); // said without a tag
@@ -217,7 +278,7 @@ pub fn reply_in(raw: &str, ask: &Ask) -> Reply {
         s = rest;
     }
     if !tagged {
-        reply.text = undressed(before_start_of(s, &TAGS.map(|t| t.0)), ask);
+        reply.text = undressed(before_start_of(s, &[TAGS[0].0, TAGS[1].0, TAGS[2].0, EDIT.0]), ask);
     }
     reply
 }
@@ -354,12 +415,35 @@ mod tests {
             ("<answer>a < b</answer>", "a < b", "", None),
             ("講開店", "", "講開店", None), // a model that forgets the tags
         ] {
-            assert_eq!(reply_in(raw, &own), Reply { say: say.into(), text: text.into(), kind }, "{raw:?}");
+            assert_eq!(reply_in(raw, &own), Reply { say: say.into(), text: text.into(), kind, ..Default::default() }, "{raw:?}");
         }
         assert_eq!(reply_in("<change>字</change>", &Ask { whole: true, ..own }).kind, Some(New), "a note is not replaced");
         // The other tasks have no such tags: it is all text.
         assert_eq!(reply_in("<answer>a</answer>", &ask("fix", "x")).text, "<answer>a</answer>");
         assert!(!said(&request("m", &ask("fix", "x")).unwrap()).contains("<answer>"));
+    }
+
+    #[test]
+    fn a_whole_note_is_changed_place_by_place() {
+        let fix = Ask { whole: true, ..ask("fix", "因該要訂，不然會來不急") };
+        let edit = |from: &str, to: &str, why: &str| Edit { from: from.into(), to: to.into(), why: why.into() };
+        let one = "<edit><from>因該</from><to>應該</to><why>錯字</why></edit>";
+        for (raw, say, edits) in [
+            ("<ed", "", vec![]),
+            ("<edit><from>因該</from><to>應", "", vec![]),
+            (one, "", vec![edit("因該", "應該", "錯字")]),
+            (&format!("{one}\n<edit><from>來不急</fr"), "", vec![edit("因該", "應該", "錯字")]),
+            (&format!("<answer>一處。</answer>\n{one}\n<edit>\n<from>\n，不然\n</from>\n<to></to>\n</edit>"), "一處。", vec![edit("因該", "應該", "錯字"), edit("，不然", "", "")]),
+            (&format!("一處。\n{one}"), "一處。", vec![edit("因該", "應該", "錯字")]),
+            ("<edit><from>同</from><to>同</to></edit><edit><from> </from><to>x</to></edit>", "", vec![]),
+            ("<answer>沒有錯字。</answer>", "沒有錯字。", vec![]),
+        ] {
+            assert_eq!(reply_in(raw, &fix), Reply { say: say.into(), edits, ..Default::default() }, "{raw:?}");
+        }
+        assert!(said(&request("m", &fix).unwrap()).contains("<edit><from>"));
+        assert!(!said(&request("m", &Ask { whole: false, ..fix }).unwrap()).contains("<edit>"), "a passage is given back as a whole");
+        let before = Ask { edits: vec![edit("因該", "應該", "錯字")], ..Ask { whole: true, ..ask("fix", "字") } };
+        assert_eq!(before.answered(), one);
     }
 
     #[test]

@@ -330,6 +330,25 @@ button.dp-word:hover { text-decoration: underline 1px; text-underline-offset: 3p
 .da-out del { color: var(--muted-foreground); text-decoration-color: color-mix(in srgb, #e03e3e 70%, transparent); background: color-mix(in srgb, #e03e3e 12%, transparent); border-radius: 3px; }
 /* a flat colour, as an image so that it can be drawn from the left */
 .da-out ins { --c: color-mix(in srgb, #2a9455 24%, transparent); text-decoration: none; background: linear-gradient(var(--c), var(--c)) no-repeat; border-radius: 3px; }
+/* One change of a passage: a press leaves it out. */
+.da-hunk[role] { cursor: pointer; border-radius: 3px; }
+.da-hunk[role]:hover { outline: 1px solid var(--border); outline-offset: 1px; }
+.da-hunk.is-off del { color: inherit; text-decoration: none; background: none; }
+.da-hunk.is-off ins { color: var(--placeholder); text-decoration: line-through; background: none; }
+/* Changes to single places of a note (docs/edits.js) */
+.da-told:not(:empty) + .da-out[data-kind="edits"] { padding-left: 0; border: 0; }
+.da-edit { display: flex; align-items: flex-start; gap: 4px; margin: 0 -8px; padding: 6px 2px 6px 8px; border-radius: 8px; animation: daRow 260ms var(--pr-ease-out) backwards; }
+.da-edit[hidden] { display: none; }
+.da-edit:hover, .da-edit:focus-within { background: var(--hover-wash); }
+.da .da-edit-go { flex: 1; min-width: 0; padding: 2px 0; text-align: left; font-size: 13.5px; line-height: 1.6; color: var(--muted-foreground); white-space: normal; }
+.da-edit-words { display: block; overflow-wrap: anywhere; white-space: pre-wrap; }
+.da-edit-words :is(ins, b) { color: var(--foreground); font-weight: inherit; }
+.da-edit .da-edit-words :is(ins, del) { animation: none; }
+.da-edit-go small { display: block; font-size: 12px; color: var(--placeholder); }
+.da-edit-acts { display: flex; flex: none; }
+.da-edit[data-state="out"] .da-edit-words { color: var(--placeholder); }
+.da-edit:not([data-state="open"]) .da-edit-acts { opacity: 0; }
+.da-edit:is(:hover, :focus-within) .da-edit-acts { opacity: 1; }
 .da-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 8px 0 0; }
 .da-acts:empty { display: none; }
 .da-acts .da-word { height: 28px; padding: 0 9px; border-radius: 7px; white-space: nowrap; }

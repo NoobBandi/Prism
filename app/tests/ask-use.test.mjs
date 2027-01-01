@@ -2,9 +2,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import './lib/page.mjs';
+import { isSmall } from '../ui/js/docs/edits.js';
 import { wordChanges } from '../ui/js/docs/difference.js';
 
-const { isSmall, useOf } = await import('../ui/js/docs/ask.js');
+const { useOf } = await import('../ui/js/docs/ask.js');
 const use = (task, more = {}) => useOf({ args: { task }, about: {}, answer: 'text', ...more });
 const whole = { about: { whole: true } };
 
@@ -30,6 +31,7 @@ test('the whole note is never replaced', () => {
   assert.equal(use('ask', { ...whole, kind: 'change' }), 'add');
   assert.equal(use('ask', { ...whole, kind: 'new' }), 'add');
   assert.equal(use('ask', { ...whole, told: 'Nothing.', answer: '' }), 'read');
+  assert.equal(use('fix', { ...whole, told: 'No mistakes.', answer: '' }), 'read');
   assert.equal(use('ask', { ...whole, adds: true, answer: '' }), 'add', 'asked for as text');
 });
 

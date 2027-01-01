@@ -3,12 +3,13 @@
 // answer goes into the note when that is pressed. Nothing changes before.
 // ../docs-ask.js has the requests and the models, editor.js the passage.
 
-import { t, onLang } from '../i18n.js';
+import { getLang, t, onLang } from '../i18n.js';
 import { icon } from '../icons.js';
 import { sweep } from '../motion.js';
 import { emit } from '../state.js';
 import { fmtDuration, fmtTokens, morph, prefersReducedMotion, setHtml, settleIn } from '../util.js';
 import { wordChanges } from './difference.js';
+import { around, editsOf, hunksOf, isSmall, place, plain, textWith } from './edits.js';
 import { popup, popupButton } from './table.js';
 
 const LONGEST = 24000; // as note_ai.rs
@@ -16,7 +17,9 @@ const TURNS = 30; // kept for a note, while Prism runs
 const EARLIER = 4; // sent along
 const TASKS = [['improve', 'wand'], ['fix', 'check-circle'], ['shorter', 'scissors'], ['longer', 'plus'], ['list', 'list'], ['translate', 'languages'], ['summary', 'quote'], ['explain', 'bulb']];
 /** For all of a note; the ones without a task of their own are asked in words. */
-const WHOLE = [['summary', 'quote'], ['todos', 'check-square'], ['unclear', 'search'], ['goOn', 'pencil']];
+const WHOLE = [['fix', 'check-circle'], ['summary', 'quote'], ['todos', 'check-square'], ['unclear', 'search'], ['goOn', 'pencil']];
+/** Of these, the ones that are tasks themselves. */
+const OWN = new Set(['fix', 'summary']);
 /** Of these, and of a passage: text for the note. */
 const ADDS = new Set(['summary', 'todos', 'goOn']);
 /**
@@ -27,19 +30,14 @@ const ADDS = new Set(['summary', 'todos', 'goOn']);
 export function useOf({ args: { task }, about, kind, answer, adds }) {
   if (adds || task === 'summary') return 'add';
   if (task === 'explain') return 'read';
-  if (task !== 'ask') return 'over';
+  if (task !== 'ask' && !about.whole) return 'over';
   if (!answer) return 'read';
   if (kind === 'new' || (kind === 'change' && about.whole)) return 'add';
   return kind === 'change' ? 'over' : 'unsure';
 }
 const gone = (x) => [x.view, x.toldView].forEach((v) => v?.destroy());
-/** Whether less than a third of the text is other: parts of wordChanges(). */
-export function isSmall(parts) {
-  const long = (list) => list.reduce((n, x) => n + x.text.length, 0);
-  return !!parts && long(parts.filter((x) => x.how)) < long(parts) / 3;
-}
 /** What of an answer is copied or put into the note. */
-const textOf = (x) => x.answer || x.told;
+const textOf = (x) => (x.off?.size && x.answer ? textWith(x.hunks, x.off) : x.answer || x.told);
 const LANGUAGES = [
   ['English', 'English'],
   ['繁體中文', 'Traditional Chinese, as written in Taiwan'],
@@ -68,7 +66,7 @@ const still = () => prefersReducedMotion() || document.getElementById('stage')?.
 const middle = (r) => r.top + r.height / 2;
 const short = (s, n) => (s.length > n ? `${s.slice(0, n).trimEnd()}…` : s);
 /** On one line, without the marks of Markdown. */
-const oneLine = (s) => s.replace(/\*\*|~~|==[\p{S}]?|`|<\/?\w[^<>]*>|!?\[\[(?:[^\]|]*\|)?|\]\]/gu, '').replace(/\s+/g, ' ').trim();
+const oneLine = (s) => plain(s).replace(/\s+/g, ' ').trim();
 
 /**
  * `ai`: see noteAi in ../docs-ask.js. `editor()`: the note's editor, or null;
@@ -94,6 +92,8 @@ export function createAsk({ ai, editor, preview }) {
   let edited = 0;
   let clock = 0;
   let kindShown = ''; // of the suggestions on screen
+  let edits = 0; // counted, for their ids
+  let looked = 0; // the one under the pointer, or gone to
 
   // ── What it is about ──
 
@@ -120,7 +120,7 @@ export function createAsk({ ai, editor, preview }) {
 
   const suggestions = () => (picked
     ? TASKS.map(([id, ico]) => ({ label: t(`de.ai.${id}`) + (id === 'translate' ? '…' : ''), ico, run: id === 'translate' ? (at) => languages(at) : (at) => ask({ task: id }, t(`de.ai.${id}`), { at }) }))
-    : WHOLE.map(([id, ico]) => ({ label: t(`de.ai.${id}`), ico, run: (at) => ask(id === 'summary' ? { task: id } : { task: 'ask', wish: t(`de.ai.${id}Wish`) }, t(`de.ai.${id}`), { at, adds: ADDS.has(id) }) })));
+    : WHOLE.map(([id, ico]) => ({ label: t(`de.ai.${id}`), ico, run: (at) => ask(OWN.has(id) ? { task: id, language: getLang() === 'en' ? 'English' : 'Traditional Chinese, as written in Taiwan' } : { task: 'ask', wish: t(`de.ai.${id}Wish`) }, t(`de.ai.${id}`), { at, adds: ADDS.has(id) }) })));
   function menu(at, label, list) {
     const p = popup('da-menu', label, () => input.focus());
     for (const { label: name, ico, run } of list) {
@@ -222,8 +222,8 @@ export function createAsk({ ai, editor, preview }) {
       emit('toast', { level: 'info', text: t('de.ai.tooLong', { n: LONGEST.toLocaleString() }) });
       return false;
     }
-    const turn = { path, args, says, about, adds, told: '', answer: '', state: 'run', changes: args.task === 'fix', since: performance.now() };
-    const earlier = (again ? turns.slice(0, turns.indexOf(again)) : turns).filter((x) => textOf(x) && x.state === 'done').slice(-EARLIER);
+    const turn = { path, args, says, about, adds, told: '', answer: '', edits: [], off: new Set(), state: 'run', changes: args.task === 'fix' && !about.whole, since: performance.now() };
+    const earlier = (again ? turns.slice(0, turns.indexOf(again)) : turns).filter((x) => (textOf(x) || x.edits.length) && x.state === 'done').slice(-EARLIER);
     if (again) turns.splice(turns.indexOf(again), 1, turn);
     else turns.push(turn);
     if (turns.length > TURNS) gone(turns.shift());
@@ -231,7 +231,7 @@ export function createAsk({ ai, editor, preview }) {
     running = turn;
     // A model that thinks for long: how long already.
     clearInterval(clock);
-    clock = setInterval(() => (running && !textOf(running) ? drawClock(running) : clearInterval(clock)), 1000);
+    clock = setInterval(() => (running && !textOf(running) && !running.edits.length ? drawClock(running) : clearInterval(clock)), 1000);
     if (again) gone(again);
     const said = at?.isConnected ? at.getBoundingClientRect() : box.getBoundingClientRect();
     drawLog();
@@ -240,15 +240,25 @@ export function createAsk({ ai, editor, preview }) {
     if (!again) rise(turn, said);
     if (!about.whole) editor()?.working(about);
     const passage = (x) => ({ ...x.args, text: x.about.text, whole: !!x.about.whole, cell: !!x.about.cell });
-    stop = ai.ask({ ...passage(turn), title: path.split('/').pop().replace(/\.(md|markdown)$/i, ''), before: about.before || '', after: about.after || '', earlier: earlier.map((x) => ({ ...passage(x), say: x.told, answer: x.answer, kind: x.kind })) }, (ev) => {
+    stop = ai.ask({ ...passage(turn), title: path.split('/').pop().replace(/\.(md|markdown)$/i, ''), before: about.before || '', after: about.after || '', earlier: earlier.map((x) => ({ ...passage(x), say: x.told, answer: x.answer, kind: x.kind, edits: x.edits.map(({ from, to, why }) => ({ from, to, why })) })) }, (ev) => {
+      if (ev.edits?.length > turn.edits.length) propose(turn, ev.edits.slice(turn.edits.length));
       if (ev.t === 'text') Object.assign(turn, { told: ev.say || '', answer: ev.text, kind: ev.kind });
       else if (ev.t === 'done') {
         Object.assign(turn, { told: ev.say || '', answer: ev.text, kind: ev.kind, cut: !!ev.cut, usage: ev.usage });
         // Nothing to improve: the words about it are enough.
         if (turn.told && turn.answer.trim() === turn.about.text.trim()) turn.answer = '';
+        // A model that wrote the whole note again: what is other in it.
+        if (about.whole && !adds && !turn.edits.length && turn.answer.length > about.text.length / 2) {
+          const parts = wordChanges(about.text, turn.answer);
+          if (isSmall(parts)) {
+            propose(turn, editsOf(hunksOf(parts)));
+            turn.answer = '';
+          }
+        }
         // Next to an answer, a few changes are marked; many of them could not be read.
         if (turn.told && turn.kind === 'change') turn.changes = isSmall(compared(turn));
-        end(turn, textOf(turn).trim() ? '' : t('de.ai.empty'));
+        if (!textOf(turn).trim() && !turn.edits.length && about.whole && args.task === 'fix') turn.told = t('de.ai.nothing');
+        end(turn, textOf(turn).trim() || turn.edits.length ? '' : t('de.ai.empty'));
         return;
       } else {
         end(turn, ev.error);
@@ -280,7 +290,7 @@ export function createAsk({ ai, editor, preview }) {
     const turn = running;
     if (!turn) return;
     stop();
-    if (textOf(turn).trim()) end(turn, '');
+    if (textOf(turn).trim() || turn.edits.length) end(turn, '');
     else {
       turns = turns.filter((x) => x !== turn);
       kept.set(turn.path, turn.path === path ? turns : (kept.get(turn.path) || []).filter((x) => x !== turn));
@@ -306,6 +316,7 @@ export function createAsk({ ai, editor, preview }) {
         turns.forEach(gone);
         turns = [];
         kept.delete(path);
+        mark();
         drawLog();
         input.focus();
       };
@@ -327,7 +338,10 @@ export function createAsk({ ai, editor, preview }) {
   }
 
   const compared = (turn) => {
-    if (turn.comparedOf !== turn.answer) Object.assign(turn, { comparedOf: turn.answer, parts: wordChanges(turn.about.text, turn.answer) });
+    if (turn.comparedOf !== turn.answer) {
+      const parts = wordChanges(turn.about.text, turn.answer);
+      Object.assign(turn, { comparedOf: turn.answer, parts, hunks: parts && hunksOf(parts), off: new Set() });
+    }
     return turn.parts;
   };
 
@@ -345,10 +359,10 @@ export function createAsk({ ai, editor, preview }) {
       root.append(ask, turn.saidIn, turn.out, turn.acts);
     }
     const { out } = turn;
-    const kind = turn.state === 'error' ? 'error' : !turn.answer ? (turn.told ? 'none' : 'wait') : turn.state === 'done' && turn.changes && compared(turn) ? 'changes' : 'text';
+    const kind = turn.state === 'error' ? 'error' : turn.edits.length ? 'edits' : !turn.answer ? (turn.told ? 'none' : 'wait') : turn.state === 'done' && turn.changes && compared(turn) ? 'changes' : 'text';
     if (turn.told && turn.toldView) turn.toldView.grow(turn.told);
     else if (turn.told) turn.toldView = preview(turn.saidIn, turn.told);
-    if (kind !== out.dataset.kind || kind !== 'text') {
+    if (kind !== out.dataset.kind || !/^(text|edits)$/.test(kind)) {
       turn.view?.destroy();
       turn.view = null;
       out.replaceChildren();
@@ -362,20 +376,13 @@ export function createAsk({ ai, editor, preview }) {
       drawClock(turn);
     }
     else if (kind === 'changes') {
-      const parts = compared(turn);
       const p = make('p');
-      if (parts.every((x) => !x.how)) p.append(t('de.ai.nothing'));
-      else {
-        let n = 0;
-        for (const { how, text } of parts) {
-          const x = how ? make(how < 0 ? 'del' : 'ins', '', text) : text;
-          if (how) x.style.setProperty('--i', Math.min(n++, 12));
-          p.append(x);
-        }
-      }
+      if (compared(turn).every((x) => !x.how)) p.append(t('de.ai.nothing'));
+      else turn.hunks.forEach((h, i) => p.append(h.same ?? drawHunk(turn, h, i)));
       out.append(p);
-    } else if (kind === 'text' && turn.view) turn.view.grow(turn.answer);
-    else if (kind === 'text') turn.view = preview(out, turn.answer);
+    } else if (kind === 'edits') drawEdits(turn);
+    else if (kind === 'text' && turn.view) turn.view.grow(textOf(turn));
+    else if (kind === 'text') turn.view = preview(out, textOf(turn));
     if (turn.state !== 'run') {
       drawActs(turn);
       turn.acts.classList.toggle('is-in', !!turn.ended);
@@ -384,6 +391,125 @@ export function createAsk({ ai, editor, preview }) {
     else turn.acts.replaceChildren();
     if (near) log.scrollTop = log.scrollHeight;
   }
+
+  /** One change within a passage; a press leaves it out. */
+  function drawHunk(turn, { old, next }, i) {
+    const x = make('span', 'da-hunk');
+    for (const [tag, text] of [['del', old], ['ins', next]]) {
+      if (!text) continue;
+      const part = make(tag, '', text);
+      part.style.setProperty('--i', Math.min(i >> 1, 12));
+      x.append(part);
+    }
+    if (turn.state !== 'done') return x;
+    const draw = () => {
+      const on = !turn.off.has(i);
+      x.classList.toggle('is-off', !on);
+      x.setAttribute('aria-pressed', String(on));
+      x.title = t(on ? 'de.ai.leave' : 'de.ai.still');
+    };
+    const turnOver = () => {
+      if (turn.put) return;
+      if (!turn.off.delete(i)) turn.off.add(i);
+      draw();
+      drawActs(turn);
+    };
+    Object.assign(x, { tabIndex: 0, role: 'button', onclick: turnOver });
+    x.onkeydown = (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      turnOver();
+    };
+    draw();
+    return x;
+  }
+
+  // ── Changes to single places of the note ──
+
+  const openOf = (turn) => turn.edits.filter((e) => e.state === 'open' && e.there);
+  function propose(turn, list) {
+    turn.edits.push(...list.map((e) => ({ why: '', ...e, state: 'open', id: ++edits })));
+    if (turn.path !== path) return;
+    find(turn);
+    mark();
+  }
+  /** Looks for their words in the note as it is now. */
+  const find = (turn, anew = false) => editor() && place(turn.edits, editor().text(), editor().start(), anew);
+  /** In the note, the words of the newest proposals are marked. */
+  function mark() {
+    const turn = turns.findLast((x) => x.edits.length);
+    editor()?.propose(turn ? openOf(turn) : [], looked);
+  }
+  function look(id) {
+    if (looked === id) return;
+    looked = id;
+    mark();
+  }
+  /** `to`: 'in' makes the change, 'out' leaves it, 'open' takes either back. */
+  function settle(turn, list, to) {
+    const was = list.filter((e) => e.state === 'in');
+    const ok = to === 'in' ? editor()?.change(list) : !was.length || editor()?.change(was.map(({ at, from, to: now }) => ({ at, from: now, to: from })));
+    if (!ok) emit('toast', { level: 'info', text: t('de.ai.gone') });
+    else for (const e of list) e.state = to;
+    find(turn);
+    mark();
+    drawTurn(turn);
+  }
+  function drawEdits(turn) {
+    const can = !!editor() && !editor().view.state.readOnly;
+    const text = editor()?.text() || '';
+    for (const e of turn.edits) {
+      if (!e.el) {
+        e.el = make('div', 'da-edit');
+        e.go = popupButton('da-edit-go', '', () => {
+          if (e.state === 'out') return;
+          looked = e.id;
+          editor()?.reveal(e.at);
+          mark();
+        });
+        e.acts = make('span', 'da-edit-acts');
+        e.el.append(e.go, e.acts);
+        e.el.onmouseenter = () => look(e.id);
+        e.el.onmouseleave = () => look(0);
+      }
+      if (e.el.parentNode !== turn.out) turn.out.append(e.el);
+      e.el.hidden = !e.there && e.state !== 'in';
+      const says = `${e.state} ${can} ${t('de.ai.use')}`;
+      if (e.el.hidden || e.says === says) continue;
+      const again = !!e.says;
+      e.says = says;
+      e.el.dataset.state = e.state;
+      const [start, after] = around(text, e).map(plain);
+      const before = start.trimStart();
+      // (Unless the marks are what changes.)
+      const [from, to] = plain(e.from) === plain(e.to) ? [e.from, e.to] : [plain(e.from), plain(e.to)];
+      const words = make('span', 'da-edit-words');
+      if (e.state === 'in') words.append(before, make('b', '', to), after);
+      else if (e.state === 'out') words.append(before, from, after);
+      else {
+        const parts = wordChanges(from, to);
+        const shown = isSmall(parts) ? parts : [{ how: -1, text: from }, { how: 1, text: to }];
+        words.append(before, ...shown.filter((x) => x.text).map((x) => (x.how ? make(x.how < 0 ? 'del' : 'ins', '', x.text) : x.text)), after);
+      }
+      e.go.replaceChildren(words, ...(e.why && e.state === 'open' ? [make('small', '', e.why)] : []));
+      e.go.title = e.state === 'out' ? '' : t('de.ai.goTo');
+      const button = (says1, ico, to) => {
+        const b = iconButton(t(says1), ico, () => settle(turn, [e], to));
+        b.dataset.e = to;
+        return b;
+      };
+      e.acts.replaceChildren(...(!can ? [] : e.state === 'open' ? [button('de.ai.use', 'check', 'in'), button('de.ai.skip', 'x', 'out')] : [button(e.state === 'in' ? 'de.ai.back' : 'de.ai.still', 'undo', 'open')]));
+      if (again) settleIn(words, { y: 4 });
+    }
+  }
+  // A press on marked words of the note: their change beside it.
+  document.addEventListener('click', (ev) => {
+    const id = el.isConnected && +ev.target.closest?.('.lv-edit')?.dataset.edit;
+    const e = id && turns.flatMap((x) => x.edits).find((x) => x.id === id);
+    if (!e) return;
+    look(id);
+    e.el?.scrollIntoView({ block: 'nearest', behavior: still() ? 'auto' : 'smooth' });
+  });
 
   function drawClock({ out, since }) {
     const past = performance.now() - since;
@@ -414,7 +540,18 @@ export function createAsk({ ai, editor, preview }) {
       drawActs(turn);
       settleIn(acts.querySelector('.da-done'), { y: 6 });
     };
-    if (turn.state === 'done') {
+    const left = openOf(turn);
+    if (turn.state === 'done' && turn.edits.length) {
+      if (can && left.length) word('all', t('de.ai.all', { n: left.length }), () => settle(turn, openOf(turn), 'in')).classList.add('is-main');
+      else {
+        const made = turn.edits.filter((e) => e.state === 'in').length;
+        const done = make('span', 'da-done');
+        if (made) setHtml(done, icon('check', 14));
+        if (made || can) done.append(t('de.ai.made', { n: made }));
+        acts.append(done);
+      }
+      acts.append(make('span', 'da-gap'));
+    } else if (turn.state === 'done') {
       if (can && turn.put) {
         const done = make('span', 'da-done');
         setHtml(done, icon('check', 14));
@@ -425,7 +562,7 @@ export function createAsk({ ai, editor, preview }) {
         const over = () => {
           const b = word('over', t('de.ai.over'), put('over'));
           const lost = !editor().holds(about);
-          b.disabled = lost;
+          b.disabled = lost || (turn.changes && textOf(turn) === about.text);
           if (lost) b.title = t('de.ai.gone');
         };
         const under = [t(about.whole ? 'de.ai.toNote' : 'de.ai.under'), put(about.whole ? 'caret' : 'under')];
@@ -456,7 +593,8 @@ export function createAsk({ ai, editor, preview }) {
     }
     ico('retry', t('de.ai.retry'), 'refresh', () => ask(turn.args, turn.says, { again: turn, adds: turn.adds }));
     if (turn.state === 'done') {
-      const note = [turn.cut && t('de.ai.cut'), about.cut && t('de.ai.cutNote', { n: LONGEST.toLocaleString() }), turn.usage && t('de.ai.took', { i: fmtTokens(turn.usage.input_tokens), o: fmtTokens(turn.usage.output_tokens) })].filter(Boolean);
+      const lost = turn.edits.filter((e) => e.state === 'open' && !e.there).length;
+      const note = [lost && t('de.ai.lost', { n: lost }), turn.cut && t('de.ai.cut'), about.cut && t('de.ai.cutNote', { n: LONGEST.toLocaleString() }), turn.usage && t('de.ai.took', { i: fmtTokens(turn.usage.input_tokens), o: fmtTokens(turn.usage.output_tokens) })].filter(Boolean);
       for (const x of note) acts.append(make('small', '', x));
     }
   }
@@ -474,6 +612,9 @@ export function createAsk({ ai, editor, preview }) {
       picked = null;
     }
     picked = editor()?.passage() || null;
+    for (const x of turns) if (x.edits.length) find(x, true);
+    looked = 0;
+    mark();
     drawLog();
     drawAbout();
     drawFoot();
@@ -492,16 +633,25 @@ export function createAsk({ ai, editor, preview }) {
       for (const { about } of turns) {
         if (!about.whole) about.from = changes.mapPos(Math.min(about.from, changes.length), 1);
       }
+      for (const e of turns.flatMap((x) => x.edits)) {
+        // Words that were deleted come back behind their place.
+        if (e.at >= 0) e.at = changes.mapPos(Math.min(e.at, changes.length), (e.state === 'in' ? e.to : e.there) ? 1 : -1);
+      }
       clearTimeout(edited);
       edited = setTimeout(() => {
         if (!el.isConnected || !editor()) return;
         const text = editor().text();
         for (const x of turns) {
+          if (x.edits.length) {
+            find(x);
+            drawTurn(x);
+          }
           if (x.state !== 'done' || !x.acts) continue;
           // Taken back with ⌘Z: it can be put there again.
-          if (x.put && (x.put === 'over' ? text.startsWith(x.about.text, x.about.from) && !text.startsWith(x.answer, x.about.from) : !text.includes(textOf(x)))) x.put = null;
-          if (!x.put) drawActs(x);
+          if (x.put && (x.put === 'over' ? text.startsWith(x.about.text, x.about.from) && !text.startsWith(textOf(x), x.about.from) : !text.includes(textOf(x)))) x.put = null;
+          if (!x.put && !x.edits.length) drawActs(x);
         }
+        mark();
       }, 200);
     },
     /** A note has another name or place now. */
