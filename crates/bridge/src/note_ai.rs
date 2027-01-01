@@ -48,7 +48,9 @@ impl NoteAi {
     }
 }
 
-/// The mock's answer, in pieces. A wish with "error" in it fails.
+/// The mock's answer, in pieces. A wish with "error" in it fails; one with a
+/// question mark is answered, with a changed text too when it has "better" or
+/// "錯字" in it; "三個" asks for new text; "untold" comes without its kind.
 pub async fn mock(args: Value, send: Send1) -> Value {
     let s = |k: &str| args[k].as_str().unwrap_or("").to_string();
     let (text, wish) = (s("text"), s("wish"));
@@ -56,18 +58,28 @@ pub async fn mock(args: Value, send: Send1) -> Value {
     if wish.contains("error") {
         return json!({ "t": "error", "error": { "code": "rate_limited", "message": "rate limited", "provider": s("provider") } });
     }
+    let (own, whole) = (s("task") == "ask" && !wish.contains("untold"), args["whole"] == true);
+    let question = own && wish.contains(['?', '？']);
+    let both = question && ["better", "錯字"].iter().any(|w| wish.contains(w));
+    let say = if question { format!("在講「{}」。", text.chars().take(12).collect::<String>()) } else { String::new() };
+    let kind = (own && (!question || both)).then_some(if whole || wish.contains("三個") { "new" } else { "change" });
     let answer = match s("task").as_str() {
         "shorter" => text.chars().take(text.chars().count().div_ceil(2)).collect(),
         "translate" => format!("({}) {text}", s("language")),
+        "ask" if question && !both => String::new(),
+        "ask" if wish.contains("三個") => "1. 甲\n2. 乙\n3. 丙".into(),
         "ask" => format!("{text}（{wish}）"),
         _ => format!("{text}（改過）"),
     };
-    let all: Vec<char> = answer.chars().collect();
-    for n in (4..all.len()).step_by((all.len() / 80).max(4)) {
-        send(json!({ "t": "text", "text": all[..n].iter().collect::<String>() }));
+    let (said, all): (Vec<char>, Vec<char>) = (say.chars().collect(), answer.chars().collect());
+    let total = said.len() + all.len();
+    for n in (4..total).step_by((total / 80).max(4)) {
+        let part = |c: &[char], n: usize| c[..n.min(c.len())].iter().collect::<String>();
+        let k = kind.filter(|_| n > said.len());
+        send(json!({ "t": "text", "say": part(&said, n), "text": part(&all, n.saturating_sub(said.len())), "kind": k }));
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
-    json!({ "t": "done", "text": answer, "cut": false, "usage": { "input_tokens": 420, "output_tokens": all.len() } })
+    json!({ "t": "done", "say": say, "text": answer, "kind": kind, "cut": false, "usage": { "input_tokens": 420, "output_tokens": total } })
 }
 
 #[cfg(test)]

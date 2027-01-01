@@ -1487,8 +1487,8 @@ impl Handler for Bridge {
                 let ask: prism_engine::note_ai::Ask = serde_json::from_value(args.clone()).map_err(err)?;
                 let (engine, provider, model) = (self.engine.clone(), str_arg(&args, "provider")?.to_string(), str_arg(&args, "model")?.to_string());
                 Ok(self.note_ai.start(&self.sink, |send| async move {
-                    match engine.note_ai(&provider, &model, &ask, |text| send(json!({ "t": "text", "text": text }))).await {
-                        Ok((text, cut, usage)) => json!({ "t": "done", "text": text, "cut": cut, "usage": usage }),
+                    match engine.note_ai(&provider, &model, &ask, |r| send(json!({ "t": "text", "say": r.say, "text": r.text, "kind": r.kind }))).await {
+                        Ok((r, cut, usage)) => json!({ "t": "done", "say": r.say, "text": r.text, "kind": r.kind, "cut": cut, "usage": usage }),
                         Err(e) => json!({ "t": "error", "error": e }),
                     }
                 }))

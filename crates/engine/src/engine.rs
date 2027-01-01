@@ -1364,15 +1364,15 @@ impl Engine {
     }
 
     /// "Ask AI" on selected words of a note. `on_text` gets all of the answer
-    /// so far, now and then; at the end: the answer, whether it was cut off
-    /// (too long for the model), and what it took. Dropping it ends the request.
+    /// so far, now and then; at the end: all of it, whether it was cut
+    /// off (too long for the model), and what it took. Dropping it ends the request.
     pub async fn note_ai(
         &self,
         provider: &str,
         model: &str,
         ask: &crate::note_ai::Ask,
-        mut on_text: impl FnMut(String),
-    ) -> Result<(String, bool, prism_protocol::Usage), ProviderErrorInfo> {
+        mut on_text: impl FnMut(crate::note_ai::Reply),
+    ) -> Result<(crate::note_ai::Reply, bool, prism_protocol::Usage), ProviderErrorInfo> {
         let bad = |message: String| ProviderErrorInfo { message, ..ProviderErrorInfo::new(ErrorCode::BadRequest) };
         let mut req = crate::note_ai::request(model, ask).map_err(bad)?;
         // How much it thinks is only sent as a level the model has.
@@ -1395,7 +1395,7 @@ impl Engine {
                     raw.push_str(&text);
                     if told_at.elapsed() >= Duration::from_millis(60) {
                         told_at = Instant::now();
-                        on_text(crate::note_ai::text_in(&raw, ask));
+                        on_text(crate::note_ai::reply_in(&raw, ask));
                     }
                 }
                 StreamEvent::Usage { usage: u } => crate::context::merge_usage(&mut usage, &u),
@@ -1410,7 +1410,7 @@ impl Engine {
         if usage.output_tokens == 0 {
             usage.output_tokens = crate::context::estimate_text_tokens(&raw);
         }
-        Ok((crate::note_ai::text_in(&raw, ask), cut, usage))
+        Ok((crate::note_ai::reply_in(&raw, ask), cut, usage))
     }
 
     pub fn delete_thread(&self, thread_id: &str) -> anyhow::Result<()> {
